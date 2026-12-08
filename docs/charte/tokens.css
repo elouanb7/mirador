@@ -1,0 +1,132 @@
+/* Charte Mirador — generated from tokens.json */
+:root, [data-theme="light"] {
+  --paper: #f2f2f4;
+  --desktop: #c9cdd6;
+  --sidebar: rgba(232,232,236,0.82);
+  --card: #ffffff;
+  --overlay: #ffffff;
+  --sunken: #e9e9ec;
+  --panel: #ffffff;
+  --panel-edge: rgba(0,0,0,0.07);
+  --glass-page: rgba(242,242,244,0.55);
+  --glass-panel: rgba(255,255,255,0.5);
+  --glass-panel-edge: rgba(255,255,255,0.85);
+  --glass-highlight: rgba(255,255,255,0.9);
+  --glass-sunken: rgba(0,0,0,0.05);
+  --grid: rgba(0,0,0,0.06);
+  --segment: rgba(29,29,31,0.15);
+  --segment-live: rgba(29,29,31,0.36);
+  --hover: rgba(0,0,0,0.05);
+  --control-fill: rgba(0,0,0,0.06);
+  --control-fill-hover: rgba(0,0,0,0.1);
+  --line: rgba(0,0,0,0.09);
+  --field-border: #8a8a8e;
+  --ink: #1d1d1f;
+  --ink-2: #5e5e63;
+  --ink-3: #6e6e73;
+  --signal: #e8772e;
+  --on-signal: #1d1d1f;
+  --signal-text: #b5561a;
+  --signal-soft: #fcebdd;
+  --brand-vermillon: #f05a28;
+  --run: #0a64c8;
+  --run-soft: #e5f0fd;
+  --on-run: #ffffff;
+  --done: #1e7d45;
+  --done-soft: #e3f5e8;
+  --danger: #a3262a;
+  --danger-soft: #f8e1e1;
+  --focus-ring: var(--run);
+  --notch-bg: #000000;
+  --notch-surface: #17171a;
+  --notch-line: #2b2b30;
+  --notch-ink: #f2f0eb;
+  --notch-ink-2: #a3a19c;
+  --notch-signal: #e8772e;
+  --on-notch-signal: #1d1d1f;
+  --shadow-card: 0 1px 2px rgba(26,27,30,0.06);
+  --shadow-overlay: 0 12px 32px rgba(26,27,30,0.14);
+  --shadow-notch: 0 18px 48px rgba(0,0,0,0.35);
+}
+[data-theme="dark"] {
+  --paper: #1c1c1e;
+  --desktop: #0b0b0d;
+  --sidebar: rgba(44,44,46,0.78);
+  --card: #2c2c2e;
+  --overlay: #3a3a3c;
+  --sunken: #141416;
+  --panel: #252527;
+  --panel-edge: rgba(255,255,255,0.07);
+  --glass-page: rgba(22,22,26,0.52);
+  --glass-panel: rgba(62,62,66,0.36);
+  --glass-panel-edge: rgba(255,255,255,0.13);
+  --glass-highlight: rgba(255,255,255,0.08);
+  --glass-sunken: rgba(0,0,0,0.26);
+  --grid: rgba(255,255,255,0.06);
+  --segment: rgba(245,245,247,0.2);
+  --segment-live: rgba(245,245,247,0.42);
+  --hover: rgba(255,255,255,0.07);
+  --control-fill: rgba(255,255,255,0.1);
+  --control-fill-hover: rgba(255,255,255,0.15);
+  --line: rgba(255,255,255,0.1);
+  --field-border: #7c7c80;
+  --ink: #f5f5f7;
+  --ink-2: #b5b5ba;
+  --ink-3: #98989d;
+  --signal: #e8772e;
+  --on-signal: #1d1d1f;
+  --signal-text: #f09a5c;
+  --signal-soft: #3d2a1c;
+  --brand-vermillon: #f05a28;
+  --run: #3b9bff;
+  --run-soft: #1c3350;
+  --on-run: #04182e;
+  --done: #32d74b;
+  --done-soft: #1d3a25;
+  --danger: #ff8a84;
+  --danger-soft: #3a1c1d;
+  --focus-ring: var(--run);
+  --notch-bg: #000000;
+  --notch-surface: #17171a;
+  --notch-line: #2b2b30;
+  --notch-ink: #f2f0eb;
+  --notch-ink-2: #a3a19c;
+  --notch-signal: #e8772e;
+  --on-notch-signal: #1d1d1f;
+  --shadow-card: 0 1px 2px rgba(0,0,0,0.4);
+  --shadow-overlay: 0 12px 32px rgba(0,0,0,0.5);
+  --shadow-notch: 0 18px 48px rgba(0,0,0,0.6);
+}
+:root {
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --radius-sm: 5px;
+  --radius-md: 8px;
+  --radius-lg: 14px;
+  --radius-xl: 18px;
+  --radius-notch: 24px;
+  --radius-full: 999px;
+  --radius-window: 16px;
+  --control-sm: 22px;
+  --control-md: 28px;
+  --command-bar: 36px;
+  --notch-width-max: 560px;
+  --sidebar-width: 220px;
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+  --font-rounded: ui-rounded, "SF Pro Rounded", -apple-system, system-ui, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, monospace;
+}
+.page-title { font-family: var(--font-sans); font-size: 26px; line-height: 32px; font-weight: 700; letter-spacing: -0.01em; }
+.headline { font-family: var(--font-sans); font-size: 15px; line-height: 20px; font-weight: 600; }
+.body { font-family: var(--font-sans); font-size: 13px; line-height: 18px; font-weight: 400; }
+.body-strong { font-family: var(--font-sans); font-size: 13px; line-height: 18px; font-weight: 600; }
+.callout { font-family: var(--font-sans); font-size: 12px; line-height: 16px; font-weight: 400; }
+.caption { font-family: var(--font-sans); font-size: 11px; line-height: 14px; font-weight: 500; }
+.overline { font-family: var(--font-sans); font-size: 11px; line-height: 14px; font-weight: 600; letter-spacing: 0.04em; }
+.wordmark { font-family: var(--font-rounded); font-size: 28px; line-height: 32px; font-weight: 600; letter-spacing: -0.02em; }
+.notch-label { font-family: var(--font-rounded); font-size: 13px; line-height: 16px; font-weight: 600; }
+.code { font-family: var(--font-mono); font-size: 12px; line-height: 16px; font-weight: 400; }

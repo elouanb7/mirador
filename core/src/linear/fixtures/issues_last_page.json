@@ -1,0 +1,21 @@
+{
+  "data": {
+    "issues": {
+      "nodes": [
+        {
+          "id": "issue-stu-3",
+          "identifier": "STU-3",
+          "title": "Page de connexion",
+          "url": "https://linear.app/atelier/issue/STU-3/page-de-connexion",
+          "branchName": "elouan/stu-3-page-de-connexion",
+          "state": {"name": "Todo", "type": "unstarted"},
+          "team": {"id": "team-stu", "key": "STU", "name": "Studio"},
+          "project": {"id": "project-portail", "name": "Portail client"},
+          "labels": {"nodes": [{"name": "claude"}]},
+          "attachments": {"nodes": []}
+        }
+      ],
+      "pageInfo": {"hasNextPage": false, "endCursor": "cursor-3"}
+    }
+  }
+}

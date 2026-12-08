@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>fr</string>
+	<key>CFBundleExecutable</key>
+	<string>Mirador</string>
+	<key>CFBundleIconFile</key>
+	<string>AppIcon</string>
+	<key>CFBundleIdentifier</key>
+	<string>app.mirador.Mirador</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>Mirador</string>
+	<key>CFBundleDisplayName</key>
+	<string>Mirador</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>@VERSION@</string>
+	<key>CFBundleVersion</key>
+	<string>@VERSION@</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>26.0</string>
+	<key>LSUIElement</key>
+	<true/>
+	<key>NSHumanReadableCopyright</key>
+	<string>Licence MIT</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Mirador écoute le micro seulement pendant une dictée dans le chat, lancée par le bouton micro ou ⇧⌘D. Le texte va dans le champ ; rien n’est envoyé sans ↩.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>La dictée d’Apple transcrit la voix sur le Mac, pour écrire dans le champ du chat.</string>
+</dict>
+</plist>

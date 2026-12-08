@@ -1,0 +1,904 @@
+import AppKit
+import MiradorCore
+import SwiftUI
+import UniformTypeIdentifiers
+
+// MARK: - Card
+
+/// The composer (`chat_composer`): the chips of the files going with the message, the field,
+/// then the toolbar (paperclip, `@`, `/`, the microphone, the model, the effort, the send
+/// button). The lists open above it. ↩ sends, ⇧↩ adds a line, Échap closes the open list, then
+/// the chat; while dictating, ↩ and Échap stop the recording. Files and images dropped or
+/// pasted on it are joined.
+struct ChatComposerCard<Send: View>: View {
+    @Binding var text: String
+    let placeholder: String
+    /// « Réponse proposée » : shown instead of the placeholder while the field is empty; Tab
+    /// writes it in the field.
+    var suggestion: String? = nil
+    let focusRequest: Int
+    var isEditable = true
+    let tools: ChatComposerTools
+    let actions: ChatComposerActions
+    /// « Dictée »: the microphone in the toolbar, the words heard in the field.
+    var dictation: DictationController? = nil
+    let onSubmit: () -> Void
+    let onEscape: () -> Void
+    @ViewBuilder var send: Send
+
+    @Environment(\.chatStaticRendering) private var isStatic
+    @State private var height: CGFloat = ComposerTextView.lineHeight * 2
+    @State private var isFocused = false
+    @State private var isDropTargeted = false
+
+    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: 14, style: .continuous) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            // The list's anchor: its bottom 8 pt above the card, growing upwards over the thread.
+            Color.clear
+                .frame(height: 0)
+                .overlay(alignment: popupAlignment) {
+                    if let popup = tools.popup {
+                        ChatPopupList(popup: popup, info: tools.info) { actions.choose($0) }
+                            .padding(.trailing, popup.kind == .model || popup.kind == .effort ? 40 : 0)
+                            .padding(.bottom, 8)
+                    }
+                }
+                .zIndex(1)
+            card
+        }
+    }
+
+    private var card: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if !tools.attachments.isEmpty {
+                FlowLayout(spacing: 8, lineSpacing: 8) {
+                    ForEach(tools.attachments) { attachment in
+                        AttachmentChip(attachment: attachment) { actions.removeAttachment(attachment.id) }
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.top, 10)
+            }
+            field
+                .padding(.horizontal, 14)
+                .padding(.top, 10)
+                .padding(.bottom, 4)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            toolbar
+                .padding(.horizontal, 8)
+                .padding(.top, 6)
+                .padding(.bottom, 8)
+        }
+        .background(shape.fill(Palette.panel))
+        .overlay {
+            shape.strokeBorder(
+                isDropTargeted ? Palette.focusRing : (isFocused ? Palette.focusRing.opacity(0.6) : Palette.panelEdge),
+                lineWidth: isDropTargeted ? 1.5 : 1
+            )
+        }
+        .overlay {
+            if isDropTargeted {
+                shape.fill(Palette.runSoft.opacity(0.35)).allowsHitTesting(false)
+            }
+        }
+        .modifier(DropFiles(isEnabled: tools.canAttach && !isStatic, isTargeted: $isDropTargeted, receive: receive))
+    }
+
+    private var popupAlignment: Alignment {
+        switch tools.popup?.kind {
+        case .model, .effort: .bottomTrailing
+        default: .bottomLeading
+        }
+    }
+
+    /// The field holds the words being dictated: no placeholder over them.
+    private var isDictating: Bool { dictation?.holdsField ?? false }
+
+    @ViewBuilder
+    private var field: some View {
+        if isStatic, let heard = dictation?.previewText {
+            // Previews: the draft, then the words heard so far in gray.
+            Text("\(text)\(Text(text.isEmpty ? heard : " " + heard).foregroundStyle(Palette.ink3))")
+                .font(.bodyText)
+                .lineSpacing(Theme.LineSpacing.body)
+                .foregroundStyle(Palette.ink)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(minHeight: ComposerTextView.lineHeight * 2, alignment: .topLeading)
+        } else if isStatic, text.isEmpty, let suggestion {
+            ReplySuggestionPlaceholder(text: suggestion)
+                .frame(minHeight: ComposerTextView.lineHeight * 2, alignment: .topLeading)
+        } else if isStatic {
+            Text(text.isEmpty ? placeholder : text)
+                .font(.bodyText)
+                .lineSpacing(Theme.LineSpacing.body)
+                .foregroundStyle(text.isEmpty ? Palette.ink3 : Palette.ink)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(minHeight: ComposerTextView.lineHeight * 2, alignment: .topLeading)
+        } else {
+            ZStack(alignment: .topLeading) {
+                ComposerTextView(
+                    text: $text,
+                    height: $height,
+                    isFocused: $isFocused,
+                    focusRequest: focusRequest,
+                    isEditable: isEditable,
+                    minLines: 2,
+                    isPopupOpen: tools.popup != nil,
+                    suggestion: suggestion,
+                    accessibilityLabel: placeholder,
+                    onSubmit: onSubmit,
+                    onEscape: onEscape,
+                    onToken: actions.token,
+                    onPopupKey: { key in
+                        switch key {
+                        case .up: actions.movePopup(-1)
+                        case .down: actions.movePopup(1)
+                        case .choose: actions.choose(nil)
+                        case .close: actions.closePopup()
+                        }
+                    },
+                    onFiles: tools.canAttach ? actions.attach : nil,
+                    dictation: dictation
+                )
+                .frame(height: height)
+                if isDictating {
+                    // The words heard are in the field itself.
+                } else if text.isEmpty, let suggestion {
+                    ReplySuggestionPlaceholder(text: suggestion)
+                } else if text.isEmpty {
+                    Text(placeholder)
+                        .font(.bodyText)
+                        .foregroundStyle(Palette.ink3)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
+        }
+    }
+
+    private var toolbar: some View {
+        HStack(spacing: 4) {
+            ToolbarIconButton(
+                label: tools.canAttach ? "Joindre un fichier ou une image" : "Joindre : projet à choisir d’abord",
+                isEnabled: tools.canAttach && isEditable,
+                action: pickFiles
+            ) {
+                Image(systemName: "paperclip")
+                    .font(.system(size: 14))
+                    .foregroundStyle(Palette.ink2)
+            }
+            ToolbarIconButton(
+                label: tools.canAttach ? "Mentionner un fichier du projet (@)" : "Mentionner : projet à choisir d’abord",
+                isOn: tools.popup?.kind == .files,
+                isEnabled: tools.canAttach && isEditable,
+                action: { toggle(.files) }
+            ) {
+                Text("@")
+                    .font(.system(size: 14))
+                    .foregroundStyle(Palette.ink2)
+            }
+            ToolbarIconButton(
+                label: "Commandes (/)",
+                isOn: tools.popup?.kind == .commands,
+                isEnabled: isEditable,
+                action: { toggle(.commands) }
+            ) {
+                Text("/")
+                    .font(.system(size: 14, design: .monospaced))
+                    .foregroundStyle(Palette.ink2)
+            }
+            if let dictation {
+                DictationButton(dictation: dictation, isEnabled: isEditable, action: actions.dictate)
+                DictationStatus(dictation: dictation)
+            }
+            Spacer(minLength: 8)
+            if let info = tools.info {
+                ToolbarMenuButton(
+                    title: info.modelTitle,
+                    help: info.modelAndEffortHelp,
+                    isOn: tools.popup?.kind == .model,
+                    action: { toggle(.model) }
+                )
+                ToolbarMenuButton(
+                    title: info.effortTitle,
+                    help: info.modelAndEffortHelp,
+                    isOn: tools.popup?.kind == .effort,
+                    action: { toggle(.effort) }
+                )
+            }
+            send
+                .padding(.leading, 4)
+        }
+    }
+
+    private func toggle(_ kind: ChatPopupKind) {
+        if tools.popup?.kind == kind {
+            actions.closePopup()
+        } else {
+            actions.openPopup(kind)
+        }
+    }
+
+    /// The paperclip: the open panel as a sheet of the window, several files at once.
+    private func pickFiles() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = true
+        panel.prompt = "Joindre"
+        panel.message = "Fichiers et images à joindre au message"
+        let attach = actions.attach
+        if let window = NSApp.keyWindow {
+            panel.beginSheetModal(for: window) { response in
+                if response == .OK { attach(panel.urls) }
+            }
+        } else if panel.runModal() == .OK {
+            attach(panel.urls)
+        }
+    }
+
+    /// Dropped files, or an image without a file (written as PNG first).
+    private func receive(_ providers: [NSItemProvider]) {
+        let attach = actions.attach
+        let loads = providers.map(DroppedItem.load)
+        Task { @MainActor in
+            var urls: [URL] = []
+            for load in loads {
+                switch await load() {
+                case .file(let url): urls.append(url)
+                case .image(let data):
+                    if let image = NSImage(data: data), let url = PastedImage.write(image) { urls.append(url) }
+                case .none: break
+                }
+            }
+            if !urls.isEmpty { attach(urls) }
+        }
+    }
+}
+
+/// Files and images dropped on the composer (not in the previews: ImageRenderer cannot draw
+/// the drop target).
+private struct DropFiles: ViewModifier {
+    let isEnabled: Bool
+    @Binding var isTargeted: Bool
+    let receive: ([NSItemProvider]) -> Void
+
+    func body(content: Content) -> some View {
+        if isEnabled {
+            content.onDrop(of: [.fileURL, .image], isTargeted: $isTargeted) { providers in
+                receive(providers)
+                return true
+            }
+        } else {
+            content
+        }
+    }
+}
+
+/// What a dropped item gives: a file, or the bytes of an image without one.
+private enum DroppedItem: Sendable {
+    case file(URL)
+    case image(Data)
+    case none
+
+    /// Starts reading the item now (the provider lives only during the drop); the result when
+    /// awaited.
+    static func load(_ provider: NSItemProvider) -> @Sendable () async -> DroppedItem {
+        let task: Task<DroppedItem, Never>
+        if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
+            let stream = AsyncStream<DroppedItem> { continuation in
+                _ = provider.loadObject(ofClass: URL.self) { url, _ in
+                    continuation.yield(url.map(DroppedItem.file) ?? .none)
+                    continuation.finish()
+                }
+            }
+            task = Task { await stream.first { _ in true } ?? .none }
+        } else if provider.hasItemConformingToTypeIdentifier(UTType.image.identifier) {
+            let stream = AsyncStream<DroppedItem> { continuation in
+                _ = provider.loadDataRepresentation(forTypeIdentifier: UTType.image.identifier) { data, _ in
+                    continuation.yield(data.map(DroppedItem.image) ?? .none)
+                    continuation.finish()
+                }
+            }
+            task = Task { await stream.first { _ in true } ?? .none }
+        } else {
+            task = Task { .none }
+        }
+        return { await task.value }
+    }
+}
+
+/// The send button (`mi-go`): 30 pt on `ink`, an arrow; or « Lancer dans Cursor » for a new
+/// conversation. Busy while the message goes into the editor.
+struct ChatSendButton: View {
+    var title: String? = nil
+    /// The message leaves Mirador (the editor opens): ↗ beside the title; ↑ when it stays here.
+    var opensElsewhere = true
+    let help: String
+    let isEnabled: Bool
+    let isSending: Bool
+    let action: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                if isSending {
+                    ProgressView()
+                        .controlSize(.small)
+                        .tint(Palette.paper)
+                } else {
+                    if let title {
+                        Text(title)
+                            .font(.system(size: 12, weight: .medium))
+                            .lineLimit(1)
+                    }
+                    Image(systemName: title == nil || !opensElsewhere ? "arrow.up" : "arrow.up.forward")
+                        .font(.system(size: 13, weight: .semibold))
+                }
+            }
+            .foregroundStyle(isEnabled || isSending ? Palette.paper : Palette.ink3)
+            .padding(.horizontal, title == nil ? 0 : 10)
+            .frame(minWidth: 30, minHeight: 30, maxHeight: 30)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(isEnabled || isSending ? Palette.ink : Palette.controlFill)
+            )
+            .brightness(isHovered && isEnabled ? 0.07 : 0)
+            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .fixedSize()
+        }
+        .buttonStyle(.plain)
+        .disabled(!isEnabled || isSending)
+        .onHover { isHovered = $0 }
+        .help(help)
+        .accessibilityLabel(isSending ? "Envoi en cours" : (title ?? "Envoyer"))
+    }
+}
+
+// MARK: - Text view
+
+/// What the open list does with a key typed in the field.
+enum ComposerPopupKey {
+    case up, down, choose, close
+}
+
+/// A plain-text NSTextView sized to its lines (`minLines` to eight, then it scrolls). ↩ submits;
+/// ⇧↩ and ⌥↩ insert a line; an input method's ↩ only confirms its text; Échap calls
+/// `onEscape`. While a list is open above it, ↑ ↓ ↩ Tab Échap are the list's; otherwise Tab in
+/// the empty field writes `suggestion`, when there is one. Tells the word
+/// under the caret (`@…`, `/…`, read by the core); takes pasted and dropped files.
+struct ComposerTextView: NSViewRepresentable {
+    @Binding var text: String
+    @Binding var height: CGFloat
+    @Binding var isFocused: Bool
+    /// Bumped by the chat to put the keyboard focus here.
+    let focusRequest: Int
+    let isEditable: Bool
+    var minLines: CGFloat = 1
+    var isPopupOpen = false
+    /// Written in the empty field by Tab (« Réponse proposée »).
+    var suggestion: String? = nil
+    var accessibilityLabel = "Message à Claude"
+    let onSubmit: () -> Void
+    let onEscape: () -> Void
+    var onToken: (ComposerToken?, Bool) -> Void = { _, _ in }
+    var onPopupKey: (ComposerPopupKey) -> Void = { _ in }
+    /// Files pasted or dropped; nil: they go in as text, as usual.
+    var onFiles: (([URL]) -> Void)?
+    /// « Dictée »: the field registers itself, the words heard go in at the caret.
+    var dictation: DictationController? = nil
+
+    static let font = NSFont.systemFont(ofSize: 13)
+    static let lineHeight: CGFloat = ceil(NSLayoutManager().defaultLineHeight(for: font))
+    static let maxLines: CGFloat = 8
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(parent: self)
+    }
+
+    func makeNSView(context: Context) -> NSScrollView {
+        let scroll = NSScrollView()
+        scroll.drawsBackground = false
+        scroll.borderType = .noBorder
+        scroll.hasVerticalScroller = true
+        scroll.hasHorizontalScroller = false
+        scroll.autohidesScrollers = true
+        scroll.scrollerStyle = .overlay
+
+        let textView = ComposerNSTextView(usingTextLayoutManager: false)
+        textView.delegate = context.coordinator
+        context.coordinator.textView = textView
+        textView.onFocusChange = { [weak coordinator = context.coordinator] focused in
+            coordinator?.focusChanged(focused)
+        }
+        textView.onFiles = { [weak coordinator = context.coordinator] urls in
+            guard let onFiles = coordinator?.parent.onFiles else { return false }
+            onFiles(urls)
+            return true
+        }
+        textView.isRichText = false
+        textView.importsGraphics = false
+        textView.allowsUndo = true
+        textView.font = Self.font
+        textView.textColor = .labelColor
+        textView.insertionPointColor = .controlAccentColor
+        textView.drawsBackground = false
+        textView.textContainerInset = .zero
+        textView.textContainer?.lineFragmentPadding = 0
+        textView.textContainer?.widthTracksTextView = true
+        textView.isVerticallyResizable = true
+        textView.isHorizontallyResizable = false
+        textView.autoresizingMask = [.width]
+        textView.minSize = .zero
+        textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude)
+        // Requests are often code: no smart quotes, dashes or replacements.
+        textView.isAutomaticQuoteSubstitutionEnabled = false
+        textView.isAutomaticDashSubstitutionEnabled = false
+        textView.isAutomaticTextReplacementEnabled = false
+        textView.isAutomaticSpellingCorrectionEnabled = false
+        textView.string = text
+        textView.setAccessibilityLabel(accessibilityLabel)
+        scroll.documentView = textView
+        dictation?.field = context.coordinator
+        return scroll
+    }
+
+    func updateNSView(_ scroll: NSScrollView, context: Context) {
+        context.coordinator.parent = self
+        guard let textView = scroll.documentView as? NSTextView else { return }
+        if let dictation, dictation.field !== context.coordinator {
+            dictation.field = context.coordinator
+        }
+        // While dictating, the field shows words the draft does not have yet.
+        if textView.string != text, !textView.hasMarkedText(), !context.coordinator.isDictating {
+            if let composer = textView as? ComposerNSTextView {
+                composer.replaceText(text)
+            } else {
+                textView.string = text
+            }
+            context.coordinator.measure(textView)
+        }
+        textView.isEditable = isEditable
+        textView.setAccessibilityLabel(accessibilityLabel)
+        if context.coordinator.focusRequest != focusRequest {
+            context.coordinator.focusRequest = focusRequest
+            // The view may not be in its window yet on the first pass.
+            DispatchQueue.main.async {
+                guard let window = textView.window else { return }
+                window.makeFirstResponder(textView)
+                textView.setSelectedRange(NSRange(location: (textView.string as NSString).length, length: 0))
+            }
+        }
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, NSTextViewDelegate, DictationField {
+        var parent: ComposerTextView
+        var focusRequest = -1
+        weak var textView: ComposerNSTextView?
+        /// Where the dictated text goes (UTF-16), while dictating.
+        private var dictationAnchor: Int?
+        /// The gray words now at the anchor, not in the draft.
+        private var heardLength = 0
+
+        var isDictating: Bool { dictationAnchor != nil }
+
+        init(parent: ComposerTextView) {
+            self.parent = parent
+        }
+
+        func textDidChange(_ notification: Notification) {
+            guard let textView = notification.object as? NSTextView else { return }
+            parent.text = textView.string
+            measure(textView)
+            reportToken(textView, fromEdit: true)
+        }
+
+        func textViewDidChangeSelection(_ notification: Notification) {
+            guard let textView = notification.object as? NSTextView, textView.window?.firstResponder === textView else { return }
+            reportToken(textView, fromEdit: false)
+        }
+
+        /// The `@…` or `/…` word under the caret, as the core reads it; after this pass of
+        /// updates (the selection also moves while SwiftUI sets the text).
+        private func reportToken(_ textView: NSTextView, fromEdit: Bool) {
+            guard !textView.hasMarkedText(), !isDictating else { return }
+            let selection = textView.selectedRange()
+            let token = selection.length == 0
+                ? composerToken(text: textView.string, caret: UInt32(clamping: selection.location))
+                : nil
+            DispatchQueue.main.async { [weak self] in self?.parent.onToken(token, fromEdit) }
+        }
+
+        func textView(_ textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+            if isDictating, let dictation = parent.dictation {
+                // ↩ and Échap stop the recording; the other commands wait for the text.
+                switch selector {
+                case #selector(NSResponder.insertNewline(_:)), #selector(NSResponder.cancelOperation(_:)):
+                    if dictation.isRecording { dictation.stop() } else if case .preparing = dictation.phase { dictation.cancel() }
+                    return true
+                default:
+                    return true
+                }
+            }
+            let popup = parent.isPopupOpen
+            switch selector {
+            case #selector(NSResponder.insertNewline(_:)):
+                if textView.hasMarkedText() { return false }
+                if NSApp.currentEvent?.modifierFlags.contains(.shift) == true {
+                    textView.insertNewlineIgnoringFieldEditor(nil)
+                    return true
+                }
+                if popup {
+                    parent.onPopupKey(.choose)
+                } else {
+                    parent.onSubmit()
+                }
+                return true
+            case #selector(NSResponder.insertTab(_:)) where popup:
+                parent.onPopupKey(.choose)
+                return true
+            case #selector(NSResponder.insertTab(_:)) where textView.string.isEmpty && parent.suggestion != nil:
+                // « Réponse proposée » : written as if typed (undo, caret at the end), never sent.
+                textView.insertText(parent.suggestion ?? "", replacementRange: textView.selectedRange())
+                return true
+            case #selector(NSResponder.moveUp(_:)) where popup:
+                parent.onPopupKey(.up)
+                return true
+            case #selector(NSResponder.moveDown(_:)) where popup:
+                parent.onPopupKey(.down)
+                return true
+            case #selector(NSResponder.cancelOperation(_:)):
+                if popup {
+                    parent.onPopupKey(.close)
+                } else {
+                    parent.onEscape()
+                }
+                return true
+            default:
+                return false
+            }
+        }
+
+        func focusChanged(_ focused: Bool) {
+            DispatchQueue.main.async { [weak self] in self?.parent.isFocused = focused }
+        }
+
+        // MARK: Dictation
+
+        private static var typingAttributes: [NSAttributedString.Key: Any] {
+            [.font: ComposerTextView.font, .foregroundColor: NSColor.labelColor]
+        }
+
+        func dictationBegan() {
+            guard let textView, let storage = textView.textStorage else { return }
+            if isDictating { dictationEnded(with: nil) }
+            let selection = textView.selectedRange()
+            let anchor = min(NSMaxRange(selection), storage.length)
+            textView.breakUndoCoalescing()
+            dictationAnchor = anchor
+            heardLength = 0
+            textView.holdsEdits = true
+            textView.setSelectedRange(NSRange(location: anchor, length: 0))
+        }
+
+        /// The words heard replace the previous ones, outside the undo history and the draft.
+        func dictationShows(_ text: String) {
+            guard let textView, let storage = textView.textStorage, let anchor = dictationAnchor else { return }
+            let current = NSRange(location: anchor, length: heardLength)
+            guard NSMaxRange(current) <= storage.length else { return }
+            let string = storage.string as NSString
+            let (lead, trail) = spaces(for: text, at: anchor, skipping: heardLength, in: string)
+            let shown = text.isEmpty ? "" : lead + text + trail
+            storage.beginEditing()
+            storage.replaceCharacters(
+                in: current,
+                with: NSAttributedString(string: shown, attributes: [
+                    .font: ComposerTextView.font, .foregroundColor: NSColor.secondaryLabelColor,
+                ]))
+            storage.endEditing()
+            heardLength = (shown as NSString).length
+            let caret = NSRange(location: anchor + heardLength, length: 0)
+            textView.setSelectedRange(caret)
+            textView.scrollRangeToVisible(caret)
+            measure(textView)
+        }
+
+        @discardableResult
+        func dictationEnded(with text: String?) -> DictatedText? {
+            guard let anchor = dictationAnchor else { return nil }
+            dictationAnchor = nil
+            let heard = NSRange(location: anchor, length: heardLength)
+            heardLength = 0
+            guard let textView, let storage = textView.textStorage else { return nil }
+            textView.holdsEdits = false
+            if heard.length > 0, NSMaxRange(heard) <= storage.length {
+                storage.beginEditing()
+                storage.replaceCharacters(in: heard, with: "")
+                storage.endEditing()
+            }
+            guard let text, !text.isEmpty, anchor <= storage.length else {
+                measure(textView)
+                return nil
+            }
+            let (lead, trail) = spaces(for: text, at: anchor, skipping: 0, in: storage.string as NSString)
+            let written = lead + text + trail
+            // Written as if typed: one step of ⌘Z, the draft follows (`textDidChange`).
+            textView.typingAttributes = Self.typingAttributes
+            textView.breakUndoCoalescing()
+            textView.insertText(written, replacementRange: NSRange(location: anchor, length: 0))
+            textView.breakUndoCoalescing()
+            return DictatedText(
+                range: NSRange(location: anchor, length: (written as NSString).length),
+                lead: lead, trail: trail, raw: text)
+        }
+
+        @discardableResult
+        func dictationReviewed(_ dictated: DictatedText, text: String) -> Bool {
+            guard !isDictating, let textView, let storage = textView.textStorage else { return false }
+            let string = storage.string as NSString
+            // Changed meanwhile: the user's text stays.
+            guard NSMaxRange(dictated.range) <= string.length,
+                  string.substring(with: dictated.range) == dictated.written
+            else { return false }
+            let replacement = dictated.lead + text + dictated.trail
+            let selection = textView.selectedRange()
+            textView.typingAttributes = Self.typingAttributes
+            textView.breakUndoCoalescing()
+            textView.insertText(replacement, replacementRange: dictated.range)
+            textView.breakUndoCoalescing()
+            // The caret stays where the user left it.
+            let delta = (replacement as NSString).length - dictated.range.length
+            if selection.location >= NSMaxRange(dictated.range) {
+                textView.setSelectedRange(NSRange(location: selection.location + delta, length: selection.length))
+            } else if NSMaxRange(selection) <= dictated.range.location {
+                textView.setSelectedRange(selection)
+            }
+            return true
+        }
+
+        /// The spaces around a text written at `anchor`, the `skipping` characters there aside
+        /// (the gray words it replaces).
+        private func spaces(for text: String, at anchor: Int, skipping: Int, in string: NSString) -> (lead: String, trail: String) {
+            let before = anchor > 0 ? string.substring(with: NSRange(location: anchor - 1, length: 1)).last : nil
+            let next = anchor + skipping
+            let after = next < string.length ? string.substring(with: NSRange(location: next, length: 1)).first : nil
+            return DictationSplice.spaces(for: text, before: before, after: after)
+        }
+
+        /// `minLines` to eight lines high, then the text scrolls.
+        func measure(_ textView: NSTextView) {
+            guard let layout = textView.layoutManager, let container = textView.textContainer else { return }
+            layout.ensureLayout(for: container)
+            let used = layout.usedRect(for: container).height
+            let lines = ComposerTextView.lineHeight
+            let next = min(max(ceil(used), lines * parent.minLines), lines * ComposerTextView.maxLines)
+            if abs(next - parent.height) > 0.5 {
+                DispatchQueue.main.async { [weak self] in self?.parent.height = next }
+            }
+        }
+    }
+}
+
+/// Tells the composer when it gains or loses the keyboard focus (for its ring), and hands it
+/// the files pasted or dropped on it (an image without a file is written as PNG first).
+final class ComposerNSTextView: NSTextView {
+    var onFocusChange: ((Bool) -> Void)?
+    /// Takes files; false when the composer does not join files (then they go in as text).
+    var onFiles: (([URL]) -> Bool)?
+    /// The field's own undo history. The window's would outlive the field (the chat closes,
+    /// the conversation changes) and ⌘Z would then replay an edit on a freed text view.
+    private let ownUndoManager = UndoManager()
+
+    override var undoManager: UndoManager? { ownUndoManager }
+
+    /// While dictating: typing, pasting and ⌘Z wait until the dictated text is in.
+    var holdsEdits = false
+
+    override func shouldChangeText(in affectedCharRange: NSRange, replacementString: String?) -> Bool {
+        if holdsEdits { return false }
+        return super.shouldChangeText(in: affectedCharRange, replacementString: replacementString)
+    }
+
+    /// The pasteboard `paste` reads; the general one, a private one in tests.
+    var pasteboard: NSPasteboard = .general
+
+    /// Text set by the app (sent, cleared, a suggestion taken): the edits before it no longer
+    /// apply to the text, so they cannot be undone.
+    func replaceText(_ text: String) {
+        string = text
+        ownUndoManager.removeAllActions()
+    }
+
+    /// Images and files read too, so that « Coller » stays on for them (a plain-text view
+    /// only takes text).
+    override var readablePasteboardTypes: [NSPasteboard.PasteboardType] {
+        guard onFiles != nil else { return super.readablePasteboardTypes }
+        return super.readablePasteboardTypes + [.fileURL, .png, .tiff]
+    }
+
+    override func becomeFirstResponder() -> Bool {
+        let accepted = super.becomeFirstResponder()
+        if accepted { onFocusChange?(true) }
+        return accepted
+    }
+
+    override func resignFirstResponder() -> Bool {
+        let accepted = super.resignFirstResponder()
+        if accepted { onFocusChange?(false) }
+        return accepted
+    }
+
+    override func paste(_ sender: Any?) {
+        let files = PastedImage.files(from: pasteboard)
+        if !files.isEmpty, onFiles?(files) == true { return }
+        guard pasteboard.string(forType: .string) != nil else { return }
+        super.paste(sender)
+    }
+
+    /// « Coller » stays on for an image or files: a plain-text view only allows text, so ⌘V on
+    /// a capture never reached `paste`.
+    override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
+        if item.action == #selector(paste(_:)), onFiles != nil, PastedImage.hasFiles(in: pasteboard) {
+            return true
+        }
+        return super.validateUserInterfaceItem(item)
+    }
+
+    override func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item.action == #selector(paste(_:)), onFiles != nil, PastedImage.hasFiles(in: pasteboard) {
+            return true
+        }
+        return super.validateMenuItem(item)
+    }
+
+    /// ⌘V reaches the field even when the menu bar's « Coller » is off or missing (the app
+    /// runs without a Dock icon).
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        // ⌘Z and ⇧⌘Z wait too: the history does not know the words being dictated.
+        if holdsEdits, window?.firstResponder === self, flags == .command || flags == [.command, .shift],
+           event.charactersIgnoringModifiers?.lowercased() == "z"
+        {
+            return true
+        }
+        if window?.firstResponder === self, flags == .command,
+           event.charactersIgnoringModifiers?.lowercased() == "v",
+           onFiles != nil, PastedImage.hasFiles(in: pasteboard)
+        {
+            paste(nil)
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
+    }
+
+    override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        let files = PastedImage.files(from: sender.draggingPasteboard)
+        if !files.isEmpty, onFiles?(files) == true { return true }
+        return super.performDragOperation(sender)
+    }
+}
+
+// MARK: - Project of a new conversation
+
+/// The project a new conversation opens in: the suggestion's pills (the chosen one in accent),
+/// « Autre projet » for any workspace, and what ↩ does.
+struct ChatProjectPick: Equatable {
+    /// Up to three projects, most likely first (the user's pick in front).
+    var choices: [WorkspaceChoice]
+    /// Every workspace shown, for « Autre projet ».
+    var all: [WorkspaceChoice]
+    /// The project ↩ launches in.
+    var selected: Int64?
+    /// The user picked it (otherwise the model or the keywords did).
+    var isPicked: Bool
+    var isSearching: Bool
+    /// The request is long enough to look for a project.
+    var hasQuery: Bool
+    var isLaunching: Bool
+    /// « Sans workspace » : the scratch folder rather than a project.
+    var isNoWorkspace = false
+    /// That folder (`~/Mirador`), once read.
+    var noWorkspaceFolder: String?
+    /// « Sessions sans éditeur (essai) » on: where the session starts, Cursor or Mirador. Nil
+    /// when the trial is off (no choice shown, Cursor as always).
+    var launchPlace: ChatLaunchPlace? = nil
+
+    /// The session starts in Mirador rather than in the editor.
+    var launchesInMirador: Bool { launchPlace == .mirador }
+}
+
+struct ChatProjectRow: View {
+    let pick: ChatProjectPick
+    let onPick: (Int64) -> Void
+    /// « Sans workspace ».
+    var onPickNoWorkspace: () -> Void = {}
+    /// The label's column, shared with « Lancer dans » when it shows (the chips line up).
+    var labelWidth: CGFloat = 0
+
+    @Environment(\.chatStaticRendering) private var isStatic
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: Theme.Space.s2) {
+            HStack(spacing: 6) {
+                Text("Projet")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(Palette.ink2)
+                if pick.isSearching {
+                    BusyIndicator(size: 10)
+                }
+            }
+            .frame(minWidth: labelWidth, alignment: .leading)
+            .frame(height: 24)
+
+            FlowLayout(spacing: 6, lineSpacing: 6) {
+                ForEach(pick.choices, id: \.id) { choice in
+                    Button(choice.name) { onPick(choice.id) }
+                        .buttonStyle(ChipButtonStyle(isOn: choice.id == pick.selected))
+                        .help(choice.client ?? choice.name)
+                        .accessibilityHint(choice.id == pick.selected ? "Projet de la demande" : "Choisir ce projet")
+                }
+                otherProject
+                Button("Sans workspace") { onPickNoWorkspace() }
+                    .buttonStyle(ChipButtonStyle(isOn: pick.isNoWorkspace))
+                    .help(noWorkspaceHelp)
+                    .accessibilityHint(pick.isNoWorkspace ? "Dossier de la demande" : "Lancer hors de tout workspace")
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            Text(status)
+                .font(.calloutText)
+                .foregroundStyle(statusColor)
+                .lineLimit(1)
+                .fixedSize()
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Projet de la demande")
+    }
+
+    /// Any shown workspace, for when the suggestion misses it.
+    @ViewBuilder
+    private var otherProject: some View {
+        let others = pick.all.filter { choice in !pick.choices.contains { $0.id == choice.id } }
+        if !others.isEmpty {
+            if isStatic {
+                Text("Autre projet")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(Palette.run)
+                    .padding(.horizontal, 6)
+                    .frame(height: 24)
+            } else {
+                ChatOtherProjectButton(projects: others, onPick: onPick)
+            }
+        }
+    }
+
+    private var current: WorkspaceChoice? {
+        pick.choices.first { $0.id == pick.selected }
+    }
+
+    /// Where « Sans workspace » starts the session.
+    private var noWorkspaceHelp: String {
+        let folder = pick.noWorkspaceFolder ?? "le dossier de Réglages › Workspaces"
+        return "Une session ponctuelle, dans \(folder), hors de tout workspace"
+    }
+
+    private var status: String {
+        if pick.isNoWorkspace { return pick.noWorkspaceFolder.map { "dans \($0)" } ?? "choisi" }
+        if current != nil { return pick.isPicked ? "choisi" : "détecté" }
+        if pick.isSearching { return "Recherche du projet…" }
+        if !pick.hasQuery { return "Détecté à la saisie" }
+        if pick.choices.isEmpty { return "Aucun projet trouvé" }
+        return "Projet à choisir"
+    }
+
+    /// Orange when the user has to choose: it is their turn.
+    private var statusColor: Color {
+        current == nil && !pick.isNoWorkspace && pick.hasQuery && !pick.isSearching && !pick.choices.isEmpty
+            ? Palette.signalText : Palette.ink3
+    }
+}

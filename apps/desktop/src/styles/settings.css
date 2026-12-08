@@ -1,0 +1,97 @@
+/* ---------- Réglages › Clés API, Dictée ---------- */
+/* Imported by the tabs that use it (pages/settings). Values from the charter's tokens. */
+
+/* A section's note at its right, the Mac's « Le micro du chat » : 12 px in `ink-3`. */
+.mi-section-aside {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--ink-3);
+}
+
+/* « Lecture du trousseau… » while the core answers. */
+.mi-settings-note {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* A key: name and purpose, its state, then the field to paste one. */
+.mi-key {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.mi-key-status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--ink-3);
+}
+.mi-key-status.is-saved {
+  color: var(--ink-2);
+}
+.mi-key-entry {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.mi-field.mi-key-field {
+  flex: 1 1 auto;
+  width: auto;
+  min-width: 0;
+  max-width: 320px;
+  font-family: var(--font-mono);
+}
+.mi-field.mi-key-field:disabled {
+  opacity: 0.6;
+}
+
+/* An engine of « Dictée » : a round mark (one engine at a time), its name and what it sends. */
+.mi-engine-list {
+  display: flex;
+  flex-direction: column;
+}
+.mi-engine {
+  all: unset;
+  box-sizing: border-box;
+  cursor: pointer;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+.mi-engine:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 4px;
+  border-radius: var(--radius-sm);
+}
+.mi-engine .mi-group-main {
+  display: flex;
+  flex-direction: column;
+}
+.mi-radio {
+  box-sizing: border-box;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin-top: 1px;
+  border-radius: 50%;
+  border: 1px solid var(--field-border);
+  background: var(--card);
+  display: grid;
+  place-items: center;
+}
+.mi-radio.is-on {
+  background: var(--run);
+  border-color: var(--run);
+}
+.mi-radio.is-on::after {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--on-run);
+}

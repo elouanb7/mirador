@@ -1,0 +1,42 @@
+[package]
+name = "mirador-core"
+description = "Mirador core: Claude Code hook bridge, local socket, SQLite store, workspace registry."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+serde.workspace = true
+# preserve_order: a Claude Code settings file Mirador writes keeps its keys in place.
+serde_json = { workspace = true, features = ["preserve_order"] }
+rusqlite = { version = "0.43", features = ["bundled"] }
+interprocess = "2.4"
+dirs = "7"
+url = "2"
+toml = "1"
+thiserror = "2"
+tempfile = "3"
+# Transcript dates (RFC 3339), and the local time a usage limit resets at.
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+# Plain HTTP to Ollama on this machine, HTTPS to Linear's API (rustls, Mozilla's roots): no
+# compression.
+ureq = { version = "3", default-features = false, features = ["json", "rustls"] }
+# The Linear key, in the system's keychain: Keychain on macOS, Credential Manager on Windows,
+# Secret Service on Linux (libdbus built from source: no system package needed).
+keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust", "vendored"] }
+# The workspace's files for `@` in the chat, as git sees them (`.gitignore` respected).
+ignore = "0.4"
+# « Sessions sans éditeur (essai) » (`hosted`): Claude Code in a pseudo-terminal Mirador owns
+# (MIT, from WezTerm; ConPTY on Windows), its screen read as a terminal draws it (MIT), and the
+# session id handed to `claude --session-id` (MIT or Apache-2.0).
+portable-pty = "0.9"
+vt100 = "0.18"
+uuid = { version = "1", features = ["v4"] }
+# A dictation's recording, sent to Wispr Flow inside JSON.
+base64 = "0.23"
+
+[target.'cfg(unix)'.dependencies]
+# A hosted session that ignores SIGHUP is stopped with SIGKILL.
+libc = "0.2"

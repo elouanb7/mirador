@@ -1,0 +1,1104 @@
+import MiradorCore
+import SwiftUI
+
+/// What the bottom of the chat offers for the selection.
+enum ChatComposerMode: Equatable {
+    /// A request for a new session: the composer, the project, ↩ opens Cursor pre-filled.
+    case newConversation(ChatProjectPick)
+    /// A session open in Cursor, with « Message de suivi » on: the composer sends into it.
+    case followUp(isSending: Bool, outcome: FollowUpSender.Outcome?)
+    /// A session open in Cursor, with « Message de suivi » off: where to turn it on.
+    case followUpOff
+    /// A session run in a terminal: read only.
+    case terminal
+    /// A launched request waits in Cursor: nothing to type here.
+    case launched
+    /// A session Mirador runs (« Sessions sans éditeur »): the composer writes into its
+    /// terminal, « Interrompre » and « Arrêter » under it; once stopped, « Reprendre dans
+    /// Cursor ».
+    case hosted(ChatHostedState)
+}
+
+/// What the chat's buttons and keys do (all after a click or a key: nothing on its own).
+struct ChatActions {
+    var select: (ChatSelection) -> Void = { _ in }
+    /// ↩ or the send button: launch the new conversation, or send the follow-up.
+    var submit: () -> Void = {}
+    var pick: (Int64) -> Void = { _ in }
+    /// « Sans workspace » in the project row.
+    var pickNoWorkspace: () -> Void = {}
+    var openInCursor: (String) -> Void = { _ in }
+    var openSettings: () -> Void = {}
+    /// Réglages › Intégrations, where « Connecter Claude Code » installs the status line.
+    var openIntegrations: () -> Void = {}
+    var close: () -> Void = {}
+    /// « Images et liens »: open or fold the panel, filter it, go to a link's message.
+    var toggleLinks: () -> Void = {}
+    var filterLinks: (ChatLinkFilter) -> Void = { _ in }
+    var jump: (ChatLinkView) -> Void = { _ in }
+    var composer = ChatComposerActions()
+    /// « Lancer dans » Cursor or Mirador (Sessions sans éditeur).
+    var chooseLaunchPlace: (ChatLaunchPlace) -> Void = { _ in }
+    /// A session Mirador runs: « Interrompre », « Arrêter », « Reprendre dans Cursor », the
+    /// buttons of its terminal's dialog.
+    var hosted = ChatHostedActions()
+}
+
+/// The ⌘K chat (`Chat.tpl`): the conversations on the left (those waiting first), the selected
+/// one on the right with its header, its thread and the composer, and « Images et liens »
+/// beside the thread when open. Every conversation is a Claude Code session: Mirador shows it
+/// and hands the user's messages to the editor.
+struct ChatPanel: View {
+    let conversations: [ConversationView]
+    let hasLoadedConversations: Bool
+    let selection: ChatSelection
+    /// The selected conversation, when `selection` is one.
+    let selected: ConversationView?
+    let launched: LaunchedRequest?
+    let messages: [ChatMessageView]
+    let isLoadingMessages: Bool
+    let usage: UsageView?
+    /// Why there is no usage, in the core's words.
+    var usageMissing: String? = nil
+    /// « Opus 5.5 · effort très élevé », for the selected conversation.
+    var modelLabel: String? = nil
+    /// The selected conversation's tokens, read live by the core.
+    var tokens: SessionTokensView? = nil
+    /// The app the selected conversation runs in (« Cursor »).
+    var opensIn: String = "l’éditeur"
+    /// The editor a new request opens in: the chosen workspace's.
+    var launchEditor: String = "l’éditeur"
+    /// Older messages of the selected conversation may be left (scroll to the top for them).
+    var canLoadOlder = false
+    var onLoadOlder: () -> Void = {}
+    /// Milliseconds since 1970, for « il y a 5 min ».
+    let now: Int64
+    let composer: ChatComposerMode
+    @Binding var draft: String
+    let focusRequest: Int
+    let actions: ChatActions
+    /// « Images et liens » of the selected conversation, once read.
+    var links: ConversationLinksView? = nil
+    var isLinksPanelOpen = false
+    var linkFilter: ChatLinkFilter = .all
+    var tools = ChatComposerTools()
+    /// Why the last message could not be put together (a joined file gone…).
+    var composeError: String? = nil
+    var scrollRequest: ChatScrollRequest? = nil
+    /// What the selected conversation waits for (a permission, a question): answered here, at
+    /// the foot of the thread, as in Claude Code; the notch leaves it out meanwhile.
+    var requests: [RequestView] = []
+    var onRequest: (RequestView, RequestAction) -> Void = { _, _ in }
+    /// « Réponse proposée » : in the empty follow-up field, in italics; Tab writes it.
+    var replySuggestion: String? = nil
+    /// « Dictée » in the composer (the microphone, ⇧⌘D).
+    var dictation: DictationController? = nil
+
+    static let listWidth: CGFloat = 288
+    static let headerHeight: CGFloat = 56
+
+    /// The requests of the conversation, below its last message: the window's strip, without
+    /// the session's figures (the header has them).
+    private var requestArea: some View {
+        VStack(alignment: .leading, spacing: Theme.Space.s2) {
+            ForEach(requests, id: \.id) { request in
+                WindowRequestCard(request: request, now: now) { action in
+                    onRequest(request, action)
+                }
+                .transition(.opacity)
+            }
+            if let id = selection.sessionId, let hosted, let dialog = hosted.dialog {
+                ChatTerminalDialogCard(
+                    dialog: dialog,
+                    callsign: selected.map { $0.callsign.isEmpty ? $0.workspaceName.uppercased() : $0.callsign } ?? "MIRADOR",
+                    isBusy: hosted.isBusy,
+                    onAnswer: { index in actions.hosted.answer(id, dialog.kind, index) },
+                    onStop: { actions.hosted.stop(id) }
+                )
+                .transition(.opacity)
+            }
+        }
+        .frame(maxWidth: ChatThread.maxWidth)
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, Theme.Space.s8)
+        .padding(.vertical, Theme.Space.s3)
+    }
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ChatConversationList(
+                conversations: conversations,
+                hasLoaded: hasLoadedConversations,
+                selection: selection,
+                launched: launched,
+                usage: usage,
+                usageMissing: usageMissing,
+                now: now,
+                onSelect: actions.select,
+                onOpenIntegrations: actions.openIntegrations
+            )
+            .frame(width: Self.listWidth)
+            .background(Palette.sidebar)
+
+            Rectangle()
+                .fill(Palette.line)
+                .frame(width: 1)
+
+            VStack(spacing: 0) {
+                header
+                Rectangle().fill(Palette.line).frame(height: 1)
+                HStack(spacing: 0) {
+                    VStack(spacing: 0) {
+                        main
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        if selection.sessionId != nil, !requests.isEmpty || hosted?.dialog != nil {
+                            requestArea
+                        }
+                        Rectangle().fill(Palette.line).frame(height: 1)
+                        composerArea
+                            .frame(maxWidth: ChatThread.maxWidth)
+                            .frame(maxWidth: .infinity)
+                            .padding(.horizontal, Theme.Space.s8)
+                            .padding(.top, Theme.Space.s3)
+                            .padding(.bottom, Theme.Space.s4)
+                            // The lists above the composer go over the thread.
+                            .zIndex(1)
+                    }
+                    if showsLinks {
+                        Rectangle().fill(Palette.line).frame(width: 1)
+                        ChatLinksPanel(
+                            links: links,
+                            filter: linkFilter,
+                            onFilter: actions.filterLinks,
+                            onSelect: actions.jump,
+                            onClose: actions.toggleLinks
+                        )
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .background(Palette.paper)
+        }
+        .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.xl, style: .continuous))
+        .windowOverlay(radius: Theme.Radius.xl)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Conversations avec Claude")
+        .accessibilityAddTraits(.isModal)
+        .onExitCommand(perform: actions.close)
+    }
+
+    /// The panel sits beside a conversation, never beside a new request.
+    private var showsLinks: Bool {
+        isLinksPanelOpen && selection.sessionId != nil
+    }
+
+    /// The selected session, when Mirador runs it or ran it.
+    private var hosted: ChatHostedState? {
+        if case .hosted(let state) = composer { return state }
+        return nil
+    }
+
+    /// The new conversation starts in Mirador (Sessions sans éditeur).
+    private var launchesInMirador: Bool {
+        if case .newConversation(let pick) = composer { return pick.launchesInMirador }
+        return false
+    }
+
+    // MARK: Header
+
+    private var header: some View {
+        HStack(alignment: .center, spacing: Theme.Space.s3) {
+            switch selection {
+            case .session:
+                if let selected {
+                    if !selected.callsign.isEmpty {
+                        CallsignChip(text: selected.callsign, isWaiting: selected.state == .waiting)
+                    }
+                    title(selected.title)
+                    // The model when there is room and the composer does not show it.
+                    ViewThatFits(in: .horizontal) {
+                        stateLine(selected, model: composer.showsModel ? nil : modelLabel)
+                        stateLine(selected, model: nil)
+                    }
+                } else {
+                    title("Conversation")
+                }
+            case .new:
+                title("Nouvelle conversation")
+                if launchesInMirador {
+                    subtitle("Session Claude Code dans Mirador, sans éditeur")
+                } else {
+                    subtitle("Session Claude Code dans \(launchEditor), demande pré-remplie")
+                }
+            case .launched:
+                title(launched?.text ?? "Nouvelle conversation")
+                if let launched {
+                    subtitle("\(launched.workspaceName) · pré-remplie dans \(launched.editorName)")
+                }
+            }
+
+            Spacer(minLength: Theme.Space.s2)
+
+            if let selected, selection.sessionId != nil {
+                // Everything when there is room; the tokens go first, then the words of the toggle.
+                ViewThatFits(in: .horizontal) {
+                    headerActions(selected, showsTokens: true, isCompact: false)
+                    headerActions(selected, showsTokens: false, isCompact: false)
+                    headerActions(selected, showsTokens: false, isCompact: true)
+                }
+            }
+
+            ToolbarIconButton(label: "Fermer (Échap)", radius: 8, action: actions.close) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(Palette.ink2)
+            }
+        }
+        .padding(.leading, 20)
+        .padding(.trailing, Theme.Space.s4)
+        .frame(height: Self.headerHeight)
+    }
+
+    private func stateLine(_ selected: ConversationView, model: String?) -> some View {
+        HStack(spacing: 6) {
+            StateGlyph(state: selected.state, size: 11)
+            Text(selected.stateLabel)
+                .foregroundStyle(Palette.ink2)
+            if let model {
+                Text("· \(model)")
+                    .foregroundStyle(Palette.ink3)
+            }
+        }
+        .font(.system(size: 12))
+        .lineLimit(1)
+        .fixedSize()
+        .accessibilityElement(children: .combine)
+    }
+
+    private func headerActions(_ selected: ConversationView, showsTokens: Bool, isCompact: Bool) -> some View {
+        HStack(spacing: Theme.Space.s2) {
+            if showsTokens, let tokens {
+                ChatTokensButton(tokens: tokens)
+            }
+            LinksToggle(count: links?.total, isOn: isLinksPanelOpen, isCompact: isCompact, action: actions.toggleLinks)
+            if let hosted {
+                // The session leaves Mirador for the editor: stopped here first. Once stopped,
+                // the button is in place of the composer.
+                if hosted.running {
+                    HeaderFillButton(title: "Reprendre dans \(hosted.editorName)") { actions.hosted.resume(selected.sessionId) }
+                        .disabled(hosted.isBusy)
+                        .help("Arrêter la session dans Mirador, puis rouvrir la conversation dans \(hosted.editorName)")
+                }
+            } else if selected.inEditor {
+                HeaderFillButton(title: "Ouvrir dans \(opensIn)") { actions.openInCursor(selected.sessionId) }
+            }
+        }
+        .fixedSize()
+    }
+
+    private func title(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 15, weight: .medium))
+            .foregroundStyle(Palette.ink)
+            .lineLimit(1)
+            .truncationMode(.tail)
+            .frame(minWidth: 96, alignment: .leading)
+            .layoutPriority(1)
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    private func subtitle(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 12))
+            .foregroundStyle(Palette.ink3)
+            .lineLimit(1)
+            .truncationMode(.middle)
+    }
+
+    // MARK: Main
+
+    @ViewBuilder
+    private var main: some View {
+        switch selection {
+        case .new:
+            ChatEmptyState(
+                title: "Que doit faire Claude ?",
+                message: launchesInMirador
+                    ? "Claude Code démarre dans Mirador, dans le projet choisi, avec la demande pour premier message ; la conversation se suit ici. La session s’arrête quand Mirador quitte."
+                    : "La demande s’ouvre dans \(launchEditor), pré-remplie dans le projet choisi ; l’envoi se fait depuis \(launchEditor).",
+                showsMark: true
+            )
+        case .launched:
+            if let launched {
+                ChatThread(
+                    sessionId: "launched",
+                    messages: [ChatMessageView(id: "launched", role: .user, text: launched.text, detail: nil, at: launched.at)]
+                )
+            }
+        case .session(let id):
+            if !messages.isEmpty {
+                ChatThread(
+                    sessionId: id, messages: messages,
+                    canLoadOlder: canLoadOlder, onLoadOlder: onLoadOlder,
+                    olderCount: olderCount,
+                    runningLine: selected?.state == .running ? "Claude travaille…" : nil,
+                    scrollRequest: scrollRequest
+                )
+                // One thread per conversation: each opens at its bottom, without scrolling there.
+                .id(id)
+            } else if isLoadingMessages {
+                ChatLoadingState()
+                    .id(id)
+            } else {
+                ChatEmptyState(
+                    title: "Aucun message pour l’instant",
+                    message: "Les messages s’affichent ici dès que Claude Code les écrit.",
+                    showsMark: false
+                )
+            }
+        }
+    }
+
+    /// Messages above those read, from the count « Images et liens » keeps.
+    private var olderCount: Int? {
+        guard let links, links.complete else { return nil }
+        let older = Int(clamping: links.messageCount) - messages.count
+        return older > 0 ? older : nil
+    }
+
+    // MARK: Composer
+
+    @ViewBuilder
+    private var composerArea: some View {
+        switch composer {
+        case .newConversation(let pick):
+            VStack(alignment: .leading, spacing: 10) {
+                ChatComposerCard(
+                    text: $draft,
+                    placeholder: "Que doit faire Claude ? @ pour un fichier, / pour une commande",
+                    focusRequest: focusRequest,
+                    isEditable: !pick.isLaunching,
+                    tools: tools,
+                    actions: actions.composer,
+                    dictation: dictation,
+                    onSubmit: actions.submit,
+                    onEscape: actions.close
+                ) {
+                    if pick.launchesInMirador {
+                        ChatSendButton(
+                            title: "Lancer dans Mirador",
+                            opensElsewhere: false,
+                            help: "Claude Code démarre dans \(pick.isNoWorkspace ? pick.noWorkspaceFolder ?? "le dossier libre" : "ce projet"), sans éditeur, la demande pour premier message (↩)",
+                            isEnabled: canLaunch(pick),
+                            isSending: pick.isLaunching,
+                            action: actions.submit
+                        )
+                    } else {
+                        ChatSendButton(
+                            title: "Lancer dans \(launchEditor)",
+                            help: "\(launchEditor) s’ouvre dans \(pick.isNoWorkspace ? pick.noWorkspaceFolder ?? "le dossier libre" : "ce projet"), avec la demande pré-remplie (↩)",
+                            isEnabled: canLaunch(pick),
+                            isSending: pick.isLaunching,
+                            action: actions.submit
+                        )
+                    }
+                }
+                ChatProjectRow(
+                    pick: pick, onPick: actions.pick, onPickNoWorkspace: actions.pickNoWorkspace,
+                    labelWidth: pick.launchPlace == nil ? 0 : ChatLaunchPlaceRow.labelWidth
+                )
+                .padding(.horizontal, 4)
+                if let place = pick.launchPlace {
+                    ChatLaunchPlaceRow(place: place, editorName: launchEditor, onChoose: actions.chooseLaunchPlace)
+                        .padding(.horizontal, 4)
+                }
+                if let issue = dictation?.issue {
+                    DictationIssueLine(issue: issue, onAction: actions.composer.openDictationIssue)
+                }
+                if let composeError {
+                    ComposeErrorLine(text: composeError)
+                }
+            }
+
+        case .followUp(let isSending, let outcome):
+            VStack(alignment: .leading, spacing: 8) {
+                ChatComposerCard(
+                    text: $draft,
+                    placeholder: "Message de suivi, @ pour un fichier, / pour une commande",
+                    suggestion: replySuggestion,
+                    focusRequest: focusRequest,
+                    isEditable: !isSending,
+                    tools: tools,
+                    actions: actions.composer,
+                    dictation: dictation,
+                    onSubmit: actions.submit,
+                    onEscape: actions.close
+                ) {
+                    ChatSendButton(
+                        help: "Envoyer dans la conversation ouverte dans \(opensIn) (↩)",
+                        isEnabled: hasContent,
+                        isSending: isSending,
+                        action: actions.submit
+                    )
+                }
+                if let issue = dictation?.issue {
+                    DictationIssueLine(issue: issue, onAction: actions.composer.openDictationIssue)
+                }
+                if let composeError {
+                    ComposeErrorLine(text: composeError)
+                } else if let outcome {
+                    OutcomeLine(outcome: outcome)
+                        .padding(.horizontal, 4)
+                }
+            }
+
+        case .followUpOff:
+            HStack(alignment: .center, spacing: Theme.Space.s3) {
+                Image(systemName: "info.circle")
+                    .symbolRenderingMode(.hierarchical)
+                    .foregroundStyle(Palette.ink3)
+                    .accessibilityHidden(true)
+                Text("L’envoi dans une session ouverte passe par Réglages › Éditeurs › Message de suivi depuis Mirador.")
+                    .font(.calloutText)
+                    .lineSpacing(Theme.LineSpacing.small)
+                    .foregroundStyle(Palette.ink2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Button("Réglages", action: actions.openSettings)
+                    .buttonStyle(.window(.secondary, size: .sm))
+                    .fixedSize()
+            }
+            .padding(.vertical, 4)
+
+        case .terminal:
+            ChatInfoLine(
+                systemImage: "terminal",
+                text: "Session lancée dans un terminal : lecture seule depuis Mirador."
+            )
+
+        case .hosted(let hosted):
+            if let id = selection.sessionId, hosted.running {
+                VStack(alignment: .leading, spacing: 8) {
+                    ChatComposerCard(
+                        text: $draft,
+                        placeholder: hosted.dialog == nil
+                            ? "Message à Claude, @ pour un fichier, / pour une commande"
+                            : "Claude Code attend d’abord un choix, ci-dessus",
+                        suggestion: hosted.dialog == nil ? replySuggestion : nil,
+                        focusRequest: focusRequest,
+                        isEditable: !hosted.isSending,
+                        tools: tools,
+                        actions: actions.composer,
+                        onSubmit: actions.submit,
+                        onEscape: actions.close
+                    ) {
+                        ChatSendButton(
+                            help: "Écrire dans la session lancée dans Mirador (↩)",
+                            isEnabled: hasContent && hosted.dialog == nil,
+                            isSending: hosted.isSending,
+                            action: actions.submit
+                        )
+                    }
+                    ChatHostedControls(
+                        state: hosted,
+                        onInterrupt: { actions.hosted.interrupt(id) },
+                        onStop: { actions.hosted.stop(id) }
+                    )
+                    if let composeError {
+                        ComposeErrorLine(text: composeError)
+                    }
+                }
+            } else if let id = selection.sessionId {
+                ChatHostedStopped(state: hosted) { actions.hosted.resume(id) }
+            }
+
+        case .launched:
+            HStack(spacing: Theme.Space.s2) {
+                BusyIndicator()
+                Text("La conversation s’affiche ici dès l’envoi de la demande depuis \(launched?.editorName ?? "l’éditeur").")
+                    .font(.calloutText)
+                    .foregroundStyle(Palette.ink2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.vertical, 6)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    /// Text, or files going with the message.
+    private var hasContent: Bool {
+        !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !tools.attachments.isEmpty
+    }
+
+    private func canLaunch(_ pick: ChatProjectPick) -> Bool {
+        (pick.selected != nil || pick.isNoWorkspace) && !pick.isLaunching && hasContent
+    }
+}
+
+extension ChatComposerMode {
+    /// The composer's toolbar shows the model and the effort.
+    var showsModel: Bool {
+        switch self {
+        case .newConversation, .followUp: true
+        case .hosted(let state): state.running
+        case .followUpOff, .terminal, .launched: false
+        }
+    }
+}
+
+// MARK: - Header pieces
+
+/// « 1,2 M tokens », dotted: a click shows the context and what they would cost by the API.
+private struct ChatTokensButton: View {
+    let tokens: SessionTokensView
+    @State private var isShowingCost = false
+    @State private var isHovered = false
+
+    var body: some View {
+        Button { isShowingCost.toggle() } label: {
+            Text(text)
+                .font(.system(size: 12))
+                .monospacedDigit()
+                .foregroundStyle(Palette.ink2)
+                .underline(pattern: .dot, color: Palette.ink3)
+                .lineLimit(1)
+                .padding(.horizontal, 10)
+                .frame(height: 28)
+                .background(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(isHovered ? Palette.controlFill : .clear)
+                )
+                .contentShape(Rectangle())
+                .fixedSize()
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+        .help(help)
+        .accessibilityLabel("\(text). \(help)")
+        .popover(isPresented: $isShowingCost, arrowEdge: .bottom) {
+            TokenCostDetail(tokens: tokens)
+        }
+    }
+
+    private var text: String { tokens.totalLabel }
+
+    private var help: String {
+        tokens.contextLabel.map { "\($0.prefix(1).uppercased())\($0.dropFirst()) · équivalent en coût d’API" }
+            ?? "Équivalent en coût d’API"
+    }
+}
+
+/// « Images et liens 7 »: opens or folds the panel beside the thread.
+private struct LinksToggle: View {
+    let count: UInt32?
+    let isOn: Bool
+    /// The icon and the count only.
+    var isCompact = false
+    let action: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Image(systemName: "link")
+                    .font(.system(size: 12))
+                if !isCompact {
+                    Text("Images et liens")
+                }
+                if let count {
+                    Text("\(count)")
+                        .font(.system(size: 12, design: .monospaced))
+                        .foregroundStyle(Palette.ink3)
+                }
+            }
+            .font(.system(size: 12))
+            .foregroundStyle(Palette.ink)
+            .padding(.horizontal, 10)
+            .frame(height: 28)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(isOn || isHovered ? Palette.controlFillHover : Palette.controlFill)
+            )
+            .contentShape(Rectangle())
+            .fixedSize()
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+        .help(isOn ? "Replier « Images et liens »" : "Afficher les images et les liens que Claude a montrés")
+        .accessibilityLabel("Images et liens")
+        .accessibilityValue(count.map { "\($0)" } ?? "")
+        .accessibilityAddTraits(isOn ? .isSelected : [])
+    }
+}
+
+/// « Ouvrir dans Cursor », on `fill`.
+private struct HeaderFillButton: View {
+    let title: String
+    let action: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 12))
+                .foregroundStyle(Palette.ink)
+                .lineLimit(1)
+                .padding(.horizontal, 12)
+                .frame(height: 28)
+                .background(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(isHovered ? Palette.controlFillHover : Palette.controlFill)
+                )
+                .contentShape(Rectangle())
+                .fixedSize()
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+    }
+}
+
+// MARK: - Conversation list
+
+/// The left column: « Nouvelle conversation », the conversations waiting for the user, the
+/// recent ones (the launched request still waiting on top), and Claude's usage at the bottom.
+private struct ChatConversationList: View {
+    let conversations: [ConversationView]
+    let hasLoaded: Bool
+    let selection: ChatSelection
+    let launched: LaunchedRequest?
+    let usage: UsageView?
+    let usageMissing: String?
+    let now: Int64
+    let onSelect: (ChatSelection) -> Void
+    let onOpenIntegrations: () -> Void
+
+    @Environment(\.chatStaticRendering) private var isStatic
+    @State private var isNewHovered = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Button {
+                onSelect(.new)
+            } label: {
+                HStack(spacing: Theme.Space.s2) {
+                    Image(systemName: "plus")
+                        .font(.system(size: 13))
+                        .foregroundStyle(Palette.ink)
+                    Text("Nouvelle conversation")
+                        .font(.system(size: 13))
+                        .foregroundStyle(Palette.ink)
+                    Spacer(minLength: 0)
+                    KeyCaps(keys: ["⌘", "N"])
+                }
+                .padding(.leading, 10)
+                .padding(.trailing, 8)
+                .frame(height: 32)
+                .background(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(selection == .new || isNewHovered ? Palette.controlFillHover : Palette.controlFill)
+                )
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .onHover { isNewHovered = $0 }
+            .keyboardShortcut("n", modifiers: .command)
+            .accessibilityAddTraits(selection == .new ? .isSelected : [])
+
+            list
+                .frame(maxHeight: .infinity, alignment: .top)
+
+            if let usage, !usage.windows.isEmpty {
+                ChatUsage(usage: usage)
+            } else if let usageMissing {
+                ChatUsageMissing(text: usageMissing, onOpenIntegrations: onOpenIntegrations)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 16)
+    }
+
+    private var waiting: [ConversationView] {
+        conversations.filter { $0.state == .waiting }
+    }
+
+    private var recent: [ConversationView] {
+        conversations.filter { $0.state != .waiting }
+    }
+
+    @ViewBuilder
+    private var list: some View {
+        if conversations.isEmpty && launched == nil {
+            VStack(alignment: .leading, spacing: 4) {
+                if hasLoaded {
+                    Text("Aucune conversation")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(Palette.ink2)
+                    Text("Les sessions Claude Code des éditeurs et des terminaux s’affichent ici.")
+                        .font(.calloutText)
+                        .lineSpacing(Theme.LineSpacing.small)
+                        .foregroundStyle(Palette.ink3)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    BusyIndicator()
+                }
+            }
+            .padding(.horizontal, 8)
+            .padding(.top, 24)
+        } else if isStatic {
+            Color.clear
+                .overlay(alignment: .top) {
+                    sections.fixedSize(horizontal: false, vertical: true)
+                }
+                .clipped()
+        } else {
+            // The scroll bar runs in the column's right padding (12), not over the rows.
+            LaneScrollView(lane: 12) {
+                sections
+            }
+        }
+    }
+
+    private var sections: some View {
+        LazyVStack(alignment: .leading, spacing: 2) {
+            if !waiting.isEmpty {
+                SectionLabel(text: "En attente", color: Palette.signalText)
+                ForEach(waiting, id: \.sessionId) { row($0) }
+            }
+            SectionLabel(text: "Récentes", color: Palette.ink3)
+            if let launched {
+                LaunchedRow(launched: launched, isSelected: selection == .launched) { onSelect(.launched) }
+            }
+            ForEach(recent, id: \.sessionId) { row($0) }
+        }
+        .padding(.bottom, Theme.Space.s2)
+    }
+
+    private func row(_ conversation: ConversationView) -> some View {
+        ConversationRow(
+            conversation: conversation,
+            isSelected: selection == .session(conversation.sessionId),
+            // The time of the user's last message: the one the list is ordered by (Claude's
+            // activity does not move a row, so showing it read as out of order).
+            timeLabel: timeAgo(nowMs: now, atMs: conversation.lastPromptAt > 0 ? conversation.lastPromptAt : conversation.lastActivityAt)
+        ) {
+            onSelect(.session(conversation.sessionId))
+        }
+    }
+}
+
+/// « En attente », « Récentes »: 12 medium, 24 pt above, 8 below.
+private struct SectionLabel: View {
+    let text: String
+    let color: Color
+
+    var body: some View {
+        Text(text)
+            .font(.system(size: 12, weight: .medium))
+            .foregroundStyle(color)
+            .padding(.horizontal, 8)
+            .padding(.top, 24)
+            .padding(.bottom, 6)
+            .accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// A conversation: the shape of its state, its title, its callsign and time.
+private struct ConversationRow: View {
+    let conversation: ConversationView
+    let isSelected: Bool
+    let timeLabel: String
+    let onSelect: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: onSelect) {
+            HStack(alignment: .top, spacing: 10) {
+                StateGlyph(state: conversation.state, size: 11)
+                    .frame(width: 12, height: 18)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(conversation.title)
+                        .font(.system(size: 13))
+                        .foregroundStyle(Palette.ink)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    HStack(spacing: 8) {
+                        Text(conversation.callsign.isEmpty ? conversation.workspaceName : conversation.callsign)
+                            .font(.system(size: 11, design: .monospaced))
+                            .lineLimit(1)
+                        if conversation.hosted {
+                            // Runs in Mirador (Sessions sans éditeur): the chat is its window.
+                            Text("Mirador")
+                                .font(.system(size: 11))
+                                .lineLimit(1)
+                                .fixedSize()
+                        }
+                        Spacer(minLength: 0)
+                        Text(timeLabel)
+                            .font(.system(size: 11))
+                            .monospacedDigit()
+                            .lineLimit(1)
+                            .fixedSize()
+                    }
+                    .foregroundStyle(Palette.ink3)
+                }
+            }
+            .padding(8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RowBackground(isSelected: isSelected, isHovered: isHovered))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+        .help(conversation.lastMessage ?? conversation.title)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(
+            ([conversation.title, conversation.workspaceName] + (conversation.hosted ? ["dans Mirador"] : [])
+                + [conversation.stateLabel, timeLabel]).joined(separator: ", ")
+        )
+        .accessibilityValue(conversation.lastMessage ?? "")
+        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+    }
+}
+
+/// The request just launched, until its session appears.
+private struct LaunchedRow: View {
+    let launched: LaunchedRequest
+    let isSelected: Bool
+    let onSelect: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: onSelect) {
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: "arrow.up.forward")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(Palette.ink2)
+                    .frame(width: 12, height: 18)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(launched.text)
+                        .font(.system(size: 13))
+                        .foregroundStyle(Palette.ink)
+                        .lineLimit(1)
+                    Text("pré-remplie dans \(launched.editorName)")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Palette.ink3)
+                        .lineLimit(1)
+                }
+            }
+            .padding(8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RowBackground(isSelected: isSelected, isHovered: isHovered))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+    }
+}
+
+/// Selection (`sel` with a `line` ring) or hover of a row.
+private struct RowBackground: View {
+    let isSelected: Bool
+    var isHovered = false
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+        shape
+            .fill(isSelected ? Palette.controlFill : (isHovered ? Palette.hover : .clear))
+            .overlay { if isSelected { shape.strokeBorder(Palette.line, lineWidth: 1) } }
+    }
+}
+
+// MARK: - Usage
+
+/// Claude's usage windows, under a rule: each one's name, share and thin bar, as at the foot of
+/// the window's sidebar (when each resets on hover). Hidden when the core does not know. A click
+/// opens the usage page on claude.ai.
+struct ChatUsage: View {
+    let usage: UsageView
+
+    @State private var isHovered = false
+
+    var body: some View {
+        Button { UsagePage.open(usage) } label: { content }
+            .buttonStyle(.plain)
+            .onHover { isHovered = $0 }
+    }
+
+    private var content: some View {
+        VStack(alignment: .leading, spacing: Theme.Space.s2) {
+            ForEach(usage.windows, id: \.name) { window in
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack(alignment: .firstTextBaseline, spacing: Theme.Space.s2) {
+                        Text(window.name)
+                            .foregroundStyle(isHovered ? Palette.ink : Palette.ink2)
+                        Spacer(minLength: 0)
+                        Text(window.percentLabel ?? window.usedPercent.map { "\(Int($0.rounded()))\u{a0}%" } ?? window.detail)
+                            .font(.system(size: 12, design: .monospaced))
+                            .foregroundStyle(Palette.ink)
+                    }
+                    .font(.system(size: 12))
+                    .lineLimit(1)
+                    if let used = window.usedPercent {
+                        UsageBar(fraction: used / 100)
+                    }
+                }
+                .contentShape(Rectangle())
+                // When it resets, and where the click goes.
+                .help("\(window.detail). Un clic ouvre l’usage sur claude.ai.")
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(window.name)
+                .accessibilityValue(window.detail)
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.top, 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .overlay(alignment: .top) { Rectangle().fill(Palette.line).frame(height: 1) }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Usage de Claude")
+    }
+}
+
+/// No usage yet: the core's sentence, and the way to « Connecter Claude Code ».
+private struct ChatUsageMissing: View {
+    let text: String
+    let onOpenIntegrations: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(text)
+                .font(.system(size: 11))
+                .lineSpacing(Theme.LineSpacing.small)
+                .foregroundStyle(Palette.ink3)
+                .fixedSize(horizontal: false, vertical: true)
+            // A link, aligned with the text above it.
+            Button(action: onOpenIntegrations) {
+                Text("Réglages › Intégrations")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(Palette.run)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .pointerStyle(.link)
+        }
+        .padding(.horizontal, 8)
+        .padding(.top, 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .overlay(alignment: .top) { Rectangle().fill(Palette.line).frame(height: 1) }
+    }
+}
+
+// MARK: - Small pieces
+
+/// Centered empty state of the thread.
+private struct ChatEmptyState: View {
+    let title: String
+    let message: String
+    let showsMark: Bool
+
+    var body: some View {
+        VStack(spacing: Theme.Space.s2) {
+            if showsMark {
+                Mark(size: 36, tone: .mono, label: "Mirador")
+                    .padding(.bottom, 6)
+            }
+            Text(title)
+                .font(.headlineText)
+                .foregroundStyle(Palette.ink)
+            Text(message)
+                .font(.calloutText)
+                .lineSpacing(Theme.LineSpacing.small)
+                .foregroundStyle(Palette.ink2)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: 360)
+        .padding(Theme.Space.s6)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// What ↩ does, under the composer: 11 pt `ink-3`, the items 12 pt apart.
+private struct ChatHelpLine: View {
+    let items: [String]
+
+    var body: some View {
+        FlowLayout(spacing: 12, lineSpacing: 2) {
+            ForEach(items, id: \.self) { item in
+                Text(item)
+                    .lineLimit(1)
+            }
+        }
+        .font(.system(size: 11))
+        .foregroundStyle(Palette.ink3)
+        .padding(.horizontal, 4)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// The message could not be put together: why, in red, where the help line was.
+private struct ComposeErrorLine: View {
+    let text: String
+
+    var body: some View {
+        Label {
+            Text(text)
+                .fixedSize(horizontal: false, vertical: true)
+        } icon: {
+            Image(systemName: "exclamationmark.triangle")
+                .symbolRenderingMode(.hierarchical)
+        }
+        .font(.system(size: 11))
+        .foregroundStyle(Palette.danger)
+        .padding(.horizontal, 4)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// A one-line explanation in place of the composer.
+private struct ChatInfoLine: View {
+    let systemImage: String
+    let text: String
+
+    var body: some View {
+        HStack(spacing: Theme.Space.s2) {
+            Image(systemName: systemImage)
+                .symbolRenderingMode(.hierarchical)
+                .foregroundStyle(Palette.ink3)
+                .accessibilityHidden(true)
+            Text(text)
+                .font(.calloutText)
+                .foregroundStyle(Palette.ink2)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.vertical, 6)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// « Lecture de la conversation… », only when the reading lasts: a quick one shows nothing
+/// rather than a flash.
+private struct ChatLoadingState: View {
+    @State private var isShown = false
+
+    var body: some View {
+        VStack(spacing: Theme.Space.s2) {
+            BusyIndicator(size: 14)
+            Text("Lecture de la conversation…")
+                .font(.calloutText)
+                .foregroundStyle(Palette.ink3)
+        }
+        .opacity(isShown ? 1 : 0)
+        .animation(.easeOut(duration: 0.15), value: isShown)
+        .task {
+            try? await Task.sleep(for: .milliseconds(300))
+            isShown = true
+        }
+    }
+}

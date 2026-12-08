@@ -1,0 +1,513 @@
+# Décisions prises en construisant
+
+Ce que l'implémentation a tranché ou précisé par rapport au cahier des charges. Chaque ligne est à reporter dans le cahier, ou à refuser.
+
+## Pont avec Claude Code (étape 2)
+
+| Sujet | Cahier des charges | Fait | Pourquoi |
+| --- | --- | --- | --- |
+| Questions de Claude | `PreToolUse` sur `AskUserQuestion` | `PermissionRequest` sur tous les outils, `AskUserQuestion` compris | C'est la voie des apps MIT et elle est testée ; l'éditeur garde son dialogue affiché en parallèle. |
+| Toujours autoriser | Règle dans la décision, sinon écriture dans `~/.claude/settings.json` | Règle dans la décision seulement : la suggestion de Claude Code, telle quelle | Claude Code écrit la règle lui-même (vérifié) ; Mirador n'écrit jamais `settings.json` pour ça. |
+| Hooks écoutés | 7 événements | Plus `PostToolUse`, `PostToolUseFailure`, `SubagentStop` | Une demande réglée dans l'éditeur doit quitter l'encoche : le hook qui attend n'est pas tué par Claude Code. |
+| Rapprocher une demande | — | Par `session_id`, `agent_id`, `tool_name` et `tool_input` | `PermissionRequest` n'a pas de `tool_use_id` ; les sous-agents partagent le `session_id` du parent. |
+| Ordre des événements | — | Enregistrés dans l'ordre d'arrivée sur le socket | Deux événements rapprochés (outils en parallèle) ne doivent pas s'inverser. |
+| Délai | 10 min, réglable | Hook `PermissionRequest` déclaré à 600 s ; `mirador-hook` part seul, sans décision, à 590 s | Il sort proprement avant que Claude Code ne le tue. |
+| `ExitPlanMode` | — | « Autoriser » renvoie l'entrée telle quelle dans `updatedInput` | La doc des hooks l'exige pour cet outil. |
+| Session : terminal ou éditeur | — | `CLAUDE_CODE_ENTRYPOINT` lu par le hook (`claude-vscode`, `cli`) | Pour savoir où rouvrir une session. |
+| Message de refus | — | « Refusé depuis Mirador. » | Claude le lit mot pour mot. |
+| Demandes qui passent seules | — | Une demande d'autorisation ne s'affiche (encoche, fenêtre, son) qu'après 1 s d'attente, 3 s en mode auto ; le hook, lui, attend dès l'arrivée | Retour d'Elouan : rien ne doit passer furtivement dans l'encoche. Une demande réglée avant (dans Cursor, ou par Claude Code lui-même) n'apparaît jamais. |
+
+## Détection des workspaces
+
+Les workspaces suivent ce que tu ouvres dans Cursor ou VS Code, pas les dépôts git.
+
+- Un dossier ouvert dans l'éditeur est un workspace, même s'il ne contient que d'autres projets. `Commissions`, ouvert tel quel, donne un seul workspace, et ses dépôts (`backend`, `frontend`…) sont listés dedans.
+- Un dossier trouvé ailleurs (sessions Claude Code, dossiers de code) et rangé dans un dossier ouvert en fait partie, même s'il a son propre `.git`. Il ne reste à part que s'il a lui-même été ouvert seul dans l'éditeur.
+- Quand deux workspaces s'emboîtent (`Commissions`, et `Commissions/frontend` ouvert seul), les deux existent. Une session va au plus précis : lancée dans `frontend`, elle va à `frontend` ; lancée dans `backend`, elle va à `Commissions`.
+- Un `.code-workspace` prend les dossiers qu'il liste et ce qu'ils contiennent, même un dossier aussi ouvert seul : `atelier.code-workspace` prend `atelier-vitrine` et `clarte-play`.
+- Hors des dossiers ouverts, rien ne change : un dossier qui ne contient que d'autres projets (`~/Code`) n'est pas proposé, et un dossier rangé dans un autre reste à part s'il a son propre `.git`.
+- Les dossiers d'un dossier ouvert : lui-même d'abord, puis les dépôts git qu'il contient, sur deux niveaux. Les copies de travail git (`_worktrees/…`) n'y sont pas. Ouvrir le workspace ouvre ce dossier (ou le `.code-workspace`), et `STATUS.md` est lu dans ce dossier.
+- Une nouvelle détection retire les suggestions qu'elle ne trouve plus. Les workspaces validés, épinglés ou masqués restent.
+- Le client est deviné par le dossier parent, sauf les noms génériques (`Code`, `Projects`, `dev`…).
+- Ignorés : dossier personnel, dossiers de code des réglages, dossiers temporaires, `~/.claude`, chemins disparus, fichiers isolés, entrées distantes.
+- Pas de règle automatique pour les dossiers emboîtés (choix d'Elouan) : tout est détecté, et chacun choisit à la main.
+  - **Épingler** : le workspace passe en tête de la barre latérale (section « Épinglés ») et juste après ce qui attend dans la vue d'ensemble. Épingler vaut validation : la détection ne le retire plus.
+  - **Masquer** (l'ancien « Écarter ») : le workspace sort des listes, n'est plus proposé, et ses sessions vont au workspace qui le contient. `Commissions/frontend` masqué, ses sessions vont à `Commissions`. « Afficher », dans Réglages › Workspaces, le remet en place (validé) et il reprend ses sessions.
+  - Après chaque changement du registre, toutes les sessions sont rattachées de nouveau, pas seulement celles sans workspace.
+  - Sur ce Mac : `Atelier` (le dossier `~/Code/Atelier` ouvert tel quel en octobre) est à masquer si Elouan n'en veut pas ; le groupe de dossiers choisis est `atelier.code-workspace`, déjà détecté sous le nom `atelier`.
+- **Copies de travail git** (`git worktree add`, par exemple `Atelier/_worktrees/…`) : une session lancée dedans va au workspace du dépôt principal, comme pour `.claude/worktrees/`. Le `.git` de la copie (un fichier `gitdir: <dépôt>/.git/worktrees/<nom>`) donne le dépôt.
+
+## App Mac (étape 3)
+
+- **Paquet Swift** (`apps/macos/Package.swift`, ouvrable dans Xcode) et script `bundle.sh` qui fabrique `Mirador.app`, plutôt qu'un projet `.xcodeproj` écrit à la main. `mirador-hook` est rangé dans `Mirador.app/Contents/Helpers/`.
+- **Couleurs** : un script lit `tokens.json` et génère un fichier Swift (clair et sombre), tant que la licence Xcode n'est pas acceptée (pas d'`actool`, donc pas de Color Sets). À repasser en Color Sets ensuite, comme le veut la charte.
+- **Encoche repliée sur un Mac à encoche**, après le premier essai d'Elouan, qui a trouvé que les ailes cachaient des menus. Une app ne peut pas faire décaler les menus d'une autre : la seule parade est de couvrir le moins possible.
+  - Au repos, l'encoche garde la taille exacte du matériel. Elle est invisible et ne cache rien. C'est un écart à la charte, qui voulait le symbole et l'anneau au repos ; Claude Island fait pareil.
+  - Quand une demande attend, deux ailes de 34 px : le symbole, puis le nombre et la pastille. Le libellé complet (« 2 demandes ») ne tient pas et apparaît à l'ouverture.
+- **Identifiant de l'app** : `app.mirador.Mirador`, provisoire. À choisir avant la publication.
+- **« Ouvrir dans Cursor »** : rend la demande à l'éditeur et rouvre le workspace avec `open -a Cursor`. Mettre la bonne fenêtre devant (Accessibilité) vient avec l'étape 5.
+- **Barre latérale** : « Épinglés » puis « Workspaces », chacun par nom, sans groupes par client. Clic droit sur un workspace (barre latérale ou carte) : Épingler, Ouvrir dans Cursor, Masquer ; les mêmes actions sont en tête de la page du workspace. Réglages › Workspaces n'a plus « Valider » : épingler en tient lieu. Les workspaces suivent ce qu'Elouan ouvre dans Cursor (voir la détection). La vue d'ensemble garde son ordre : ce qui attend d'abord, puis ce qui a bougé récemment.
+- **Dock et barre des menus** : deux réglages, « Icône dans le Dock » et « Icône dans la barre des menus », activés par défaut. Avec l'icône du Dock, Mirador y reste quand sa fenêtre est fermée, comme Discord, et un clic rouvre la fenêtre. Un Mac sans encoche garde l'icône de la barre des menus quand les deux sont coupés, sinon Mirador n'aurait plus d'entrée visible.
+
+## Vocabulaire (après la relecture d'Elouan)
+
+La charte demandait le tutoiement et quelques mots familiers. Elouan veut un ton professionnel, sans pronom : « Claude pose une question. » plutôt que « Claude te pose une question. ». Reporté dans la charte (`README.md`, « Ton et rédaction », états, barre latérale). `components/bundle.js` garde les anciens mots : c'est une référence de rendu, les mots viennent du cœur.
+
+| Avant | Maintenant |
+| --- | --- |
+| « Tout roule » (encoche, barre d'outils, barre des menus) | « Aucune demande » |
+| « À toi » (état d'une session qui attend) | « En attente » |
+| « Besoin de toi » (titre de section) | « En attente » |
+| « Rien ne t'attend. » | « Aucune demande en attente. » |
+| « Brancher / Débrancher Claude Code » | « Connecter / Déconnecter Claude Code » |
+| « Relire les récents » | « Détecter les workspaces » |
+| « Écarter » / « Écartés » / « Rétablir » (workspaces) | « Masquer » / « Masqués » / « Afficher » |
+| Consignes à l'impératif (« Choisis-le ci-dessous. », « Écris la demande… ») | Tournures sans pronom (« À choisir ci-dessous. », « Saisir la demande… ») |
+
+Les boutons gardent l'infinitif, verbe d'abord : « Autoriser », « Refuser », « Ouvrir dans Cursor ».
+
+## Vignettes et message de suivi (V2)
+
+Deux réglages dans Réglages › « Fenêtres de Cursor », désactivés par défaut.
+
+**Vignettes en direct**
+
+- **Quelle fenêtre pour quel workspace** : décidé par le cœur (`core/src/editor_windows.rs`), pour que Windows et Linux fassent pareil. Cursor titre ses fenêtres « onglet actif — racine », la racine étant le nom du dossier ou celui du `.code-workspace` suivi de « (Workspace) ». Sur ce Mac : « Projet depuis le zip — mirador », « Borne verticale mairie d… — atelier (Workspace) ».
+  - Points : fichier affiché (`AXDocument`) dans un des dossiers, 100 ; racine du titre = racine ou nom du workspace, 20 ; une autre partie du titre, 10 ; nom d'un sous-dossier, 4 ; mot entier ailleurs dans le titre, 2.
+  - Chaque fenêtre va au workspace qui lui correspond le mieux, et chaque workspace reçoit une fenêtre au plus (celle de devant en cas d'égalité). `Commissions/frontend` ouvert seul va au workspace `frontend` s'il existe, sinon à `Commissions`.
+  - Deux workspaces au même nom (`client-a/app`, `client-b/app`) : sans `AXDocument` pour les départager, la fenêtre ne va à aucun. Mieux vaut pas de vignette qu'une fausse, et « Ouvrir dans Cursor » ouvre alors le dossier, ce qui retrouve la bonne fenêtre.
+  - Les workspaces masqués comptent : une fenêtre ouverte sur l'un d'eux n'est pas prise pour celle d'un autre.
+  - Les règles de `WindowRaiser.swift` (Swift) ont rejoint le cœur. « Ouvrir dans Cursor » suit les mêmes règles que les vignettes.
+- **Capture** : ScreenCaptureKit (`SCScreenshotManager.captureImage`), image de 720 px de large au plus, sans ombre ni pointeur.
+  - Toutes les 2 s, seulement quand la fenêtre de Mirador est à l'écran : visible, pas réduite, pas cachée par d'autres fenêtres (état d'occultation d'AppKit). Sinon la boucle s'arrête. Et seulement quand Mirador est l'app active : avec F3, Mission Control montre toutes les fenêtres, et capturer celles de l'éditeur pendant son animation la faisait saccader.
+  - Seulement ce que la page montre : toutes les fenêtres sur la vue d'ensemble, une seule sur la page d'un workspace, aucune ailleurs (Réglages…).
+  - La liste des fenêtres vient de CoreGraphics (environ 20 ms sur ce Mac). Celle de ScreenCaptureKit (290 ms avec 1 900 fenêtres ouvertes) n'est relue que quand une nouvelle fenêtre de l'éditeur apparaît.
+  - Une fenêtre sur un autre Bureau se capture, une fenêtre réduite aussi (image entière, mesuré). Une capture qui échoue (plein écran ailleurs) garde la dernière image.
+  - Pendant qu'une fenêtre se réduit dans le Dock ou en ressort (environ 0,5 s), la capture la montre déformée. Mesuré sur une fenêtre de test : de 18 à 79 % de l'image transparente, contre 0,3 à 2 % pour une fenêtre Cursor au repos. Mirador écarte une image quand la fenêtre a bougé ou changé de taille pendant la capture (position lue avant et après), ou quand plus de 8 % de l'image est transparente. La dernière image reste alors. Sur un aller-retour réduire et restaurer : 20 images écartées, aucune image déformée gardée.
+  - Pendant l'animation, la fenêtre devient trop petite pour la liste (moins de 320 × 200) : sa vignette reste tant que la fenêtre existe.
+- **Où** : en haut de la carte du workspace (vue d'ensemble) et en haut de sa page, avec « Fenêtre Cursor en direct, rafraîchie toutes les 2 s. ». Un clic sur l'image fait « Ouvrir dans Cursor » ; ailleurs, la carte ouvre toujours la page. Rien du tout quand le réglage est coupé ou qu'aucune fenêtre ne correspond.
+- **Autorisation** : « Enregistrement de l'écran » est demandée au clic qui active le réglage, jamais au lancement. Avant toute capture, Mirador vérifie sans rien demander (`CGPreflightScreenCaptureAccess`). Refusée : la ligne du réglage le dit, avec « Ouvrir Réglages Système ». macOS demande en général de relancer Mirador après l'avoir accordée.
+
+**Message de suivi depuis Mirador**
+
+- Un champ « Message à Claude » et « Envoyer » sous chaque session lancée dans l'extension, sur la page du workspace. Rien pour une session du terminal.
+- **Le cœur vérifie avant** (`core/src/follow_up.rs`) : réglage actif, session dans l'éditeur, message non vide, 5 000 caractères au plus, sans caractère de contrôle. Un message qui commence par « / » est refusé : l'extension le prendrait pour une commande (`/clear` vide la conversation).
+- **Touche d'envoi** : ↩, ou ⌘↩ quand `claudeCode.useCtrlEnterToSend` est activé dans les réglages de Cursor (lus par le cœur).
+- **Étapes** : la fenêtre de la session devant (Accessibilité), puis le lien de l'extension `session=<id>` pour ramener son onglet. La zone de saisie de l'extension est trouvée par son nom accessible, « Message input » (lu dans le code de l'extension 2.1.335). Cursor est une app Electron : Mirador lui demande d'exposer son arbre d'accessibilité (`AXManualAccessibility`) le temps de l'envoi.
+- **Garde-fous** : rien n'est tapé si l'une de ces conditions manque.
+  - Cursor est l'app au premier plan (vérifié par son identifiant).
+  - La fenêtre attendue est sa fenêtre active.
+  - La zone de saisie a le focus et elle est vide : un brouillon n'est jamais envoyé avec le message.
+  - Plusieurs conversations visibles dans la fenêtre : rien n'est tapé.
+- **Collage, puis ↩** : le texte passe par le presse-papiers (⌘V), puis le presse-papiers de l'utilisateur est remis. ↩ ne part que si la zone contient exactement le message, avec la même fenêtre et la même zone toujours actives. Les touches sont envoyées au seul processus de Cursor (`CGEvent.postToPid`) : une autre app passée devant entre-temps ne reçoit rien. Pas de repli vers l'envoi global des touches, par prudence.
+- **Risque restant** : rien ne prouve que la conversation affichée est celle de la session. Mirador laisse 1,5 s à l'extension après le lien, et préfère la zone qui a le focus. Le titre d'une session dans Mirador (sa première demande) n'est pas celui de l'onglet dans Cursor : il ne peut pas servir de preuve.
+- **Non testé en vrai** : écrit et relu, jamais essayé sur les fenêtres Cursor d'Elouan (il aurait tapé dans ses sessions). À essayer dans un dossier jetable, avec une session de test.
+
+## Windows et Linux (V1.2)
+
+- **Tauri 2, le cœur pris comme bibliothèque Rust.** `apps/desktop/src-tauri` dépend de `mirador-ffi` (et de `mirador-core` pour deux mots et le dossier de données) par chemin, sans UniFFI : `src-tauri/src/views.rs` traduit les vues du cœur en JSON pour l'interface, sans décider ni écrire un mot que le cœur a déjà. Le crate est exclu du workspace de la racine (`exclude`) : son `target/` et son `Cargo.lock` sont à lui, et `cargo test --all` reste rapide.
+- **Interface React + TypeScript + Vite**, avec les composants de la charte sous les mêmes noms (`Mark`, `Button`, `StatusBadge`, `Toggle`, `Segmented`, `RequestCard`, `WorkspaceCard`, `CommandBar`, `Notch`, `Toast`) et les classes de `bundle.css`. `tokens.css` et `bundle.css` sont lus directement dans `docs/charte/`, sans copie. Les composants sont réécrits en TSX plutôt que repris de `bundle.js` : la référence garde le tutoiement et des mots d'avant la relecture (« À toi », « Tout roule »), et ses données sont factices.
+- **Fenêtre flottante = l'encoche ouverte** : fond `notch-bg`, cartes `RequestCard` ton « notch », « + 2 dans Mirador » au-delà de « Cartes affichées ». Sans cadre, toujours devant, hors barre des tâches, en haut au centre de l'écran principal (zone de travail), à la hauteur de son contenu. Elle ne prend pas le focus (`focusable: false`) : un clic y répond sans quitter l'éditeur. Elle monte à l'arrivée d'une nouvelle demande, se cache quand plus rien n'attend ; « Réduire » la cache jusqu'à la suivante.
+- **Réglages de l'encoche, côté Windows et Linux** : section « Fenêtre flottante » avec le son et « Cartes affichées ». « Ouvrir au survol » et son délai n'ont pas d'objet sans encoche et ne sont pas montrés.
+- **Icône de la zone de notification dessinée en code** : le symbole mono sur le noir de l'encoche, plus une pastille de la couleur du signal quand quelque chose attend ; info-bulle « Mirador · 2 demandes » (mot du cœur). Menu : « Ouvrir Mirador », le nombre de demandes (ouvre la fenêtre flottante), « Quitter Mirador ». Clic gauche (Windows) : la fenêtre flottante s'il y a des demandes, sinon la fenêtre principale ; sous Linux, l'icône n'a que son menu.
+- **Dock et barre des menus, traduits** : « Icône dans la barre des tâches » (`show_in_dock`) réduit la fenêtre au lieu de la cacher à la fermeture ; « Icône dans la zone de notification » (`show_in_menu_bar`). Les deux coupés, l'icône de notification reste : il faut une porte d'entrée.
+- **Raccourci global** : stocké comme sur Mac (« ⌃⌥Space »), lu et affiché à la manière du système (« Ctrl + Alt + Espace ») ; la saisie accepte « Ctrl+Alt+Espace », « Ctrl+Maj+K ». Il faut Ctrl, Alt ou Super. Sous macOS (développement seulement), il n'est pas enregistré : l'app Mac garde le même.
+- **Éditeur** : réglage « Éditeur » (Cursor ou VS Code) dans Général ; les boutons disent « Ouvrir dans VS Code » quand il est choisi (nom donné par le cœur).
+- **Police** : Segoe UI Variable sous Windows, celle du bureau sous Linux, Inter embarquée en secours ; mono : Cascadia Mono, Consolas, DejaVu Sans Mono.
+- **`mirador-hook` livré avec l'app** (sidecar Tauri, fabriqué par `npm run hook`). Dans une AppImage, il est copié dans le dossier de données (`~/.local/share/mirador/bin/`) : l'image est montée ailleurs à chaque lancement, et `settings.json` doit viser un fichier qui reste.
+- **Paquets sans signature** : AppImage et .deb (Ubuntu 22.04, pour la glibc), NSIS (installation par utilisateur, en français) et MSI ; WebView2 installé au besoin. Identifiant `app.mirador.desktop`, provisoire comme celui du Mac. Lancement à la connexion par le module autostart de Tauri, avec `--background` (zone de notification, sans fenêtre).
+- **Pas encore essayé sous Windows ni Linux** : construit et vérifié sur ce Mac en développement (autoriser, toujours, refuser, questions à choix multiple, barre de commande, réglages, clair et sombre). Restent à voir sur place : focus de la fenêtre flottante, clic gauche sur l'icône, raccourci global, lanceurs de l'éditeur, paquets.
+
+## Linear (V1.1)
+
+- **Tout dans le cœur** : `core/src/linear/` (client GraphQL, trousseau, routage, colonnes, liens, lecture périodique, « Lancer avec Claude ») ; `ffi/src/linear.rs` ne fait que traverser le pont. L'app Mac dessine (`apps/macos/Sources/Mirador/Linear/`), l'app Windows et Linux n'aura que ça à faire.
+- **Clé** : dans le trousseau du système par le crate `keyring` (service « Mirador », compte « linear »), jamais dans SQLite. Vérifiée auprès de Linear (`viewer`) avant d'être enregistrée : une clé refusée n'est pas gardée. Lue une fois par lancement, par le fil de lecture et jamais par celui de l'interface (macOS peut demander l'accord avant de répondre, et le redemande après chaque nouvelle fabrication de l'app signée ad hoc), puis gardée en mémoire. `keyring` 3 plutôt que 4 : la 4 exige Rust 1.88, le dépôt annonce 1.85. Sous Linux, libdbus est compilée avec le crate (`vendored`) : aucun paquet système à installer.
+- **HTTPS** : `ureq` avec rustls et les racines de Mozilla (webpki-roots).
+- **Lecture** : toutes les 60 s fenêtre ouverte, toutes les 5 min sinon ; l'app dit au cœur quand la fenêtre s'ouvre ou se ferme. Issues portant le label (casse ignorée), hors états terminés ou annulés, les plus récemment modifiées d'abord, 200 au plus. Une lecture ratée garde les issues de la précédente et affiche une phrase courte (« Linear injoignable : vérifier la connexion. »).
+- **Équipe, projet et label d'un workspace** : réglés sur la page du workspace (section « Linear », montrée une fois la clé enregistrée), gardés dans une table à part (`linear_routes`, migration 3). La détection réécrit `linear_team` et `linear_label` d'un workspace suggéré depuis `mirador.json` : un choix fait là serait perdu. Champ vide : la valeur de `mirador.json`. Le « projet Linear associé dans le registre » du cahier n'existait pas encore : c'est ce champ.
+- **Label par workspace** : un workspace ne reçoit que les issues qui portent son label (« claude » par défaut). Mirador demande à Linear « claude » et chaque label propre à un workspace.
+- **Routage** : une issue lancée depuis Mirador reste dans ce workspace ; sinon projet, puis équipe (clé « ELO » ou nom), puis mots-clés du titre (ceux de la barre de commande). Plusieurs workspaces sur la même équipe ou le même projet : les mots-clés tranchent entre eux seuls. Rien de net : « Workspace à choisir », les trois plus probables en tête du menu.
+- **Colonnes** : « En review » d'abord (un état « started » dont le nom contient review, revue ou relecture, Linear n'ayant pas de catégorie revue ; ou une PR GitHub ou GitLab attachée). « Avec Claude » : une session liée, ou un lancement de moins de 30 min dont la session n'est pas encore arrivée (« Session attendue »). Sinon « À lancer » : une demande pré-remplie jamais envoyée y revient au bout de 30 min.
+- **Lancer avec Claude** : fenêtre Cursor devant (Accessibilité, comme « Lancer »), lien `cursor://` avec la demande du cahier mot pour mot, non envoyée. Ensuite l'issue passe à l'état « In Progress » de son équipe (à défaut, le premier état « started » qui n'est pas une revue), seulement si elle n'avait pas commencé : une issue en revue ne recule pas. Si Linear refuse, Cursor s'ouvre quand même et la phrase affichée le dit. La demande garde « Pose-moi tes questions » : c'est le message d'Elouan à Claude, pas un texte de Mirador.
+- **Lien à la session** : au `SessionStart` d'une session nouvelle (ni `resume` ni `compact`) dans le workspace du lancement, le plus ancien lancement en attente là-bas la prend. En secours, un `UserPromptSubmit` qui nomme l'issue (« ELO-142 ») la lie : utile quand la session se range dans un autre workspace (dossiers emboîtés). Table `linear_links` (migration 3). Relancer une issue recommence le lien.
+- **Linear intégré** : troisième segment de la page (Tableau · Liste · Linear), une `WebView` SwiftUI de macOS 26 (WebKit) avec le magasin de données par défaut : la session Linear reste ouverte d'un lancement à l'autre. Sur une page d'issue (`linear.app/…/issue/ELO-142/…`), le cœur lit l'identifiant et une barre « Lancer avec Claude » flotte en bas ; l'issue est lue dans Linear si elle n'est pas au tableau. Un lien cliqué vers un autre site (une PR) s'ouvre dans le navigateur ; les redirections de connexion restent dans la vue.
+- **Barre latérale** : « Linear » sous « Vue d'ensemble », avec le nombre d'issues à lancer en `ink-3` (`.mi-side-num`), jamais en orange : rien n'y attend de réponse. **Liste** : une seule liste groupée, « À lancer » d'abord, comme le prototype.
+- **Vérifié sans clé** : les requêtes GraphQL, variables comprises, validées contre le schéma public de Linear avec la bibliothèque `graphql` de référence ; une vraie requête HTTPS avec une fausse clé (`cargo test -p mirador-core -- --ignored live`) revient en « Clé Linear refusée ». Reste à essayer avec une vraie clé : lecture, routage, passage en In Progress, lien à la session, Linear intégré.
+
+## Réglages en onglets
+
+- **Huit onglets** : Général · Encoche · Workspaces · Cursor · Intégrations · Clés API · Choix du projet · Règles. Barre en haut de la page, symbole au-dessus du nom comme les réglages d'une app Mac, habillée comme le contrôle segmenté de la charte (piste `control-fill`, onglet choisi sur `card` + `shadow-card`, son symbole en accent). Fenêtre trop étroite pour les huit noms : seul l'onglet choisi garde le sien, les autres leur symbole (nom au survol). Le dernier onglet est retenu. Titre, recherche et onglets restent en place ; les listes défilent dessous.
+- **Rangement** : Général en deux listes, « Apparence » (apparence, couleur du signal, style du bouton Autoriser) et « Accès » (Dock, barre des menus, ouverture à la connexion, raccourci global). Workspaces : « Affichés » puis « Masqués », toujours montrée (« Aucun workspace masqué. »). Cursor : l'ancienne section « Fenêtres de Cursor ». Règles : « Toujours autorisé ».
+- **Recherche (⌘F)** : capsule comme la barre de commande, à droite du titre. Chaque mot saisi doit commencer un mot du réglage, casse et accents ignorés : nom, mots-clés, onglet ; la ligne d'explication seulement pour les mots de quatre lettres ou plus (« son » ne trouve pas « … de son workspace »). Résultats rangés par onglet ; ↑ ↓ choisissent, ↩ ouvre, Échap efface. Ouvrir un résultat change d'onglet, fait défiler jusqu'à la ligne et l'éclaire en `run-soft` 1,6 s (une liste entière : halo `run-soft` autour, comme celui d'une carte qui attend). Rien : « Aucun réglage ne correspond. ». Le registre (onglet, nom, ligne, mots-clés) tient dans `Window/Settings/SettingsIndex.swift` et les lignes de la page y lisent leurs mots ; clés et étapes du choix du projet y prennent ceux du cœur. Il reste côté Swift, comme tous les mots des réglages Mac : à passer dans le cœur le jour où l'app Windows/Linux voudra la même recherche.
+- **Clés API** : une ligne par clé du cœur (Linear, Anthropic, TypeSafe) : nom, usage, état, « Créer une clé ↗ » vers la page du service, champ sécurisé et « Enregistrer » (clé vérifiée par le cœur hors du fil principal, erreur sous la ligne, champ vidé une fois enregistrée), « Retirer » après confirmation. Aide : les clés restent dans le trousseau, jamais dans un fichier. La clé Linear quitte Intégrations ; Intégrations garde la connexion Linear (état, erreur de lecture) avec « Gérer la clé » ou « Enregistrer une clé », qui ouvre Clés API sur la ligne éclairée, comme « Ouvrir les réglages » de la page Linear.
+- **Choix du projet** : les cinq étapes du cœur dans l'ordre de la cascade, numérotées, chacune avec son interrupteur et son détail. Mots-clés : interrupteur allumé et grisé. Étape indisponible : interrupteur grisé, et « Enregistrer la clé » quand sa clé manque (Jev → TypeSafe, Claude Haiku → Anthropic). Une ligne d'aide : la demande et la liste des workspaces ne quittent le Mac que vers les services activés. L'ancien « Modèle de secours » n'est plus montré. `PickerStepView` n'a pas d'identifiant d'étape : l'app suit l'ordre du cœur (mots-clés, Apple, Jev, Haiku, Ollama).
+
+- **Règles, des centaines** : ~520 règles « Toujours autorisé » sur le Mac de développement (223 pour tous les projets). Un bloc replié par fichier, avec son nombre ; un bloc ouvert dessine ses lignes à la demande, 60 d'abord puis « Afficher les N autres » ; « Filtrer les règles » ouvre les blocs sur ce qui correspond. Les fichiers sont lus hors du fil principal ; une règle retirée disparaît tout de suite (confirmation et `.bak` comme avant). Clic droit : « Copier la règle ».
+
+## Chat ⌘K
+
+- **Une conversation = une session Claude Code.** Le chat montre ce que le cœur lit dans la transcription (`conversations`, `conversation_messages`, `usage`). Mirador n'appelle aucun modèle pour répondre : un message part dans Cursor, jamais ailleurs.
+- **Une seule porte.** Le champ « Que doit faire Claude ? » de la barre d'outils, ⌘K (ouvre ou ferme) et le raccourci global ouvrent le chat ; « Nouvelle session » sur la page d'un workspace l'ouvre sur une nouvelle conversation dans ce workspace. L'ancien panneau déroulant disparaît : ses pastilles de projet et « Lancer dans Cursor » passent sous la zone de saisie. Le champ de la barre d'outils ne se saisit plus, il affiche le brouillon.
+- **Panneau** : environ 880 × 640 (un peu plus dans une grande fenêtre, moins dans une petite), sous la barre d'outils, `overlay` + `shadow-overlay`. Le contenu de la fenêtre est assombri derrière (noir à 14 % en clair, 32 % en sombre : la charte n'a pas de token pour ça). Échap, ✕ ou un clic à côté le ferme ; les brouillons restent. Pendant une composition (méthode de saisie), Échap reste à la méthode de saisie.
+- **Colonne de gauche** : « Nouvelle conversation » (⌘N), la demande lancée qui attend sa session, puis les conversations récentes (forme de l'état, titre, heure du cœur, workspace, dernier message). Sélection en `run-soft`.
+- **Usage en bas de la colonne de gauche**, et non dans l'en-tête comme prévu : à 880 px, le titre, « Ouvrir dans Cursor » et deux jauges avec leur phrase ne tiennent pas sur une ligne. Jauge en `run` (c'est le système, pas le tour de l'utilisateur). Rien quand le cœur ne sait pas.
+- **Fil** : les demandes à droite sur `run-soft`, les réponses de Claude à gauche en carte, sur `paper`. Markdown : paragraphes et listes avec leurs styles en ligne, `code` en SF Mono sur `sunken`, titres en semi-gras, blocs de code et tableaux en bloc mono sur `sunken` (le découpage en blocs se fait en Swift : c'est du rendu). Les outils en lignes grises compactes (« Bash · npm test »), le détail au survol et au clic ; au-delà de 4 outils d'affilée, les 3 derniers et « + N ». Le fil reste en bas quand un message arrive, sauf si l'utilisateur est remonté lire.
+- **Lecture** : toutes les 2 s tant que le chat est ouvert, et à chaque changement annoncé par le cœur, hors du fil principal ; les 200 derniers messages ; l'usage toutes les 30 s.
+- **Saisie** : ↩ envoie, ⇧↩ (ou ⌥↩) ajoute une ligne, le ↩ d'une méthode de saisie ne fait que valider sa composition. Pas de guillemets ni de tirets typographiques automatiques : les demandes contiennent souvent du code.
+- **Nouvelle conversation** : ↩ fait le lancement d'avant (fenêtre Cursor devant, demande pré-remplie, jamais envoyée). « Autre projet » ouvre un menu de tous les workspaces, en plus des trois suggestions. Le chat montre ensuite la demande « pré-remplie dans Cursor » jusqu'à l'arrivée de sa session, puis passe dessus. Si Cursor ne s'ouvre pas, la demande revient dans la zone de saisie.
+- **Rattacher la session lancée** : en attendant que le cœur relie un lancement à sa session (comme il le fait pour Linear), l'app prend la première conversation apparue depuis le lancement dans ce workspace, ou dont le titre commence comme la demande ; elle abandonne au bout de 30 min. À passer dans le cœur.
+- **Conversation ouverte dans Cursor** : avec « Message de suivi depuis Mirador » activé, ↩ passe par `FollowUpSender` (mêmes garde-fous, rien sans ↩ ou clic), et le résultat s'affiche sous la zone de saisie. Réglage coupé : « L'envoi dans une session ouverte passe par Réglages › Cursor › Message de suivi depuis Mirador. », avec « Réglages » (l'onglet Cursor, la ligne en surbrillance) et « Ouvrir dans Cursor ».
+- **Session du terminal** : fil en lecture seule, sans « Ouvrir dans Cursor » ; une ligne le dit.
+- **Vérifié** : aperçus en clair et en sombre (nouvelle conversation, fil avec outils et usage, message de suivi coupé, terminal sans message, demande lancée, aucune conversation), et la vraie fenêtre hors écran avec des données d'exemple (focus dans la saisie à l'ouverture, brouillon, projet suggéré, saisie qui grandit avec ses lignes, ↩ qui lance). **Pas encore vérifié** : la lecture des vraies transcriptions par le chat, l'envoi d'un message de suivi depuis le chat (jamais essayé sur les fenêtres Cursor d'Elouan), ⇧↩ et Échap au vrai clavier.
+
+## Choix du projet : Jev et Haiku, clés API
+
+Demande d'Elouan : utiliser Jev et Claude Haiku pour le choix du projet, et un seul endroit pour les clés API.
+
+- **Cascade, dans le cœur** (`core/src/picker/cascade.rs`, donc aussi pour Windows et Linux) : mots-clés, puis chaque étape activée dans Réglages › Choix du projet, dans cet ordre : modèle d'Apple (Mac seulement, lancé par l'app qui passe sa réponse à `pick_project`), Jev, Claude Haiku, Ollama. Arrêt à la première réponse sûre, sinon trois pastilles : choix des modèles dans l'ordre de la cascade, puis le classement de Jev (au-dessus de 5 %), puis les mots-clés.
+- **Réponse sûre** : mots-clés nets (règle d'avant) ; Jev, selon la probabilité de son choix, calibrée : 0,8 seul (`jev::MIN_PROBABILITY`, un mauvais projet au plus une fois sur cinq ; une présélection fausse se voit et se corrige, mais ↩ la lance aussitôt), 0,5 quand les mots-clés ou le modèle d'Apple désignent le même workspace (deux signaux indépendants d'accord, sur une quarantaine de workspaces) ; modèle d'Apple, Haiku, Ollama : seulement d'accord avec la piste des mots-clés (le meilleur score, même faible) ou avec une étape précédente, leur confiance propre ne valant rien (vérification 6).
+- **Jev** (`core/src/picker/jev.rs`) : une question Choice sur les identifiants `w<id>` des 40 workspaces les plus récents, plus `none`. L'état est un objet nommé : `request`, `workspaces` (id, nom, client, mots-clés, description, noms des dossiers, jours depuis la dernière ouverture), `past_choices` (les 20 dernières corrections, en exemples, comme le permet la doc « State »). Les critères donnent nom et client. Alias `jev-latest` : les seuils ne sont pas réglés sur une version (pas encore de données). 2 s au plus.
+- **Haiku** (`core/src/picker/haiku.rs`) : avec une clé Anthropic, l'API Messages (`claude-haiku-5-5`, version `2026-10-21`), la même invite que les autres modèles, une sortie JSON contrainte `{reason, workspace}` où `workspace` est un identifiant de la liste ou `none`, effort `low`, aucun paramètre d'échantillonnage. 6 s au plus. Sans clé : `claude -p --model haiku` comme avant, 12 s au plus (Claude Code démarre d'abord), seule exception prévue à « Mirador ne fait jamais travailler Claude ».
+- **Échecs** : sans clé, clé refusée, délai, service saturé, réponse illisible : l'étape est sautée sans bruit, la suivante répond. Réglages › Choix du projet le dit (« Jev indisponible : clé refusée. ») ; une clé refusée en usage s'affiche aussi dans Clés API.
+- **Frappe** : un appel plus récent arrête le précédent avant sa prochaine étape réseau ; les 16 derniers résultats complets (sans échec) sont gardés 10 min, tant que texte, réglages, workspaces, corrections et clés ne changent pas.
+- **Réglages** : quatre interrupteurs, `picker_apple` (non), `picker_jev` (oui), `picker_haiku` (oui), `picker_ollama` (non). Le modèle d'Apple passe à non par défaut : Elouan veut Jev et Haiku. Lecture des réglages d'avant : « Ollama » donne Ollama seul (Haiku coupé : rien ne part chez Anthropic), « Claude Haiku » garde Haiku, « Aucun » (l'ancien défaut) prend les nouveaux défauts. `fallback_picker` reste, reflet des interrupteurs ; une interface qui ne connaît que lui (l'app Windows et Linux, une ancienne app Mac) le change, et les interrupteurs suivent. `mirador settings` affiche « Choix du projet : mots-clés, puis Jev (TypeSafe), Claude Haiku ».
+- **Clés API** (`core/src/api_keys.rs`, `core/src/secrets.rs`) : Linear, Anthropic, TypeSafe dans le trousseau, service « Mirador », comptes `linear`, `anthropic`, `typesafe`. Le module du trousseau de Linear devient le module commun ; Linear garde son service (clé vérifiée par `viewer`), les fonctions `save_linear_key` et suivantes restent. Anthropic et TypeSafe : clé vérifiée par la liste des modèles (aucun token dépensé), refusée = pas gardée ; lue une fois au démarrage dans un fil à part, jamais sur celui de l'interface. Jamais dans SQLite, un fichier ou un journal.
+- **Ce qui sort de la machine** : la demande et la liste des workspaces (noms, clients, mots-clés, descriptions, noms des dossiers, jamais leurs chemins) partent seulement vers les étapes activées, et pour Jev et l'API Haiku seulement avec une clé enregistrée. Haiku sans clé passe par le Claude Code de l'utilisateur, sur son abonnement : le texte de Réglages le dit. Mots-clés, modèle d'Apple et Ollama restent sur la machine.
+- **Pont** : `ffi/src/keys.rs` (`api_keys`, `save_api_key`, `remove_api_key`, `picker_steps`, `pick_project`, `set_apple_model_available`). L'app Mac lance le modèle d'Apple s'il est activé, puis `pick_project` hors du fil principal ; l'app Windows et Linux appelle `pick_project`. `pick_with_fallback` et `settle_project` restent pour les anciens appels.
+- **Vérifié sans clé** : corps et réponses de Jev et de l'API Messages sur des exemples de la doc, décisions de la cascade (sûre, incertaine, échecs), migration des réglages ; une vraie requête avec une fausse clé (`cargo test -p mirador-core -- --ignored live_providers`) revient en « Clé refusée » chez Anthropic et chez TypeSafe. Reste à essayer avec de vraies clés : `TYPESAFE_API_KEY=… cargo test -p mirador-core -- --ignored live_jev`, `ANTHROPIC_API_KEY=… cargo test -p mirador-core -- --ignored live_haiku`, puis la barre de commande.
+
+## Sessions lues dans les transcripts, chat et usage
+
+**Sessions vues sans hooks** (choix d'Elouan : « Oui, en lisant les transcripts »). Une session lancée avant « Connecter Claude Code », ou sans Mirador connecté, apparaît quand même.
+
+- **Source** : `~/.claude/projects/<dossier>/<session>.jsonl` (ou `$CLAUDE_CONFIG_DIR/projects`), en lecture seule (`core/src/transcript/`). Le nom du fichier donne l'identifiant de la session, le même que celui des hooks. Les fichiers des sous-agents (`<session>/subagents/…`) ne sont pas lus.
+- **Coût** : au lancement puis toutes les 10 s, dans un fil du serveur. Liste des dossiers et `stat` des fichiers modifiés depuis 7 jours ; un fichier n'est relu que si sa taille ou sa date change, et seulement son début (2 Mo au plus : dossier, première demande, point d'entrée) et sa fin (4 Mo au plus : dernière entrée, dernière réponse de Claude). Mesuré sur ce Mac : 21 transcripts de la semaine, 862 Mo en tout (le plus gros fait 236 Mo) ; premier passage en 9 ms, passage sans changement en 1 ms (`cargo test -p mirador-core --release --test live_transcripts -- --ignored --nocapture`). L'app n'est prévenue que si une session affichée change.
+- **Lecture tolérante** : le format est interne à Claude Code et change d'une version à l'autre. Chaque ligne est lue seule, un champ d'un type inattendu vaut absent, une ligne inconnue est sautée, rien n'échoue.
+  - Demandes : lignes `user` tapées par l'utilisateur. Écartés : résultats d'outils, `isMeta`, résumés de compaction, `origin.kind` autre que `human`, `promptSource: system`, commandes `/…` et leur sortie, notifications de tâches. Les balises de contexte de l'éditeur (`<ide_opened_file>`, `<ide_selection>`, `<system-reminder>`) sont retirées.
+  - Réponses : lignes `assistant` (texte, appels d'outils, `stop_reason`). Les réflexions ne sont pas lues.
+- **Laissées de côté** : les sessions dans un dossier temporaire (comme pour la détection) et celles lancées par un script (`entrypoint` en `sdk-…` : `claude -p`, Agent SDK, le choix du projet par Haiku).
+- **État deviné** pour une session sans hook :
+  - dernière entrée = réponse qui finit le tour (`end_turn`) : « À relire » pendant 2 h, puis « Au repos ». Cette règle passe avant la date du fichier : Claude Code écrit encore ses propres lignes après la réponse (titre, coûts…), et une session au repos depuis hier peut avoir un fichier modifié il y a 10 min ;
+  - erreur d'API en dernier : « Erreur » pendant 2 h ;
+  - tour pas fini (demande, appel d'outil, résultat d'outil) : « En cours » si le fichier a été écrit il y a moins de 30 s, ou si la dernière entrée a moins de 10 min (outil long, dialogue qui attend dans l'éditeur, longue réflexion) ; « Au repos » ensuite, Claude Code étant sans doute fermé ;
+  - interrompue (« [Request interrupted by user] »), ou rien encore : « Au repos » ;
+  - jamais « En attente » : sans hook, rien ne dit qu'un dialogue attend, et Mirador ne pourrait pas y répondre.
+- **Dernière activité** : la date de la dernière entrée de la conversation, pas celle du fichier. **Fin** : jamais connue sans `SessionEnd` ; une session vue dans son transcript reste ouverte (`ended_at` vide) et compte pour la dernière ligne de la carte de son workspace.
+- **Les hooks gardent la main** : colonne `source` (migration 4), `hook` ou `transcript`. Le premier événement de hook fait passer la session en `hook`, pour de bon : son état et ses demandes viennent alors des hooks. Pour une session des hooks, le transcript ne fait que compléter le titre, le point d'entrée et le chemin du transcript s'ils manquent, et avancer la dernière activité.
+- **Titre** : la première demande, comme avec les hooks. Les transcripts portent aussi `ai-title` et `custom-title`, non utilisés. **Résumé** : la dernière réponse, avec les règles de `Stop`.
+- **Pas connecté** : la phrase devient « Claude Code n'est pas connecté : Mirador lit les sessions dans leurs transcripts, sans les demandes ni l'usage du forfait. ».
+
+**Chat (⌘K)** (`core/src/conversation.rs`, `ffi/src/conversation.rs`)
+
+- `conversations()` : les sessions des 7 derniers jours, celles des hooks et celles des transcripts, la plus récente d'abord. `title` : la première demande, ou « Session sans titre ». `last_message` : la dernière demande ou réponse, première ligne utile sans marques Markdown ; à défaut, le résumé.
+- `conversation_messages(session, limit)` : lu depuis la fin du transcript, en remontant jusqu'à `limit` messages (32 Mo lus au plus par appel). Gardé ensuite par fichier (8 fichiers, 2 000 messages) : l'appel suivant ne décode que ce que Claude Code a ajouté, et une ligne pas encore terminée attend l'appel suivant. Mesuré : les 100 derniers messages du transcript de 236 Mo en 46 ms, puis en 0,05 ms.
+- **Messages** : demandes et textes de Claude en Markdown tel quel (8 000 et 20 000 caractères au plus). Chaque outil tient en une ligne, le détail à part (2 000 caractères au plus) : « Bash · npm test », « Lecture · src/main.rs », « Modification · … », « Écriture · … », « Recherche · motif », « Recherche de fichiers · motif », « Page web · adresse », « Recherche web · requête », « Sous-agent · description », « Liste de tâches », « Question · … », « Plan prêt », « outil (serveur) » pour un outil MCP. Les chemins sont relatifs au dossier de la session. Réflexions, résultats d'outils et sous-agents ne sont pas montrés.
+- **Identifiant** d'un message : `uuid` de la ligne et rang du bloc, stable d'une lecture à l'autre.
+
+**Usage du forfait** (`core/src/usage.rs`, `hook/src/status_line.rs`)
+
+- **Voie documentée seulement** : la ligne d'état reçoit `rate_limits` (voir `verifications.md`). Lire le jeton OAuth du trousseau pour interroger Anthropic est interdit par les conditions d'Anthropic : Mirador ne le fait jamais.
+- **« Connecter Claude Code » pose aussi `statusLine`**, avec le même accord et la même copie `.bak` : la commande `mirador-hook statusline`.
+  - Une ligne d'état déjà présente est gardée dans la commande de Mirador (`--previous`, l'entrée entière en JSON écrit en hexadécimal, que le shell passe tel quel). Ses autres champs (`padding`, `refreshInterval`…) restent en place.
+  - « Déconnecter » la remet exactement. Reconnecter (nouveau chemin de `mirador-hook`) garde la première.
+  - Sur ce Mac, aucune ligne d'état avant.
+- **`mirador-hook statusline`** : lit le JSON, envoie `rate_limits` seul à Mirador (message `status_line`, sans réponse ; rien quand Mirador est fermé). Il affiche ensuite la ligne d'état d'avant, lancée avec la même entrée et sa sortie telle quelle ; sans ligne d'avant, « 5 h 42 % · semaine 18 % », ou rien. Il ne reste jamais plus de 30 s.
+- **Dans Mirador** : le dernier relevé est gardé (réglage `usage_rate_limits`, avec son heure d'arrivée). Une fenêtre dont l'heure de reprise est passée est retirée.
+  - `usage()` : « 5 heures » et « Semaine », « 42 % · reprise à 16:00 », « reprise demain 01:00 », « 18 % · reprise jeudi 09:00 », en heure locale. `resets_at` en millisecondes, comme les autres dates du pont.
+  - `None` sans relevé, ou quand toutes les fenêtres ont repris.
+  - L'app n'est prévenue que si les limites changent ; la date du relevé avance au plus une fois par minute.
+  - `mirador usage` l'affiche en ligne de commande.
+- **Statut de l'intégration** : « connecté » seulement si les hooks et la ligne d'état sont ceux de ce `mirador-hook`. Une connexion d'avant, hooks seuls, devient « La ligne d'état de Mirador manque ou vise un autre mirador-hook : Claude Code est à reconnecter pour relever l'usage du forfait. ». `claude_usage_label` donne « Usage du forfait : relevé par la ligne d'état. » (ajouté à part, pour ne pas changer `IntegrationStatus` côté Swift).
+- **Extension de Cursor** : elle ne semble pas lancer la ligne d'état (voir `verifications.md`). L'usage n'arrivera sans doute que des sessions du terminal.
+- **Accord de « Connecter »** : la phrase cite les hooks et la ligne d'état ; Intégrations affiche d'où vient l'usage du forfait (`claude_usage_label`).
+- **Titres** : les blocs qu'un outil met devant la demande (`<browser_instruction>…</browser_instruction>` de Claude in Chrome, souvent un bloc de texte à part) sont retirés avant d'en faire le titre, pour les hooks comme pour les transcripts ; une demande qui n'est qu'un bloc reste telle quelle. Migration 5 : les titres commençant par « < » sont relus.
+- **Modèle et effort** : lus dans le transcript (`message.model` des réponses du fil principal, champ `effort` des lignes), la dernière valeur l'emporte ; en-tête du chat « Opus 5.5 · effort très élevé ». Le lien de l'extension (`/open`) ne prend que `prompt` et `session` : Mirador ne peut pas choisir le modèle ni l'effort d'une nouvelle session, ils se choisissent dans Cursor.
+- **Quotas absents** : le chat dit pourquoi, dans les mots du cœur (`usage_missing_label`), avec un lien vers Réglages › Intégrations. Aucune autre source locale des quotas (ni transcripts, ni journaux de Cursor, ni caches de Claude Code) ; le jeton OAuth du trousseau reste exclu.
+- **« En cours » à l'accent** : en gris neutre, une session qui tourne ne se distinguait pas d'une au repos (retour d'Elouan). Pastille et anneau passent à `run` / `run-soft` ; sur une ligne sélectionnée de la barre latérale (fond accent), l'anneau passe en `on-run`. Charte mise à jour.
+- **Aperçu du signal** : Réglages › Général montre la pastille « En attente », le compteur et le bouton Autoriser avec la couleur et le style choisis ; le signal ne se voit sinon que quand une demande attend. Le bleu reste l'accent du Mac.
+- **Signature** : `bundle.sh` signe ad hoc avec une exigence désignée `identifier "app.mirador.Mirador"` au lieu du hachage de la fabrication, pour que macOS garde l'enregistrement de l'écran et l'Accessibilité d'une fabrication à l'autre (une autorisation donnée à une fabrication précédente restait cochée mais refusée).
+- **Certificat Apple Development** (7 décembre 2026) : Elouan a créé un certificat gratuit (Apple ID, « Personal Team », sans le programme à 99 $). Il manquait l'autorité intermédiaire Apple WWDR G3 dans le trousseau (seule l'ancienne, expirée en 2023, y était) : ajoutée après vérification de sa chaîne jusqu'à l'Apple Root CA. `bundle.sh` signe désormais avec ce certificat ; le trousseau et les autorisations reconnaissent l'app par l'équipe, plus par l'empreinte de chaque fabrication.
+- **Filtres de la vue d'ensemble** : état (Tous, En cours, À relire, Au repos, Erreur, avec leur nombre ; un état absent n'a pas de bouton), client (menu), texte (nom, client, dossiers ; casse et accents ignorés). État et client gardés d'un lancement à l'autre, pas le texte. Filtrage en Swift, comme la recherche des réglages : à passer dans le cœur si l'app Windows/Linux en veut.
+- **`mirador pick "<demande>"`** : le CLI demande à l'app lancée (socket, `PickProject`) de faire tourner son choix du projet avec ses clés et ses réglages, et affiche ce que chaque étape a répondu. Rien n'est lancé ; Apple à part (il tourne en Swift). Sert à essayer Jev et Haiku sans l'interface.
+
+## Tags de workspace
+
+- **Pourquoi** : Elouan n'a pas le même usage en freelance, chez lui ou sur ses projets perso ; épingler et masquer ne suffisent pas. Les tags sont les siens, rien n'est deviné.
+- **Cœur** : colonne `workspaces.tags` (liste JSON, migration 6), nettoyée par `tags::normalize` (espaces, une seule graphie à la casse et aux accents près, 32 caractères, 8 tags au plus). Poser un tag valide le workspace, comme épingler ; la détection n'y touche pas. `workspace_tags()` compte les tags des workspaces non masqués. CLI : `mirador workspaces tag <n°> <tag>…` (sans tag : les retire).
+- **App** : clic droit › Tags (cocher, « Nouveau tag… »), ligne de tags sous le titre de la page du workspace (« × » pour retirer), puces sur les cartes. Un seul filtre par tag, partagé par la vue d'ensemble et la barre latérale et gardé d'un lancement à l'autre ; ce qui attend une réponse reste toujours affiché.
+- **Linear intégré, navigation** : une barre au-dessus de la vue (précédent, suivant, recharger, adresse, « Ouvrir dans le navigateur », menu « Accueil de Linear » et « Effacer la connexion… »). Après un mauvais compte Google, « Effacer la connexion » vide les données web de Mirador (seule la vue Linear s'en sert) et revient à la page de connexion. Se connecter dans le navigateur ne connecte pas la vue : les cookies ne sont pas partagés.
+
+
+## Quotas demandés à Claude Code
+
+- **Problème** : la ligne d'état reçoit les quotas, mais elle ne tourne que dans le terminal. L'extension de Cursor reçoit aussi les quotas à chaque réponse (`rate_limit_event`), mais elle les passe à son panneau sans les écrire nulle part. `cachedUsageUtilization` dans `~/.claude.json` n'est rafraîchi que par `/usage` : la copie trouvée datait de six jours.
+- **Solution** (`core/src/usage_probe.rs`) : Mirador lance Claude Code sans message et lui envoie la requête de contrôle `get_usage`, celle de `/usage`. Il lit la réponse, puis Claude Code s'arrête. L'appel prend environ 2 s.
+  - Arguments : `claude -p --input-format stream-json --output-format stream-json --verbose --no-session-persistence --safe-mode --strict-mcp-config --settings {"disableAllHooks":true}`.
+  - Aucun message n'est envoyé à Claude et aucun token n'est dépensé. Mirador ne lit pas le jeton du compte : Claude Code interroge Anthropic avec le sien.
+  - Hooks coupés : aucune fausse session n'apparaît dans Mirador (vérifié). Rien n'est enregistré.
+  - Ce n'est pas « faire travailler Claude » au sens de la règle du projet. Le réglage « Quotas demandés à Claude Code » (Intégrations) est actif par défaut et peut être coupé.
+- **Rythme** : toutes les 2 min tant qu'une session travaille ou a travaillé dans les 15 dernières minutes, toutes les 20 min sinon. Pas de nouvelle demande quand un relevé plus récent existe déjà, par exemple celui de la ligne d'état d'une session du terminal.
+- **Risque** : Claude Code marque `get_usage` comme expérimental. Une réponse illisible est écartée, et l'erreur s'affiche dans le chat et dans Intégrations.
+
+## Tokens par session
+
+- **Lecture** (`core/src/transcript/tokens.rs`) : le `usage` de chaque réponse de Claude, tiré des transcripts. Une réponse s'étale sur plusieurs lignes qui portent le même `message.id` ; elle ne compte qu'une fois, sa dernière ligne l'emporte. Les fichiers des sous-agents (`<session>/subagents/`) s'ajoutent au total.
+- **Contexte** : ce que la dernière réponse de la conversation principale a lu (entrée, lecture du cache, écriture du cache). Il baisse après une compaction.
+- **Coût mesuré sur ce Mac** : 16 transcripts et 69 fichiers de sous-agents sur 7 jours, soit 1 Go. La première lecture prend 1,06 s ; ensuite, seul ce qui s'ajoute est lu, en moins de 1 ms toutes les 3 s.
+- **Affichage** : « 1,2 M tokens · contexte 84 k » sous la session (page du workspace) et dans l'en-tête du chat. Le détail apparaît au survol : cache lu, cache écrit, tokens produits, tokens envoyés, nombre de réponses. Le cache lu domine : une longue session dépasse le milliard de tokens (« 1,8 Md »).
+
+## Trousseau et signature
+
+- **Cause des demandes répétées** : l'app est signée ad hoc. Pour le trousseau, son identité est alors l'empreinte du binaire (`cdhash:` dans la liste de partition des éléments). Chaque build en change, donc macOS redemande l'accès aux clés. Sur ce Mac, 7 empreintes avaient été autorisées une par une. L'exigence désignée par identifiant règle les autorisations TCC, mais pas le trousseau.
+- **Correctif** : signer avec un certificat « Apple Development », gratuit avec un identifiant Apple dans Xcode, sans compte développeur payant. Le trousseau reconnaît alors l'équipe (`teamid:`), et chaque build sera accepté.
+  - `bundle.sh` prend le premier certificat de ce type, ou `MIRADOR_SIGN_IDENTITY` s'il est défini. Sans certificat, il signe ad hoc et le dit.
+  - Un certificat auto-signé n'aide pas : sans identifiant d'équipe, le trousseau retombe sur l'empreinte (vérifié).
+- **Affichage** : quand macOS refuse de donner une clé, Réglages › Clés API indique « Clé dans le trousseau, accès refusé par macOS » avec « Réessayer », au lieu d'un champ vide qui faisait croire la clé perdue.
+
+## Quotas : toutes les fenêtres du forfait
+
+- **Fenêtres lues** : `get_usage` donne `five_hour` (Pro et Max), `seven_day`, et selon le forfait `seven_day_opus` et `seven_day_sonnet`. Mirador montre chacune quand elle existe : « 5 heures », « Semaine », « Semaine · Opus », « Semaine · Sonnet ».
+- **Cas d'Ultra** : ce forfait n'a pas de fenêtre de 5 heures, d'où une seule fenêtre ici.
+- **Ligne d'état** : celle du terminal ne donne que la fenêtre de 5 heures et la semaine.
+
+## Équivalent API d'une conversation
+
+- **Ce que c'est** : un clic sur « 1,2 M tokens · contexte 84 k » montre ce que les tokens coûteraient facturés par l'API d'Anthropic. Le détail est donné par modèle et par sorte de token : cache lu, cache écrit, produits, envoyés, recherches web. Un abonnement ne paie pas ce montant : c'est un repère.
+- **Tarifs** (`core/src/pricing.rs`) : ceux de platform.claude.com/docs/en/about-claude/pricing, lus le 7 décembre 2026. La date du relevé s'affiche avec le chiffre.
+- **Règles de prix**, appliquées réponse par réponse :
+  - Écriture du cache : 1,25 fois le prix d'entrée pour la durée de 5 min, 2 fois pour 1 h. Claude Code utilise 1 h, et les transcripts donnent la répartition (`cache_creation.ephemeral_1h_input_tokens`).
+  - Lecture du cache : prix propre à chaque modèle (Opus 5.5 : 0,20 $).
+  - Haiku 5.5 est plus cher pour une requête de plus de 100 000 tokens.
+  - Le mode rapide double les prix ; l'inférence limitée aux États-Unis ajoute 10 %.
+  - Une recherche web coûte 0,01 $.
+- **Modèle inconnu** de la table : « tarif inconnu », sans être compté dans le total.
+- **Sur ce Mac** : la plus longue session (1,8 milliard de tokens, presque tout en cache relu) vaut environ 640 $.
+
+## Plusieurs éditeurs
+
+- **Registre** (`core/src/editors.rs`) :
+  - **Famille VS Code** : Cursor, VS Code, VS Code Insiders, Windsurf, VSCodium, Kiro, Antigravity et Trae dans une table. Tout autre fork installé est trouvé par son `Contents/Resources/app/product.json` (nom, bundle, schéma du lien, commande, dossiers).
+  - **IDE JetBrains et terminaux** (Terminal, iTerm, Ghostty, Warp, WezTerm, kitty, Alacritty) : reconnus comme apps hôtes d'une session.
+  - **Sur ce Mac** : Cursor (avec l'extension Claude Code), Kiro et Antigravity.
+- **L'extension** : son lien `<schéma>://anthropic.claude-code/open` fonctionne dans tout fork qui l'a installée. Elle ne regarde pas le schéma (lu dans son code).
+- **App hôte d'une session** :
+  - Le hook transmet `__CFBundleIdentifier`, `VSCODE_PID`, `VSCODE_IPC_HOOK`, `TERM_PROGRAM` et `TERMINAL_EMULATOR`. Rien de secret.
+  - Le cœur tranche dans cet ordre : le dossier de l'éditeur dans `VSCODE_IPC_HOOK`, le programme de `VSCODE_PID`, le bundle, puis le terminal.
+  - Le bundle passe après parce qu'un éditeur lancé depuis un terminal peut hériter du bundle de ce terminal.
+  - `CLAUDE_CODE_ENTRYPOINT` ne distingue pas les forks : il vaut toujours `claude-vscode`.
+  - Le résultat est rangé dans la table `session_hosts` (migration 7).
+- **Où s'ouvre un workspace** : dans l'éditeur de sa dernière session tenue dans un éditeur, sinon dans l'éditeur par défaut. « Ouvrir » sur une session ramène son app ; pour un terminal, l'app revient au premier plan.
+- **Où démarre une nouvelle session** : dans l'éditeur du workspace s'il accepte le lien de l'extension, sinon dans l'éditeur par défaut (`launch_editor_name`).
+- **Titres de fenêtre** : Antigravity met le dossier en premier ; les règles en tiennent compte grâce à l'éditeur de chaque fenêtre.
+- **Fenêtres suivies** (vignettes, mise au premier plan) : celles des éditeurs choisis. Sans choix, ce sont les éditeurs trouvés avec l'extension Claude Code, plus l'éditeur par défaut.
+- **Premier lancement** : une fenêtre liste les éditeurs installés et coche ceux qui ont l'extension. Elle fait choisir l'éditeur des nouvelles sessions, puis propose « Terminer et connecter Claude Code ». « Passer » garde les réglages par défaut. Réglages › Éditeurs › « Relancer la configuration » la rouvre.
+- **Windows et Linux** : l'app Tauri a les mêmes écrans. Elle trouve les éditeurs par leur dossier de configuration ; le `product.json` n'est lu que sur Mac pour l'instant.
+
+## Demande validée dans l'éditeur
+
+- **Constat** : une autorisation validée dans Cursor restait affichée dans Mirador jusqu'à la fin de la commande. La base le montre : demandes réglées 130 à 170 s après leur arrivée, à la seconde où le résultat de l'outil s'écrit.
+- **Cause** (lue dans le code de Claude Code 2.1.337) : quand la réponse vient de l'éditeur, Claude Code n'arrête pas le hook `PermissionRequest`. Il le laisse tourner jusqu'à `PostToolUse`. Il ne l'interrompt que quand le tour est interrompu, ce qui arrive avec un refus. Aucun événement ne signale une acceptation, et rien ne s'écrit dans le transcript à ce moment-là. `PermissionDenied` ne concerne que les refus du mode automatique.
+- **Solution** (`hook/src/editor_answer.rs`) : pendant son attente, un hook Bash regarde toutes les 0,7 s les processus enfants de Claude Code (`ps -A -ww -o ppid=,command=`). Une commande acceptée y démarre aussitôt : `/bin/zsh -c source … && eval '<commande>' …`. Dès qu'elle apparaît, le hook envoie `AnsweredInEditor` à Mirador, qui range la demande « réglée ailleurs », puis il s'arrête sans décision.
+  - Le processus Claude Code est le parent du hook, ou son grand-parent quand le hook passe par un shell.
+  - Vérifié sur les vrais processus : la commande d'arrière-plan de cette session est retrouvée sous Claude Code (pid 53519).
+- **Les autres outils** (Edit, Write, WebFetch) finissent vite : `PostToolUse` suffit. Un refus dans l'éditeur interrompt le tour, ce qui coupe le hook, et Mirador le voit tout de suite.
+
+## Couleur d'accent
+
+- **Constat** : la couleur du signal ne colore que ce qui attend une réponse (encoche, « En attente », Autoriser). Tout le reste suivait le bleu du Mac : changer la couleur ne changeait presque rien tant que rien n'attendait.
+- **Ajout** : « Couleur d'accent » (Réglages › Général). Par défaut, elle suit l'accent du Mac ; sinon, elle prend une teinte du nuancier. Elle colore les boutons principaux, « En cours », les interrupteurs, les cases, les liens, l'anneau de focus et les contrôles système (`.tint`).
+  - Le cœur dérive ses variantes comme celles du signal (`derive_palette`) : fond, fond doux, texte sur le fond.
+  - Côté Mac, `gen-colors.py` rend `run`, `run-soft`, `on-run` et `focus-ring` calculés.
+  - L'app Tauri pose `--run`, `--run-soft` et `--on-run`.
+- **Le signal garde son rôle** : ce qui attend une réponse ressort toujours, même avec un accent choisi.
+
+## Performance : pas de boucle d'animation dans la fenêtre
+
+- **Mesure** : Mirador prenait 52 à 73 % d'un cœur en continu, et Mission Control (F3) saccadait.
+- **Cause** (profil `sample`) : le fil principal recalculait sans cesse la mise en page de la fenêtre, barre d'outils comprise. En cause, l'anneau « En cours » qui tournait (`repeatForever`, 4 s le tour) dans la barre latérale, les cartes et le compteur de la barre d'outils, et la pastille d'« En attente » qui pulsait à 30 images/s. Sur Mac, SwiftUI redessine alors toute la fenêtre à chaque image.
+- **Correctif** : l'anneau « En cours » est immobile, et la pastille de la fenêtre aussi. Seule l'encoche, sa propre petite fenêtre, garde la pulsation quand une demande attend. La charte est mise à jour (`docs/charte/README.md`).
+- **Après** : environ 1 % de CPU au repos (pic 6 %), 155 Mo de mémoire. Pour comparaison, au même moment, les cinq processus de rendu Electron de Cursor occupaient 1,9 Go.
+
+## Chat : commandes, sorties et modifications
+
+- **Source** : chaque résultat d'outil arrive dans une ligne plus loin dans le transcript que son appel, et désigne cet appel par `tool_use_id`. Claude Code y garde aussi `toolUseResult`, avec la sortie d'une commande (`stdout`, `stderr`) et le patch d'une modification (`structuredPatch` : des blocs de lignes `+`, `-` et ` `).
+  - Mirador ne lit que ces champs : le fichier entier que garde une modification (`originalFile`) est sauté sans être chargé.
+  - Le lecteur relie chaque résultat à son appel, quel que soit l'ordre de lecture (en avançant ou en remontant).
+- **Affichage** : une modification montre « +N −M » sur sa ligne. Dépliée, la ligne montre la commande ou le chemin, puis le diff en couleurs (les 40 premières lignes, puis « Tout afficher »), ou la sortie (24 lignes, en rouge pour une erreur).
+  - Sans patch gardé, le diff vient de l'appel lui-même (`old_string` et `new_string`, ou le contenu écrit).
+  - Côté cœur, une sortie est coupée à 200 lignes et un diff à 400.
+- **Chargement par tranches** : le chat lit les 60 derniers messages, puis 60 de plus chaque fois que le fil arrive en haut. Le message qui était en haut reste à sa place.
+  - Mesuré sur une conversation de 56 Mo : le cœur lit 60 messages en 3,5 ms et 200 en 9 ms. La lenteur venait du dessin de 200 messages d'un coup, pas de la lecture.
+- **Windows et Linux** : l'app Tauri n'a pas encore le chat ⌘K, qui reste à porter.
+
+## Vignettes et Mission Control
+
+- Les vignettes ne se rafraîchissent que quand Mirador est l'app active. Avec F3, la fenêtre de Mirador redevenait visible et la capture des fenêtres de l'éditeur reprenait pendant l'animation.
+
+## Refonte visuelle : direction « tour de contrôle »
+
+- **Méthode** : skill unslop (heydamir, CC BY 4.0). Audit de la fenêtre, direction en cinq lignes, puis maquettes sur un canevas avant de toucher au SwiftUI.
+  - Canevas : https://claude.ai/artifact/Fo7SbTk3K7znYWxhMM3Pfv. Il contient 8 écrans : la fenêtre principale, la page d'un workspace, les conversations ⌘K, Linear, Réglages › Général, Réglages › Encoche, l'encoche et le premier lancement.
+- **Direction** : Mirador montre ce que font les sessions Claude Code et ce qui attend une décision. Caractère vigilant, posé, précis. Univers d'une tour de contrôle la nuit.
+- **Signature** : la bande, à la manière d'une fiche de vol. À gauche, un onglet d'état avec l'indicatif du workspace en mono (`VAL·TOURNÉES`). Le reste est découpé en cases chiffrées : modèle, contexte, tokens, coût API.
+- **Deux temps forts** : la demande en attente, en bande orange, et la frise de la journée (l'activité par workspace ou par session, avec les décisions attendues).
+- **Validé par Elouan** :
+  - l'orange de la charte comme couleur par défaut, que l'on peut toujours changer dans les réglages ;
+  - le verre aussi sur le contenu, qui donne de la profondeur (« Réduire la transparence » du Mac le remplace par des fonds pleins) ;
+  - les vignettes en direct des fenêtres de l'éditeur, qui restent : sur la vue d'ensemble et en grand sur la page du workspace.
+- **Une seule « Couleur »** (validé) : elle change à la fois le signal (ce qui attend une réponse) et l'accent (« En cours », sélection, interrupteurs, focus). Orange de la charte par défaut, 9 teintes. Les réglages « Couleur du signal » et « Couleur d'accent » fusionnent.
+  - « En attente » et « En cours » ont alors la même couleur : la forme les distingue (carré plein ou anneau ouvert), et le mot aussi.
+  - En clair, l'accent prend la version texte de la couleur (plus foncée), pour rester lisible sur fond blanc.
+- **Maquettes ajoutées** : Linear (tableau et liste), Réglages › Encoche (aperçu selon le nombre de cartes) et le premier lancement (choix des éditeurs, puis ce que change « Connecter Claude Code »).
+
+## Chat ⌘K : les mêmes possibilités que Claude Code
+
+Mirador est une surcouche à Claude Code : son chat doit offrir les mêmes gestes que le panneau de l'éditeur (demandé par Elouan, maquette « Conversations ⌘K »).
+- **Modèle et effort**, choisis depuis le champ de saisie.
+- **`@`** pour mentionner un fichier du workspace, **`/`** pour les commandes : celles de Claude Code, celles de l'utilisateur et celles du projet.
+- **Fichiers et images** à déposer sur le champ, ou à joindre avec le trombone.
+- **« Liens et fichiers »** : un bouton de la conversation ouvre la liste de tous les liens et fichiers échangés, dans l'ordre d'envoi, avec qui les a envoyés (Moi ou Claude) et ce qui leur est arrivé (lu, modifié, créé). Filtre Tout, Fichiers ou Liens ; un clic ramène au message.
+- **À étudier avant de coder** : le message de suivi passe aujourd'hui par la conversation ouverte dans l'éditeur. Il faut vérifier comment y faire passer le modèle, l'effort (`/model` et équivalents), les mentions et les fichiers joints. Une image déposée devra sans doute être copiée dans un dossier temporaire du projet, puis citée par son chemin. La liste des liens et fichiers se lit dans le transcript, côté cœur Rust.
+
+## Refonte, étape 1 : fondations et « Aujourd'hui »
+
+- **Surfaces** : nouveaux jetons dans la charte (`panel`, `panel-edge`, `glass-page`, `glass-panel`, `glass-panel-edge`, `glass-highlight`, `glass-sunken`, `grid`, `segment`, `segment-live`), repris des maquettes. `Palette.swift` est régénéré depuis `tokens.json`.
+- **Réglage « Verre »** (Réglages › Général) : « Barres seulement » ou « Aussi le contenu », ce second choix par défaut. Avec le verre, la page laisse passer le bureau flouté par le système, et les panneaux sont translucides : filet clair, reflet d'un point en haut, ombre douce dessous. « Réduire la transparence » du Mac l'emporte. Le réglage est rangé dans le cœur (`glass_content`).
+- **Bande** (`Strip`) : onglet de 160 pt avec l'indicatif et la nature de la demande, contenu, cases chiffrées à droite à partir de 760 pt de large. Les cases donnent le modèle (celui qui a coûté le plus dans la session), le contexte, les tokens et le coût API, avec les chiffres courts du cœur.
+- **Indicatif** (cœur, `present::callsign`) : 3 lettres du client, puis le nom en 14 lettres au plus, coupé entre deux mots. Les petits mots sont retirés (« Gestion de flotte » → `GESTION-FLOTTE`).
+- **Formats dans le cœur**, pour l'app Windows/Linux aussi : `duration_label` (« 1 h 25 »), `clock_label` (« 18:20 »), `day_label` (« lundi 7 décembre »), chiffres courts des tokens, pourcentage et reprise de l'usage du forfait.
+- **« Aujourd'hui »** remplace « Vue d'ensemble ». Dans l'ordre :
+  - les demandes en attente, en bandes ;
+  - les sessions, en tableau ; les colonnes se retirent quand la fenêtre est étroite ;
+  - les vignettes des fenêtres ouvertes ;
+  - tous les workspaces, en liste compacte avec les filtres ;
+  - « Non classé », en bandes.
+  La barre d'outils porte le titre, la date, « Nouvelle tâche » (⌘ K) et les compteurs en chiffres simples. La barre latérale finit par « Forfait Claude » : 5 heures, semaine et heure de reprise.
+- **Formes d'état** : carré plein pour « En attente », anneau ouvert pour « En cours », coche pour « À relire », tiret pour « Au repos », triangle pour « Erreur ». Les boutons ont des coins de 8 pt. Les liens « Ouvrir dans… » sont en encre discrète, la couleur restant réservée à ce qui attend et à ce qui tourne.
+- **Vignettes des workspaces à plusieurs dépôts** (signalé par Elouan) : un workspace `.code-workspace` et un dossier parent du même nom (`atelier` et `Atelier`) recevaient la même note pour la fenêtre « … — atelier (Workspace) ». À égalité, la fenêtre n'allait à personne. Désormais le suffixe « (Workspace) » ou « (Espace de travail) » désigne le workspace qui a un fichier `.code-workspace`, et un dossier du même nom compte moins.
+- **Pas encore fait** :
+  - la frise de la journée (étape 2) : il faut d'abord que le cœur garde les segments d'activité, les attentes et les tokens par jour ;
+  - les entrées « En attente » et « Sessions » de la barre latérale, qui doivent faire défiler la page jusqu'à leur section.
+
+## Dictée et chat détachable (demandés pour plus tard)
+
+- Étude complète dans `docs/etude-dictee-et-chat-detache.md`.
+- **Dictée** :
+  - Une clé Claude ne sert à rien, l'API ne prend pas l'audio.
+  - La dictée de Claude Code passe par le compte claude.ai et n'a pas d'API publique : Mirador ne peut pas la reprendre sans lire le jeton OAuth, ce qui est interdit.
+  - Le moteur d'Apple est écarté par Elouan : il écorche le français mêlé d'anglais et les mots du projet.
+  - Piste retenue pour l'essai : un service en ligne avec une clé, appelé par le cœur Rust (donc aussi sous Windows et Linux), nourri du vocabulaire du workspace. ElevenLabs Scribe en tête pour la qualité, OpenAI le plus discret sur les données. Sans clé : Whisper en local.
+  - Avant de coder : un essai à l'aveugle sur une vingtaine de phrases d'Elouan.
+  - À décider par Elouan : le service, la relecture par Claude Haiku (ce serait une nouvelle exception à « Mirador ne fait jamais travailler Claude »), l'envoi des noms de fichiers des projets clients, Whisper sans clé, le geste du micro.
+  - Un texte dicté n'est jamais envoyé tout seul.
+- **Chat détachable** : une fenêtre `NSPanel` qui partage l'état du chat, avec « Toujours au premier plan » et sa position gardée. Il ne doit jamais y avoir deux chats ouverts à la fois.
+
+## Dépôt public
+
+- Remote `origin` : https://github.com/elouanb7/mirador. Rien n'a encore été poussé.
+- Avant chaque commit, on vérifie qu'aucun secret ne part (demande d'Elouan).
+- Premier contrôle :
+  - aucune vraie clé, seulement des clés factices dans les tests ;
+  - le `.gitignore` couvre maintenant `.env`, les bases, les `*.bak`, les fichiers de signature et `settings.local.json` à tout niveau ;
+  - des noms de clients qui semblent réels restent dans la charte, les tests du cœur et ce fichier : il faut décider s'ils restent avant de publier.
+
+## Questions de Claude, vignettes et barre latérale (retours du 7 décembre)
+
+- **Réponses détaillées** : chaque réponse d'une question montre sa description sous son titre, comme dans Claude Code. Quand des réponses ont un aperçu (maquette ASCII, extrait de code), il s'affiche en mono à droite, celui de la réponse survolée. L'aperçu de la réponse choisie repart vers Claude dans `annotations`, comme le fait Claude Code.
+- **« Autre réponse »** : une dernière ligne devient un champ au clic. ↩ envoie le texte comme réponse ; à plusieurs choix, il s'ajoute aux réponses cochées.
+- **« Contexte »** : un bouton discret dans l'en-tête de la bande ouvre ce que Claude a écrit juste avant la demande (ses textes depuis le dernier message de l'utilisateur, sans les outils). Le cœur le lit dans la transcription (`request_context`) ; au-delà d'une douzaine de lignes, la boîte défile, calée sur la fin.
+- **Question commencée dans l'éditeur** : Mirador ne peut pas reprendre à l'étape 3 sur 4. Claude Code ne transmet les réponses qu'une fois toutes données, et une réponse de Mirador remplace tout le questionnaire. Proposé : des onglets pour aller à n'importe quelle question et refaire vite les premières (à valider).
+- **Vignettes** : toutes dans un cadre 16:10, la fenêtre calée par le haut. Avant, chaque vignette prenait les proportions de sa fenêtre et les légendes d'une rangée n'étaient pas alignées.
+- **Barre latérale** : remplacé le même jour par l'ordre des messages de l'utilisateur (section suivante).
+- **Pagination, clic sur une session, voile derrière le chat** : faits (section suivante).
+
+## Ordre des listes, relecture et refonte fusionnée (7 décembre, suite)
+
+- **Ordre des listes** (demande d'Elouan) : sessions, conversations, vignettes et workspaces de la barre latérale suivent l'heure du dernier message de l'utilisateur, pas l'activité de Claude, qui écrit sans arrêt et faisait tout bouger. Seul ce qui attend (autorisation, question) remonte en tête. Puis le nom. Le cœur garde `last_prompt_at` par session (hook `UserPromptSubmit`, ou dernier message trouvé dans la transcription) et donne l'ordre (`present::session_order`, `sidebar_order`) : Windows et Linux rangent pareil.
+- **« À relire » → « Au repos »** : dès que la session est ouverte depuis Mirador (éditeur, conversation dans le chat), sinon au bout de 24 h. Une session mise au repos le reste tant que rien de nouveau ne s'y passe.
+- **Raccourcis** : une seule touche dessinée par raccourci, « ⌘K », comme dans les menus de macOS. Deux carrés « ⌘ » « K » se lisaient comme deux touches l'une après l'autre.
+- **Encoche** : 560 pt de large. Les questions y ont aussi la description des réponses, l'aperçu de celle survolée (sous la liste, faute de place), « Autre réponse » et « Contexte ».
+- **Aujourd'hui** : pagination par le cœur (`paging`) ; 4 demandes, 10 sessions, 12 workspaces, 6 sessions non classées par page. Un clic sur une session ouvre sa conversation dans le chat ; l'indicatif, son workspace.
+- **Journée** : la frise vient des horodatages des transcriptions, gardés 48 h par minute.
+- **Réglages** : navigation à gauche, contenu centré, 960 pt au plus.
+- **Linear** : un workspace choisi à la main l'emporte sur la route de l'équipe.
+- **Chat ⌘K** :
+  - Voile sur la fenêtre (assombri et légèrement flouté, seulement assombri avec « Réduire la transparence ») ; un clic dessus ferme.
+  - Modèle et effort affichés, pas modifiables : le lien qui ouvre Cursor ne porte que le message et la session, et `/model` dans l'extension change le défaut de toutes les sessions.
+  - Fichiers joints et mentions `@` : ajoutés au message en `@chemin`, la syntaxe de Claude Code. Un fichier hors du projet est copié dans `<projet>/.mirador/attachments/` (ignoré par git, 20 Mo au plus, effacé après 7 jours), car lire hors du dossier demande une autorisation.
+  - Commandes `/` : un message de suivi peut maintenant commencer par une commande qui s'envoie telle quelle (commandes de l'utilisateur et du projet, skills, `/compact`, `/plan`, `/review`, `/security-review`, `/init`). Celles qui ouvrent une fenêtre dans l'éditeur sont grisées ; `/clear` n'est jamais proposé ; les commandes des plugins ne sont pas listées.
+  - « Liens et fichiers » : panneau repliable, son état est une préférence d'interface (gardée par l'app, pas dans les réglages du cœur). Une recherche web y figure par sa requête, sans adresse.
+  - Nouvelle dépendance du cœur : `ignore` (pour respecter `.gitignore` dans la liste des fichiers de `@`).
+  - Non vérifié dans le vrai Cursor : un suivi qui commence par `/review` ou qui porte une ligne `@fichier`.
+- **Tauri** : pas de flou du système derrière le chat (voile seulement).
+
+## Retours du 7 décembre (soir)
+
+- **« Images et liens »** (remplace « Liens et fichiers ») : seulement ce que Claude montre, c'est-à-dire les images (vues ou citées par un chemin dans son texte) et les liens qu'il écrit. Les pages visitées, les recherches et les fichiers créés n'y figurent plus. Filtres « Tout / Images / Liens ».
+- **Heure des conversations récentes** : celle du dernier message de l'utilisateur. Le cœur cherche ce message plus loin dans la transcription quand des images l'ont repoussé (jusqu'à 96 Mo depuis la fin). Il compte aussi les messages envoyés pendant que Claude travaille (`queued_command`).
+- **Journée** : la frise va d'une heure avant la première activité à une heure après la dernière (ou maintenant), par pas de 1, 2, 3 ou 4 h, avec 7 intervalles au plus.
+- **Workspaces de l'accueil** : ceux qui attendent d'abord, puis ceux qui tournent, puis ceux dont une fenêtre est ouverte, chaque groupe gardant l'ordre du cœur (`present::overview_order`). Le bouton « Ouvrir dans Cursor » devient l'icône de l'éditeur, avec un point comme dans le Dock quand une fenêtre du workspace est ouverte. Ce point n'apparaît que si les vignettes en direct sont activées (enregistrement de l'écran).
+- **Demandes dans la conversation** : quand la conversation d'une session est au premier plan dans le chat, ses demandes (autorisation, question) s'affichent au-dessus du champ de saisie et l'encoche ne les montre pas. Elles n'ont pas de son non plus. La réponse demande toujours un clic.
+- **Coller dans le chat** : images et fichiers collés deviennent des pastilles au-dessus du champ (« image.png 1462×682 ») ; un clic montre l'image.
+- **Commandes dans la conversation** : une commande réussie n'a que la coche ; le code n'apparaît que s'il n'est pas 0.
+- **Recherche des réglages** : elle trouve aussi les workspaces (nom, client, dossiers, masqués compris) et les règles d'autorisation.
+- **Règles** : cartes à plat, sans ombre.
+- **Tauri** : même chat (conversations, Images et liens, `@`, `/`, pièces jointes), bouton « Contexte », raccourcis en une touche, masquer les sessions inactives, pagination et ordre des workspaces par le cœur. Les couleurs viennent de `docs/charte/tokens.json` par un script, vérifié en CI (`tokens:check`).
+
+## Retours du 7 décembre (nuit)
+
+- **Sessions ponctuelles** : une session qu'aucun workspace ne couvre peut quitter « Non classé » sans qu'un workspace soit créé (« Ponctuelle ▾ » sur sa bande, clic droit dans Sessions sur Mac). Elle reste dans Sessions et dans les conversations, marquée « Ponctuelle », et ses demandes arrivent toujours dans l'encoche. « Toujours ponctuel dans ce dossier » ajoute le dossier exact, pas ses sous-dossiers, aux « Dossiers ponctuels » de Réglages › Workspaces ; un workspace qui couvre le dossier l'emporte toujours. « Sans workspace », dans le chat, lance la conversation dans un dossier libre (`~/Mirador` par défaut, créé au besoin) dont les sessions sont ponctuelles ; la détection ne propose jamais ces dossiers comme workspaces. Dans la Journée, les sessions ponctuelles ont leur propre ligne, « Ponctuel », après « Non classé ». Le choix fait sur une session est gardé dans SQLite ; les dossiers sont des réglages à part, pour qu'un ajout depuis une session n'entre pas en conflit avec l'enregistrement de Réglages.
+- **Images des messages de l'utilisateur** : dans la conversation, comme dans Claude Code, une pastille « image.png 735×112 » au-dessus du texte ; un clic montre l'image. Les images collées dans l'éditeur sont lues dans la transcription (en base64) et écrites une fois dans le cache de Mirador (`chat-images/`, effacé après 7 jours) ; celles jointes depuis Mirador (`@.mirador/attachments/…`) quittent le texte et deviennent des pastilles.
+- **Flèche vers le bas** : quand on remonte dans une conversation, un bouton rond ramène au dernier message.
+- **« Images et liens »** : un clic montre l'image ou ouvre le lien ; « Afficher dans la conversation » reste dans le menu du clic droit. Sous-titre « dans l'ordre d'envoi » retiré.
+- **Sous le champ de saisie** : plus de ligne d'aide (↩, ⇧↩, dépôt de fichiers) ; le bouton d'envoi garde son info-bulle.
+- **Coller** : ⌘V colle une capture ou des fichiers même quand le menu « Coller » ne les propose pas. Un texte de plusieurs mots qui vient avec son image (copie depuis un document, un tableur) se colle en texte.
+- **⌘Z dans le chat** : le champ a son propre historique d'annulation. Celui de la fenêtre survivait au champ et faisait planter l'app (annulation sur un champ détruit).
+- **Heure des workspaces** : « 15:07 » aujourd'hui, puis « hier », « avant-hier », « il y a 3 jours », « il y a 2 semaines », « il y a 4 mois » (jours du calendrier local, `present::day_or_clock`).
+- **Workspace refermé** : un workspace vu ouvert dans une fenêtre de l'éditeur compte comme ouvert à ce moment (`last_opened_at`), à l'ouverture comme à la fermeture. Refermé, il reste juste sous ceux qui sont ouverts au lieu de retourner page 2. L'ordre prend la plus récente des deux heures : dernier message de l'utilisateur, dernière ouverture. Sur Windows et Linux, les fenêtres ouvertes ne sont pas encore détectées.
+- **Tauri** : mêmes images, flèche, « Images et liens », collage, demandes dans la conversation (la fenêtre flottante ne les montre pas tant que la conversation est devant) et recherche des réglages (workspaces, règles). L'aperçu d'une image s'ouvre par-dessus le chat, pas en bulle.
+- **Réponse proposée** (option, arrêtée par défaut, dans Choix du projet) : quand le tour de Claude est fini et que son message se termine par « Fait / À valider / Suite », le champ de suivi montre en italique une réponse courte, et Tab l'écrit dans le champ pour la modifier. Rien ne part sans ↩ : c'est la deuxième exception à « Mirador ne fait jamais travailler Claude », elle propose du texte et n'envoie jamais rien. Jev trie d'abord ce que la fin du message attend (feu vert, choix, confirmation, information que seul l'utilisateur a, rien). S'il ne voit rien à répondre, Haiku n'est pas appelé. Sinon, Claude Haiku écrit une ou deux phrases sur le ton des derniers messages de l'utilisateur, sans rien inventer. Avec Jev seul, une formule courte (« Vas-y ») ; avec Haiku seul, pas de tri. Une seule demande par message, gardée en mémoire. Délais courts (2 s et 5 s), et une erreur ne donne simplement pas de proposition. Ne partent que les trois lignes, plus pour Haiku les 3 derniers messages de l'utilisateur coupés à 200 caractères ; le réglage le dit mot pour mot. **Tauri** : la commande et le champ sont prêts, mais rien ne s'affiche tant qu'il n'y a ni champ de suivi ni page Clés API.
+- **Grands écrans** : les pages (Aujourd'hui, workspace, Linear) vont jusqu'à 1 600 pt de large au lieu de 1 180 ; les colonnes souples des tables prennent la place. Colonne du coût élargie (« ≈ 278,80 $ » était coupé).
+- **Durées** : au-delà d'un jour, « 2 j », « 7 j 20 h » ; au-delà de 30 jours, « 2 mois » (`present::duration`).
+- **Icône de l'éditeur** : centrée dans sa ligne ; le point « ouvert » est dans la marge du bas et ne la pousse plus vers le haut.
+- **Page d'un workspace** : plus de champ « Message à Claude » dans les lignes de session ; les messages de suivi passent par le chat (⌘K).
+- **Début d'une session** : celui de la première ligne de sa transcription, même quand Mirador a d'abord reçu un hook plus tard (lancé après la session, hooks installés pendant). Ces sessions affichaient « moins d'une minute » de durée. Une durée sous la minute s'écrit « < 1 min ».
+- **Texte collé** : `<pasted_content id="…">…</pasted_content>` perd ses balises dans les titres et les messages ; le texte collé reste.
+
+
+## Retours du 8 décembre
+
+- **Fenêtre d'un dossier seul** : quand deux workspaces listent le dossier d'une fenêtre (un `.code-workspace` à deux dossiers et un workspace qui couvre tout le dossier parent), la fenêtre va au plus étroit (dossier le plus profond, puis le moins de dossiers) au lieu de n'aller à personne (`editor_windows::assign`). Une fenêtre « nord-connect » ouverte seule va au workspace « Infra » qui la liste, comme ses sessions. Sa vignette porte le nom du dossier (« nord-connect », icône dossier) et sa légende dit « ouvert seul » (`editor_windows::folder_opened_alone`), parce que ce n'est pas la fenêtre du `.code-workspace`.
+- **« Ouvrir dans Cursor » ramène la fenêtre ouverte** : partout (page du workspace, lignes, vignette), la fenêtre déjà ouverte sur le workspace passe devant (Accessibilité). Sans l'autorisation, Mirador ouvre le dossier que cette fenêtre montre seul, ce qui la ramène aussi, au lieu d'ouvrir le `.code-workspace` dans une nouvelle fenêtre.
+- **Changement de conversation** : le chat garde la dernière page lue des 16 dernières conversations ouvertes et lit d'avance les 10 plus récentes (3 par tour). Une conversation déjà lue s'affiche tout de suite et se met à jour ensuite. Une conversation jamais lue est lue avant la liste. Chaque conversation a son fil, qui s'ouvre en bas sans défilement visible. « Lecture de la conversation… » n'apparaît qu'après 300 ms.
+- **Usage dans le chat** : chaque fenêtre d'usage (5 heures, semaine) a sa barre, comme en pied de la barre latérale ; l'heure de reprise au survol. Mac et Tauri.
+- **Taille du chat** : sur un grand écran, il grandit surtout en hauteur (jusqu'à 1 080 pt, 86 % de la fenêtre) et un peu en largeur (1 200 pt), la colonne de lecture restant à 720 pt pour garder des lignes lisibles. Mac et Tauri.
+- **Vue d'ensemble** : la page d'accueil reprend ce nom (« Aujourd'hui » trompait dès qu'une session datait d'hier), avec l'icône grille de la charte. La case « Aujourd'hui » de la page d'un workspace garde son nom : elle compte bien la journée.
+- **Anonymisation** : plus aucun nom de client réel dans le dépôt (charte, tests du cœur, fixtures Linear, décisions). Les noms inventés reprennent ceux des aperçus (Atelier Nord, Studio Bleu, Commissions…).
+- **Dictée** : moteur d'Apple sur le Mac (SpeechAnalyzer, macOS 26), gratuit et local, relu par Claude Haiku en option. La dictée de Claude Code (`/voice`) passe par le compte claude.ai sans API publique : Mirador ne peut pas s'en servir. En option dans Réglages : ElevenLabs Scribe et Wispr Flow (clé API). Superwhisper n'a pas d'API : son propre raccourci écrit déjà dans le champ de Mirador. La dictée ne fait que remplir le champ, rien ne part sans ↩.
+- **Sessions sans éditeur (essai)** : 6 fenêtres Cursor prenaient environ 5,4 Go, les 9 sessions `claude` environ 1,9 Go. Réglages › Éditeurs › « Sans éditeur », désactivé par défaut. Mirador lance le `claude` de l'utilisateur, interactif (`claude --session-id <uuid> -- <demande>`), dans un pseudo-terminal à lui (`core/src/hosted/`, portable-pty et vt100, aussi pour Windows et Linux plus tard), avec l'environnement du shell de connexion. Le chat devient la fenêtre de la session : « Lancer dans Cursor / Mirador » sous la demande, puis le champ de suivi habituel (collage entre crochets puis Entrée), « Interrompre » (Échap), « Arrêter », « Reprendre dans Cursor ». Chaque message est tapé par l'utilisateur ; pas de `claude -p` ni d'Agent SDK. Les écrans bloquants du terminal (confiance dans le dossier, thème, serveur MCP, « Entrée pour continuer ») s'affichent en carte dans la conversation ; la touche ne part qu'au clic. « Reprendre dans Cursor » arrête d'abord le processus (raccroché, puis tué après 4 s) puis rouvre la même conversation (`session=<id>`, même transcription). Quitter Mirador arrête ces sessions. Les demandes de ces sessions ne sont jamais renvoyées à un éditeur.
+- **Onglets des questions** : quand Claude pose plusieurs questions d'un coup, un onglet par question (son titre court), une coche sur celles qui ont une réponse. Un clic sur une option l'enregistre et passe à la suivante sans réponse ; le choix multiple et « Autre » gardent leur bouton. Rien ne part avant « Envoyer les réponses », actif quand tout a une réponse ; une réponse modifiée perd sa coche jusqu'à confirmation. Une seule question : comme avant. Encoche, fenêtre, chat et Tauri (`QuestionFlowState`, `questionFlow.ts`).
+- **File de l'encoche** : quand les demandes ne tiennent plus en hauteur (de l'encoche au Dock), une seule reste ouverte (la plus ancienne, ou celle sous le pointeur, ou celle choisie) et les autres se replient en lignes de 36 pt (indicatif, titre, « Question · il y a 2 min »). Un clic en ouvre une et replie l'autre. Une demande trop haute à elle seule défile entre son en-tête et ses boutons. Même règle dans la fenêtre flottante de Tauri.
+- **Usage de Claude** : un clic sur « Forfait Claude » (barre latérale) ou sur les jauges du chat ouvre la page d'usage de claude.ai dans le navigateur (`usage::USAGE_PAGE_URL`). Mac et Tauri.
+
+## Dictée dans le chat (8 décembre)
+
+- **Geste** : un bouton micro dans la barre du champ, après « / », et ⇧⌘D (⌥⌘D masque le Dock). Pendant l'enregistrement : un petit point rouge fixe, le temps (« 0:07 ») et cinq barres qui suivent la voix, sans boucle. ↩, Échap, le bouton ou le bouton d'envoi arrêtent l'enregistrement ; le texte va au curseur, après ce qui est déjà écrit. Rien n'est jamais envoyé : ↩ ensuite, comme pour tout message. Arrêt automatique après 5 minutes.
+- **Moteur par défaut : Apple, sur le Mac** (SpeechAnalyzer et SpeechTranscriber, modèle téléchargé par AssetInventory au besoin ; SFSpeechRecognizer sur l'appareil quand SpeechAnalyzer manque). Langue du système, français sinon. Les mots entendus s'affichent en gris au curseur pendant la dictée, hors du brouillon et de l'historique d'annulation.
+- **En option, avec une clé dans Clés API** : ElevenLabs Scribe (`scribe_v3`, multipart) et Wispr Flow (WAV 16 kHz en base64, clé fournie par Wispr sur demande). L'audio part en entier à l'arrêt, envoyé par le cœur (`core/src/dictation`), donc aussi pour Windows et Linux. La clé est vérifiée sans rien dépenser : `GET /v1/models` pour ElevenLabs, un tiers de seconde de silence pour Wispr (un audio vide est refusé avant la clé).
+- **Superwhisper** : pas d'API ; son propre raccourci écrit déjà dans le champ de Mirador. Une ligne le dit dans Réglages › Dictée.
+- **Relecture par Haiku** (option, active par défaut dès qu'une clé Anthropic est là) : corrige termes techniques et anglais, ponctuation et erreurs évidentes, sans reformuler ni rien ajouter. « Relecture… » s'affiche pendant ce temps ; le texte relu remplace le texte dicté s'il n'a pas été touché, et ⌘Z revient au texte brut. Erreur, délai (5 à 15 s) ou réponse trop différente : le texte brut reste. C'est une troisième exception à « Mirador ne fait jamais travailler Claude » (après le choix du projet et la réponse proposée) : du texte proposé, jamais rien d'envoyé. La liste des exceptions de CLAUDE.md est à compléter.
+- **Réglages › Dictée** : un onglet de plus, les trois moteurs en liste (ce qui part où, la clé manquante), puis la relecture. Les clés restent dans Clés API.
+- **Autorisations** : micro demandé à la première dictée, phrases d'Info.plist en français ; reconnaissance vocale seulement pour SFSpeechRecognizer. Refusé : une phrase sous le champ et « Ouvrir Réglages Système ».
+- **Écart à la charte** : le point rouge de l'enregistrement est en `danger` sans triangle : choix de cette étape, à valider.
+- **Kyutai** (`stt-1b-en_fr`, anglais et français) : aucune API hébergée, ni chez Kyutai ni chez un fournisseur d'inférence ; il faudrait le télécharger (1 à 2 Go) ou tenir son propre serveur sur carte graphique. Apple reste le moteur du Mac ; Kyutai ne viendrait qu'en téléchargement facultatif si la qualité d'Apple déçoit.
+
+## Partie Tauri et ombre de l'encoche (8 décembre, suite)
+
+- **Ombre de l'encoche** : après une réponse, la fenêtre de l'encoche rétrécissait aussitôt et coupait l'ombre un instant. Ouverte, elle ne fait plus que grandir (sa partie vide est transparente et laisse passer les clics) ; elle reprend sa taille à la fermeture.
+- **Vue d'ensemble sans défilement surprise** : un clic sur « Sessions » (ou « En attente », « Non classé ») dans la barre latérale défile jusqu'à la section, puis est oublié. Avant, il restait en mémoire et chaque retour sur la page redéfilait jusqu'à « Sessions ». Tauri oubliait déjà la section à chaque navigation.
+- **« Autre projet » dans le chat** : le menu natif de macOS courait sur toute la hauteur de l'écran. À la place, une bulle de 280 pt de large : un champ « Filtrer » (nom ou client), puis neuf lignes environ qui défilent, le client à droite (utile pour deux projets au même nom). ↑↓, ↩, Échap. Tauri avait déjà une liste limitée à 280 px qui défile.
+- **Réglages Tauri** : onglets « Clés API » (Anthropic, TypeSafe, ElevenLabs, Wispr Flow, vérifiées avant d'être gardées dans le trousseau du système, jamais réaffichées) et « Dictée », interrupteur « Sans éditeur » dans Éditeurs, entrées de recherche. Pas de clé Linear : l'app Windows/Linux n'a pas de page Linear. Une clé que le trousseau ne rend pas parle de macOS sur le Mac seulement ; ailleurs : « Clé dans le trousseau du système, encore verrouillé ».
+- **Dictée sous Windows/Linux** : ElevenLabs et Wispr Flow seulement (`Engine::offered` dans le cœur). Aucun moteur n'est choisi d'office, puisque l'audio partirait chez un tiers : « Aucun moteur choisi » tant que l'utilisateur n'en a pas pris un. Capture par `cpal` dans `src-tauri` (WASAPI, ALSA servi par PulseAudio ou PipeWire) plutôt que `getUserMedia`, que WebKitGTK livre désactivé ; d'où `libasound2` pour le paquet deb. Conversion en PCM 16 kHz et placement du texte au curseur dans le cœur (`dictation/audio.rs`, `dictation/splice.rs`). Ctrl+Maj+D ; Ctrl+Z juste après la relecture revient au texte brut. La dictée marche aussi dans le champ d'une session sans éditeur.
+- **Sessions sans éditeur sous Windows/Linux** : même cœur que sur le Mac (`launch_hosted`, suivi, Interrompre avec Ctrl+., Arrêter, Reprendre dans l'éditeur, cartes des écrans bloquants, arrêt de toutes les sessions à la fermeture). Le suivi d'une session ouverte dans l'éditeur reste désactivé, avec une phrase : il faudrait automatiser le système pour coller dans l'éditeur.
+- **Pas encore fait côté Tauri** : « Ouvrir » depuis la fenêtre flottante n'ouvre pas encore le chat sur une session lancée dans Mirador. Rien n'a tourné sous Windows ni Linux (micro, trousseau, `claude`).

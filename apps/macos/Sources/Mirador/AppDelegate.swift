@@ -1,0 +1,159 @@
+import AppKit
+import MiradorCore
+
+/// Starts the core, the notch, the main window on demand, the global shortcut, the Dock icon and
+/// the menu bar item, and applies the settings (they live in the core).
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    private let model = AppModel()
+    private var notch: NotchController?
+    private var window: MainWindowController?
+    private var menuBar: MenuBarItem?
+    private var shortcut: GlobalShortcut?
+    private var registeredShortcut: String?
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        if let problem = model.start() {
+            let alert = NSAlert()
+            alert.messageText = "Mirador ne peut pas démarrer"
+            alert.informativeText = problem
+            alert.addButton(withTitle: "Quitter")
+            NSApp.activate()
+            alert.runModal()
+            NSApp.terminate(nil)
+            return
+        }
+        // A discreet sound when a request arrives (charter: « un son discret à l'arrivée »), the
+        // one chosen in Réglages › Encoche.
+        model.onNewRequest = { [weak self] in
+            guard let settings = self?.model.settings else {
+                NSSound(named: "Tink")?.play()
+                return
+            }
+            if settings.notchSound {
+                NSSound(named: settings.notchSoundName)?.play()
+            }
+        }
+        notch = NotchController(model: model)
+        notch?.onOpenWindow = { [weak self] in self?.showWindow() }
+        model.onOpenConversation = { [weak self] sessionId in self?.showConversation(sessionId) }
+        model.onSnapshot = { [weak self] snapshot in
+            self?.applySettings()
+            self?.updateMenuBar(snapshot)
+        }
+        model.refresh()
+        if shortcut == nil {
+            // ⌃⌥Espace when the settings could not be read (cahier des charges: raccourci global).
+            shortcut = GlobalShortcut { [weak self] in self?.showChat() }
+        }
+    }
+
+    /// Réglages › « Icône dans le Dock » and « Icône dans la barre des menus ». A Mac without a
+    /// notch keeps the menu bar item when both are off: Mirador would have no visible door.
+    private func applyPresence(_ settings: SettingsView) {
+        if settings.showInDock {
+            MainWindowController.becomeRegularApp()
+        } else if !(window?.isVisible ?? false), NSApp.activationPolicy() != .accessory {
+            NSApp.setActivationPolicy(.accessory)
+        }
+
+        let hasNotch = NotchController.geometry(of: NotchController.notchScreen()).hardwareNotchWidth > 0
+        let wantsMenuBar = settings.showInMenuBar || (!hasNotch && !settings.showInDock)
+        if wantsMenuBar, menuBar == nil {
+            menuBar = MenuBarItem(
+                onOpenApp: { [weak self] in self?.showWindow() },
+                onQuit: { NSApp.terminate(nil) })
+            updateMenuBar(model.snapshot)
+        } else if !wantsMenuBar, let item = menuBar {
+            item.removeFromMenuBar()
+            menuBar = nil
+        }
+    }
+
+    private func updateMenuBar(_ snapshot: CoreSnapshot) {
+        menuBar?.update(
+            pendingLabel: snapshot.pendingLabel,
+            pendingCount: snapshot.pending.count,
+            requests: snapshot.pending.map { (id: $0.id, label: $0.label, sentence: $0.sentence) },
+            onOpenRequest: { [weak self] _ in self?.showWindow() })
+    }
+
+    /// The sessions Mirador runs (Sessions sans éditeur) end with it: each gets the hang-up a
+    /// closed terminal sends, then the hard way after a few seconds. Mirador quits once they are
+    /// gone (at once when there are none).
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard model.core != nil, model.snapshot.sessions.contains(where: \.hosted) else { return .terminateNow }
+        Task {
+            await model.stopHostedSessions()
+            NSApp.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
+    }
+
+    /// A last pass when the quit did not go through `applicationShouldTerminate` (a session
+    /// started in the meantime): quick when none runs.
+    func applicationWillTerminate(_ notification: Notification) {
+        model.core?.stopAllHosted()
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        showWindow()
+        return true
+    }
+
+    private func showWindow() {
+        if window == nil {
+            window = MainWindowController(model: model)
+        }
+        window?.show()
+    }
+
+    /// A session Mirador runs: its conversation in the chat.
+    private func showConversation(_ sessionId: String) {
+        if window == nil {
+            window = MainWindowController(model: model)
+        }
+        window?.showConversation(sessionId)
+    }
+
+    /// The global shortcut: the window with the ⌘K chat open.
+    private func showChat() {
+        if window == nil {
+            window = MainWindowController(model: model)
+        }
+        window?.showChat()
+    }
+
+    /// Réglages: appearance, notch behavior, global shortcut. Called on every change of state.
+    private func applySettings() {
+        guard let settings = model.settings else { return }
+        ThemeState.shared.apply(
+            settings: settings,
+            light: model.signalPalette(dark: false),
+            dark: model.signalPalette(dark: true),
+            accentLight: model.accentPalette(dark: false),
+            accentDark: model.accentPalette(dark: true))
+        switch settings.appearance {
+        case .auto: NSApp.appearance = nil
+        case .light: NSApp.appearance = NSAppearance(named: .aqua)
+        case .dark: NSApp.appearance = NSAppearance(named: .darkAqua)
+        }
+        applyPresence(settings)
+        notch?.openOnHover = settings.notchOpenOnHover
+        notch?.hoverDelay = .milliseconds(Int(settings.notchHoverDelayMs))
+
+        if settings.globalShortcut != registeredShortcut,
+           let keys = GlobalShortcut.parse(settings.globalShortcut) {
+            shortcut?.unregister()
+            shortcut = GlobalShortcut(keyCode: keys.keyCode, modifiers: keys.modifiers) { [weak self] in
+                self?.showChat()
+            }
+            registeredShortcut = settings.globalShortcut
+            if shortcut?.isRegistered == false {
+                model.report(
+                    "Le raccourci \(settings.globalShortcut) est déjà utilisé par une autre app. "
+                        + "Un autre peut être choisi dans Réglages.")
+            }
+        }
+    }
+}

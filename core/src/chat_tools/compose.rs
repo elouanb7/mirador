@@ -1,0 +1,471 @@
+//! A chat message as Claude Code receives it, and what each way of sending can carry.
+//!
+//! Mirador has two ways in (docs/decisions.md, « Chat ⌘K ») and neither talks to a model:
+//!
+//! - a new session: the extension's link (`<editor>://anthropic.claude-code/open?prompt=…`)
+//!   pre-fills the request, the user sends it from the editor. The link takes `prompt` and
+//!   `session` only (https://code.claude.com/docs/en/vs-code, « URI handler »);
+//! - a follow-up: the message is pasted into the conversation open in the editor, then sent
+//!   (`follow_up`).
+//!
+//! What goes through both:
+//!
+//! - the text, and a `/` command at its start ([`super::commands`]);
+//! - files, as `@path` mentions: Claude Code includes a mentioned file's content (an image's
+//!   too, read like its `Read` tool does), and Claude reads it with its tools otherwise
+//!   (https://code.claude.com/docs/en/common-workflows, « Reference files and directories »,
+//!   « Work with images »: an image can be given by its path). A file of the project is
+//!   mentioned where it is. A file from elsewhere, or an image pasted into Mirador, is first
+//!   copied into the project, under `.mirador/attachments/`, ignored by git: Claude Code reads
+//!   the session's folder without asking, not the rest of the disk
+//!   (https://code.claude.com/docs/en/permissions, « Working directories »).
+//!
+//! What goes through neither: the model and the effort. The link has no parameter for them,
+//! and in a conversation `/model` and `/effort` open the extension's pickers (or are not in
+//! its menu) and save the choice as the default of every session
+//! (https://code.claude.com/docs/en/model-config). They are shown, read from the transcript,
+//! and changed in the editor.
+
+use super::links::ATTACHMENTS_FOLDER;
+use super::{Route, relative_to, resolved};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
+
+/// Largest file Mirador copies into a project.
+pub const MAX_ATTACHMENT_BYTES: u64 = 20 * 1024 * 1024;
+/// Mirador's copies are removed after this long.
+const KEEP_ATTACHMENTS: Duration = Duration::from_secs(7 * 24 * 3600);
+
+/// A model of the picker: Claude Code's alias and how it reads.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModelOption {
+    /// `opus`, as `/model` and `--model` take it.
+    pub alias: String,
+    /// « Opus 5.5 ».
+    pub label: String,
+    /// « par défaut », « plus rapide ».
+    pub detail: String,
+}
+
+/// An effort level of the picker.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EffortOption {
+    /// `xhigh`, as Claude Code writes it.
+    pub level: String,
+    /// « Très élevé ».
+    pub label: String,
+    /// 1 to 5, for its bars.
+    pub rank: u8,
+}
+
+/// The models of Claude Code's aliases (https://code.claude.com/docs/en/model-config).
+pub fn models() -> Vec<ModelOption> {
+    [
+        ("fable", "Fable 5.2", "le plus capable"),
+        ("opus", "Opus 5.5", "par défaut"),
+        ("sonnet", "Sonnet 5.5", "plus rapide"),
+        ("haiku", "Haiku 5.5", "le plus léger"),
+    ]
+    .into_iter()
+    .map(|(alias, label, detail)| ModelOption {
+        alias: alias.into(),
+        label: label.into(),
+        detail: detail.into(),
+    })
+    .collect()
+}
+
+/// The effort levels, lowest first.
+pub fn efforts() -> Vec<EffortOption> {
+    [
+        ("low", "Faible"),
+        ("medium", "Moyen"),
+        ("high", "Élevé"),
+        ("xhigh", "Très élevé"),
+        ("max", "Max"),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(i, (level, label))| EffortOption {
+        level: level.into(),
+        label: label.into(),
+        rank: i as u8 + 1,
+    })
+    .collect()
+}
+
+/// What the composer can carry for a way of sending, with a line for what it cannot.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Capabilities {
+    /// The model and the effort can be chosen from Mirador.
+    pub model_and_effort: bool,
+    /// Why not, in a line.
+    pub model_and_effort_help: String,
+    /// `@` mentions, files and images.
+    pub attachments: bool,
+    pub attachments_help: String,
+    /// What `/` offers.
+    pub commands_help: String,
+}
+
+pub fn capabilities(route: Route) -> Capabilities {
+    let (model_help, commands_help) = match route {
+        Route::NewSession => (
+            "Le lien de l'extension ne transmet que la demande : modèle et effort se choisissent dans l'éditeur.",
+            "La commande part pré-remplie avec la demande, envoyée depuis l'éditeur.",
+        ),
+        Route::FollowUp => (
+            "Modèle et effort se changent dans l'éditeur : /model y ouvre son sélecteur et en fait le réglage de toutes les sessions.",
+            "Les commandes qui ouvrent une fenêtre de l'extension se lancent dans l'éditeur.",
+        ),
+    };
+    Capabilities {
+        model_and_effort: false,
+        model_and_effort_help: model_help.to_string(),
+        attachments: true,
+        attachments_help: "Les fichiers hors du projet sont copiés dans .mirador/attachments, ignoré par git, puis cités avec @.".to_string(),
+        commands_help: commands_help.to_string(),
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ComposeError {
+    #[error("Le message est vide.")]
+    Empty,
+    #[error("Fichier introuvable : {0}")]
+    Missing(String),
+    #[error("{0} dépasse 20 Mo : il n'est pas joint.")]
+    TooLarge(String),
+    #[error("Copie impossible dans le projet : {0}")]
+    Copy(String),
+}
+
+/// The message as Claude Code gets it: the text, then a line of `@` mentions for the files
+/// of the project (`mentions`, relative to `folder`) and the joined files (`attachments`,
+/// absolute paths; those outside `folder` are copied into the project first). `folder`: the
+/// session's folder, or the one a new session starts in.
+pub fn compose(
+    folder: &Path,
+    text: &str,
+    mentions: &[String],
+    attachments: &[PathBuf],
+) -> Result<String, ComposeError> {
+    let text = text.trim();
+    let mut paths: Vec<String> = Vec::new();
+    for mention in mentions {
+        let mention = mention.trim().trim_start_matches('@');
+        if !mention.is_empty() && !paths.iter().any(|p| p == mention) {
+            paths.push(mention.to_string());
+        }
+    }
+    for attachment in attachments {
+        let path = stage(folder, attachment)?;
+        if !paths.contains(&path) {
+            paths.push(path);
+        }
+    }
+    let line = paths
+        .iter()
+        .map(|p| mention(p))
+        .collect::<Vec<_>>()
+        .join(" ");
+    match (text.is_empty(), line.is_empty()) {
+        (true, true) => Err(ComposeError::Empty),
+        (false, true) => Ok(text.to_string()),
+        (true, false) => Ok(line),
+        // After a command, the mentions are its arguments: on the same line.
+        (false, false) if text.starts_with('/') && !text.contains('\n') => {
+            Ok(format!("{text} {line}"))
+        }
+        (false, false) => Ok(format!("{text}\n\n{line}")),
+    }
+}
+
+/// `@src/a.ts`; `@"dossier avec espaces/a.md"` when the path has spaces.
+pub fn mention(path: &str) -> String {
+    if path.chars().any(char::is_whitespace) {
+        format!("@\"{path}\"")
+    } else {
+        format!("@{path}")
+    }
+}
+
+/// The path to mention for a joined file: where it is when inside the project, else its copy
+/// under `.mirador/attachments/` (created with a `.gitignore` that hides the whole folder
+/// from git; copies older than a week are removed).
+pub fn stage(folder: &Path, file: &Path) -> Result<String, ComposeError> {
+    let shown = file.display().to_string();
+    let meta = fs::metadata(file).map_err(|_| ComposeError::Missing(shown.clone()))?;
+    if !meta.is_file() {
+        return Err(ComposeError::Missing(shown));
+    }
+    let root = resolved(folder);
+    if let Some(inside) = relative_to(&resolved(file), &root) {
+        return Ok(inside);
+    }
+    if meta.len() > MAX_ATTACHMENT_BYTES {
+        return Err(ComposeError::TooLarge(file_name(file)));
+    }
+    let copy_error = |e: std::io::Error| ComposeError::Copy(e.to_string());
+    let attachments = root.join(ATTACHMENTS_FOLDER);
+    fs::create_dir_all(&attachments).map_err(copy_error)?;
+    let ignore = root.join(".mirador/.gitignore");
+    if !ignore.exists() {
+        fs::write(
+            &ignore,
+            "# Copies of files joined to Claude Code from Mirador.\n*\n",
+        )
+        .map_err(copy_error)?;
+    }
+    remove_old(&attachments);
+    let name = format!("{}-{}", stamp(), safe_name(&file_name(file)));
+    fs::copy(file, attachments.join(&name)).map_err(copy_error)?;
+    Ok(format!("{ATTACHMENTS_FOLDER}/{name}"))
+}
+
+fn file_name(path: &Path) -> String {
+    path.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "fichier".to_string())
+}
+
+/// A name a mention reads without quotes: letters, digits, `.`, `-`, `_`; the rest becomes
+/// `-`.
+fn safe_name(name: &str) -> String {
+    let mut safe: String = name
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || matches!(c, '.' | '-' | '_') {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    while safe.contains("--") {
+        safe = safe.replace("--", "-");
+    }
+    let safe = safe.replace("-.", ".");
+    let safe = safe.trim_matches('-').to_string();
+    if safe.is_empty() || safe.starts_with('.') {
+        format!("fichier{safe}")
+    } else {
+        safe
+    }
+}
+
+/// `20261207-174101`, local time.
+fn stamp() -> String {
+    chrono::Local::now().format("%Y%m%d-%H%M%S").to_string()
+}
+
+fn remove_old(folder: &Path) {
+    let Ok(entries) = fs::read_dir(folder) else {
+        return;
+    };
+    let now = SystemTime::now();
+    for entry in entries.flatten() {
+        let old = entry
+            .metadata()
+            .ok()
+            .and_then(|m| m.modified().ok())
+            .and_then(|t| now.duration_since(t).ok())
+            .is_some_and(|age| age > KEEP_ATTACHMENTS);
+        if old && entry.path().is_file() {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
+}
+
+/// What the word under the caret asks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TokenKind {
+    /// `@que`: a file of the project to mention.
+    Mention,
+    /// `/com` at the very start of the message: a command.
+    Command,
+}
+
+/// The word the caret is in, when it opens a list: its kind, what follows its `@` or `/`,
+/// and where it sits in the text, in UTF-16 units (the editors' offsets: NSString, JS).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Token {
+    pub kind: TokenKind,
+    pub query: String,
+    /// First unit of the word (its `@` or `/`).
+    pub start: usize,
+    /// One past its last unit, caret or not.
+    pub end: usize,
+}
+
+/// The `@…` or leading `/…` word the caret (a UTF-16 offset) is in, if any. A `/` counts
+/// only as the message's first character (Claude Code reads a command there only); a word
+/// with a second `/` after it is a path, not a command.
+pub fn token_at(text: &str, caret: usize) -> Option<Token> {
+    // (UTF-16 offset, char) of each character, then the end.
+    let mut units = Vec::with_capacity(text.len());
+    let mut offset = 0;
+    for c in text.chars() {
+        units.push((offset, c));
+        offset += c.len_utf16();
+    }
+    let total = offset;
+    if caret > total {
+        return None;
+    }
+    // The characters before and after the caret.
+    let split = units.partition_point(|(at, _)| *at < caret);
+    if split < units.len() && units[split].0 != caret {
+        // Inside a surrogate pair: not a place a caret stands.
+        return None;
+    }
+    let mut first = split;
+    while first > 0 && !units[first - 1].1.is_whitespace() {
+        first -= 1;
+    }
+    let mut last = split;
+    while last < units.len() && !units[last].1.is_whitespace() {
+        last += 1;
+    }
+    if first == split {
+        // Nothing typed before the caret in this word.
+        return None;
+    }
+    let start = units[first].0;
+    let end = units.get(last).map_or(total, |(at, _)| *at);
+    let typed: String = units[first..split].iter().map(|(_, c)| *c).collect();
+    let (kind, query) = match typed.strip_prefix('@') {
+        Some(query) => (TokenKind::Mention, query),
+        None => {
+            let query = typed.strip_prefix('/')?;
+            if start != 0 || query.contains('/') {
+                return None;
+            }
+            (TokenKind::Command, query)
+        }
+    };
+    Some(Token {
+        kind,
+        query: query.to_string(),
+        start,
+        end,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finds_the_word_under_the_caret() {
+        let mention = token_at("voir @src/ma", 12).unwrap();
+        assert_eq!(mention.kind, TokenKind::Mention);
+        assert_eq!(mention.query, "src/ma");
+        assert_eq!((mention.start, mention.end), (5, 12));
+        // The caret in the middle: the query stops there, the word goes on.
+        let middle = token_at("voir @src/main.rs ensuite", 9).unwrap();
+        assert_eq!(middle.query, "src");
+        assert_eq!((middle.start, middle.end), (5, 17));
+        // A bare `@` opens the list too.
+        assert_eq!(token_at("@", 1).unwrap().query, "");
+
+        let command = token_at("/rev", 4).unwrap();
+        assert_eq!(command.kind, TokenKind::Command);
+        assert_eq!(command.query, "rev");
+        assert_eq!(
+            token_at("/frontend:deploy", 16).unwrap().query,
+            "frontend:deploy"
+        );
+
+        // Not at the start, a path, an address, nothing typed yet.
+        assert_eq!(token_at("lance /review", 13), None);
+        assert_eq!(token_at("/usr/bin", 8), None);
+        assert_eq!(token_at("ecrire a moi@exemple.fr", 23), None);
+        assert_eq!(token_at("voir @src ", 10), None);
+        assert_eq!(token_at("", 0), None);
+        assert_eq!(token_at("abc", 9), None);
+    }
+
+    #[test]
+    fn counts_in_utf16_units() {
+        // « é » is one unit, « 🙂 » two.
+        let text = "été 🙂 @réu";
+        let token = token_at(text, 11).unwrap();
+        assert_eq!(token.query, "réu");
+        assert_eq!((token.start, token.end), (7, 11));
+        // Inside the surrogate pair.
+        assert_eq!(token_at(text, 5), None);
+    }
+
+    #[test]
+    fn composes_text_and_mentions() {
+        let project = tempfile::tempdir().unwrap();
+        let folder = project.path();
+        assert_eq!(
+            compose(folder, "  Lance les tests. ", &[], &[]).unwrap(),
+            "Lance les tests."
+        );
+        assert_eq!(
+            compose(
+                folder,
+                "Comme dans la capture.",
+                &["src/planning/rules.ts".into(), "@docs/mes notes.md".into()],
+                &[]
+            )
+            .unwrap(),
+            "Comme dans la capture.\n\n@src/planning/rules.ts @\"docs/mes notes.md\""
+        );
+        assert_eq!(
+            compose(folder, "/compact", &["src/a.ts".into()], &[]).unwrap(),
+            "/compact @src/a.ts"
+        );
+        assert_eq!(compose(folder, " ", &[], &[]), Err(ComposeError::Empty));
+    }
+
+    #[test]
+    fn copies_outside_files_into_the_project() {
+        let project = tempfile::tempdir().unwrap();
+        let elsewhere = tempfile::tempdir().unwrap();
+        let folder = project.path();
+        // Inside the project: mentioned where it is.
+        fs::create_dir_all(folder.join("src")).unwrap();
+        fs::write(folder.join("src/a.ts"), "x").unwrap();
+        assert_eq!(stage(folder, &folder.join("src/a.ts")).unwrap(), "src/a.ts");
+        // Outside: copied, the folder hidden from git.
+        let capture = elsewhere.path().join("capture planning (1).png");
+        fs::write(&capture, [137, 80, 78, 71]).unwrap();
+        let message = compose(
+            folder,
+            "Le dimanche, comme sur la capture.",
+            &[],
+            &[capture],
+        )
+        .unwrap();
+        let mention = message.rsplit("\n\n").next().unwrap();
+        assert!(mention.starts_with("@.mirador/attachments/"), "{mention}");
+        assert!(mention.ends_with("-capture-planning-1.png"), "{mention}");
+        let copied = resolved(folder).join(mention.trim_start_matches('@'));
+        assert_eq!(fs::read(copied).unwrap(), [137, 80, 78, 71]);
+        assert_eq!(
+            fs::read_to_string(resolved(folder).join(".mirador/.gitignore"))
+                .unwrap()
+                .lines()
+                .last(),
+            Some("*")
+        );
+        assert!(matches!(
+            stage(folder, &elsewhere.path().join("absent.png")),
+            Err(ComposeError::Missing(_))
+        ));
+    }
+
+    #[test]
+    fn names_and_levels() {
+        assert_eq!(safe_name("capture d’écran 1.png"), "capture-d-écran-1.png");
+        assert_eq!(safe_name(".env"), "fichier.env");
+        assert_eq!(models()[1].alias, "opus");
+        assert_eq!(efforts().last().unwrap().rank, 5);
+        assert!(!capabilities(Route::FollowUp).model_and_effort);
+    }
+}

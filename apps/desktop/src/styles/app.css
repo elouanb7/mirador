@@ -1,0 +1,436 @@
+/* Mirador on Windows and Linux: what the charter's screen (bundle.css) needs to become a real
+   window, plus the few controls the reference does not draw. The « tour de contrôle » pieces
+   (sidebar, toolbar, strips, tables, panels) are in tower.css, loaded after this file. */
+
+/* The system's font (Segoe UI Variable, or the Linux desktop's), Inter shipped as a fallback:
+   SF Pro is licensed for Apple platforms only (cahier des charges, typographie). */
+:root {
+  --font-sans:
+    "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, Cantarell, "Noto Sans", "Inter Variable", sans-serif;
+  --font-rounded: "Segoe UI Variable Display", "Segoe UI", ui-rounded, system-ui, "Inter Variable", sans-serif;
+  --font-mono:
+    "Cascadia Mono", Consolas, ui-monospace, "SF Mono", Menlo, "DejaVu Sans Mono", "Liberation Mono", monospace;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+body {
+  overflow: hidden;
+  user-select: none;
+  -webkit-user-select: none;
+}
+input,
+textarea,
+.mi-mono-inline {
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+::-webkit-scrollbar {
+  width: 12px;
+  height: 12px;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--control-fill-hover);
+  border-radius: 12px;
+  border: 3px solid transparent;
+  background-clip: content-box;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* ---------- Main window ---------- */
+.mi-app {
+  position: relative;
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  background: var(--paper);
+  overflow: hidden;
+}
+.mi-closed-text {
+  max-width: 460px;
+}
+
+.mi-ellipsis {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mi-muted {
+  color: var(--ink-3);
+}
+.mi-error {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--danger);
+}
+.mi-row--nowrap {
+  flex-wrap: nowrap;
+  flex: none;
+}
+
+/* Sections: a title, and sometimes a note or a button on the right. */
+.mi-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 22px;
+}
+.mi-subsection-title {
+  margin: 6px 0 0;
+  padding-left: 4px;
+  font: 600 12px/16px var(--font-sans);
+  color: var(--ink-3);
+}
+.mi-rule-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.mi-group-row.is-top {
+  align-items: flex-start;
+}
+
+/* ---------- Menus ---------- */
+.mi-btn--secondary.is-selected {
+  background: var(--run);
+  color: var(--on-run);
+}
+
+/* « Toujours autoriser » with several rules, « Plus d’actions » : a menu says which one. */
+.mi-menu-anchor {
+  position: relative;
+  display: inline-flex;
+}
+.mi-menu {
+  position: absolute;
+  z-index: 40;
+  top: calc(100% + 6px);
+  left: 0;
+  min-width: 240px;
+  max-width: 420px;
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  background: var(--overlay);
+  border-radius: var(--radius-md);
+  box-shadow:
+    var(--shadow-overlay),
+    0 0 0 0.5px var(--line);
+}
+.mi-menu-item {
+  all: unset;
+  cursor: pointer;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  font: 12px/16px var(--font-mono);
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ---------- Settings controls ---------- */
+.mi-field {
+  box-sizing: border-box;
+  width: 150px;
+  height: var(--control-sm);
+  padding: 0 8px;
+  border: 0.5px solid var(--field-border);
+  border-radius: var(--radius-md);
+  background: var(--card);
+  color: var(--ink);
+  font: 12px/16px var(--font-sans);
+  outline: none;
+}
+.mi-field:focus {
+  box-shadow:
+    0 0 0 1px var(--focus-ring),
+    0 0 0 4px var(--run-soft);
+}
+.mi-check {
+  all: unset;
+  box-sizing: border-box;
+  cursor: pointer;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin-top: 1px;
+  border-radius: 4px;
+  border: 1px solid var(--field-border);
+  display: grid;
+  place-items: center;
+  color: var(--on-run);
+}
+.mi-check.is-on {
+  background: var(--run);
+  border-color: var(--run);
+}
+.mi-check:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+.mi-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  background: var(--control-fill);
+  border-radius: var(--radius-full);
+  flex: none;
+}
+.mi-stepper-btn {
+  all: unset;
+  cursor: pointer;
+  width: 26px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  border-radius: var(--radius-full);
+  color: var(--ink);
+}
+.mi-stepper-btn:hover:not(:disabled) {
+  background: var(--hover);
+}
+.mi-stepper-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.mi-stepper-btn:focus-visible {
+  outline: 2px solid var(--focus-ring);
+}
+.mi-stepper-value {
+  min-width: 22px;
+  text-align: center;
+  font: 500 12px/22px var(--font-sans);
+  font-variant-numeric: tabular-nums;
+}
+.mi-check:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+.mi-clickable {
+  cursor: pointer;
+}
+/* A pop-up choice, drawn like a secondary button; the system draws its list. */
+.mi-select {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+}
+.mi-select select {
+  appearance: none;
+  -webkit-appearance: none;
+  height: var(--control-md);
+  max-width: 220px;
+  padding: 0 30px 0 14px;
+  border: 0;
+  border-radius: var(--radius-full);
+  background: var(--control-fill);
+  color: var(--ink);
+  font: 500 13px/1 var(--font-sans);
+  cursor: pointer;
+  outline: none;
+  text-overflow: ellipsis;
+}
+.mi-select select:hover:not(:disabled) {
+  background: var(--control-fill-hover);
+}
+.mi-select select:focus-visible {
+  outline: 3px solid var(--run-soft);
+  box-shadow: 0 0 0 1px var(--focus-ring);
+}
+.mi-select select:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.mi-select .mi-icon {
+  position: absolute;
+  right: 11px;
+  top: 50%;
+  transform: translateY(-50%) rotate(90deg);
+  pointer-events: none;
+  color: var(--ink-2);
+}
+/* What was found of an editor: « Installé », « Extension Claude Code »; absent, only outlined. */
+.mi-badge--off {
+  background: transparent;
+  color: var(--ink-3);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.mi-busy {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 1.5px solid var(--ink-3);
+  border-top-color: transparent;
+  animation: mi-spin 0.8s linear infinite;
+  flex: none;
+}
+
+/* ---------- Session tokens ---------- */
+/* « 1,2 M tokens · contexte 84 k », in a session row: a click shows its API equivalent. */
+.mi-tokens {
+  all: unset;
+  cursor: pointer;
+  flex: none;
+  padding: 2px 4px;
+  border-radius: var(--radius-sm);
+  font: 500 11px/14px var(--font-sans);
+  color: var(--ink-3);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.mi-tokens:hover,
+.mi-tokens[aria-expanded="true"] {
+  background: var(--hover);
+  color: var(--ink-2);
+}
+.mi-tokens:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+/* What floats over the page (the charter's « overlay »): on the body, placed by its anchor. */
+.mi-popover {
+  position: fixed;
+  z-index: 70;
+  padding: 12px;
+  background: var(--overlay);
+  border-radius: var(--radius-xl);
+  box-shadow:
+    var(--shadow-overlay),
+    0 0 0 0.5px var(--line);
+  user-select: text;
+  -webkit-user-select: text;
+}
+.mi-tokens-pop {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.mi-tokens-pop-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.mi-tokens-pop-caption {
+  font: 500 11px/14px var(--font-sans);
+  color: var(--ink-3);
+}
+.mi-tokens-pop-cost {
+  font: 600 15px/20px var(--font-sans);
+  color: var(--ink);
+}
+.mi-tokens-lines {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  column-gap: 14px;
+  row-gap: 5px;
+  font-size: 12px;
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
+}
+.mi-tokens-line {
+  display: contents;
+}
+.mi-tokens-line-label {
+  min-width: 0;
+  color: var(--ink-2);
+}
+.mi-tokens-line-amount {
+  text-align: right;
+  white-space: nowrap;
+  color: var(--ink-3);
+}
+.mi-tokens-line-cost {
+  text-align: right;
+  white-space: nowrap;
+  color: var(--ink);
+}
+.mi-tokens-pop-note {
+  margin: 0;
+  font: 500 11px/14px var(--font-sans);
+  color: var(--ink-3);
+}
+
+/* ---------- Toast and dialog ---------- */
+.mi-toast.is-error .mi-toast-icon {
+  color: var(--danger);
+}
+.mi-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: grid;
+  place-items: center;
+  background: rgba(0, 0, 0, 0.28);
+}
+.mi-dialog {
+  width: min(440px, calc(100% - 32px));
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  background: var(--overlay);
+  border-radius: var(--radius-xl);
+  box-shadow:
+    var(--shadow-overlay),
+    0 0 0 0.5px var(--line);
+}
+.mi-dialog-title {
+  margin: 0;
+  font: 600 15px/20px var(--font-sans);
+}
+.mi-dialog-text {
+  margin: 0;
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--ink-2);
+}
+.mi-dialog-actions {
+  justify-content: flex-end;
+  margin-top: 6px;
+}
+
+/* ---------- Floating window ---------- */
+/* Transparent around the notch's black: only the panel and its shadow show. */
+html.is-float-window,
+html.is-float-window body {
+  background: transparent;
+}
+/* The frame keeps its natural height (the window is sized to it, up to the screen's); past
+   the screen, the window scrolls. */
+.mi-float {
+  height: 100vh;
+  overflow-y: auto;
+}
+.mi-float-frame {
+  padding: 0 12px 22px;
+}
+.mi-float .mi-notch-open {
+  width: 100%;
+  border-radius: var(--radius-notch);
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.35);
+}
+.mi-float .mi-notch-head {
+  cursor: default;
+}
+.mi-notch-error {
+  color: #ff8a84;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mi-busy {
+    animation: none;
+  }
+}

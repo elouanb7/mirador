@@ -1,0 +1,390 @@
+// The main window (« tour de contrôle »): the glass sidebar at the left, then the page under its
+// toolbar (title and day, the page's actions, the counters, « Nouvelle tâche »). The toolbar stays
+// at the top of the page while it scrolls under it. Ctrl K (or the global shortcut) opens the
+// chat over the whole window.
+import { useCallback, useEffect, useRef, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
+import { api, errorText, performRequest } from "./api";
+import type { AppState, RequestAction, RequestView, SessionState, SettingsView, WorkspaceView } from "./types";
+import { COMMAND_BAR_EVENT, isCommandKey, platformClass, shortcutText } from "./state";
+import { ChatLayer } from "./chat/ChatLayer";
+import type { ChatOpenRequest } from "./chat/model";
+import type { DictationFix } from "./types";
+import { Button } from "./components/Button";
+import { cx } from "./components/cx";
+import { Dialog, type Confirmation } from "./components/Dialog";
+import { Icon } from "./components/Icon";
+import { Mark } from "./components/Mark";
+import { MenuButton } from "./components/Menu";
+import { NewTaskButton } from "./components/NewTaskButton";
+import { Sidebar, type Destination, type TodaySection } from "./components/Sidebar";
+import { StateGlyph } from "./components/StatusBadge";
+import { Toast, type ToastMessage } from "./components/Toast";
+import { Overview } from "./pages/Overview";
+import { SettingsPage, type SettingsTab } from "./pages/SettingsPage";
+import { SetupScreen } from "./pages/SetupScreen";
+import { WorkspacePage } from "./pages/WorkspacePage";
+
+/**
+ * The first setup: shown while the core says it was not gone through (« auto »), asked again
+ * from Réglages › Éditeurs (« open »), gone once « Terminer » or « Passer » is clicked here
+ * (« closed », before the core's new state arrives).
+ */
+type SetupMode = "auto" | "open" | "closed";
+
+/** The Réglages tab where a dictation that could not start is fixed (« Clés API », « Dictée »). */
+const DICTATION_TABS: Record<DictationFix, SettingsTab> = { apiKeys: "keys", dictation: "dictation" };
+
+export function MainWindow(props: { state: AppState }) {
+  const { state } = props;
+  const [destination, setDestination] = useState<Destination>({ page: "today" });
+  const [toast, setToast] = useState<ToastMessage | null>(null);
+  const [detecting, setDetecting] = useState(false);
+  const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
+  const [chatOpen, setChatOpen] = useState(false);
+  const [chatRequest, setChatRequest] = useState<{ value: ChatOpenRequest; count: number } | null>(null);
+  const [setupMode, setSetupMode] = useState<SetupMode>("auto");
+  const [section, setSection] = useState<{ id: TodaySection; count: number } | null>(null);
+  const [settingsTarget, setSettingsTarget] = useState<{ tab: SettingsTab; count: number } | null>(null);
+  const toastTimer = useRef<number | undefined>(undefined);
+  const main = useRef<HTMLElement>(null);
+
+  const show = useCallback((message: string, tone: "info" | "error" = "info") => {
+    setToast({ id: Date.now(), message, tone });
+    window.clearTimeout(toastTimer.current);
+    toastTimer.current = window.setTimeout(() => setToast(null), tone === "error" ? 6000 : 4000);
+  }, []);
+  const fail = useCallback((message: string) => show(message, "error"), [show]);
+
+  /** Opens the chat: as it was left, on a conversation, or on a new one (in a project). */
+  const openChat = useCallback((value: ChatOpenRequest) => {
+    setChatOpen(true);
+    setChatRequest((r) => ({ value, count: (r?.count ?? 0) + 1 }));
+  }, []);
+  const closeChat = useCallback(() => setChatOpen(false), []);
+
+  // The global shortcut, from any app: the chat, open.
+  useEffect(() => {
+    const unlisten = listen(COMMAND_BAR_EVENT, () => openChat({ kind: "open" }));
+    return () => {
+      void unlisten.then((stop) => stop());
+    };
+  }, [openChat]);
+
+  // Ctrl K (⌘K on a Mac): opens the chat, or closes it.
+  const platform = state.platform;
+  const canChat = !state.startError;
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (!canChat || !isCommandKey(event, platform) || event.key.toLowerCase() !== "k") return;
+      event.preventDefault();
+      if (chatOpen) setChatOpen(false);
+      else openChat({ kind: "open" });
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [chatOpen, openChat, platform, canChat]);
+
+  // A hidden workspace leaves its page: back to « Vue d’ensemble ».
+  const workspace =
+    destination.page === "workspace" ? state.workspaces.find((w) => w.id === destination.id) : undefined;
+  useEffect(() => {
+    if (destination.page === "workspace" && !workspace) setDestination({ page: "today" });
+  }, [destination, workspace]);
+
+  // A new page starts at its top.
+  useEffect(() => {
+    main.current?.scrollTo({ top: 0 });
+  }, [destination]);
+
+  const navigate = (next: Destination) => {
+    setSection(null);
+    setDestination(next);
+  };
+  const showSection = (id: TodaySection) => {
+    setDestination({ page: "today" });
+    setSection((s) => ({ id, count: (s?.count ?? 0) + 1 }));
+  };
+
+  const onRequest = (request: RequestView, action: RequestAction) => {
+    performRequest(request, action).catch((error) => fail(errorText(error)));
+  };
+  const detect = () => {
+    if (detecting) return;
+    setDetecting(true);
+    api
+      .detectWorkspaces()
+      .catch((error) => fail(errorText(error)))
+      .finally(() => setDetecting(false));
+  };
+  const run = (call: Promise<unknown>) => {
+    call.catch((error) => fail(errorText(error)));
+  };
+  const hideWorkspace = (target: WorkspaceView) => {
+    api
+      .ignoreWorkspace(target.id)
+      .then(() => show(`« ${target.name} » est masqué. Réglages › Workspaces l’affiche de nouveau.`))
+      .catch((error) => fail(errorText(error)));
+  };
+  const startSession = (workspaceId: number) => openChat({ kind: "new", workspaceId });
+  const openConversation = (sessionId: string) => openChat({ kind: "conversation", sessionId });
+  const openIntegrations = () => {
+    setDestination({ page: "settings" });
+    setSettingsTarget((t) => ({ tab: "integrations", count: (t?.count ?? 0) + 1 }));
+  };
+
+  const openDictationSettings = (fix: DictationFix) => {
+    setDestination({ page: "settings" });
+    const tab = DICTATION_TABS[fix];
+    setSettingsTarget((t) => ({ tab, count: (t?.count ?? 0) + 1 }));
+  };
+
+  const settings = state.settings;
+  const showSetup =
+    !state.startError && settings !== null && (setupMode === "open" || (setupMode === "auto" && !settings.setupDone));
+  const closeSetup = (edit: Partial<SettingsView>, then?: () => void) => {
+    if (!settings) return;
+    const previous = setupMode;
+    setSetupMode("closed");
+    api
+      .updateSettings({ ...settings, ...edit, setupDone: true })
+      .then(then)
+      .catch((error) => {
+        setSetupMode(previous);
+        fail(errorText(error));
+      });
+  };
+
+  if (showSetup && settings) {
+    return (
+      <div className={cx("mi-root", "mi-app", platformClass(state.platform))}>
+        <SetupScreen
+          settings={settings}
+          editorLabel={state.editorLabel}
+          onFinish={(edit) => closeSetup(edit)}
+          onSkip={() => closeSetup({})}
+          onFinishAndConnect={(edit) =>
+            // « Connecter Claude Code » is one more click there, after its confirmation.
+            closeSetup(edit, openIntegrations)
+          }
+        />
+        <Toast toast={toast} />
+      </div>
+    );
+  }
+
+  let title = "Vue d’ensemble";
+  let subtitle: string | null = state.dayLabel;
+  let actions = (
+    <>
+      <Counters state={state} />
+      <NewTaskButton
+        shortcut={shortcutText(state.platform, "K")}
+        open={chatOpen}
+        onClick={() => (chatOpen ? closeChat() : openChat({ kind: "new", workspaceId: null }))}
+      />
+    </>
+  );
+  let back = false;
+  let page;
+
+  if (state.startError) {
+    title = "Mirador";
+    subtitle = null;
+    actions = <></>;
+    page = (
+      <div className="mi-closed">
+        <Mark size={56} tone="mono" />
+        <div className="mi-closed-title">Mirador ne peut pas démarrer</div>
+        <div className="mi-page-sub mi-closed-text">{state.startError}</div>
+      </div>
+    );
+  } else if (destination.page === "settings") {
+    title = "Réglages";
+    subtitle = null;
+    page = (
+      <SettingsPage
+        state={state}
+        detecting={detecting}
+        target={settingsTarget}
+        onDetect={detect}
+        onConfirm={setConfirmation}
+        onError={fail}
+        onSetup={() => setSetupMode("open")}
+      />
+    );
+  } else if (workspace) {
+    title = workspace.name;
+    subtitle = workspace.client;
+    back = true;
+    actions = (
+      <WorkspaceActions
+        workspace={workspace}
+        onNewSession={() => startSession(workspace.id)}
+        onOpen={() => run(api.openWorkspace(workspace.id))}
+        onTogglePin={() => run(api.pinWorkspace(workspace.id, !workspace.pinned))}
+        onHide={() => hideWorkspace(workspace)}
+      />
+    );
+    page = (
+      <WorkspacePage
+        key={workspace.id}
+        state={state}
+        workspace={workspace}
+        onRequest={onRequest}
+        onOpenSession={(sessionId) => run(api.openSession(sessionId))}
+        onOpenConversation={openConversation}
+        onRevealFolder={(folder) => run(api.revealFolder(folder))}
+      />
+    );
+  } else {
+    page = (
+      <Overview
+        state={state}
+        detecting={detecting}
+        section={section}
+        onRequest={onRequest}
+        onOpenWorkspace={(id) => navigate({ page: "workspace", id })}
+        onOpenInEditor={(id) => run(api.openWorkspace(id))}
+        onOpenConversation={openConversation}
+        onDetect={detect}
+        onCreateWorkspace={(sessionId) =>
+          api
+            .createWorkspaceForSession(sessionId)
+            .then((id) => navigate({ page: "workspace", id }))
+            .catch((error) => fail(errorText(error)))
+        }
+        onSetOneOff={(sessionId, oneOff) =>
+          api
+            .setSessionOneOff(sessionId, oneOff)
+            .then(() =>
+              show(
+                oneOff
+                  ? "Session ponctuelle, hors de « Non classé ». Dans Sessions, le × de sa marque l’y remet."
+                  : "Session remise dans « Non classé ».",
+              ),
+            )
+            .catch((error) => fail(errorText(error)))
+        }
+        onKeepFolderOneOff={(sessionId) =>
+          api
+            .keepFolderOneOff(sessionId)
+            .then((folder) => show(`Sessions de ${folder} toujours ponctuelles. Réglages › Workspaces garde la liste.`))
+            .catch((error) => fail(errorText(error)))
+        }
+      />
+    );
+  }
+
+  return (
+    <div className={cx("mi-root", "mi-app", platformClass(state.platform))}>
+      <div className="mi-window" inert={chatOpen}>
+        <Sidebar state={state} destination={destination} onNavigate={navigate} onShowSection={showSection} />
+        <main className="mi-main" ref={main}>
+          <header className="mi-bar">
+            {back ? (
+              <button
+                type="button"
+                className="mi-bar-back"
+                aria-label="Retour à la vue d’ensemble"
+                title="Vue d’ensemble"
+                onClick={() => navigate({ page: "today" })}
+              >
+                <Icon name="back" size={16} w={1.5} />
+              </button>
+            ) : null}
+            <h1 className="mi-bar-title">{title}</h1>
+            {subtitle ? <span className="mi-bar-sub">{subtitle}</span> : null}
+            <div className="mi-bar-actions">{actions}</div>
+          </header>
+          <div className="mi-content">{page}</div>
+        </main>
+      </div>
+      <ChatLayer
+        state={state}
+        open={chatOpen && canChat}
+        request={chatRequest}
+        onClose={closeChat}
+        onOpenIntegrations={openIntegrations}
+        onOpenSettings={openDictationSettings}
+        onToast={show}
+      />
+      <Toast toast={toast} />
+      <Dialog confirmation={confirmation} onClose={() => setConfirmation(null)} />
+    </div>
+  );
+}
+
+/**
+ * The counters of the toolbar, as plain figures next to their shape: « ■ 2 en attente »,
+ * « ◌ 3 en cours », « ✓ 1 à relire ». Only the states that count.
+ */
+function Counters(props: { state: AppState }) {
+  const { snapshot } = props.state;
+  const counters: Array<{ state: SessionState; count: number; word: string }> = [
+    { state: "waiting", count: snapshot.pending.length, word: "en attente" },
+    { state: "running", count: snapshot.runningCount, word: "en cours" },
+    { state: "review", count: snapshot.reviewCount, word: "à relire" },
+  ];
+  const shown = counters.filter((c) => c.count > 0);
+  if (shown.length === 0) return null;
+  return (
+    <div className="mi-counters">
+      {shown.map((c) => (
+        <span key={c.state} className="mi-counter">
+          <StateGlyph state={c.state} />
+          <span className="mi-counter-figure">{c.count}</span>
+          <span className="mi-counter-word">{c.word}</span>
+        </span>
+      ))}
+    </div>
+  );
+}
+
+/** A workspace page's toolbar: « Nouvelle session », « Ouvrir dans Cursor », and « Plus d’actions ». */
+function WorkspaceActions(props: {
+  workspace: WorkspaceView;
+  onNewSession: () => void;
+  onOpen: () => void;
+  onTogglePin: () => void;
+  onHide: () => void;
+}) {
+  const { workspace } = props;
+  return (
+    <>
+      <Button
+        variant="ink"
+        title={`La demande se saisit ici, puis s’ouvre dans ${workspace.launchEditorName}, pré-remplie.`}
+        onClick={props.onNewSession}
+      >
+        <Icon name="plus" size={14} w={1.75} />
+        Nouvelle session
+      </Button>
+      <Button
+        variant="secondary"
+        title={`Ouvre le workspace entier dans ${workspace.editorName}.`}
+        onClick={props.onOpen}
+      >
+        Ouvrir dans {workspace.editorName}
+      </Button>
+      <MenuButton
+        align="end"
+        items={[
+          { label: workspace.pinned ? "Désépingler" : "Épingler", onSelect: props.onTogglePin },
+          { label: "Masquer", destructive: true, onSelect: props.onHide },
+        ]}
+        trigger={(open, toggle) => (
+          <Button
+            variant="secondary"
+            className="mi-btn--icon"
+            ariaLabel="Plus d’actions"
+            selected={open}
+            onClick={toggle}
+          >
+            <Icon name="more" size={16} w={2.5} />
+          </Button>
+        )}
+      />
+    </>
+  );
+}

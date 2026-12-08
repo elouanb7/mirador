@@ -1,0 +1,328 @@
+import AppKit
+import Foundation
+import MiradorCore
+import Observation
+
+/// Bridges the Rust core and SwiftUI: holds the latest state and sends the user's answers.
+/// Mirador never answers on its own: every call below follows a click.
+@MainActor
+@Observable
+final class AppModel {
+    private(set) var snapshot = CoreSnapshot(
+        pending: [], sessions: [], pendingLabel: "Aucune demande", runningCount: 0)
+    /// Last error to show (an answer that came too late, an editor that did not open).
+    private(set) var lastError: String?
+
+    /// Called when a request arrives (the notch plays its sound).
+    @ObservationIgnored var onNewRequest: (() -> Void)?
+    /// The session whose conversation the chat shows, in the window the user works in: its
+    /// requests are answered there, the notch leaves them out and makes no sound.
+    private(set) var focusedConversation: String?
+    /// Called with every new state (the menu bar item on a Mac without notch).
+    @ObservationIgnored var onSnapshot: ((CoreSnapshot) -> Void)?
+    /// « Ouvrir » on a session Mirador runs (Sessions sans éditeur): its conversation in the
+    /// chat, the only window it has.
+    @ObservationIgnored var onOpenConversation: ((String) -> Void)?
+    /// Read by the extensions of other files (thumbnails, follow-up messages).
+    @ObservationIgnored private(set) var core: MiradorCore?
+    /// The Linear page's state (Linear/LinearModel.swift).
+    let linear = LinearState()
+
+    /// Starts the core. Returns the sentence to show when it cannot start.
+    func start() -> String? {
+        let listener = ChangeListener { [weak self] in
+            Task { @MainActor in self?.refresh() }
+        }
+        do {
+            core = try MiradorCore.start(listener: listener)
+            // « Réglages › Choix du projet » says whether Apple's model can run here.
+            core?.setAppleModelAvailable(available: AppleModelPicker.isAvailable)
+            refresh()
+            return nil
+        } catch {
+            return coreErrorMessage(error)
+        }
+    }
+
+    func refresh() {
+        guard let core else { return }
+        do {
+            let next = try core.snapshot()
+            let known = Set(snapshot.pending.map(\.id))
+            let arrived = next.pending.contains { !known.contains($0.id) && $0.sessionId != focusedConversation }
+            snapshot = next
+            workspaces = (try? core.workspaces()) ?? workspaces
+            workspaceTags = (try? core.workspaceTags()) ?? workspaceTags
+            settings = (try? core.settings()) ?? settings
+            reloadLinear()
+            onSnapshot?(next)
+            if arrived { onNewRequest?() }
+        } catch {
+            lastError = coreErrorMessage(error)
+        }
+    }
+
+    func setFocusedConversation(_ sessionId: String?) {
+        if focusedConversation != sessionId { focusedConversation = sessionId }
+    }
+
+    /// What waits, without what the chat shows (answered there).
+    var notchRequests: [RequestView] {
+        guard let focusedConversation else { return snapshot.pending }
+        return snapshot.pending.filter { $0.sessionId != focusedConversation }
+    }
+
+    func allow(_ id: Int64) { send { try $0.allow(requestId: id) } }
+
+    func allowAlways(_ id: Int64, rule: UInt32) {
+        send { try $0.allowAlways(requestId: id, ruleIndex: rule) }
+    }
+
+    func deny(_ id: Int64) { send { try $0.deny(requestId: id) } }
+
+    func answer(_ id: Int64, _ answers: [String: String]) {
+        send { try $0.answerQuestions(requestId: id, answers: answers) }
+    }
+
+    /// « Ouvrir dans Cursor » on a request: its workspace's window in front, then the core hands
+    /// the request back to the editor and opens the workspace.
+    func openInEditor(_ id: Int64) {
+        if let request = snapshot.pending.first(where: { $0.id == id }), isHosted(request.sessionId) {
+            onOpenConversation?(request.sessionId)
+            return
+        }
+        if let workspaceId = core?.requestWorkspace(requestId: id) {
+            raiseEditorWindow(ofWorkspace: workspaceId)
+        }
+        send { try $0.openInEditor(requestId: id) }
+    }
+
+    // MARK: Workspaces (main window)
+
+    /// Registry, most urgent first (refreshed with the rest of the state).
+    private(set) var workspaces: [WorkspaceView] = []
+    /// Every tag in use (the core's count, hidden workspaces aside).
+    private(set) var workspaceTags: [TagView] = []
+
+    func requests(inWorkspace id: Int64) -> [RequestView] {
+        (try? core?.workspaceRequests(workspaceId: id)) ?? []
+    }
+
+    func sessions(inWorkspace id: Int64) -> [SessionView] {
+        (try? core?.workspaceSessions(workspaceId: id)) ?? []
+    }
+
+    func validateWorkspace(_ id: Int64) { send { try $0.validateWorkspace(id: id) } }
+
+    func ignoreWorkspace(_ id: Int64) { send { try $0.ignoreWorkspace(id: id) } }
+
+    /// Reads the editors and Claude Code again (files: off the main thread).
+    func detectWorkspaces() async {
+        await background { try $0.detectWorkspaces() }
+    }
+
+    // MARK: Command bar
+
+    /// Keywords first; when they are not clear, the steps of « Choix du projet » (Réglages):
+    /// Apple's model here when it is on, then Jev, Claude Haiku and Ollama in the core.
+    /// Returns nil below 4 characters or when nothing is registered.
+    func suggestProject(for text: String) async -> ProjectSuggestion? {
+        guard let core else { return nil }
+        guard let first = try? core.suggestProject(text: text), !first.choices.isEmpty else {
+            return nil
+        }
+        if first.chosen != nil { return first }
+        var appleAnswer: String?
+        if settings?.pickerApple == true, AppleModelPicker.isAvailable {
+            appleAnswer = await AppleModelPicker.pick(
+                instructions: first.modelInstructions, prompt: first.modelPrompt,
+                identifiers: first.modelIdentifiers)
+        }
+        // The rest of the cascade waits on the network: off the main thread.
+        let answer = appleAnswer
+        let picked = await Task.detached {
+            try? core.pickProject(text: text, appleAnswer: answer)
+        }.value
+        return picked ?? first
+    }
+
+    /// Opens the workspace in Cursor and fills in the request there (the user sends it).
+    func launch(_ text: String, in workspaceId: Int64, suggested: Int64?) async {
+        raiseEditorWindow(ofWorkspace: workspaceId)
+        await background {
+            try $0.launch(workspaceId: workspaceId, text: text, suggestedId: suggested)
+        }
+    }
+
+    /// Opens a session's conversation in Cursor; looking at it ends « À relire ».
+    func openSession(_ sessionId: String) async {
+        if isHosted(sessionId) {
+            onOpenConversation?(sessionId)
+            return
+        }
+        raiseEditorWindow(ofSession: sessionId)
+        markSessionRead(sessionId)
+        await background { try $0.openSession(sessionId: sessionId) }
+    }
+
+    /// The session runs in Mirador now (Sessions sans éditeur): no editor window to open.
+    func isHosted(_ sessionId: String) -> Bool {
+        snapshot.sessions.contains { $0.sessionId == sessionId && $0.hosted }
+    }
+
+    /// The user looked at the session from Mirador (its conversation in the chat, or its editor):
+    /// « À relire » becomes « Au repos » until Claude does something new (core `review`).
+    func markSessionRead(_ sessionId: String) {
+        send { try $0.markSessionRead(sessionId: sessionId) }
+    }
+
+    // MARK: Settings (they live in the core: the same on every system)
+
+    /// nil until the core has started.
+    private(set) var settings: SettingsView?
+
+    /// Saves the settings; the core announces the change, and `refresh()` reloads them.
+    func updateSettings(_ settings: SettingsView) {
+        send { try $0.updateSettings(settings: settings) }
+    }
+
+    /// The signal color and the colors derived from it, for the current settings.
+    func signalPalette(dark: Bool) -> SignalPalette? {
+        core?.signalPalette(dark: dark)
+    }
+
+    /// The accent family, from the same « Couleur » as the signal; nil when the core is down.
+    func accentPalette(dark: Bool) -> SignalPalette? {
+        core?.accentPalette(dark: dark)
+    }
+
+    /// The nine swatches of « Couleur ».
+    let swatches: [Swatch] = signalSwatches()
+
+    // MARK: « Brancher Claude Code » and the rules
+
+    /// `mirador-hook` inside Mirador.app (Contents/Helpers), or next to the binary in development.
+    var hookPath: String {
+        let bundled = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/mirador-hook")
+        if FileManager.default.isExecutableFile(atPath: bundled.path) { return bundled.path }
+        return Bundle.main.executableURL?.deletingLastPathComponent()
+            .appendingPathComponent("mirador-hook").path ?? bundled.path
+    }
+
+    func claudeIntegration() -> IntegrationStatus? {
+        core?.claudeIntegration(hookPath: hookPath)
+    }
+
+    func claudeUsageLabel() -> String? {
+        core?.claudeUsageLabel(hookPath: hookPath)
+    }
+
+    /// Writes Mirador's hooks into ~/.claude/settings.json (a .bak copy first). Only on a click.
+    func connectClaudeCode(replaceNotifications: Bool, removeOtherApps: Bool) {
+        let path = hookPath
+        send {
+            try $0.connectClaudeCode(
+                hookPath: path, replaceNotifications: replaceNotifications,
+                removeOtherApps: removeOtherApps)
+        }
+    }
+
+    func disconnectClaudeCode() { send { try $0.disconnectClaudeCode() } }
+
+    func allowRules() -> [AllowRuleView] { (try? core?.allowRules()) ?? [] }
+    func loadAllowRules() async -> [AllowRuleView] {
+        guard let core else { return [] }
+        return await Task.detached { (try? core.allowRules()) ?? [] }.value
+    }
+
+    func removeAllowRule(_ rule: AllowRuleView) {
+        send { try $0.removeAllowRule(file: rule.file, rule: rule.rule) }
+    }
+
+    // MARK: Editor window
+
+    private static let accessibilityAskedKey = "accessibilityAsked"
+
+    /// The extension's link goes to the window in front: put the workspace's Cursor window there
+    /// first (Accessibility; the core tells which window shows the workspace). Without the
+    /// permission, asks once, then the core's `open -a` does what it can. Returns whether a
+    /// window came to the front.
+    @discardableResult
+    func raiseEditorWindow(ofWorkspace id: Int64) -> Bool {
+        let bundle = workspaces.first { $0.id == id }?.editorBundleIdentifier
+        return raiseEditorWindow(bundleIdentifier: bundle) { core, windows in
+            core.editorWindowForWorkspace(workspaceId: id, windows: windows)
+        }
+    }
+
+    /// Same, for a session: its workspace's window, else a window open on its folder.
+    @discardableResult
+    func raiseEditorWindow(ofSession sessionId: String) -> Bool {
+        let bundle = core?.sessionBundleIdentifier(sessionId: sessionId)
+        return raiseEditorWindow(bundleIdentifier: bundle) { core, windows in
+            core.editorWindowForSession(sessionId: sessionId, windows: windows)
+        }
+    }
+
+    /// `bundleIdentifier`: the editor to look in; the default editor when unknown.
+    private func raiseEditorWindow(
+        bundleIdentifier: String?,
+        choose: (MiradorCore, [EditorWindowInfo]) -> UInt32?
+    ) -> Bool {
+        guard let core else { return false }
+        guard WindowRaiser.isTrusted else {
+            if !UserDefaults.standard.bool(forKey: Self.accessibilityAskedKey) {
+                UserDefaults.standard.set(true, forKey: Self.accessibilityAskedKey)
+                WindowRaiser.requestTrust()
+            }
+            return false
+        }
+        let bundle = bundleIdentifier.flatMap { $0.isEmpty ? nil : $0 } ?? core.editorBundleIdentifier()
+        return WindowRaiser.raiseEditorWindow(bundleIdentifier: bundle) { windows in
+            choose(core, windows.map(\.info)).map(Int.init)
+        }
+    }
+
+    /// Shows a problem found outside the core (a shortcut another app already holds).
+    func report(_ problem: String) { lastError = problem }
+
+    /// Runs a core call that waits (editor, files) away from the main thread.
+    func background(_ call: @escaping @Sendable (MiradorCore) throws -> Void) async {
+        guard let core else { return }
+        let failure: String? = await Task.detached {
+            do {
+                try call(core)
+                return nil
+            } catch {
+                return coreErrorMessage(error)
+            }
+        }.value
+        lastError = failure
+        refresh()
+    }
+
+    /// Runs a quick core call on the main thread and refreshes; extensions in other files use it.
+    func send(_ call: (MiradorCore) throws -> Void) {
+        guard let core else { return }
+        do {
+            try call(core)
+            lastError = nil
+        } catch {
+            lastError = coreErrorMessage(error)
+        }
+        refresh()
+    }
+}
+
+/// Receives the core's change notices, from any thread.
+final class ChangeListener: CoreListener, @unchecked Sendable {
+    private let onChange: @Sendable () -> Void
+
+    init(_ onChange: @escaping @Sendable () -> Void) {
+        self.onChange = onChange
+    }
+
+    func stateChanged() {
+        onChange()
+    }
+}

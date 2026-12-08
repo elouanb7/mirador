@@ -1,0 +1,184 @@
+// The chat's state, as the Mac's `ChatModel.swift` holds it: what is selected, the request just
+// launched, the files going with a draft, the list open above the composer. What a message
+// becomes, which session a launch became and what can reach Claude Code are the core's
+// (chat_tools); this file only keeps what the screen shows.
+import type { ChatTarget, SlashCommandView, WorkspaceFileView } from "../types";
+
+/** What the chat shows on its right side. */
+export type ChatSelection =
+  /** « Nouvelle conversation »: the request opens the editor in the chosen project. */
+  | { kind: "new" }
+  /** A request just launched from the chat, pre-filled in the editor; no session yet. */
+  | { kind: "launched" }
+  | { kind: "session"; sessionId: string };
+
+export const NEW_SELECTION: ChatSelection = { kind: "new" };
+
+export function sessionOf(selection: ChatSelection): string | null {
+  return selection.kind === "session" ? selection.sessionId : null;
+}
+
+export function sameSelection(a: ChatSelection, b: ChatSelection): boolean {
+  return a.kind === b.kind && sessionOf(a) === sessionOf(b);
+}
+
+/** A request launched from the chat, waiting for its session to appear (the core follows it). */
+export interface LaunchedRequest {
+  text: string;
+  /** null for « Sans workspace ». */
+  workspaceId: number | null;
+  /** « Portail client », « Sans workspace ». */
+  workspaceName: string;
+  /** The scratch folder (`~/…`) of « Sans workspace ». */
+  folder: string | null;
+  /** The editor the request opened in (« Cursor », « Kiro »). */
+  editorName: string;
+  /** Milliseconds since 1970. */
+  at: number;
+  /** The conversations listed at launch: the request's session is a new one. */
+  known: string[];
+}
+
+/**
+ * A file going with the next message: a project file picked with `@` (`path` relative to the
+ * project), or a file dropped, pasted or picked (`path` absolute; the core copies it into the
+ * project when it is outside). Sent as `@path` after the text (core, `compose`).
+ */
+export interface ChatAttachment {
+  id: string;
+  kind: "mention" | "file" | "image";
+  path: string;
+  /** What the chip shows: the mention's path, the joined file's name. */
+  name: string;
+  /** An image's « 1462×682 », when known. */
+  sizeLabel?: string | null;
+}
+
+let nextAttachment = 0;
+export function attachmentId(): string {
+  nextAttachment += 1;
+  return `a${nextAttachment}`;
+}
+
+/** The draft of a new conversation; a session's draft is keyed by its id. */
+export const NEW_DRAFT = "new";
+
+export type PopupKind = "files" | "commands" | "model" | "effort";
+
+/** The typed `@…` or `/…` the choice replaces, in UTF-16 units of the draft. */
+export interface TokenRange {
+  start: number;
+  end: number;
+}
+
+/** The list open above the composer: what it completes, its rows, the row ↩ chooses. */
+export interface ChatPopup {
+  kind: PopupKind;
+  /** What was typed after the `@` or the `/`. */
+  query: string;
+  /** Null when the list was opened with its button. */
+  token: TokenRange | null;
+  files: WorkspaceFileView[];
+  commands: SlashCommandView[];
+  /** The rows were read for `query` at least once. */
+  hasLoaded: boolean;
+  selected: number;
+}
+
+export function newPopup(kind: PopupKind, query = "", token: TokenRange | null = null): ChatPopup {
+  return { kind, query, token, files: [], commands: [], hasLoaded: false, selected: 0 };
+}
+
+export function rowCount(popup: ChatPopup): number {
+  switch (popup.kind) {
+    case "files":
+      return popup.files.length;
+    case "commands":
+      return popup.commands.length;
+    default:
+      return 0;
+  }
+}
+
+/** A row ↩ can choose (a command the route cannot carry cannot be). */
+export function isChoosable(popup: ChatPopup, index: number): boolean {
+  switch (popup.kind) {
+    case "files":
+      return index >= 0 && index < popup.files.length;
+    case "commands":
+      return index >= 0 && index < popup.commands.length && popup.commands[index].unavailable === null;
+    default:
+      return false;
+  }
+}
+
+/** The next choosable row from `selected`, `delta` rows away, wrapping around. */
+export function moved(popup: ChatPopup, delta: number): number {
+  const count = rowCount(popup);
+  if (count === 0) return 0;
+  let index = popup.selected;
+  for (let step = 0; step < count; step += 1) {
+    index = (index + delta + count) % count;
+    if (isChoosable(popup, index)) return index;
+  }
+  return popup.selected;
+}
+
+/** A target as a key, for what is kept by target (the composer's models and efforts). */
+export function targetKey(target: ChatTarget): string {
+  switch (target.kind) {
+    case "session":
+      return `s:${target.sessionId}`;
+    case "workspace":
+      return `w:${target.workspaceId}`;
+    case "scratch":
+      return "scratch";
+  }
+}
+
+/** Messages read per conversation: a page at first, one more each time the thread reaches its top. */
+export const MESSAGE_PAGE = 60;
+
+/** « Images et liens ». */
+export const LINKS_WIDTH = 300;
+
+/**
+ * The chat's size in the window: about 960 × 640, more in a large window (mostly in height: more
+ * of the conversation in view; the reading column stays narrow), less in a small one; « Images et
+ * liens » adds its width.
+ */
+export function panelSize(width: number, height: number, withLinks: boolean): { width: number; height: number } {
+  const base = Math.min(Math.max(960, width * 0.72), 1200);
+  const wanted = withLinks ? base + LINKS_WIDTH + 1 : base;
+  return {
+    width: Math.max(0, Math.min(width - 32, wanted)),
+    height: Math.max(0, Math.min(height - 28, Math.min(Math.max(640, height * 0.86), 1080))),
+  };
+}
+
+/** The open/closed state of « Images et liens », kept across launches (a display preference). */
+const LINKS_PANEL_KEY = "chat.linksPanelOpen";
+
+export function storedLinksPanelOpen(): boolean {
+  try {
+    const value = window.localStorage.getItem(LINKS_PANEL_KEY);
+    return value === null ? true : value === "true";
+  } catch {
+    return true;
+  }
+}
+
+export function storeLinksPanelOpen(open: boolean): void {
+  try {
+    window.localStorage.setItem(LINKS_PANEL_KEY, String(open));
+  } catch {
+    // Private mode or a full storage: the choice holds until the window closes.
+  }
+}
+
+/** Opens the chat from elsewhere in the window: on a conversation, or on a new one in a project. */
+export type ChatOpenRequest =
+  | { kind: "toggle" }
+  | { kind: "open" }
+  | { kind: "conversation"; sessionId: string }
+  | { kind: "new"; workspaceId: number | null };

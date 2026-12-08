@@ -1,0 +1,2240 @@
+/* The « tour de contrôle » direction on Windows and Linux (docs/decisions.md; the mockups Main,
+   Workspace, Réglages, Bienvenue and Encoche): a sidebar of glass, a toolbar, strips and tables in
+   panels, ruled like flight strips. Colors come from tokens.css (generated from tokens.json by
+   scripts/gen-tokens.mjs); the values below are the mockups' surfaces, built on those tokens.
+
+   « Verre » : « Barres seulement » keeps the panels opaque (`panel`), « Aussi le contenu » makes
+   them glass (`glass-panel`, its edge, its top highlight, a soft shadow). The window itself stays
+   opaque: no Mica or Acrylic behind the page, so the blur is kept for what has content behind it
+   (the toolbar over the scrolled page, the sidebar, the dialogs). When the system asks for less
+   transparency (Windows › Effets de transparence off), every surface is opaque. */
+
+/* ---------- Surfaces ---------- */
+:root,
+[data-theme="light"] {
+  --bar: rgba(242, 242, 244, 0.74);
+  --side-edge: rgba(255, 255, 255, 0.75);
+  --side-shadow: 0 8px 24px rgba(0, 0, 0, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.85);
+  --surface: var(--panel);
+  --surface-edge: var(--panel-edge);
+  --surface-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+  --inset: var(--sunken);
+  --sel: rgba(0, 0, 0, 0.07);
+  /* The pressed segment: a raised card in light, a lighter fill in dark. */
+  --seg-on: var(--card);
+  --seg-on-shadow: 0 1px 2px rgba(0, 0, 0, 0.12), 0 0 0 0.5px var(--line);
+  --blur-bar: blur(24px) saturate(1.8);
+  --blur-side: blur(30px) saturate(1.8);
+}
+[data-theme="dark"] {
+  --bar: rgba(28, 28, 30, 0.72);
+  --side-edge: rgba(255, 255, 255, 0.08);
+  --side-shadow: 0 8px 24px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  --surface-shadow: none;
+  --sel: rgba(255, 255, 255, 0.1);
+  --seg-on: rgba(255, 255, 255, 0.16);
+  --seg-on-shadow: none;
+}
+[data-glass="content"] {
+  --surface: var(--glass-panel);
+  --surface-edge: var(--glass-panel-edge);
+  --inset: var(--glass-sunken);
+  --surface-shadow: 0 10px 30px rgba(0, 0, 0, 0.08), inset 0 1px 0 var(--glass-highlight);
+  --bar: rgba(255, 255, 255, 0.42);
+}
+[data-theme="dark"][data-glass="content"] {
+  --surface-shadow: 0 10px 30px rgba(0, 0, 0, 0.28), inset 0 1px 0 var(--glass-highlight);
+  --bar: rgba(30, 30, 34, 0.4);
+}
+/* « Réduire la transparence », or Windows' transparency effects off: full backgrounds. */
+@media (prefers-reduced-transparency: reduce) {
+  html,
+  html[data-theme],
+  html[data-theme][data-glass] {
+    --bar: var(--paper);
+    --surface: var(--panel);
+    --surface-edge: var(--panel-edge);
+    --inset: var(--sunken);
+    --blur-bar: none;
+    --blur-side: none;
+  }
+  html[data-theme="light"],
+  html[data-theme="light"][data-glass] {
+    --surface-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+  }
+  html[data-theme="dark"],
+  html[data-theme="dark"][data-glass] {
+    --surface-shadow: none;
+  }
+  [data-theme="light"] .mi-root .mi-side {
+    background: var(--sunken);
+  }
+  [data-theme="dark"] .mi-root .mi-side {
+    background: var(--card);
+  }
+  .mi-root .mi-welcome {
+    background: var(--overlay);
+  }
+}
+
+.mi-mono {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+.mi-spacer {
+  flex: 1;
+}
+.mi-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.mi-root :focus-visible {
+  outline-color: var(--run);
+}
+.mi-strip-text,
+.mi-strip-code,
+.mi-meta dd,
+.mi-status-cell li,
+.mi-fiche dd {
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+/* ---------- Window ---------- */
+.mi-app .mi-window {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  display: flex;
+  background: var(--paper);
+  border-radius: 0;
+  box-shadow: none;
+  overflow: hidden;
+}
+.mi-app .mi-main {
+  container: main / inline-size;
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+.mi-app .mi-content {
+  display: block;
+  padding: 24px 32px 48px;
+  min-width: 0;
+}
+
+/* ---------- Toolbar ---------- */
+.mi-bar {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  height: 52px;
+  padding: 0 24px 0 16px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  background: var(--bar);
+  -webkit-backdrop-filter: var(--blur-bar);
+  backdrop-filter: var(--blur-bar);
+  border-bottom: 1px solid var(--line);
+}
+.mi-bar-title {
+  margin: 0;
+  font: 500 15px/20px var(--font-sans);
+  white-space: nowrap;
+}
+.mi-bar-sub {
+  min-width: 0;
+  color: var(--ink-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mi-bar-back {
+  all: unset;
+  cursor: pointer;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  border-radius: 8px;
+  color: var(--ink-2);
+}
+.mi-bar-back:hover {
+  background: var(--control-fill-hover);
+}
+.mi-bar-back:focus-visible {
+  outline: 2px solid var(--run);
+  outline-offset: 2px;
+}
+.mi-bar-actions {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-width: 0;
+}
+.mi-bar-actions > .mi-btn + .mi-btn,
+.mi-bar-actions > .mi-btn + .mi-menu-anchor {
+  margin-left: -8px;
+}
+.mi-counters {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  font-size: 12px;
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+.mi-counter {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.mi-counter-figure {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+.mi-counter-figure.is-signal {
+  color: var(--signal-text);
+}
+
+/* « + Nouvelle tâche Ctrl K » */
+.mi-task-button {
+  all: unset;
+  box-sizing: border-box;
+  cursor: pointer;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 30px;
+  min-width: 224px;
+  padding: 0 6px 0 10px;
+  border-radius: 8px;
+  background: var(--control-fill);
+  color: var(--ink-2);
+  font-size: 13px;
+}
+.mi-task-button:hover,
+.mi-task-button.is-open {
+  background: var(--control-fill-hover);
+  color: var(--ink);
+}
+.mi-task-button:focus-visible {
+  outline: 2px solid var(--run);
+  outline-offset: 2px;
+}
+.mi-task-button .mi-keycap {
+  margin-left: auto;
+}
+/* A shortcut in one keycap: « Ctrl K », « ⌘K ». */
+.mi-keycap {
+  box-sizing: border-box;
+  flex: none;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 4px;
+  border: 1px solid var(--line);
+  border-bottom-width: 2px;
+  font: 11px/1 var(--font-mono);
+  color: var(--ink-2);
+  background: transparent;
+}
+
+/* ---------- Sidebar ---------- */
+.mi-root .mi-side {
+  flex: 0 0 248px;
+  min-width: 0;
+  margin: 8px 0 8px 8px;
+  padding: 12px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  overflow: hidden;
+  border-radius: 14px;
+  background: var(--sidebar);
+  -webkit-backdrop-filter: var(--blur-side);
+  backdrop-filter: var(--blur-side);
+  border: 1px solid var(--side-edge);
+  box-shadow: var(--side-shadow);
+}
+.mi-side-brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  padding: 0 8px;
+  font: 500 15px/20px var(--font-sans);
+  color: var(--ink);
+}
+.mi-side-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  margin: 16px -4px 0;
+  padding: 0 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+.mi-nav-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.mi-nav-title {
+  height: 16px;
+  margin-bottom: 6px;
+  padding: 0 8px;
+  font: 500 12px/16px var(--font-sans);
+  color: var(--ink-3);
+}
+.mi-nav {
+  all: unset;
+  box-sizing: border-box;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 32px;
+  padding: 0 8px;
+  border-radius: 8px;
+  color: var(--ink);
+  font-size: 13px;
+  min-width: 0;
+}
+.mi-nav:hover {
+  background: var(--hover);
+}
+.mi-nav.is-active {
+  background: var(--sel);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.mi-nav.is-quiet {
+  color: var(--ink-2);
+}
+.mi-nav:focus-visible {
+  outline: 2px solid var(--run);
+  outline-offset: -2px;
+}
+.mi-nav-lead {
+  flex: none;
+  width: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.mi-nav-icon {
+  color: var(--ink-2);
+}
+.mi-nav-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mi-nav-client {
+  color: var(--ink-3);
+}
+.mi-nav-count,
+.mi-side-signal {
+  flex: none;
+  margin-left: auto;
+  font: 11px/16px var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-3);
+}
+.mi-side-signal {
+  color: var(--signal-text);
+}
+.mi-side-foot {
+  margin-top: 12px;
+  padding: 12px 0 0;
+  border-top: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.mi-plan {
+  all: unset;
+  box-sizing: border-box;
+  cursor: pointer;
+  padding: 8px;
+  margin: -8px 0;
+  border-radius: var(--radius-md);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.mi-plan:hover {
+  background: var(--hover);
+}
+.mi-plan:focus-visible {
+  outline: 2px solid var(--run);
+  outline-offset: 1px;
+}
+.mi-plan-title {
+  font: 500 12px/16px var(--font-sans);
+  color: var(--ink-3);
+}
+.mi-plan-line {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.mi-plan-percent {
+  margin-left: auto;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+.mi-plan-track {
+  margin-top: 6px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--grid);
+  overflow: hidden;
+}
+.mi-plan-fill {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--ink-2);
+}
+.mi-plan-reset {
+  margin-top: 4px;
+  font-size: 11px;
+  line-height: 14px;
+  color: var(--ink-3);
+}
+
+/* ---------- State shapes ---------- */
+.mi-glyph {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.mi-glyph--waiting {
+  color: var(--signal);
+}
+.mi-glyph--running {
+  color: var(--run);
+}
+.mi-glyph--review {
+  color: var(--done);
+}
+.mi-glyph--error {
+  color: var(--danger);
+}
+.mi-glyph-dash {
+  width: 8px;
+  height: 1.5px;
+  border-radius: 1px;
+  background: var(--ink-3);
+}
+.mi-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+.mi-state--waiting {
+  color: var(--signal-text);
+}
+.mi-state--error {
+  color: var(--danger);
+}
+.mi-state-word {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ---------- Sections ---------- */
+.mi-tower {
+  display: flex;
+  flex-direction: column;
+  gap: 40px;
+  max-width: 1600px;
+}
+.mi-tower-section {
+  container: section / inline-size;
+  scroll-margin-top: 64px;
+  min-width: 0;
+}
+.mi-tower-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-height: 24px;
+  margin-bottom: 12px;
+}
+.mi-tower-title {
+  margin: 0;
+  font: 500 15px/20px var(--font-sans);
+  color: var(--ink);
+}
+.mi-tower-count {
+  font: 12px/16px var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-3);
+}
+.mi-tower-end {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  align-self: center;
+}
+.mi-tower-trailing {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--ink-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mi-calm {
+  scroll-margin-top: 64px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--ink-2);
+}
+
+/* Pages: « 1–10 sur 43 ‹ › », quiet. */
+.mi-pager {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+}
+.mi-pager-label {
+  margin-right: 6px;
+  font: 12px/16px var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-3);
+  white-space: nowrap;
+}
+.mi-pager-btn {
+  all: unset;
+  box-sizing: border-box;
+  cursor: pointer;
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  border-radius: 6px;
+  color: var(--ink-2);
+}
+.mi-pager-btn:hover:not(:disabled) {
+  background: var(--control-fill);
+  color: var(--ink);
+}
+.mi-pager-btn:disabled {
+  cursor: default;
+  opacity: 0.35;
+}
+.mi-pager-btn:focus-visible {
+  outline: 2px solid var(--run);
+  outline-offset: 1px;
+}
+
+/* ---------- Panels ---------- */
+.mi-panel {
+  border-radius: 12px;
+  background: var(--surface);
+  border: 1px solid var(--surface-edge);
+  box-shadow: var(--surface-shadow);
+  overflow: hidden;
+}
+.mi-panel-row {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 14px 16px;
+}
+.mi-panel-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.mi-panel-title {
+  font-weight: 500;
+}
+.mi-panel-sub {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--ink-3);
+}
+
+/* ---------- Strips ---------- */
+.mi-strip {
+  display: flex;
+  min-width: 0;
+  border-radius: 12px;
+  overflow: hidden;
+  background: var(--surface);
+  border: 1px solid var(--surface-edge);
+  box-shadow: var(--surface-shadow);
+}
+.mi-strip-tab {
+  flex: 0 0 120px;
+  min-width: 0;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 12px;
+}
+.mi-strip-tab.is-signal {
+  background: var(--signal);
+  color: var(--on-signal);
+}
+.mi-strip-tab.is-quiet {
+  background: var(--inset);
+  color: var(--ink-2);
+}
+.mi-callsign {
+  font: 500 12px/16px var(--font-mono);
+  letter-spacing: 0.02em;
+  overflow-wrap: anywhere;
+}
+.mi-strip-word {
+  font: 500 12px/16px var(--font-sans);
+}
+.mi-strip-body {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 16px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.mi-strip.is-compact .mi-strip-tab {
+  justify-content: center;
+  padding: 10px 12px;
+}
+.mi-strip.is-compact .mi-strip-body {
+  padding: 12px 16px;
+}
+.mi-strip-head {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  min-width: 0;
+}
+.mi-strip-title {
+  min-width: 0;
+  font: 500 14px/20px var(--font-sans);
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+button.mi-strip-title {
+  all: unset;
+  cursor: pointer;
+  min-width: 0;
+  font: 500 14px/20px var(--font-sans);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+button.mi-strip-title:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+button.mi-strip-title:focus-visible {
+  outline: 2px solid var(--run);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+.mi-strip-time {
+  margin-left: auto;
+  flex: none;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--ink-3);
+  white-space: nowrap;
+}
+.mi-strip-text {
+  margin: 0;
+  color: var(--ink-2);
+}
+.mi-strip-code {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--inset);
+  font: 12px/18px var(--font-mono);
+  color: var(--ink);
+  white-space: pre;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.mi-strip-code.is-expanded {
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+.mi-strip-code.is-wrap {
+  cursor: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: calc(6 * 18px + 20px);
+  overflow: auto;
+}
+.mi-strip-prompt {
+  color: var(--ink-3);
+}
+.mi-strip-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.mi-strip-meta {
+  flex: 0 0 232px;
+  border-left: 1px solid var(--line);
+}
+@container section (max-width: 760px) {
+  .mi-strip .mi-strip-meta {
+    display: none;
+  }
+}
+/* Figures in ruled boxes, two by row. */
+.mi-meta {
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-auto-rows: minmax(0, 1fr);
+}
+.mi-meta-box {
+  padding: 12px;
+  min-width: 0;
+}
+.mi-meta-box:nth-child(odd) {
+  border-right: 1px solid var(--line);
+}
+.mi-meta-box:nth-last-child(n + 3) {
+  border-bottom: 1px solid var(--line);
+}
+.mi-meta dt {
+  font-size: 11px;
+  line-height: 14px;
+  color: var(--ink-3);
+}
+.mi-meta dd {
+  margin: 4px 0 0;
+  font: 12px/16px var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* « Ouvrir dans Cursor ↗ », in discreet ink. */
+.mi-open-link {
+  all: unset;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 6px;
+  border-radius: 6px;
+  font-size: 13px;
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+.mi-open-link:hover {
+  color: var(--ink);
+  background: var(--hover);
+}
+.mi-open-link:focus-visible {
+  outline: 2px solid var(--run);
+}
+
+/* Questions: numbered options, ticked ones for a multiple choice, then « Autre réponse ». */
+.mi-question {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.mi-question-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+}
+.mi-question-text {
+  font-weight: 500;
+  color: var(--ink);
+}
+.mi-question-step {
+  font: 12px/16px var(--font-sans);
+  color: var(--ink-3);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.mi-options {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.mi-option {
+  all: unset;
+  box-sizing: border-box;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 32px;
+  padding: 4px 10px;
+  border-radius: 8px;
+  background: var(--control-fill);
+  color: var(--ink);
+  font-size: 13px;
+}
+.mi-option:hover:not(:disabled) {
+  background: var(--control-fill-hover);
+}
+.mi-option:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+.mi-option:focus-visible {
+  outline: 2px solid var(--run);
+  outline-offset: 1px;
+}
+.mi-option.is-ticked {
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.mi-option.is-other {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--line);
+  color: var(--ink-2);
+}
+.mi-option.is-field {
+  cursor: text;
+  background: var(--inset);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.mi-option.is-field:focus-within {
+  box-shadow:
+    inset 0 0 0 1px var(--run),
+    0 0 0 3px var(--run-soft);
+}
+.mi-option-text {
+  flex: 1;
+  min-width: 0;
+}
+.mi-option-lead {
+  flex: none;
+  width: 18px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.mi-option-input {
+  flex: 1;
+  min-width: 0;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--ink);
+  font: 13px/18px var(--font-sans);
+}
+.mi-option-input::placeholder {
+  color: var(--ink-3);
+}
+.mi-option-box {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  box-sizing: border-box;
+  border-radius: 4px;
+  border: 1px solid var(--field-border);
+  display: grid;
+  place-items: center;
+  color: var(--on-run);
+}
+.mi-option-box.is-on {
+  background: var(--run);
+  border-color: var(--run);
+}
+/* The option recorded on a question that waits for « Envoyer les réponses »: a step darker, a check. */
+.mi-option.is-chosen {
+  background: var(--control-fill-hover);
+}
+.mi-option-chosen {
+  flex: none;
+  color: var(--ink-2);
+}
+/* The tabs of several questions (the segmented control): a check follows the ones answered;
+   in a narrow card the titles shorten rather than overflow. */
+.mi-root .mi-question-tabs {
+  align-self: flex-start;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+.mi-root .mi-question-tabs .mi-seg-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.mi-question-tabs .mi-seg-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mi-question-tabs .mi-seg-check {
+  flex: none;
+}
+
+/* ---------- Tables ---------- */
+.mi-table-row {
+  display: grid;
+  align-items: stretch;
+  height: 44px;
+  min-width: 0;
+  border-top: 1px solid var(--line);
+}
+.mi-table-row:first-child {
+  border-top: 0;
+}
+.mi-table-row.is-tall {
+  height: 52px;
+}
+.mi-table--ws-sessions .mi-table-row.is-tall {
+  height: 48px;
+}
+.mi-table-row.is-button {
+  box-sizing: border-box;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  border-right: 0;
+  border-bottom: 0;
+  border-left: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.mi-table-row.is-button:hover {
+  background: var(--hover);
+}
+.mi-table-row.is-button:focus-visible {
+  outline: 2px solid var(--run);
+  outline-offset: -2px;
+}
+.mi-table-head {
+  height: 32px;
+}
+.mi-cell {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 0 12px;
+  font-size: 13px;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+}
+.mi-cell.is-title {
+  padding: 0 16px;
+}
+.mi-cell.is-stacked {
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: center;
+  gap: 2px;
+}
+.mi-cell.is-num {
+  justify-content: flex-end;
+  white-space: nowrap;
+  font: 12px/16px var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-2);
+}
+.mi-cell.is-num.is-strong {
+  color: var(--ink);
+}
+.mi-cell.is-quiet {
+  font-size: 12px;
+  color: var(--ink-2);
+}
+.mi-cell.is-faint {
+  font-size: 12px;
+  color: var(--ink-3);
+}
+.mi-cell.is-mono {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+.mi-cell.is-end {
+  justify-content: flex-end;
+  padding: 0 16px 0 8px;
+}
+/* The callsign of a session's row: the workspace's page. */
+.mi-call-link {
+  all: unset;
+  cursor: pointer;
+  min-width: 0;
+  display: flex;
+  border-radius: 4px;
+}
+.mi-call-link:hover .mi-callsign {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.mi-call-link:focus-visible {
+  outline: 2px solid var(--run);
+  outline-offset: 2px;
+}
+.mi-cell.is-call {
+  background: var(--inset);
+  font: 12px/16px var(--font-mono);
+  color: var(--ink-2);
+}
+.mi-cell.is-call.is-state {
+  font-family: var(--font-sans);
+}
+.mi-cell.is-call.is-waiting {
+  background: var(--signal-soft);
+  color: var(--signal-text);
+}
+.mi-cell .mi-callsign {
+  font-weight: 400;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow-wrap: normal;
+}
+.mi-table-head > .mi-cell {
+  font: 11px/14px var(--font-sans);
+  color: var(--ink-3);
+  background: transparent;
+  white-space: nowrap;
+}
+.mi-cell-when {
+  font-size: 11px;
+  line-height: 14px;
+  color: var(--ink-3);
+}
+.mi-cell .mi-tokens {
+  margin-right: -4px;
+  font: 12px/16px var(--font-mono);
+  color: var(--ink);
+}
+.mi-table--sessions .mi-table-row {
+  grid-template-columns: 120px minmax(200px, 1.5fr) minmax(160px, 1.3fr) 112px 72px 112px 80px 96px;
+}
+.mi-table--workspaces .mi-table-row {
+  grid-template-columns: 120px minmax(200px, 1.4fr) minmax(160px, 1fr) 120px 112px 120px 56px;
+}
+.mi-table--ws-sessions .mi-table-row {
+  grid-template-columns: 120px minmax(220px, 1.6fr) minmax(160px, 1.2fr) 80px 104px 80px 184px;
+}
+/* Narrower: the latest action, the editor, the counts go; then the cost and the duration. */
+@container section (max-width: 1040px) {
+  .mi-table .mi-cell.is-wide {
+    display: none;
+  }
+  .mi-table--sessions .mi-table-row {
+    grid-template-columns: 120px minmax(160px, 1fr) 112px 72px 104px 80px;
+  }
+  .mi-table--workspaces .mi-table-row {
+    grid-template-columns: 120px minmax(160px, 1.4fr) minmax(120px, 1fr) 120px 56px;
+  }
+  .mi-table--ws-sessions .mi-table-row {
+    grid-template-columns: 120px minmax(160px, 1fr) 80px 104px 80px 184px;
+  }
+}
+@container section (max-width: 680px) {
+  .mi-table .mi-cell.is-medium {
+    display: none;
+  }
+  .mi-table--sessions .mi-table-row {
+    grid-template-columns: 104px minmax(120px, 1fr) 112px 72px;
+  }
+  .mi-table--workspaces .mi-table-row {
+    grid-template-columns: 104px minmax(120px, 1fr) 112px auto;
+  }
+  .mi-table--ws-sessions .mi-table-row {
+    grid-template-columns: 112px minmax(120px, 1fr) 80px auto;
+  }
+}
+.mi-ws-row-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.mi-ws-row-pin {
+  flex: none;
+  color: var(--ink-3);
+}
+.mi-ws-row-client {
+  font-size: 11px;
+  line-height: 14px;
+  color: var(--ink-3);
+}
+
+/* Workspace filters */
+.mi-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.mi-filter-field {
+  flex: 1 1 180px;
+  max-width: 280px;
+  height: 30px;
+  padding: 0 10px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border-radius: 8px;
+  background: var(--control-fill);
+  color: var(--ink-3);
+  cursor: text;
+}
+.mi-filter-field:focus-within {
+  box-shadow:
+    0 0 0 1px var(--run),
+    0 0 0 4px var(--run-soft);
+}
+.mi-filter-field input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--ink);
+  font: 13px/18px var(--font-sans);
+}
+.mi-filter-field input::placeholder {
+  color: var(--ink-3);
+}
+
+/* « Non classé » */
+.mi-unsorted {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-width: 0;
+}
+.mi-unsorted-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.mi-unsorted-title {
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mi-unsorted-line {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--ink-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* « Ponctuelle ▾ » on a strip: its menu hangs out of the strip while open. */
+.mi-strip:has(.mi-menu) {
+  overflow: visible;
+}
+.mi-strip:has(.mi-menu) > .mi-strip-tab {
+  border-radius: 11px 0 0 11px;
+}
+.mi-one-off-chevron {
+  transform: rotate(90deg);
+}
+/* « Ponctuelle » beside a session's title, its « × » back to « Non classé ». */
+.mi-one-off-mark {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 18px;
+  padding: 0 4px 0 7px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--ink-3);
+}
+.mi-one-off-remove {
+  all: unset;
+  display: inline-flex;
+  padding: 2px;
+  border-radius: 999px;
+  color: var(--ink-3);
+  cursor: pointer;
+}
+.mi-one-off-remove:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+.mi-one-off-remove:focus-visible {
+  outline: 2px solid var(--run);
+  outline-offset: 1px;
+}
+
+/* ---------- Workspace page ---------- */
+.mi-fiche {
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(var(--cells, 4), minmax(0, 1fr));
+}
+.mi-fiche-call {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  border-bottom: 1px solid var(--line);
+}
+.mi-fiche-callsign {
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+  padding: 10px 12px;
+  background: var(--inset);
+  font-size: 12px;
+  color: var(--ink-2);
+}
+.mi-fiche-callsign.is-waiting {
+  background: var(--signal-soft);
+  color: var(--signal-text);
+}
+.mi-fiche-call dd {
+  margin: 0;
+  font-size: 12px;
+  color: var(--ink-3);
+}
+.mi-fiche-cell {
+  min-width: 0;
+  padding: 10px 12px;
+}
+.mi-fiche-cell + .mi-fiche-cell {
+  border-left: 1px solid var(--line);
+}
+/* Narrow: two by row, ruled like the strips' boxes. */
+@container section (max-width: 640px) {
+  .mi-fiche {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .mi-fiche-cell:nth-child(even) {
+    border-left: 0;
+  }
+  .mi-fiche-cell:nth-child(n + 4) {
+    border-top: 1px solid var(--line);
+  }
+}
+.mi-fiche-cell dt {
+  font-size: 11px;
+  line-height: 14px;
+  color: var(--ink-3);
+}
+.mi-fiche-cell dd {
+  margin: 4px 0 0;
+  font-size: 12px;
+  line-height: 16px;
+}
+.mi-fiche-folders {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+}
+.mi-fiche-folder {
+  all: unset;
+  cursor: pointer;
+  max-width: 100%;
+  font: 12px/16px var(--font-mono);
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mi-fiche-folder:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.mi-fiche-folder:focus-visible {
+  outline: 2px solid var(--run);
+  border-radius: 3px;
+}
+/* « État du projet » : two by two. */
+.mi-status-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.mi-status-cell {
+  padding: 16px 20px;
+  min-width: 0;
+}
+.mi-status-cell:nth-child(odd) {
+  border-right: 1px solid var(--line);
+}
+.mi-status-cell:nth-child(-n + 2) {
+  border-bottom: 1px solid var(--line);
+}
+.mi-status-title {
+  margin: 0 0 8px;
+  font: 500 12px/16px var(--font-sans);
+  color: var(--ink-2);
+}
+.mi-status-title.is-signal {
+  color: var(--signal-text);
+}
+.mi-status-cell ul {
+  margin: 0;
+  padding-left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.mi-status-cell p {
+  margin: 0;
+  font-size: 12px;
+}
+@container section (max-width: 560px) {
+  .mi-status-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .mi-status-cell:nth-child(odd) {
+    border-right: 0;
+  }
+  .mi-status-cell:not(:last-child) {
+    border-bottom: 1px solid var(--line);
+  }
+}
+
+/* ---------- Buttons and controls (8 px corners) ---------- */
+.mi-root .mi-btn {
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 8px;
+  font-weight: 400;
+}
+.mi-root .mi-btn--sm {
+  height: 28px;
+  padding: 0 12px;
+  font-size: 12px;
+}
+.mi-root .mi-btn--lg {
+  height: 34px;
+  padding: 0 16px;
+}
+.mi-root .mi-btn--primary,
+.mi-root .mi-btn--accent {
+  padding: 0 14px;
+  font-weight: 500;
+}
+.mi-root .mi-btn--ink {
+  padding: 0 14px;
+  background: var(--ink);
+  color: var(--paper);
+  font-weight: 500;
+}
+.mi-root .mi-btn--ink:hover:not(:disabled) {
+  filter: brightness(1.15);
+}
+[data-theme="dark"] .mi-root .mi-btn--ink:hover:not(:disabled) {
+  filter: brightness(0.92);
+}
+.mi-root .mi-btn--quiet {
+  padding: 0 10px;
+  color: var(--ink-2);
+}
+.mi-root .mi-btn--quiet:hover:not(:disabled) {
+  color: var(--ink);
+}
+.mi-root .mi-btn--icon {
+  width: 30px;
+  padding: 0;
+  color: var(--ink-2);
+}
+.mi-root .mi-btn--deny:hover:not(:disabled) {
+  background: var(--control-fill-hover);
+}
+.mi-root .mi-seg {
+  padding: 2px;
+  gap: 0;
+  border-radius: 8px;
+  background: var(--control-fill);
+}
+.mi-root .mi-seg-item {
+  height: 26px;
+  padding: 0 12px;
+  border-radius: 6px;
+  font: 12px/26px var(--font-sans);
+  color: var(--ink-2);
+}
+.mi-root .mi-seg-item.is-on {
+  background: var(--seg-on);
+  box-shadow: var(--seg-on-shadow);
+  color: var(--ink);
+}
+.mi-root .mi-toggle {
+  width: 34px;
+  height: 20px;
+}
+.mi-root .mi-toggle-knob {
+  width: 16px;
+  height: 16px;
+}
+.mi-root .mi-toggle.is-on .mi-toggle-knob {
+  transform: translateX(14px);
+}
+.mi-root .mi-select select {
+  height: 30px;
+  border-radius: 8px;
+  font-weight: 400;
+}
+.mi-root .mi-swatches {
+  gap: 10px;
+  max-width: none;
+  justify-content: flex-end;
+}
+.mi-root .mi-swatch.is-on {
+  box-shadow:
+    0 0 0 2px var(--paper),
+    0 0 0 4px var(--swatch, var(--ink));
+}
+.mi-swatch-pick {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+}
+.mi-swatch-name {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--ink-3);
+}
+
+/* ---------- Grouped lists (Réglages): panels with ruled rows ---------- */
+.mi-root .mi-group {
+  border-radius: 12px;
+  background: var(--surface);
+  border: 1px solid var(--surface-edge);
+  box-shadow: var(--surface-shadow);
+  overflow: hidden;
+}
+.mi-root .mi-group-row {
+  gap: 24px;
+  min-height: 0;
+  padding: 14px 16px;
+}
+.mi-root .mi-group-row + .mi-group-row {
+  box-shadow: none;
+  border-top: 1px solid var(--line);
+}
+.mi-root .mi-group-title {
+  font-weight: 400;
+}
+.mi-root .mi-group-sub {
+  color: var(--ink-3);
+}
+.mi-root .mi-section {
+  gap: 12px;
+}
+.mi-root .mi-section-title {
+  padding-left: 0;
+  font: 500 15px/20px var(--font-sans);
+  color: var(--ink);
+}
+.mi-root .mi-help {
+  color: var(--ink-3);
+}
+
+/* ---------- Réglages ---------- */
+.mi-settings {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 32px;
+}
+.mi-settings-nav {
+  position: sticky;
+  top: 24px;
+  flex: 1 1 184px;
+  max-width: 200px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.mi-settings-nav .mi-nav.is-active {
+  font-weight: 500;
+}
+.mi-settings-body {
+  flex: 999 1 480px;
+  min-width: 0;
+  max-width: 760px;
+  display: flex;
+  flex-direction: column;
+  gap: 32px;
+}
+/* « Rechercher » (Ctrl F), above the tabs: `fill`, corners of 8; `card` with the focus ring while typing. */
+.mi-settings-search {
+  box-sizing: border-box;
+  height: 30px;
+  margin-bottom: 10px;
+  padding: 0 6px 0 10px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border-radius: var(--radius-md);
+  background: var(--control-fill);
+  color: var(--ink-3);
+  cursor: text;
+}
+.mi-settings-search:hover {
+  background: var(--control-fill-hover);
+}
+.mi-settings-search.is-focused {
+  background: var(--card);
+  box-shadow:
+    0 0 0 1px var(--focus-ring),
+    0 0 0 4px var(--run-soft);
+}
+.mi-settings-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  padding: 0;
+  outline: none;
+  background: transparent;
+  font: 13px/18px var(--font-sans);
+  color: var(--ink);
+}
+.mi-settings-search input::placeholder {
+  color: var(--ink-3);
+}
+.mi-settings-search-clear {
+  all: unset;
+  cursor: pointer;
+  width: 18px;
+  height: 18px;
+  display: grid;
+  place-items: center;
+  border-radius: var(--radius-full);
+  background: var(--ink-3);
+  color: var(--card);
+}
+.mi-settings-search-clear:hover {
+  background: var(--ink-2);
+}
+/* A result: a row of the grouped list, the chevron at its right. */
+.mi-root .mi-settings-result {
+  appearance: none;
+  width: 100%;
+  border: 0;
+  margin: 0;
+  background: transparent;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.mi-root .mi-settings-result:hover,
+.mi-root .mi-settings-result.is-selected {
+  background: var(--hover);
+}
+.mi-root .mi-settings-result:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+.mi-settings-result .mi-group-main {
+  display: flex;
+  flex-direction: column;
+}
+.mi-settings-result > .mi-icon,
+.mi-settings-result > svg {
+  flex: none;
+  color: var(--ink-3);
+}
+/* The row a result led to, lit up a moment: a row in `run-soft`, a list with a `run-soft` halo. */
+.mi-root .is-search-hit {
+  animation: mi-search-hit 1.8s ease-out;
+}
+.mi-root .is-search-hit-list {
+  animation: mi-search-hit-list 1.8s ease-out;
+}
+@keyframes mi-search-hit {
+  0%,
+  45% {
+    background-color: var(--run-soft);
+  }
+}
+@keyframes mi-search-hit-list {
+  0%,
+  45% {
+    box-shadow:
+      var(--surface-shadow),
+      0 0 0 5px var(--run-soft);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .mi-root .is-search-hit,
+  .mi-root .is-search-hit-list {
+    animation-timing-function: steps(1, end);
+  }
+}
+.mi-root .mi-preview-row {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+}
+.mi-preview-caption {
+  font-size: 12px;
+  color: var(--ink-3);
+}
+.mi-preview {
+  display: flex;
+  flex-wrap: wrap;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  background: var(--paper);
+}
+.mi-preview .mi-strip-tab {
+  flex: 0 0 120px;
+  padding: 10px 12px;
+  gap: 8px;
+}
+.mi-preview-body {
+  flex: 1 1 280px;
+  min-width: 0;
+  padding: 12px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.mi-preview .mi-strip-code {
+  padding: 8px 10px;
+  border-radius: 6px;
+  cursor: default;
+}
+.mi-preview-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.mi-preview-actions .mi-btn {
+  cursor: default;
+}
+.mi-preview-legend {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+
+/* ---------- Menus ---------- */
+.mi-menu {
+  border-radius: 10px;
+}
+.mi-menu.is-end {
+  left: auto;
+  right: 0;
+}
+.mi-menu-item {
+  border-radius: 6px;
+  font-family: var(--font-sans);
+  font-size: 13px;
+}
+.mi-menu-item.is-code {
+  font: 12px/16px var(--font-mono);
+}
+.mi-menu-item.is-destructive {
+  color: var(--danger);
+}
+.mi-menu-item:hover,
+.mi-menu-item:focus-visible {
+  background: var(--sel);
+  color: var(--ink);
+}
+.mi-menu-item.is-destructive:hover,
+.mi-menu-item.is-destructive:focus-visible {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+.mi-menu.is-notch {
+  background: var(--notch-line);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
+}
+.mi-menu.is-notch .mi-menu-item {
+  color: var(--notch-ink);
+}
+.mi-menu.is-notch .mi-menu-item:hover,
+.mi-menu.is-notch .mi-menu-item:focus-visible {
+  background: rgba(255, 255, 255, 0.1);
+}
+
+/* ---------- Bienvenue ---------- */
+.mi-app .mi-setup {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding: 40px 16px;
+  background: linear-gradient(180deg, var(--paper) 0%, var(--sunken) 100%);
+}
+.mi-welcome {
+  width: 560px;
+  max-width: 100%;
+  margin: auto 0;
+  border-radius: 20px;
+  overflow: hidden;
+  background: var(--sidebar);
+  -webkit-backdrop-filter: blur(40px) saturate(1.8);
+  backdrop-filter: blur(40px) saturate(1.8);
+  border: 1px solid var(--side-edge);
+  box-shadow:
+    0 30px 80px rgba(0, 0, 0, 0.25),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+[data-theme="dark"] .mi-welcome {
+  box-shadow:
+    0 30px 80px rgba(0, 0, 0, 0.5),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+.mi-welcome-head {
+  padding: 28px 28px 20px;
+}
+.mi-welcome-mark {
+  display: block;
+  color: var(--ink);
+}
+.mi-welcome-title {
+  margin: 16px 0 0;
+  font: 500 22px/28px var(--font-sans);
+}
+.mi-welcome-lead {
+  margin: 8px 0 0;
+  color: var(--ink-2);
+}
+.mi-welcome-editors {
+  margin: 0 28px;
+  border-radius: 12px;
+  overflow: hidden;
+  background: var(--panel);
+  border: 1px solid var(--panel-edge);
+}
+.mi-welcome-editor {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 52px;
+  padding: 8px 14px;
+}
+.mi-welcome-editor + .mi-welcome-editor {
+  border-top: 1px solid var(--line);
+}
+.mi-welcome-editor .mi-check {
+  margin-top: 0;
+}
+.mi-welcome-editor-hit {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.mi-welcome-initial {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  background: var(--sunken);
+  box-shadow: inset 0 0 0 1px var(--line);
+  display: grid;
+  place-items: center;
+  font: 12px/1 var(--font-mono);
+  color: var(--ink-2);
+}
+.mi-welcome-editor-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.mi-welcome-sub {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--ink-3);
+}
+.mi-welcome-sub.is-faint {
+  opacity: 0.75;
+}
+.mi-welcome-help {
+  margin: 8px 28px 0;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--ink-3);
+}
+.mi-welcome-default {
+  margin: 16px 28px 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+}
+.mi-welcome-default-text {
+  flex: 1 1 200px;
+}
+.mi-welcome-connect {
+  margin: 20px 28px 0;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--inset);
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--ink-2);
+}
+.mi-welcome-connect-title {
+  color: var(--ink);
+  font-weight: 500;
+}
+.mi-welcome-connect ul {
+  margin: 6px 0 0;
+  padding-left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.mi-welcome-note {
+  margin: 16px 28px 0;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--ink-3);
+}
+.mi-welcome-foot {
+  margin-top: 24px;
+  padding: 16px 28px 20px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border-top: 1px solid var(--line);
+}
+
+/* ---------- Floating window: the notch's black strips ---------- */
+.mi-float .mi-notch-open {
+  gap: 10px;
+}
+.mi-notch-square {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  background: var(--notch-signal);
+}
+.mi-strip--notch {
+  border-radius: 14px;
+  background: var(--notch-surface);
+  border-color: var(--notch-line);
+  box-shadow: none;
+  color: var(--notch-ink);
+}
+.mi-strip--notch .mi-strip-tab {
+  flex-basis: 120px;
+  padding: 10px 12px;
+}
+.mi-strip--notch .mi-strip-tab.is-signal {
+  background: var(--notch-signal);
+  color: var(--on-notch-signal);
+}
+.mi-strip--notch .mi-strip-body {
+  padding: 12px 14px;
+  gap: 10px;
+}
+.mi-strip--notch .mi-strip-title {
+  color: var(--notch-ink);
+}
+.mi-strip--notch .mi-strip-time,
+.mi-strip--notch .mi-strip-text,
+.mi-strip--notch .mi-question-step,
+.mi-strip--notch .mi-open-link {
+  color: var(--notch-ink-2);
+}
+.mi-strip--notch .mi-open-link:hover {
+  color: var(--notch-ink);
+  background: rgba(255, 255, 255, 0.08);
+}
+.mi-strip--notch .mi-strip-code {
+  background: #0b0b0d;
+  color: var(--notch-ink);
+}
+.mi-strip--notch .mi-question-text {
+  color: var(--notch-ink);
+}
+.mi-strip--notch .mi-option {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--notch-ink);
+}
+.mi-strip--notch .mi-option:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.14);
+}
+.mi-strip--notch .mi-option.is-other,
+.mi-strip--notch .mi-option.is-field {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--notch-line);
+  color: var(--notch-ink-2);
+}
+.mi-strip--notch .mi-option-input {
+  color: var(--notch-ink);
+}
+.mi-strip--notch .mi-keycap {
+  border-color: var(--notch-line);
+  color: var(--notch-ink-2);
+}
+.mi-strip--notch .mi-option.is-chosen {
+  background: rgba(255, 255, 255, 0.16);
+}
+.mi-strip--notch .mi-option-chosen {
+  color: var(--notch-ink-2);
+}
+/* In the floating window: one step up from the track, no shadow, at the compact height. */
+.mi-root .mi-strip--notch .mi-question-tabs {
+  background: rgba(255, 255, 255, 0.08);
+}
+.mi-root .mi-strip--notch .mi-question-tabs .mi-seg-item {
+  height: 22px;
+  padding: 0 10px;
+  line-height: 22px;
+  color: var(--notch-ink-2);
+}
+.mi-root .mi-strip--notch .mi-question-tabs .mi-seg-item:hover:not(.is-on) {
+  background: rgba(255, 255, 255, 0.08);
+}
+.mi-root .mi-strip--notch .mi-question-tabs .mi-seg-item.is-on {
+  background: rgba(255, 255, 255, 0.16);
+  box-shadow: none;
+  color: var(--notch-ink);
+}
+.mi-strip--notch .mi-btn--primary {
+  background: var(--notch-signal);
+  color: var(--on-notch-signal);
+}
+.mi-strip--notch .mi-btn--secondary {
+  background: rgba(255, 255, 255, 0.1);
+  color: var(--notch-ink);
+}
+.mi-strip--notch .mi-btn--secondary:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.16);
+}
+.mi-strip--notch .mi-btn--secondary.is-selected {
+  background: var(--notch-ink);
+  color: #000000;
+}
+.mi-strip--notch .mi-btn--deny {
+  background: rgba(255, 255, 255, 0.1);
+  color: #ff8a84;
+}
+.is-ink-buttons .mi-strip--notch .mi-btn--primary {
+  background: #f5f5f7;
+  color: #000000;
+}
+
+/* ---------- Narrow windows ---------- */
+/* The toolbar gives up the counters, then the day, then the button's words. */
+@container main (max-width: 860px) {
+  .mi-counters {
+    display: none;
+  }
+}
+@container main (max-width: 620px) {
+  .mi-app .mi-content {
+    padding: 20px 20px 40px;
+  }
+  .mi-bar-sub {
+    display: none;
+  }
+  .mi-task-button {
+    min-width: 0;
+  }
+}
+@container main (max-width: 480px) {
+  .mi-task-button-word {
+    display: none;
+  }
+}
+@media (max-width: 1000px) {
+  .mi-root .mi-side {
+    flex-basis: 216px;
+  }
+}
+
+/* Options with their explanation, and the preview of the one under the pointer (as in Claude
+   Code): options on the left, the preview in mono on `sunken` at the right. */
+.mi-option-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px 0;
+}
+.mi-option-desc {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--ink-2);
+}
+.mi-options-split {
+  display: grid;
+  grid-template-columns: minmax(240px, 360px) minmax(280px, 1fr);
+  gap: 12px;
+  align-items: start;
+}
+.mi-option-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 8px;
+  background: var(--sunken);
+  min-width: 0;
+}
+.mi-option-preview-label,
+.mi-option-preview-empty {
+  font-size: 11px;
+  color: var(--ink-3);
+}
+.mi-option-preview pre {
+  margin: 0;
+  overflow-x: auto;
+  font: 12px/1.45 var(--font-mono);
+  color: var(--ink);
+  white-space: pre;
+}
+.mi-strip--notch .mi-option-desc {
+  color: var(--notch-ink-2);
+}
+.mi-strip--notch .mi-options-split {
+  grid-template-columns: 1fr;
+}
+.mi-strip--notch .mi-option-preview {
+  background: rgba(255, 255, 255, 0.06);
+}
+.mi-strip--notch .mi-option-preview pre {
+  color: var(--notch-ink);
+}
+
+/* « Contexte ⌄ » in a request's head, and what Claude wrote before the request: on `sunken`,
+   whole when short, else a fixed height scrolled to its end (240 in the window, 150 in the notch). */
+.mi-root .mi-context-btn {
+  align-self: center;
+  flex: none;
+  margin-left: auto;
+  height: 22px;
+  padding: 0 8px;
+  gap: 4px;
+}
+.mi-context-btn + .mi-strip-time {
+  margin-left: 0;
+}
+.mi-root .mi-context-btn.is-notch {
+  color: var(--notch-ink-2);
+}
+.mi-root .mi-context-btn.is-notch:hover:not(:disabled) {
+  color: var(--notch-ink);
+  background: rgba(255, 255, 255, 0.08);
+}
+.mi-context {
+  padding: 12px;
+  border-radius: var(--radius-md);
+  background: var(--sunken);
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--ink-2);
+}
+.mi-context.is-long {
+  height: 240px;
+  overflow-y: auto;
+}
+.mi-context-quiet {
+  font-size: 12px;
+  color: var(--ink-3);
+}
+.mi-context-text {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.mi-context.is-notch {
+  padding: 10px;
+  border-radius: 8px;
+  background: #0b0b0d;
+  box-shadow: inset 0 0 0 1px var(--notch-line);
+  color: var(--notch-ink-2);
+}
+.mi-context.is-notch.is-long {
+  height: 150px;
+}
+.mi-context.is-notch .mi-context-quiet {
+  color: var(--notch-ink-2);
+}
+
+/* ---------- Floating window: the queue ---------- */
+/* What scrolls in a strip once capped: between its head and its actions. Empty: no gap. */
+.mi-strip-scroll {
+  display: flex;
+  flex-direction: column;
+  gap: inherit;
+  min-width: 0;
+}
+.mi-strip-scroll:empty {
+  display: none;
+}
+.mi-question > .mi-strip-scroll {
+  gap: 10px;
+}
+/* The strips one under the other, laid out out of sight to be measured (`Notch`). */
+.mi-float-frame {
+  position: relative;
+}
+.mi-notch-measure {
+  position: absolute;
+  top: 0;
+  left: 12px;
+  right: 12px;
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+  pointer-events: none;
+}
+.mi-notch-measure .mi-notch-open {
+  animation: none;
+}
+/* No longer one under the other: the notch keeps to the screen, the open strip gives way. */
+.mi-notch-open.is-queued {
+  box-sizing: border-box;
+  overflow: hidden;
+}
+.mi-notch-open.is-queued > * {
+  flex-shrink: 0;
+}
+.mi-notch-open.is-queued > .mi-notch-open-card {
+  flex: 0 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.mi-strip.is-capped {
+  flex: 0 1 auto;
+  min-height: 0;
+}
+.mi-strip.is-capped .mi-strip-body {
+  min-height: 0;
+}
+.mi-strip.is-capped .mi-strip-body > *,
+.mi-strip.is-capped .mi-question > * {
+  flex-shrink: 0;
+}
+.mi-strip.is-capped .mi-strip-body > .mi-question {
+  flex: 0 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.mi-strip.is-capped .mi-strip-scroll {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+/* A folded request: its callsign on the signal tab, the session's title, what it is and since when. */
+.mi-queue-row {
+  all: unset;
+  box-sizing: border-box;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 36px;
+  padding-right: 14px;
+  border-radius: 14px;
+  overflow: hidden;
+  background: var(--notch-surface);
+  box-shadow: inset 0 0 0 1px var(--notch-line);
+  color: var(--notch-ink-2);
+  font-size: 12px;
+}
+.mi-queue-row:hover {
+  background: color-mix(in srgb, var(--notch-surface), #ffffff 8%);
+}
+.mi-queue-row:focus-visible {
+  outline: 2px solid var(--run);
+  outline-offset: 2px;
+}
+.mi-queue-row-tab {
+  flex: 0 0 120px;
+  box-sizing: border-box;
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+  padding: 0 12px;
+  background: var(--notch-signal);
+  color: var(--on-notch-signal);
+  font: 500 12px/16px var(--font-mono);
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mi-queue-row-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  font: 500 13px/18px var(--font-sans);
+  color: var(--notch-ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mi-queue-row-meta {
+  flex: none;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}

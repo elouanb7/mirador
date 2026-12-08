@@ -1,0 +1,1653 @@
+import AppKit
+import MiradorCore
+import SwiftUI
+
+/// Renders the main window's views to PNG files (`Mirador --render-window-previews <dir>`),
+/// in light and dark, with sample data. ImageRenderer draws neither the source list nor the
+/// toolbar, so each page sits in a replica of the window: the sidebar rows in a panel, the
+/// toolbar items in a row.
+enum WindowPreviews {
+    enum Failure: Error {
+        case render(String)
+        case encode(String)
+    }
+
+    @MainActor
+    static func render(to directory: URL) throws {
+        let data = WindowSample()
+        // The real window, offscreen: only on demand, since it creates a window.
+        if ProcessInfo.processInfo.environment["MIRADOR_CHECK_REAL_WINDOW"] == "1" {
+            checkRealWindow(data: data)
+        }
+        for scheme in [ColorScheme.light, .dark] {
+            let suffix = scheme == .dark ? "dark" : "light"
+
+            try write("window-overview-\(suffix).png", scheme: scheme, to: directory) {
+                WindowReplica(data: data, selection: .overview, title: "Vue d’ensemble") {
+                    OverviewView(
+                        pending: data.snapshot.pending,
+                        pendingLabel: data.snapshot.pendingLabel,
+                        workspaces: data.workspaces,
+                        sessions: data.snapshot.sessions,
+                        now: WindowSample.now,
+                        onRequest: { _, _ in },
+                        onOpenWorkspace: { _ in },
+                        onDetect: {}
+                    )
+                    .pageBody
+                }
+            }
+
+            // « Verre : Barres seulement »: opaque graphite panels.
+            if var solid = SampleSettingsModel.plain.settings {
+                solid.glassContent = false
+                ThemeState.shared.apply(settings: solid, light: nil, dark: nil)
+                try write("window-overview-solid-\(suffix).png", scheme: scheme, to: directory) {
+                    WindowReplica(data: data, selection: .overview, title: "Vue d’ensemble") {
+                        OverviewView(
+                            pending: data.snapshot.pending,
+                            pendingLabel: data.snapshot.pendingLabel,
+                            workspaces: data.workspaces,
+                            sessions: data.snapshot.sessions,
+                            now: WindowSample.now,
+                            onRequest: { _, _ in },
+                            onOpenWorkspace: { _ in },
+                            onDetect: {}
+                        )
+                        .pageBody
+                    }
+                }
+                solid.glassContent = true
+                ThemeState.shared.apply(settings: solid, light: nil, dark: nil)
+            }
+
+            let portal = data.workspaces[0]
+            try write("window-workspace-\(suffix).png", scheme: scheme, to: directory) {
+                WindowReplica(data: data, selection: .workspace(portal.id), title: portal.name, height: 1120) {
+                    WorkspacePage(
+                        workspace: portal,
+                        requests: data.requests(inWorkspace: portal.id),
+                        sessions: data.sessions(inWorkspace: portal.id),
+                        workspaces: data.workspaces,
+                        now: WindowSample.now,
+                        onRequest: { _, _ in },
+                        onOpenSession: { _ in },
+                        onNewSession: {}
+                    )
+                    .pageBody
+                }
+            }
+
+            // The first setup, with this Mac's editors.
+            try write("window-setup-\(suffix).png", scheme: scheme, to: directory) {
+                SetupSheet(
+                    settings: Self.setupSettings,
+                    loadEditors: { [] },
+                    onDone: { _ in },
+                    onConnect: { _ in },
+                    previewEditors: Self.sampleEditors
+                )
+            }
+
+            // The « équivalent API » popover of a session's tokens.
+            if let tokens = data.sessions(inWorkspace: portal.id).compactMap(\.tokens).first {
+                try write("window-token-cost-\(suffix).png", scheme: scheme, to: directory) {
+                    TokenCostDetail(tokens: tokens)
+                        .background(Palette.card)
+                }
+            }
+
+            let quiet = data.workspaces[5]
+            try write("window-workspace-empty-\(suffix).png", scheme: scheme, to: directory) {
+                WindowReplica(data: data, selection: .workspace(quiet.id), title: quiet.name) {
+                    WorkspacePage(
+                        workspace: quiet,
+                        requests: [],
+                        sessions: [],
+                        workspaces: data.workspaces,
+                        now: WindowSample.now,
+                        onRequest: { _, _ in },
+                        onOpenSession: { _ in },
+                        onNewSession: {}
+                    )
+                    .pageBody
+                }
+            }
+
+            try renderSettings(data: data, scheme: scheme, suffix: suffix, to: directory)
+
+            // What the settings change: violet signal, Autoriser in ink, two cards in the notch.
+            let themed = SampleSettingsModel.themed
+            // The same violet for the accent: buttons, « En cours », switches.
+            if let settings = themed.settings {
+                ThemeState.shared.apply(
+                    settings: settings, light: WindowSample.violetLight, dark: WindowSample.violetDark,
+                    accentLight: WindowSample.violetLight, accentDark: WindowSample.violetDark)
+            }
+            try write("window-settings-themed-\(suffix).png", scheme: scheme, to: directory) {
+                WindowReplica(data: data, selection: .settings, title: "Réglages", height: 800) {
+                    SettingsPage(
+                        model: themed,
+                        workspaces: [],
+                        onValidate: { _ in },
+                        onIgnore: { _ in },
+                        onRestore: { _ in },
+                        onDetect: {},
+                        preview: SettingsPreviewState(tab: .general)
+                    )
+                    .pageBody
+                }
+            }
+            try write("window-overview-themed-\(suffix).png", scheme: scheme, to: directory) {
+                WindowReplica(data: data, selection: .overview, title: "Vue d’ensemble") {
+                    OverviewView(
+                        pending: data.snapshot.pending,
+                        pendingLabel: data.snapshot.pendingLabel,
+                        workspaces: data.workspaces,
+                        sessions: data.snapshot.sessions,
+                        now: WindowSample.now,
+                        onRequest: { _, _ in },
+                        onOpenWorkspace: { _ in },
+                        onDetect: {}
+                    )
+                    .pageBody
+                }
+            }
+            try write("window-notch-themed-\(suffix).png", scheme: scheme, to: directory) {
+                NotchView(
+                    pendingLabel: "3 demandes",
+                    requests: [WindowSample.permission, WindowSample.question, WindowSample.notice],
+                    runningCount: 2,
+                    geometry: NotchGeometry(hardwareNotchWidth: 185, notchHeight: 32),
+                    isExpanded: true,
+                    onAction: { _ in }
+                )
+                .padding(.horizontal, 48)
+                .padding(.bottom, 48)
+                .frame(width: 680, alignment: .top)
+                .background(Palette.desktop)
+            }
+            if let settings = SampleSettingsModel.plain.settings {
+                ThemeState.shared.apply(settings: settings, light: nil, dark: nil, accentLight: nil, accentDark: nil)
+            }
+
+            try write("window-overview-calm-\(suffix).png", scheme: scheme, to: directory) {
+                let calm = data.workspaces.map { workspace -> WorkspaceView in
+                    var copy = workspace
+                    if copy.state == .waiting {
+                        copy.state = .running
+                        copy.stateLabel = "En cours"
+                        copy.waitingCount = 0
+                        copy.runningCount = 1
+                    }
+                    return copy
+                }
+                let snapshot = CoreSnapshot(pending: [], sessions: data.snapshot.sessions, pendingLabel: "Aucune demande", runningCount: 4)
+                return WindowReplica(data: data, snapshot: snapshot, workspaces: calm, selection: .overview, title: "Vue d’ensemble", height: 640) {
+                    OverviewView(
+                        pending: [],
+                        pendingLabel: "Aucune demande",
+                        workspaces: calm,
+                        sessions: data.snapshot.sessions,
+                        now: WindowSample.now,
+                        onRequest: { _, _ in },
+                        onOpenWorkspace: { _ in },
+                        onDetect: {}
+                    )
+                    .pageBody
+                }
+            }
+
+            // « Ponctuelle »: a one-off session in Sessions (its mark beside the title), the
+            // « Ponctuelle ▾ » menu on the strip of « Non classé ».
+            try write("window-overview-oneoff-\(suffix).png", scheme: scheme, to: directory) {
+                let sessions = data.snapshot.sessions.filter { $0.workspaceId == nil || $0.workspaceId == 8 }
+                let snapshot = CoreSnapshot(pending: [], sessions: sessions, pendingLabel: "Aucune demande", runningCount: 1)
+                return WindowReplica(data: data, snapshot: snapshot, selection: .overview, title: "Vue d’ensemble", height: 980) {
+                    OverviewView(
+                        pending: [],
+                        pendingLabel: "Aucune demande",
+                        workspaces: data.workspaces,
+                        sessions: sessions,
+                        now: WindowSample.now,
+                        onRequest: { _, _ in },
+                        onOpenWorkspace: { _ in },
+                        onDetect: {}
+                    )
+                    .pageBody
+                }
+            }
+
+            try write("window-commandbar-\(suffix).png", scheme: scheme, to: directory) {
+                CommandBarSheet(data: data)
+            }
+
+            try write("window-components-\(suffix).png", scheme: scheme, to: directory) {
+                ComponentSheet(data: data)
+            }
+
+            try renderEditorWindows(data: data, scheme: scheme, suffix: suffix, to: directory)
+            try renderLinear(data: data, scheme: scheme, suffix: suffix, to: directory)
+            try renderChat(data: data, scheme: scheme, suffix: suffix, to: directory)
+            try renderTimelinePreviews(data: data, scheme: scheme, suffix: suffix, to: directory)
+            try renderChatToolsPreviews(data: data, scheme: scheme, suffix: suffix, to: directory)
+            try renderDictationPreviews(data: data, scheme: scheme, suffix: suffix, to: directory)
+            try renderSurfacesPreviews(data: data, scheme: scheme, suffix: suffix, to: directory)
+            try renderQuestionPreviews(data: data, scheme: scheme, suffix: suffix, to: directory)
+            try renderStatePreviews(data: data, scheme: scheme, suffix: suffix, to: directory)
+        }
+    }
+
+    // MARK: - Real window
+
+    /// Builds the real window with sample data, offscreen, and prints what ImageRenderer cannot
+    /// show: the toolbar items SwiftUI bridged, and where the command bar's panel will hang.
+    /// (No picture: neither `cacheDisplay` nor `CALayer.render` draws SwiftUI's content.)
+    @MainActor
+    private static func checkRealWindow(data: WindowSample) {
+        NSApplication.shared.setActivationPolicy(.accessory)
+        let state = WindowState()
+        let window = MainWindowController.makeWindow(rootView: MainWindowView(model: SampleModel(data: data), state: state))
+        window.setFrameOrigin(NSPoint(x: -30_000, y: -30_000))
+        window.orderFrontRegardless()
+        RunLoop.main.run(until: Date().addingTimeInterval(1))
+        let items = window.toolbar?.items.map(\.itemIdentifier.rawValue) ?? []
+        print("Toolbar items (\(items.count)): \(items)")
+        checkChat(window: window, state: state)
+        window.orderOut(nil)
+    }
+
+    /// The ⌘K chat in the real window, with the sample model (its launch does nothing): the
+    /// composer takes the focus, grows with its lines, and ↩ launches the new conversation.
+    @MainActor
+    private static func checkChat(window: NSWindow, state: WindowState) {
+        func wait(_ seconds: Double) { RunLoop.main.run(until: Date().addingTimeInterval(seconds)) }
+        func composer(in view: NSView?) -> ComposerNSTextView? {
+            guard let view else { return nil }
+            if let found = view as? ComposerNSTextView { return found }
+            return view.subviews.lazy.compactMap { composer(in: $0) }.first
+        }
+        state.chat.open()
+        wait(1)
+        guard let text = composer(in: window.contentView) else {
+            print("Chat: no composer found")
+            return
+        }
+        print("Chat open: \(state.chat.isOpen), composer focused: \(window.firstResponder === text)")
+        let oneLine = text.enclosingScrollView?.frame.height ?? 0
+        text.insertText("Ajoute le scope studio au portail", replacementRange: NSRange(location: NSNotFound, length: 0))
+        wait(1)
+        print("Chat draft: « \(state.commandText) », project: \(String(describing: state.selectedWorkspace))")
+        text.insertNewlineIgnoringFieldEditor(nil)
+        text.insertText("avec un test", replacementRange: NSRange(location: NSNotFound, length: 0))
+        wait(0.5)
+        let twoLines = text.enclosingScrollView?.frame.height ?? 0
+        print("Chat composer height: \(oneLine) → \(twoLines) pt for 2 lines")
+        text.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        wait(0.5)
+        print("Chat after ↩: selection \(state.chat.selection), launched « \(state.chat.launched?.text ?? "") », draft « \(state.commandText) »")
+        state.chat.close()
+        wait(0.5)
+        print("Chat closed: \(!state.chat.isOpen)")
+    }
+
+    // MARK: - Writing
+
+    static let sampleEditors: [EditorView] = [
+        EditorView(id: "cursor", name: "Cursor", family: .vsCode, installed: true, claudeExtension: true,
+                   canLaunch: true, bundleIdentifier: "com.todesktop.230313mzl4w4u92"),
+        EditorView(id: "kiro", name: "Kiro", family: .vsCode, installed: true, claudeExtension: false,
+                   canLaunch: true, bundleIdentifier: "dev.kiro.desktop"),
+        EditorView(id: "antigravity", name: "Antigravity", family: .vsCode, installed: true, claudeExtension: false,
+                   canLaunch: true, bundleIdentifier: "com.google.antigravity"),
+        EditorView(id: "vscode", name: "VS Code", family: .vsCode, installed: false, claudeExtension: false,
+                   canLaunch: true, bundleIdentifier: "com.microsoft.VSCode"),
+        EditorView(id: "windsurf", name: "Windsurf", family: .vsCode, installed: false, claudeExtension: false,
+                   canLaunch: true, bundleIdentifier: "com.exafunction.windsurf"),
+    ]
+
+    @MainActor static var setupSettings: SettingsView {
+        var settings = SampleSettingsModel.settings()
+        settings.setupDone = false
+        return settings
+    }
+
+    @MainActor
+    static func write<Content: View>(
+        _ name: String,
+        scheme: ColorScheme,
+        to directory: URL,
+        @ViewBuilder content: () -> Content
+    ) throws {
+        let view = content()
+            .environment(\.colorScheme, scheme)
+            // The renderer cannot draw text fields: plain text instead.
+            .environment(\.drawsFieldsAsText, true)
+            .environment(\.drawsScrollsAsClips, true)
+        let renderer = ImageRenderer(content: view)
+        renderer.scale = 2
+        // Palette colors are AppKit dynamic colors: resolve them in the right appearance.
+        let appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)!
+        var image: CGImage?
+        appearance.performAsCurrentDrawingAppearance {
+            image = renderer.cgImage
+        }
+        guard let image else { throw Failure.render(name) }
+        let bitmap = NSBitmapImageRep(cgImage: image)
+        guard let data = bitmap.representation(using: .png, properties: [:]) else { throw Failure.encode(name) }
+        try data.write(to: directory.appendingPathComponent(name))
+        print("Wrote \(name) (\(image.width / 2)x\(image.height / 2) pt)")
+    }
+}
+
+// MARK: - Window replica
+
+/// The window drawn by hand: desktop, rounded window, glass-like sidebar panel with the real
+/// sidebar rows, a toolbar row with the real toolbar items, then the page.
+struct WindowReplica<Page: View>: View {
+    let data: WindowSample
+    var snapshot: CoreSnapshot?
+    var workspaces: [WorkspaceView]?
+    let selection: WindowDestination
+    let title: String
+    var width: CGFloat = 1180
+    var height: CGFloat = 900
+    /// The toolbar field: the chat's draft, and its ring while the chat is open.
+    var commandText = ""
+    var commandFocused = false
+    /// Over the whole window, under the toolbar (the ⌘K chat).
+    var overlay: AnyView?
+    @ViewBuilder var page: Page
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 0) {
+            sidebar
+                .padding(8)
+            VStack(alignment: .leading, spacing: 0) {
+                toolbar
+                page
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .clipped()
+            }
+        }
+        .frame(width: width, height: height, alignment: .topLeading)
+        .overlay(alignment: .top) {
+            if let overlay {
+                overlay.padding(.top, 52)
+            }
+        }
+        .background { ReplicaWindowBackground() }
+        .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.window, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: Theme.Radius.window, style: .continuous)
+                .strokeBorder(Color.black.opacity(0.25), lineWidth: 0.5)
+        )
+        .compositingGroup()
+        .shadow(color: .black.opacity(0.28), radius: 30, y: 24)
+        .padding(28)
+        .background { RunwayBackdrop() }
+    }
+
+    private var currentSnapshot: CoreSnapshot { snapshot ?? data.snapshot }
+    private var currentWorkspaces: [WorkspaceView] { workspaces ?? data.workspaces }
+
+    private var sidebar: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
+                ForEach([Color(red: 1, green: 0.37, blue: 0.34), Color(red: 1, green: 0.74, blue: 0.18), Color(red: 0.16, green: 0.78, blue: 0.25)], id: \.self) { color in
+                    Circle().fill(color).frame(width: 12, height: 12)
+                }
+                Spacer()
+                Image(systemName: "sidebar.left")
+                    .foregroundStyle(Palette.ink2)
+            }
+            .padding(.horizontal, 12)
+            .frame(height: 40)
+
+            VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: 1) {
+                    replicaRow(isSelected: selection == .overview) {
+                        SidebarOverviewRow()
+                    }
+                    // One replica row each: « En attente », then « Sessions ».
+                    if !currentSnapshot.pending.isEmpty {
+                        replicaRow(isSelected: false) {
+                            SidebarAnchorRows(pendingCount: currentSnapshot.pending.count, sessionCount: 0, onJump: { _ in })
+                        }
+                    }
+                    if !currentSnapshot.sessions.isEmpty {
+                        replicaRow(isSelected: false) {
+                            SidebarAnchorRows(pendingCount: 0, sessionCount: currentSnapshot.sessions.count, onJump: { _ in })
+                        }
+                    }
+                    replicaRow(isSelected: selection == .linear) {
+                        SidebarLinearRow(count: Int(LinearSamples.toLaunchCount))
+                    }
+                }
+                ForEach(
+                    [
+                        ("Épinglés", SidebarView.ordered(currentWorkspaces.filter(\.pinned))),
+                        ("Workspaces", SidebarView.ordered(currentWorkspaces.filter { !$0.pinned })),
+                    ].filter { !$0.1.isEmpty },
+                    id: \.0
+                ) { group in
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(group.0)
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(Palette.ink3)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                        ForEach(group.1, id: \.id) { workspace in
+                            replicaRow(isSelected: selection == .workspace(workspace.id)) {
+                                SidebarWorkspaceRow(workspace: workspace)
+                            }
+                        }
+                        let unsorted = currentSnapshot.sessions.count { $0.workspaceId == nil && !$0.oneOff }
+                        if group.0 == "Workspaces", unsorted > 0 {
+                            replicaRow(isSelected: false) {
+                                SidebarUnsortedRow(count: unsorted) {}
+                            }
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal, 8)
+            .padding(.top, 4)
+
+            Spacer(minLength: 0)
+
+            PlanUsageFooter(usage: WindowSample.usage)
+                .padding(.horizontal, 10)
+
+            SidebarSettingsButton(isSelected: selection == .settings) {}
+                .padding(.horizontal, 10)
+                .padding(.bottom, 10)
+        }
+        .font(.system(size: 13))
+        .foregroundStyle(Palette.ink)
+        .frame(width: Theme.Size.sidebarWidth)
+        .frame(maxHeight: .infinity)
+        .background(RoundedRectangle(cornerRadius: Theme.Radius.xl, style: .continuous).fill(Palette.sidebar))
+        .overlay(
+            RoundedRectangle(cornerRadius: Theme.Radius.xl, style: .continuous)
+                .strokeBorder(Palette.line, lineWidth: 0.5)
+        )
+        .compositingGroup()
+        .shadow(color: .black.opacity(0.08), radius: 9, y: 6)
+    }
+
+    private func replicaRow<Row: View>(isSelected: Bool, @ViewBuilder row: () -> Row) -> some View {
+        row()
+            .padding(.horizontal, 8)
+            .frame(height: 28)
+            .background(
+                RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous)
+                    .fill(isSelected ? Palette.controlFillHover : .clear)
+            )
+    }
+
+    private var toolbar: some View {
+        HStack(spacing: Theme.Space.s4) {
+            ToolbarTitle(title: title, subtitle: title == "Vue d’ensemble" ? dayLabel(atMs: WindowSample.now) : nil)
+            Spacer(minLength: 0)
+            CommandBarChrome(isFocused: commandFocused) {
+                Text(commandText.isEmpty ? CommandBarField.placeholder : commandText)
+                    .font(.bodyText)
+                    .foregroundStyle(commandText.isEmpty ? Palette.ink3 : Palette.ink)
+                    .lineLimit(1)
+            }
+            .frame(width: 280)
+            ToolbarCounters(snapshot: currentSnapshot)
+        }
+        .padding(.leading, 18)
+        .padding(.trailing, 12)
+        .frame(height: 52)
+    }
+}
+
+/// The window's page in the replica: `paper`, or with « Verre » the desktop blurred under
+/// `glass-page` (ImageRenderer cannot draw the system's behind-window blur).
+struct ReplicaWindowBackground: View {
+    var body: some View {
+        if ThemeState.shared.glassContent {
+            ZStack {
+                RunwayBackdrop()
+                    .blur(radius: 40, opaque: true)
+                Palette.glassPage
+            }
+        } else {
+            Palette.paper
+        }
+    }
+}
+
+/// A desktop for the previews: night graphite, and two rows of runway lights running to the
+/// horizon, as in the mockups.
+struct RunwayBackdrop: View {
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        let isDark = colorScheme == .dark
+        let top = isDark ? Color(red: 0.075, green: 0.082, blue: 0.102) : Color(red: 0.847, green: 0.859, blue: 0.886)
+        let bottom = isDark ? Color(red: 0.043, green: 0.043, blue: 0.051) : Color(red: 0.788, green: 0.804, blue: 0.839)
+        let light = isDark ? Color(red: 0.965, green: 0.906, blue: 0.784) : Color(red: 1, green: 0.98, blue: 0.94)
+        Canvas { context, size in
+            context.fill(
+                Path(CGRect(origin: .zero, size: size)),
+                with: .linearGradient(Gradient(colors: [top, bottom]), startPoint: .zero, endPoint: CGPoint(x: 0, y: size.height * 0.7))
+            )
+            let steps = 16
+            for step in 1...steps {
+                let t = pow(Double(step) / Double(steps), 1.7)
+                let y = size.height * (0.08 + (1.04 - 0.08) * t)
+                var lights: [(x: Double, diameter: Double, glow: Double, opacity: Double)] = [0.03, 0.97].map { end in
+                    (0.5 + (end - 0.5) * t, 2 + t * 4, 4 + t * 14, 0.35 + t * 0.6)
+                }
+                if step % 2 == 0 {
+                    lights.append((0.5, 1.5 + t * 2.5, 3 + t * 8, 0.2 + t * 0.4))
+                }
+                for item in lights {
+                    let center = CGPoint(x: size.width * item.x, y: y)
+                    let glow = CGRect(x: center.x - item.glow, y: center.y - item.glow, width: item.glow * 2, height: item.glow * 2)
+                    context.drawLayer { layer in
+                        layer.addFilter(.blur(radius: item.glow / 2))
+                        layer.fill(Path(ellipseIn: glow.insetBy(dx: item.glow / 2, dy: item.glow / 2)), with: .color(light.opacity(item.opacity * 0.55)))
+                    }
+                    let dot = CGRect(x: center.x - item.diameter / 2, y: center.y - item.diameter / 2, width: item.diameter, height: item.diameter)
+                    context.fill(Path(ellipseIn: dot), with: .color(light.opacity(item.opacity)))
+                }
+            }
+        }
+    }
+}
+
+// MARK: - Sheets
+
+/// The command bar: at rest, with a draft, and while the chat is open (Chat/).
+private struct CommandBarSheet: View {
+    let data: WindowSample
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            CommandBarChrome(isFocused: false) {
+                Text(CommandBarField.placeholder).font(.bodyText).foregroundStyle(Palette.ink3)
+            }
+            .frame(width: 460)
+            CommandBarChrome(isFocused: false) {
+                Text("Ajoute le scope studio au portail").font(.bodyText).foregroundStyle(Palette.ink)
+            }
+            .frame(width: 460)
+            CommandBarChrome(isFocused: true) {
+                Text(CommandBarField.placeholder).font(.bodyText).foregroundStyle(Palette.ink3)
+            }
+            .frame(width: 460)
+        }
+        .padding(28)
+        .frame(width: 560, alignment: .leading)
+        .background(Palette.paper)
+    }
+}
+
+/// Badges of every state, buttons, a question card, a notice card and the toasts.
+private struct ComponentSheet: View {
+    let data: WindowSample
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            HStack(spacing: Theme.Space.s2) {
+                StatusBadge(state: .waiting, label: "En attente")
+                StatusBadge(state: .running, label: "2 en cours")
+                StatusBadge(state: .review, label: "À relire")
+                StatusBadge(state: .idle, label: "Au repos")
+                StatusBadge(state: .error, label: "Erreur")
+                SignalCount(count: 2)
+                SoonBadge()
+                KeyCap("⌘K")
+            }
+            HStack(spacing: Theme.Space.s2) {
+                Button("Autoriser") {}.buttonStyle(.window(.primary))
+                Button("Toujours autoriser") {}.buttonStyle(.window(.secondary))
+                Button("Refuser") {}.buttonStyle(.window(.deny))
+                Button {} label: { Label("Ouvrir dans Cursor", systemImage: "arrow.up.forward.app") }
+                    .buttonStyle(.window(.quiet))
+                Button {} label: { Label("Nouvelle session", systemImage: "arrow.right.circle") }
+                    .buttonStyle(.window(.accent))
+            }
+            HStack(spacing: Theme.Space.s2) {
+                Button("Valider") {}.buttonStyle(.window(.secondary, size: .sm))
+                Button("Toujours autoriser") {}.buttonStyle(.window(.secondary)).disabled(true)
+                Button("Option choisie") {}.buttonStyle(.window(.secondary, isSelected: true))
+                Button("Portail client") {}.buttonStyle(ChipButtonStyle(isOn: true))
+                Button("Bornes interactives") {}.buttonStyle(ChipButtonStyle(isOn: false))
+            }
+            HStack(alignment: .top, spacing: 14) {
+                RequestGrid(
+                    requests: [WindowSample.multiQuestion, WindowSample.notice],
+                    workspaces: data.workspaces,
+                    onRequest: { _, _ in },
+                    onOpenWorkspace: { _ in }
+                )
+            }
+            HStack(spacing: Theme.Space.s3) {
+                ToastView(toast: WindowToast(message: "Cursor s’ouvre, la demande est pré-remplie : envoie-la dans Cursor."))
+                ToastView(toast: WindowToast(message: "Cette demande a déjà reçu une réponse.", tone: .error))
+            }
+        }
+        .padding(28)
+        .frame(width: 900, alignment: .leading)
+        .background(Palette.paper)
+    }
+}
+
+// MARK: - WindowSample model
+
+/// The sample data behind the real window: reads only, every action does nothing.
+@MainActor
+private final class SampleModel: WindowModel {
+    let data: WindowSample
+
+    init(data: WindowSample) {
+        self.data = data
+    }
+
+    var snapshot: CoreSnapshot { data.snapshot }
+    var workspaces: [WorkspaceView] { data.workspaces }
+    var lastError: String? { nil }
+
+    func requests(inWorkspace id: Int64) -> [RequestView] { data.requests(inWorkspace: id) }
+    func sessions(inWorkspace id: Int64) -> [SessionView] { data.sessions(inWorkspace: id) }
+
+    func allow(_ id: Int64) {}
+    func allowAlways(_ id: Int64, rule: UInt32) {}
+    func deny(_ id: Int64) {}
+    func answer(_ id: Int64, _ answers: [String: String]) {}
+    func openInEditor(_ id: Int64) {}
+    func validateWorkspace(_ id: Int64) {}
+    func ignoreWorkspace(_ id: Int64) {}
+    func detectWorkspaces() async {}
+
+    func suggestProject(for text: String) async -> ProjectSuggestion? {
+        ProjectSuggestion(
+            chosen: data.choices[0].id,
+            choices: Array(data.choices.prefix(3)),
+            modelInstructions: "",
+            modelPrompt: "",
+            modelIdentifiers: []
+        )
+    }
+
+    func launch(_ text: String, in workspaceId: Int64, suggested: Int64?) async {}
+    func openSession(_ sessionId: String) async {}
+}
+
+// MARK: - WindowSample settings
+
+/// The settings behind the settings page: they change in memory, nothing is written.
+@MainActor
+private final class SampleSettingsModel: SettingsModel {
+    var settings: SettingsView?
+    let swatches = signalSwatches()
+    let integration: IntegrationStatus
+    let rules: [AllowRuleView]
+
+    init(settings: SettingsView, integration: IntegrationStatus, rules: [AllowRuleView]) {
+        self.settings = settings
+        self.integration = integration
+        self.rules = rules
+    }
+
+    func updateSettings(_ settings: SettingsView) { self.settings = settings }
+    func claudeIntegration() -> IntegrationStatus? { integration }
+    func connectClaudeCode(replaceNotifications: Bool, removeOtherApps: Bool) {}
+    func disconnectClaudeCode() {}
+    func allowRules() -> [AllowRuleView] { rules }
+    func removeAllowRule(_ rule: AllowRuleView) {}
+
+    var linearConnection: LinearKeyStatus? { LinearSamples.keyPresent }
+    func apiKeys() async -> [ApiKeyView] { SettingsSamples.keys }
+    func saveApiKey(_ kind: ApiKeyKind, key: String) async -> String? { nil }
+    func removeApiKey(_ kind: ApiKeyKind) async -> String? { nil }
+    func pickerSteps() async -> [PickerStepView] { SettingsSamples.steps }
+    func setPickerStep(_ step: PickerStepKind, enabled: Bool) {}
+
+    /// The core's defaults, Claude Code not plugged yet, another notch app and a notification
+    /// hook in its settings, rules for every project and for two projects.
+    static let plain = SampleSettingsModel(
+        settings: settings(),
+        integration: IntegrationStatus(
+            settingsPath: "~/.claude/settings.json",
+            readable: true,
+            installed: false,
+            upToDate: false,
+            otherApps: ["Claude Island"],
+            foreignNotifications: ["terminal-notifier -title 'Claude Code' -message 'Claude attend'"],
+            label: "Claude Code n'est pas connecté : Mirador ne voit pas les sessions."
+        ),
+        rules: [
+            rule("Bash(npm run *)"),
+            rule("Bash(git commit *)"),
+            rule("Bash(docker compose *)", project: "Portail client", folder: "~/Code/portail"),
+            rule("Bash(psql $DEV_DB -f migrations/*)", project: "Portail client", folder: "~/Code/portail"),
+            rule("Bash(pnpm *)", project: "Bornes interactives", folder: "~/Code/kiosk-shell"),
+        ]
+    )
+
+    /// Violet, Autoriser in ink, two cards, Haiku as fallback; old hooks, no rule.
+    static let themed = SampleSettingsModel(
+        settings: settings(
+            signalColor: "#9a5bd0", allowButtonStyle: .ink, notchCards: 2, notchOpenOnHover: false,
+            fallbackPicker: .haiku),
+        integration: IntegrationStatus(
+            settingsPath: "~/.claude/settings.json",
+            readable: true,
+            installed: true,
+            upToDate: false,
+            otherApps: [],
+            foreignNotifications: [],
+            label: "Les hooks de Mirador sont anciens ou visent un autre mirador-hook : Claude Code est à reconnecter."
+        ),
+        rules: []
+    )
+
+    static func settings(
+        signalColor: String? = nil,
+        allowButtonStyle: AllowButtonStyle = .color,
+        notchCards: UInt32 = 3,
+        notchOpenOnHover: Bool = true,
+        fallbackPicker: FallbackPicker = .off
+    ) -> SettingsView {
+        SettingsView(
+            appearance: .auto,
+            signalColor: signalColor,
+            allowButtonStyle: allowButtonStyle,
+            notchOpenOnHover: notchOpenOnHover,
+            notchHoverDelayMs: 400,
+            notchSound: true,
+            notchCards: notchCards,
+            globalShortcut: "⌃⌥Space",
+            editor: "cursor",
+            historyDays: 30,
+            launchAtLogin: true,
+            showInDock: true,
+            showInMenuBar: true,
+            fallbackPicker: fallbackPicker,
+            ollamaModel: "llama3.2:3b",
+            dictationEngine: .apple
+        )
+    }
+
+    private static func rule(_ rule: String, project: String? = nil, folder: String = "~/.claude") -> AllowRuleView {
+        AllowRuleView(
+            rule: rule,
+            scopeLabel: project == nil ? "tous les projets" : "ce projet",
+            project: project,
+            file: project == nil ? "\(folder)/settings.json" : "\(folder)/.claude/settings.local.json"
+        )
+    }
+}
+
+// MARK: - WindowSample data
+
+/// Fictional workspaces, sessions and requests, in the core's words.
+@MainActor
+/// Fictional workspaces, sessions and requests shared by every preview file (`WindowSample.…`).
+struct WindowSample {
+    static let now: Int64 = 1_764_600_000_000
+    static let minute: Int64 = 60_000
+
+    let workspaces: [WorkspaceView]
+    let snapshot: CoreSnapshot
+    let sessionsByWorkspace: [Int64: [SessionView]]
+    let requestsByWorkspace: [Int64: [RequestView]]
+
+    var choices: [WorkspaceChoice] {
+        workspaces.prefix(5).map { WorkspaceChoice(id: $0.id, name: $0.name, client: $0.client) }
+    }
+
+    func requests(inWorkspace id: Int64) -> [RequestView] { requestsByWorkspace[id] ?? [] }
+    func sessions(inWorkspace id: Int64) -> [SessionView] { sessionsByWorkspace[id] ?? [] }
+
+    init() {
+        let status = ProjectStatusView(
+            done: ["Refresh token OIDC corrigé pour le studio."],
+            toValidate: ["PR #42 : nouveau scope « studio », à tester en staging.", "Migration 014 sur la base de dev."],
+            next: ["Brancher la vitrine sur le portail."],
+            blockers: [],
+            updatedAt: Self.now - 2 * 60 * Self.minute
+        )
+        workspaces = [
+            Self.workspace(1, "Portail client", "Atelier Nord", "portail · studio · vitrine",
+                           folders: ["~/Code/atelier/portail", "~/Code/atelier/studio"],
+                           state: .waiting, label: "En attente", waiting: 1, running: 1,
+                           lastLine: "Scope studio OIDC — une autorisation en attente pour une migration.", status: status),
+            Self.workspace(2, "Bornes interactives", "Atelier Nord", "kiosk-shell · player-rpi",
+                           state: .waiting, label: "En attente", waiting: 1, running: 1,
+                           lastLine: "Export USB des réponses — une question sur le format."),
+            Self.workspace(3, "Commissions", "Studio Bleu", "commissions-app · commissions-api",
+                           state: .running, label: "En cours", running: 2,
+                           lastLine: "Règles du T4 — tests e2e en cours, 14 sur 22."),
+            Self.workspace(4, "Gestion de flotte", "Atelier Nord", "flotte-api · flotte-web",
+                           state: .review, label: "À relire",
+                           lastLine: "V1 parc véhicules — PR #12 prête à relire."),
+            Self.workspace(5, "Refonte du site", "Studio Bleu", "site-wp",
+                           state: .error, label: "Erreur",
+                           lastLine: "Pages services — la session s’est arrêtée sur une erreur."),
+            Self.workspace(6, "Référencement", "Studio Bleu", "seo-site",
+                           state: .idle, label: "Au repos", lastLine: "Aucune session ouverte."),
+            Self.workspace(7, "Recettes", "Perso", "recettes",
+                           state: .idle, label: "Au repos", lastLine: "Aucune session ouverte."),
+            Self.workspace(8, "Mirador", nil, "mirador",
+                           state: .running, label: "En cours", running: 1,
+                           lastLine: "Fenêtre principale — compile la barre latérale.", pinned: true),
+        ]
+
+        let portalSessions = [
+            SessionView(sessionId: "s1", workspaceId: 1, label: "Portail client · Scope studio OIDC", state: .waiting, stateLabel: "En attente",
+                        summary: "Claude veut lancer une migration sur la base de dev.", lastActivityAt: Self.now - 2 * Self.minute, inEditor: true, folder: "~/Code/projet"),
+            SessionView(sessionId: "s2", workspaceId: 1, label: "Portail client · Refresh token vitrine", state: .running, stateLabel: "En cours",
+                        summary: "Tests e2e en cours, 14 sur 22.", lastActivityAt: Self.now - 5 * Self.minute, inEditor: true, folder: "~/Code/projet",
+                        tokens: SessionTokensView(total: 1_234_000, totalLabel: "1,2 M tokens", context: 84_000, contextLabel: "contexte 84 k",
+                                                  detail: "1,1 M lus en cache · 60 k écrits en cache · 45 k produits · 2 k envoyés · 120 réponses",
+                                                  costLabel: "≈ 1,40 $ au tarif de l'API",
+                                                  costLines: [
+                                                      TokenCostLineView(label: "Opus 5.5 · cache lu", amount: "1,1 M", cost: "0,22 $"),
+                                                      TokenCostLineView(label: "Opus 5.5 · cache écrit", amount: "60 k", cost: "0,48 $"),
+                                                      TokenCostLineView(label: "Opus 5.5 · produits", amount: "45 k", cost: "0,90 $"),
+                                                      TokenCostLineView(label: "Opus 5.5 · envoyés", amount: "2 k", cost: "0,01 $"),
+                                                  ],
+                                                  costNote: "Ce que ces tokens coûteraient facturés par l'API d'Anthropic, aux tarifs publics du 7 décembre 2026. Un abonnement Claude (Pro, Max, Ultra) ne les facture pas ainsi : il compte en quotas.")),
+            SessionView(sessionId: "s3", workspaceId: 1, label: "Portail client · Page de connexion", state: .review, stateLabel: "À relire",
+                        summary: "Fait : formulaire et erreurs · À valider : PR #40.", lastActivityAt: Self.now - 3 * 60 * Self.minute, inEditor: true, folder: "~/Code/projet"),
+            SessionView(sessionId: "s4", workspaceId: 1, label: "Portail client", state: .idle, stateLabel: "Au repos",
+                        summary: nil, lastActivityAt: Self.now - 3 * 24 * 60 * Self.minute, inEditor: false, folder: "~/Code/projet"),
+        ]
+        let others = [
+            SessionView(sessionId: "s5", workspaceId: 2, label: "Bornes interactives · Export USB", state: .waiting, stateLabel: "En attente",
+                        summary: nil, lastActivityAt: Self.now - Self.minute, inEditor: true, folder: "~/Code/projet"),
+            SessionView(sessionId: "s6", workspaceId: 3, label: "Commissions · Règles du T4", state: .running, stateLabel: "En cours",
+                        summary: nil, lastActivityAt: Self.now, inEditor: true, folder: "~/Code/projet"),
+            SessionView(sessionId: "s7", workspaceId: 3, label: "Commissions · Export PDF", state: .running, stateLabel: "En cours",
+                        summary: nil, lastActivityAt: Self.now, inEditor: true, folder: "~/Code/projet"),
+            SessionView(sessionId: "s8", workspaceId: 4, label: "Gestion de flotte · V1 parc véhicules", state: .review, stateLabel: "À relire",
+                        summary: nil, lastActivityAt: Self.now, inEditor: true, folder: "~/Code/projet"),
+            SessionView(sessionId: "s9", workspaceId: 8, label: "Mirador · Fenêtre principale", state: .running, stateLabel: "En cours",
+                        summary: nil, lastActivityAt: Self.now, inEditor: true, folder: "~/Code/projet"),
+            SessionView(sessionId: "s10", workspaceId: nil, label: "Non classé · Script de sauvegarde", state: .review, stateLabel: "À relire",
+                        summary: "Fait : rotation des archives.", lastActivityAt: Self.now - 40 * Self.minute, inEditor: true,
+                        folder: "~/Documents/outils/sauvegarde"),
+            // Marked « Ponctuelle »: out of « Non classé », still in Sessions.
+            SessionView(sessionId: "s11", workspaceId: nil, label: "Ponctuelle · Conversion des factures", state: .idle, stateLabel: "Au repos",
+                        summary: "Fait : 42 factures en CSV.", lastActivityAt: Self.now - 90 * Self.minute, inEditor: true,
+                        folder: "~/Mirador", oneOff: true),
+        ]
+        let sessions = Self.dressed(portalSessions + others, workspaces: workspaces)
+        sessionsByWorkspace = [1: Array(sessions.prefix(portalSessions.count))]
+        requestsByWorkspace = [1: [Self.permission]]
+        snapshot = CoreSnapshot(
+            pending: [Self.question, Self.permission],
+            sessions: sessions,
+            pendingLabel: "2 demandes",
+            runningCount: 4
+        )
+    }
+
+    /// The core's callsigns, start times and figures on the sample sessions.
+    private static func dressed(_ sessions: [SessionView], workspaces: [WorkspaceView]) -> [SessionView] {
+        let space = "\u{a0}"
+        let figures: [(total: String, context: String, cost: String, model: String, minutes: Int64)] = [
+            ("18,4\(space)M", "142\(space)k", "≈\(space)31,20\(space)$", "Opus 5.5", 405),
+            ("6,1\(space)M", "84\(space)k", "≈\(space)9,80\(space)$", "Opus 5.5", 48),
+            ("2,4\(space)M", "51\(space)k", "≈\(space)3,60\(space)$", "Sonnet 5.5", 22),
+            ("0,6\(space)M", "21\(space)k", "≈\(space)0,90\(space)$", "Sonnet 5.5", 45),
+            ("3,2\(space)M", "38\(space)k", "≈\(space)4,10\(space)$", "Sonnet 5.5", 35),
+            ("9,7\(space)M", "118\(space)k", "≈\(space)16,90\(space)$", "Opus 5.5", 85),
+            ("1,1\(space)M", "44\(space)k", "≈\(space)1,70\(space)$", "Opus 5.5", 90),
+            ("4,8\(space)M", "96\(space)k", "≈\(space)7,40\(space)$", "Opus 5.5", 130),
+            ("12,1\(space)M", "131\(space)k", "≈\(space)20,50\(space)$", "Opus 5.5", 210),
+            ("0,2\(space)M", "12\(space)k", "≈\(space)0,30\(space)$", "Haiku 4.5", 18),
+        ]
+        return sessions.enumerated().map { index, session in
+            var copy = session
+            let workspace = workspaces.first { $0.id == session.workspaceId }
+            copy.callsign = workspace?.callsign
+                ?? workspaceCallsign(name: URL(fileURLWithPath: session.folder).lastPathComponent, client: nil)
+            let figure = figures[index % figures.count]
+            copy.startedAt = session.lastActivityAt - figure.minutes * minute
+            var tokens = copy.tokens ?? SessionTokensView(
+                total: 0, totalLabel: "\(figure.total) tokens", context: nil, contextLabel: "contexte \(figure.context)",
+                detail: "", costLabel: "\(figure.cost) au tarif de l'API", costLines: [], costNote: "")
+            tokens.totalShort = figure.total
+            tokens.contextShort = figure.context
+            tokens.costShort = figure.cost
+            tokens.model = figure.model
+            copy.tokens = tokens
+            return copy
+        }
+    }
+
+    /// « Forfait Claude », as the status line last read it.
+    static let usage = UsageView(
+        windows: [
+            UsageWindowView(name: "5 heures", usedPercent: 42, resetsAt: nil, detail: "42 % · reprise à 20:00",
+                            percentLabel: "42\u{a0}%", resetLabel: "Reprise à 20:00"),
+            UsageWindowView(name: "Semaine", usedPercent: 61, resetsAt: nil, detail: "61 % · reprise jeudi 09:00",
+                            percentLabel: "61\u{a0}%", resetLabel: "Reprise jeudi 09:00"),
+        ],
+        updatedAt: now
+    )
+
+    static let permission = RequestView(
+        id: 1,
+        kind: .permission,
+        label: "Portail client · Scope studio OIDC",
+        workspaceId: 1,
+        project: "Portail client",
+        session: "Scope studio OIDC",
+        sentence: "Claude veut lancer une migration sur la base de dev.",
+        detail: "psql $DEV_DB -f migrations/014_studio_scope.sql",
+        questions: [],
+        rules: ["Bash(psql:*) · ce projet", "Bash(psql $DEV_DB -f migrations/014_studio_scope.sql) · ce projet"],
+        fromSubagent: false,
+        receivedAt: now - 2 * minute,
+        sessionId: "s1",
+        tool: "Bash",
+        callsign: workspaceCallsign(name: "Portail client", client: "Atelier Nord")
+    )
+
+    static let question = RequestView(
+        id: 2,
+        kind: .question,
+        label: "Bornes interactives · Export USB",
+        workspaceId: 2,
+        project: "Bornes interactives",
+        session: "Export USB",
+        sentence: "Claude pose une question.",
+        detail: nil,
+        questions: [
+            QuestionView(
+                question: "Quel format pour l’export des réponses ?",
+                header: "Format",
+                options: ["Un fichier par code", "Un fichier unique", "Les deux"],
+                multiSelect: false
+            ),
+        ],
+        rules: [],
+        fromSubagent: true,
+        receivedAt: now - minute,
+        sessionId: "s5",
+        callsign: workspaceCallsign(name: "Bornes interactives", client: "Atelier Nord")
+    )
+
+    static let multiQuestion = RequestView(
+        id: 3,
+        kind: .question,
+        label: "Mirador · Réglages",
+        workspaceId: 8,
+        project: "Mirador",
+        session: "Réglages",
+        sentence: "Claude pose 2 questions.",
+        detail: nil,
+        questions: [
+            QuestionView(
+                question: "Quelles intégrations activer au premier lancement ?",
+                header: "Intégrations",
+                options: ["Linear", "Cursor", "VS Code"],
+                multiSelect: true
+            ),
+            QuestionView(question: "Quel thème par défaut ?", header: "Apparence", options: ["Auto", "Clair", "Sombre"], multiSelect: false),
+        ],
+        rules: [],
+        fromSubagent: false,
+        receivedAt: now,
+        sessionId: "s9",
+        callsign: workspaceCallsign(name: "Mirador", client: nil)
+    )
+
+    static let notice = RequestView(
+        id: 4,
+        kind: .notice,
+        label: "Refonte du site · Pages services",
+        workspaceId: 5,
+        project: "Refonte du site",
+        session: "Pages services",
+        sentence: "Claude attend ton retour dans Cursor.",
+        detail: nil,
+        questions: [],
+        rules: [],
+        fromSubagent: false,
+        receivedAt: now - 4 * minute,
+        callsign: workspaceCallsign(name: "Refonte du site", client: "Studio Bleu")
+    )
+
+    static let suggested = workspace(
+        9, "Notes de réunion", nil, "notes",
+        state: .idle, label: "Au repos", lastLine: "Aucune session ouverte.", workspaceStatus: .suggested
+    )
+
+    /// « Écartés » in Réglages.
+    static let setAside = [
+        workspace(
+            10, "Téléchargements", nil, "Downloads",
+            state: .idle, label: "Au repos", lastLine: "Aucune session ouverte.", workspaceStatus: .ignored
+        ),
+        workspace(
+            11, "Brouillons", nil, "scratch",
+            state: .idle, label: "Au repos", lastLine: "Aucune session ouverte.", workspaceStatus: .ignored
+        ),
+    ]
+
+    /// What the core derives from Violet (#9a5bd0): white on it, a soft tint, a readable text.
+    static let violetLight = SignalPalette(
+        signal: "#9a5bd0", onSignal: "#ffffff", signalSoft: "#ede1f7", signalText: "#9859cf")
+    static let violetDark = SignalPalette(
+        signal: "#9a5bd0", onSignal: "#ffffff", signalSoft: "#33273e", signalText: "#af7eda")
+
+    static func workspace(
+        _ id: Int64,
+        _ name: String,
+        _ client: String?,
+        _ repos: String,
+        folders: [String]? = nil,
+        state: SessionState,
+        label: String,
+        waiting: UInt32 = 0,
+        running: UInt32 = 0,
+        lastLine: String,
+        status: ProjectStatusView? = nil,
+        workspaceStatus: WorkspaceStatus = .validated,
+        pinned: Bool = false,
+        tags: [String]? = nil
+    ) -> WorkspaceView {
+        let reposLabel = [client, repos].compactMap { $0 }.joined(separator: " · ")
+        let statusLabel = switch workspaceStatus {
+        case .suggested: "Suggéré"
+        case .validated: "Validé"
+        case .ignored: "Masqué"
+        }
+        return WorkspaceView(
+            id: id,
+            name: name,
+            client: client,
+            callsign: workspaceCallsign(name: name, client: client),
+            reposLabel: reposLabel,
+            foldersLabel: repos,
+            folders: folders ?? ["~/Code/\(repos.components(separatedBy: " · ")[0])"],
+            status: workspaceStatus,
+            statusLabel: statusLabel,
+            pinned: pinned,
+            // Samples: the clients' work is « Freelance », the rest « Perso ».
+            tags: tags ?? (client == nil || client == "Perso" ? ["Perso"] : ["Freelance"]),
+            state: state,
+            stateLabel: label,
+            waitingCount: waiting,
+            runningCount: running,
+            lastLine: lastLine,
+            lastOpenedAt: now - 60 * minute,
+            projectStatus: status
+        )
+    }
+}
+
+// MARK: - V2: live thumbnails and follow-up messages
+
+extension WindowPreviews {
+    /// Live thumbnails (drawn stand-ins for Cursor windows) on the overview and a workspace's
+    /// page, the follow-up field in its states, and Réglages with both settings on and the
+    /// screen recording permission refused. Everything goes back to normal afterwards.
+    @MainActor
+    fileprivate static func renderEditorWindows(
+        data: WindowSample, scheme: ColorScheme, suffix: String, to directory: URL
+    ) throws {
+        // Workspaces 6 and 7 are at rest, with no Cursor window: no picture.
+        var pictures: [Int64: CGImage] = [:]
+        for workspace in data.workspaces where ![6, 7].contains(workspace.id) {
+            // One taller window, as a real one can be: the tiles must still line up.
+            pictures[workspace.id] = FakeEditorWindow.image(
+                seed: Int(workspace.id), height: workspace.id == 1 ? 600 : 450
+            )
+        }
+        ThumbnailService.shared.showForPreview(pictures)
+        FollowUpSender.shared.previewEnabled = true
+        ScreenRecording.previewOverride = false
+        defer {
+            ThumbnailService.shared.showForPreview([:])
+            FollowUpSender.shared.previewEnabled = false
+            ScreenRecording.previewOverride = nil
+        }
+
+        try write("window-thumbnails-overview-\(suffix).png", scheme: scheme, to: directory) {
+            WindowReplica(data: data, selection: .overview, title: "Vue d’ensemble", height: 2120) {
+                OverviewView(
+                    pending: data.snapshot.pending,
+                    pendingLabel: data.snapshot.pendingLabel,
+                    workspaces: data.workspaces,
+                    sessions: data.snapshot.sessions,
+                    now: WindowSample.now,
+                    onRequest: { _, _ in },
+                    onOpenWorkspace: { _ in },
+                    onDetect: {}
+                )
+                .pageBody
+            }
+        }
+
+        let portal = data.workspaces[0]
+        try write("window-thumbnails-workspace-\(suffix).png", scheme: scheme, to: directory) {
+            WindowReplica(data: data, selection: .workspace(portal.id), title: portal.name, height: 1640) {
+                WorkspacePage(
+                    workspace: portal,
+                    requests: data.requests(inWorkspace: portal.id),
+                    sessions: data.sessions(inWorkspace: portal.id),
+                    workspaces: data.workspaces,
+                    now: WindowSample.now,
+                    onRequest: { _, _ in },
+                    onOpenSession: { _ in },
+                    onNewSession: {}
+                )
+                .pageBody
+            }
+        }
+
+        try write("window-followup-\(suffix).png", scheme: scheme, to: directory) {
+            FollowUpSheet(data: data)
+        }
+
+        var settings = SampleSettingsModel.settings()
+        settings.liveThumbnails = true
+        settings.followUpMessages = true
+        let model = SampleSettingsModel(
+            settings: settings, integration: SampleSettingsModel.plain.integration, rules: [])
+        try write("window-settings-v2-\(suffix).png", scheme: scheme, to: directory) {
+            WindowReplica(data: data, selection: .settings, title: "Réglages", height: 720) {
+                SettingsPage(
+                    model: model,
+                    workspaces: [],
+                    onValidate: { _ in },
+                    onIgnore: { _ in },
+                    onRestore: { _ in },
+                    onDetect: {},
+                    preview: SettingsPreviewState(tab: .cursor, editors: WindowPreviews.sampleEditors)
+                )
+                .pageBody
+            }
+        }
+    }
+}
+
+/// The follow-up field under a session: empty, typed, sent, refused, unconfirmed.
+private struct FollowUpSheet: View {
+    let data: WindowSample
+
+    var body: some View {
+        let session = data.sessions(inWorkspace: 1)[0]
+        VStack(alignment: .leading, spacing: 18) {
+            FollowUpField(session: session, previewText: "", previewOutcome: nil)
+            FollowUpField(session: session, previewText: "Lance aussi les tests e2e du studio.", previewOutcome: nil)
+            FollowUpField(session: session, previewText: "", previewOutcome: .sent)
+            FollowUpField(
+                session: session, previewText: "Ajoute un test pour le refresh token.",
+                previewOutcome: .notSent("Un brouillon attend déjà dans la zone de saisie : message non envoyé."))
+            FollowUpField(
+                session: session, previewText: "/clear",
+                previewOutcome: .notSent("Une commande « / » se saisit directement dans Cursor : Mirador ne l’envoie pas."))
+            FollowUpField(session: session, previewText: "Relance la migration.", previewOutcome: .unconfirmed)
+        }
+        .padding(28)
+        .frame(width: 560, alignment: .leading)
+        .background(Palette.paper)
+    }
+}
+
+/// A drawn stand-in for a Cursor window: title bar, file tree, code, the Claude Code panel and
+/// its message box, the status bar. The seed varies the theme, the lines and the panel.
+private enum FakeEditorWindow {
+    static func image(seed: Int, width: Int = 720, height: Int = 450) -> CGImage? {
+        var random = Seeded(seed)
+        let dark = seed % 3 != 1
+        let space = CGColorSpaceCreateDeviceRGB()
+        guard let context = CGContext(
+            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+            space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { return nil }
+        // CoreGraphics draws from the bottom: flip to draw from the top like a window.
+        context.translateBy(x: 0, y: CGFloat(height))
+        context.scaleBy(x: 1, y: -1)
+        let w = CGFloat(width), h = CGFloat(height)
+
+        func fillGray(_ rect: CGRect, _ gray: CGFloat, _ alpha: CGFloat = 1) {
+            context.setFillColor(CGColor(gray: gray, alpha: alpha))
+            context.fill(rect)
+        }
+        func fillColor(_ rect: CGRect, _ color: (CGFloat, CGFloat, CGFloat), radius: CGFloat = 2) {
+            context.setFillColor(CGColor(red: color.0, green: color.1, blue: color.2, alpha: 1))
+            context.addPath(CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil))
+            context.fillPath()
+        }
+
+        let base: CGFloat = dark ? 0.12 : 0.97
+        let chrome: CGFloat = dark ? 0.09 : 0.92
+        let lineGray: CGFloat = dark ? 0.3 : 0.75
+        fillGray(CGRect(x: 0, y: 0, width: w, height: h), base)
+        // Title bar with its three lights.
+        fillGray(CGRect(x: 0, y: 0, width: w, height: 26), chrome)
+        let lights: [(CGFloat, CGFloat, CGFloat)] = [(1.0, 0.37, 0.34), (1.0, 0.74, 0.18), (0.16, 0.78, 0.25)]
+        for (i, color) in lights.enumerated() {
+            fillColor(CGRect(x: 10 + CGFloat(i) * 15, y: 8, width: 10, height: 10), color, radius: 5)
+        }
+        fillGray(CGRect(x: w / 2 - 60, y: 9, width: 120, height: 8), lineGray, 0.8)
+        // Activity bar, file tree.
+        fillGray(CGRect(x: 0, y: 26, width: 30, height: h - 44), chrome)
+        fillGray(CGRect(x: 30, y: 26, width: 140, height: h - 44), dark ? 0.1 : 0.94)
+        var y: CGFloat = 40
+        while y < h - 40 {
+            let indent = CGFloat(random.next(3)) * 10
+            fillGray(CGRect(x: 42 + indent, y: y, width: CGFloat(40 + random.next(60)), height: 5), lineGray, 0.9)
+            y += 14
+        }
+        // Code.
+        let syntax: [(CGFloat, CGFloat, CGFloat)] = dark
+            ? [(0.78, 0.47, 0.87), (0.34, 0.61, 0.84), (0.81, 0.57, 0.47), (0.61, 0.86, 0.99), (0.72, 0.72, 0.72)]
+            : [(0.55, 0.2, 0.65), (0.0, 0.36, 0.7), (0.64, 0.24, 0.12), (0.15, 0.5, 0.55), (0.35, 0.35, 0.35)]
+        let panelWidth: CGFloat = seed % 2 == 0 ? 230 : 200
+        fillGray(CGRect(x: 170, y: 26, width: w - 170 - panelWidth, height: 20), chrome)
+        fillGray(CGRect(x: 176, y: 30, width: 90, height: 16), base)
+        y = 60
+        while y < h - 30 {
+            var x: CGFloat = 186 + CGFloat(random.next(4)) * 14
+            for _ in 0..<(1 + random.next(4)) {
+                let length = CGFloat(18 + random.next(60))
+                guard x + length < w - panelWidth - 16 else { break }
+                fillColor(CGRect(x: x, y: y, width: length, height: 5), syntax[random.next(syntax.count)])
+                x += length + 6
+            }
+            y += 13
+        }
+        // The Claude Code panel: messages, then its message box.
+        let panel = CGRect(x: w - panelWidth, y: 26, width: panelWidth, height: h - 44)
+        fillGray(panel, dark ? 0.1 : 0.95)
+        fillGray(CGRect(x: panel.minX, y: panel.minY, width: 1, height: panel.height), lineGray, 0.5)
+        y = panel.minY + 16
+        while y < panel.maxY - 90 {
+            let isUser = random.next(3) == 0
+            let lines = 1 + random.next(3)
+            let boxHeight = CGFloat(lines) * 9 + 10
+            if isUser {
+                fillColor(CGRect(x: panel.minX + 12, y: y, width: panelWidth - 24, height: boxHeight), dark ? (0.2, 0.2, 0.22) : (0.88, 0.88, 0.9), radius: 6)
+            }
+            for line in 0..<lines {
+                let length = CGFloat(60 + random.next(Int(panelWidth) - 100))
+                fillGray(CGRect(x: panel.minX + 20, y: y + 6 + CGFloat(line) * 9, width: length, height: 4), lineGray, 0.9)
+            }
+            y += boxHeight + 10
+        }
+        fillColor(CGRect(x: panel.minX + 10, y: panel.maxY - 62, width: panelWidth - 20, height: 50), dark ? (0.17, 0.17, 0.19) : (1, 1, 1), radius: 8)
+        fillGray(CGRect(x: panel.minX + 20, y: panel.maxY - 50, width: 90, height: 5), lineGray, 0.7)
+        fillColor(CGRect(x: panel.maxX - 30, y: panel.maxY - 30, width: 12, height: 12), (0.85, 0.45, 0.3), radius: 6)
+        // Status bar.
+        fillColor(CGRect(x: 0, y: h - 18, width: w, height: 18), seed % 2 == 0 ? (0.16, 0.36, 0.62) : (0.42, 0.28, 0.62), radius: 0)
+        return context.makeImage()
+    }
+
+    /// A small deterministic generator, so the previews do not change from one run to the next.
+    private struct Seeded {
+        private var state: UInt64
+
+        init(_ seed: Int) {
+            state = UInt64(truncatingIfNeeded: seed &* 2_654_435_761 &+ 1)
+        }
+
+        mutating func next(_ bound: Int) -> Int {
+            state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+            return Int((state >> 33) % UInt64(max(bound, 1)))
+        }
+    }
+}
+
+// MARK: - V1.1: Linear
+
+extension WindowPreviews {
+    /// The Linear page (board, list, without key, Linear unreachable) and its pieces elsewhere
+    /// (Debug/LinearPreviews.swift).
+    @MainActor
+    fileprivate static func renderLinear(
+        data: WindowSample, scheme: ColorScheme, suffix: String, to directory: URL
+    ) throws {
+        let board = LinearSamples.board(workspaces: data.workspaces)
+        let pages: [(String, LinearBoardView, LinearLayout, CGFloat)] = [
+            ("board", board, .board, 900),
+            ("list", board, .list, 760),
+            ("offline", LinearSamples.offlineBoard(workspaces: data.workspaces), .board, 900),
+            ("empty", LinearSamples.emptyBoard, .board, 760),
+        ]
+        for (name, board, layout, height) in pages {
+            try write("window-linear-\(name)-\(suffix).png", scheme: scheme, to: directory) {
+                WindowReplica(data: data, selection: .linear, title: "Linear", height: height) {
+                    LinearPage(board: board, layout: .constant(layout), workspaces: data.workspaces, picks: ["issue-MIR-151": 8]) {
+                        EmptyView()
+                    }
+                    .pageBody
+                }
+            }
+        }
+        try write("window-linear-parts-\(suffix).png", scheme: scheme, to: directory) {
+            LinearPartsSheet(workspaces: data.workspaces)
+        }
+    }
+}
+
+// MARK: - ⌘K chat
+
+extension WindowPreviews {
+    /// The chat over the overview: a new conversation with its project pills, a thread (user,
+    /// Claude, tools) with the usage, « Message de suivi » off, a terminal session without
+    /// messages yet, a launched request, and no conversation at all (usage unknown).
+    @MainActor
+    fileprivate static func renderChat(
+        data: WindowSample, scheme: ColorScheme, suffix: String, to directory: URL
+    ) throws {
+        let now = WindowSample.now
+        let conversations = ChatSamples.conversations(now: now)
+        let messages = ChatSamples.messages(now: now)
+        let usage = ChatSamples.usage(now: now)
+        let portal = conversations[0]
+        let terminal = conversations[5]
+        let all = data.workspaces.map { WorkspaceChoice(id: $0.id, name: $0.name, client: $0.client) }
+        let pick = ChatProjectPick(
+            choices: Array(data.choices.prefix(3)), all: all, selected: data.choices[0].id,
+            isPicked: false, isSearching: false, hasQuery: true, isLaunching: false
+        )
+        let launched = LaunchedRequest(
+            text: "Afficher la version de l’app dans le pied de page", workspaceId: 8,
+            workspaceName: "Mirador", at: now - WindowSample.minute, knownSessions: []
+        )
+
+        func panel(
+            conversations: [ConversationView] = conversations,
+            selection: ChatSelection,
+            launched: LaunchedRequest? = nil,
+            messages: [ChatMessageView] = [],
+            usage: UsageView? = usage,
+            usageMissing: String? = nil,
+            modelLabel: String? = "Opus 5.5 · effort très élevé",
+            composer: ChatComposerMode,
+            draft: String = "",
+            requests: [RequestView] = [],
+            replySuggestion: String? = nil
+        ) -> ChatPanel {
+            ChatPanel(
+                conversations: conversations,
+                hasLoadedConversations: true,
+                selection: selection,
+                selected: selection.sessionId.flatMap { id in conversations.first { $0.sessionId == id } },
+                launched: launched,
+                messages: messages,
+                isLoadingMessages: false,
+                usage: usage,
+                usageMissing: usageMissing,
+                modelLabel: modelLabel,
+                tokens: selection.sessionId == nil ? nil : data.snapshot.sessions.first?.tokens,
+                opensIn: "Cursor",
+                launchEditor: "Cursor",
+                now: now,
+                composer: composer,
+                draft: .constant(draft),
+                focusRequest: 0,
+                actions: ChatActions(),
+                links: selection.sessionId == nil || messages.isEmpty ? nil : ChatToolSamples.links(now: now),
+                tools: ChatComposerTools(info: ChatToolSamples.info(newSession: selection == .new)),
+                requests: requests,
+                replySuggestion: replySuggestion
+            )
+        }
+        // « Réponse proposée » : Claude's turn is over and ends with « Fait / À valider / Suite ».
+        var portalDone = conversations
+        portalDone[0].state = .review
+        portalDone[0].stateLabel = "À relire"
+        let closing = ChatMessageView(
+            id: "m11", role: .assistant,
+            text: "Migration 014 appliquée sur la base de dev.\n\nFait — Scope `studio:read` ajouté, `GET /orders` protégé, migration 014 passée en dev.\nÀ valider — Ouvrir la liste des commandes avec le compte du studio.\nSuite — Écrire les tests e2e du studio.",
+            detail: nil, at: now)
+        // The portal's permission, answered in the conversation rather than in the notch.
+        let portalRequests = data.snapshot.pending.filter { $0.kind == .permission }.prefix(1).map { request in
+            var request = request
+            request.sessionId = portal.sessionId
+            return request
+        }
+
+        // « Sans workspace » chosen: the scratch folder rather than a project.
+        var noWorkspace = pick
+        noWorkspace.selected = nil
+        noWorkspace.isNoWorkspace = true
+        noWorkspace.noWorkspaceFolder = "~/Mirador"
+
+        // « Sessions sans éditeur (essai) » on: where the session starts, Mirador chosen.
+        var inMirador = pick
+        inMirador.launchPlace = .mirador
+        // The portal's session, run by Mirador: « Mirador » on its row, its terminal's state
+        // under the composer.
+        var hostedList = conversations
+        hostedList[0].hosted = true
+        hostedList[0].launchedInMirador = true
+        hostedList[0].state = .running
+        hostedList[0].stateLabel = "En cours"
+        let hostedView = HostedSessionView(
+            sessionId: portal.sessionId, running: true,
+            statusLabel: "Lancée dans Mirador, arrêtée quand Mirador quitte", dialog: nil,
+            screenTail: [], editorName: "Cursor", startedAt: now - 20 * WindowSample.minute)
+        // Its first launch: Claude Code asks whether to trust the project's folder.
+        var trustView = hostedView
+        trustView.dialog = TerminalDialogView(
+            // The core's words (core/src/hosted/screen.rs).
+            kind: .folderTrust, title: "Claude Code demande s’il peut faire confiance à ce dossier",
+            detail: "Première session de Claude Code dans ce dossier : il demande si son contenu est sûr avant d’en lire les réglages. « Faire confiance au dossier » répond oui, comme dans un terminal ; sinon, arrêter la session.",
+            actions: ["Faire confiance au dossier"])
+        // The session's state stays « En cours »: no hook tells of a terminal's screen.
+        let trustList = hostedList
+        // Ended on its own: how, and the terminal's last lines.
+        var stoppedList = conversations
+        stoppedList[0].launchedInMirador = true
+        stoppedList[0].state = .idle
+        stoppedList[0].stateLabel = "Au repos"
+        var stoppedView = hostedView
+        stoppedView.running = false
+        stoppedView.statusLabel = "Claude Code s’est arrêté (code 1)."
+        stoppedView.screenTail = ["Error: Invalid API key · Please run /login"]
+
+        let shots: [(String, ChatPanel, String)] = [
+            ("new", panel(selection: .new, composer: .newConversation(pick), draft: "Ajoute le scope studio au portail"),
+             "Ajoute le scope studio au portail"),
+            ("no-workspace", panel(selection: .new, composer: .newConversation(noWorkspace), draft: "Convertis ces factures en CSV"),
+             "Convertis ces factures en CSV"),
+            ("thread", panel(selection: .session(portal.sessionId), messages: messages,
+                             composer: .followUp(isSending: false, outcome: nil), draft: "Lance aussi les tests e2e du studio."), ""),
+            ("followup-off", panel(selection: .session(portal.sessionId), messages: messages, composer: .followUpOff), ""),
+            ("images", panel(selection: .session(portal.sessionId), messages: Array(messages.prefix(2)),
+                             composer: .followUp(isSending: false, outcome: nil)), ""),
+            ("suggestion", panel(conversations: portalDone, selection: .session(portal.sessionId), messages: messages + [closing],
+                                 composer: .followUp(isSending: false, outcome: nil),
+                                 replySuggestion: "Ok, vas-y pour les tests e2e du studio, je regarde la liste de mon côté."), ""),
+            ("request", panel(selection: .session(portal.sessionId), messages: messages,
+                              composer: .followUp(isSending: false, outcome: nil), requests: portalRequests), ""),
+            ("terminal", panel(selection: .session(terminal.sessionId), usage: nil,
+                               usageMissing: "Quotas non relevés : « Connecter Claude Code » (Réglages › Intégrations) installe la ligne d'état qui les lit.",
+                               composer: .terminal), ""),
+            ("launched", panel(selection: .launched, launched: launched, composer: .launched), ""),
+            ("launch-choice", panel(selection: .new, composer: .newConversation(inMirador), draft: "Ajoute le scope studio au portail"),
+             "Ajoute le scope studio au portail"),
+            ("hosted", panel(conversations: hostedList, selection: .session(portal.sessionId), messages: messages,
+                             composer: .hosted(ChatHostedState(view: hostedView)), draft: "Lance aussi les tests e2e du studio."), ""),
+            ("hosted-dialog", panel(conversations: trustList, selection: .session(portal.sessionId), messages: Array(messages.prefix(1)),
+                                    composer: .hosted(ChatHostedState(view: trustView))), ""),
+            ("hosted-stopped", panel(conversations: stoppedList, selection: .session(portal.sessionId), messages: messages,
+                                     composer: .hosted(ChatHostedState(view: stoppedView))), ""),
+            ("empty", panel(conversations: [], selection: .new, usage: nil,
+                            composer: .newConversation(ChatProjectPick(
+                                choices: [], all: all, selected: nil, isPicked: false,
+                                isSearching: false, hasQuery: false, isLaunching: false))), ""),
+        ]
+        for (name, chat, draft) in shots {
+            try write("window-chat-\(name)-\(suffix).png", scheme: scheme, to: directory) {
+                ChatPreviewWindow(data: data, width: 1180, height: 820, draft: draft, panel: chat)
+            }
+        }
+    }
+}
+
+// MARK: - Réglages
+
+extension WindowPreviews {
+    /// Réglages: each tab, a search with its results, a search that finds nothing, and the row a
+    /// result leads to, lit up.
+    @MainActor
+    fileprivate static func renderSettings(
+        data: WindowSample, scheme: ColorScheme, suffix: String, to directory: URL
+    ) throws {
+        let heights: [SettingsTab: CGFloat] = [
+            .general: 1000, .notch: 900, .workspaces: 1320, .cursor: 1120,
+            .integrations: 760, .apiKeys: 1100, .picker: 760, .dictation: 820, .rules: 640,
+        ]
+        for tab in SettingsTab.allCases {
+            var state = SettingsSamples.state
+            state.tab = tab
+            try writeSettings("window-settings-\(tab.rawValue)-\(suffix).png", state: state, height: heights[tab] ?? 800, data: data, scheme: scheme, to: directory)
+        }
+
+        if scheme == .light {
+            // What a few searches find, to check the registry's words.
+            let entries = SettingsIndex.entries(
+                keys: SettingsSamples.keys, steps: SettingsSamples.steps, dictation: DictationSamples.setting,
+                workspaces: data.workspaces, rules: SampleSettingsModel.plain.rules,
+                oneOffFolders: SettingsSamples.oneOff.folders)
+            for query in ["raccourci", "clé", "dock", "son", "haiku", "jev", "linear", "apple", "règle", "ecran", "imprimante", "bornes", "atelier", "pnpm", "ponctuel", "sans workspace", "sauvegarde", "dictée", "micro", "wispr", "superwhisper"] {
+                let titles = SettingsIndex.search(query, in: entries).map { "\($0.tab.title) › \($0.title)" }
+                print("Search « \(query) » → \(titles.isEmpty ? "nothing" : titles.joined(separator: ", "))")
+            }
+        }
+
+        var search = SettingsSamples.state
+        search.query = "clé"
+        try writeSettings("window-settings-search-\(suffix).png", state: search, height: 820, data: data, scheme: scheme, to: directory)
+
+        search.query = "son"
+        search.selectedResult = 0
+        try writeSettings("window-settings-search-son-\(suffix).png", state: search, height: 520, data: data, scheme: scheme, to: directory)
+
+        search.query = "ponctuel"
+        search.selectedResult = nil
+        try writeSettings("window-settings-search-ponctuel-\(suffix).png", state: search, height: 560, data: data, scheme: scheme, to: directory)
+
+        // A result of that search, lit up in Workspaces.
+        var oneOffLit = SettingsSamples.state
+        oneOffLit.tab = .workspaces
+        oneOffLit.highlight = .oneOffFolders
+        try writeSettings("window-settings-oneoff-lit-\(suffix).png", state: oneOffLit, height: 1320, data: data, scheme: scheme, to: directory)
+
+        search.query = "imprimante"
+        search.selectedResult = nil
+        try writeSettings("window-settings-search-empty-\(suffix).png", state: search, height: 440, data: data, scheme: scheme, to: directory)
+
+        // A wide window: the tabs and the panels stay one block, centered.
+        var wide = SettingsSamples.state
+        wide.tab = .general
+        try writeSettings("window-settings-wide-\(suffix).png", state: wide, height: 1000, width: 1600, data: data, scheme: scheme, to: directory)
+
+        // The narrowest window (the page at its 560 pt minimum): the tabs wrap above the panels.
+        if scheme == .light {
+            var narrow = SettingsSamples.state
+            narrow.tab = .picker
+            try writeSettings("window-settings-narrow-\(suffix).png", state: narrow, height: 760, width: 800, data: data, scheme: scheme, to: directory)
+        }
+
+        // « Enregistrer la clé » on Jev: the TypeSafe key lit up; an Anthropic key refused.
+        var lit = SettingsSamples.state
+        lit.tab = .apiKeys
+        lit.highlight = .apiKey(.typeSafe)
+        lit.keyErrors = [.anthropic: "Clé refusée par Anthropic : la clé n'est pas enregistrée."]
+        try writeSettings("window-settings-apikeys-lit-\(suffix).png", state: lit, height: 1100, data: data, scheme: scheme, to: directory)
+
+        // « Enregistrer la clé » on ElevenLabs Scribe: its key lit up in Clés API.
+        if scheme == .light {
+            var dictationKey = SettingsSamples.state
+            dictationKey.tab = .apiKeys
+            dictationKey.highlight = .apiKey(.elevenLabs)
+            try writeSettings("window-settings-dictation-key-lit-\(suffix).png", state: dictationKey, height: 1100, data: data, scheme: scheme, to: directory)
+        }
+    }
+
+    @MainActor
+    private static func writeSettings(
+        _ name: String, state: SettingsPreviewState, height: CGFloat, width: CGFloat = 1180,
+        data: WindowSample, scheme: ColorScheme, to directory: URL
+    ) throws {
+        try write(name, scheme: scheme, to: directory) {
+            WindowReplica(data: data, selection: .settings, title: "Réglages", width: width, height: height) {
+                SettingsPage(
+                    model: SampleSettingsModel.plain,
+                    workspaces: data.workspaces + [WindowSample.suggested],
+                    setAside: WindowSample.setAside,
+                    onValidate: { _ in },
+                    onIgnore: { _ in },
+                    onRestore: { _ in },
+                    onDetect: {},
+                    preview: state
+                )
+                .pageBody
+            }
+        }
+    }
+}
+
+/// The core's words for the keys and the cascade, as `ffi/src/keys.rs` sends them.
+@MainActor
+enum SettingsSamples {
+    static let keys: [ApiKeyView] = [
+        ApiKeyView(
+            kind: .linear, name: "Linear", purpose: "Issues au label claude.",
+            saved: true, locked: false, status: "Enregistrée dans le trousseau.",
+            whereToGet: "https://linear.app/settings/account/security"),
+        ApiKeyView(
+            kind: .anthropic, name: "Anthropic",
+            purpose: "Claude Haiku pour le choix du projet. La demande et la liste des workspaces partent chez Anthropic ; avec « Réponse proposée », aussi la fin du message de Claude et les derniers messages envoyés à Claude ; avec « Relecture par Haiku », le texte dicté.",
+            saved: false, locked: false, status: "Aucune clé.", whereToGet: "https://platform.claude.com/settings/keys"),
+        ApiKeyView(
+            kind: .typeSafe, name: "TypeSafe",
+            purpose: "Jev pour le choix du projet. La demande et la liste des workspaces partent chez TypeSafe ; avec « Réponse proposée », aussi la fin du message de Claude.",
+            saved: false, locked: true,
+            status: "Clé dans le trousseau, accès refusé par macOS. « Réessayer » repose la question ; « Toujours autoriser » évite qu'elle revienne.",
+            whereToGet: "https://console.typesafe.ai/keys"),
+    ] + DictationSamples.keys
+
+    /// The core's defaults, without a TypeSafe or Anthropic key, Claude Code installed.
+    static let steps: [PickerStepView] = [
+        PickerStepView(kind: .keywords, name: "Mots-clés", enabled: true, available: true,
+                       detail: "Toujours en premier, sans réseau : nom, client, mots-clés et dossiers de chaque workspace."),
+        PickerStepView(kind: .apple, name: "Modèle d'Apple", enabled: false, available: true,
+                       detail: "Sur le Mac, hors ligne : rien ne sort du Mac. Présélection quand il rejoint les mots-clés."),
+        PickerStepView(kind: .jev, name: "Jev (TypeSafe)", enabled: true, available: false,
+                       detail: "Clé TypeSafe à enregistrer dans Clés API. Sans clé, rien n'est envoyé."),
+        PickerStepView(kind: .haiku, name: "Claude Haiku", enabled: true, available: true,
+                       detail: "Sans clé Anthropic : par Claude Code (claude -p), quelques centaines de tokens sur l'abonnement. Présélection quand il rejoint les mots-clés ou Jev."),
+        PickerStepView(kind: .ollama, name: "Ollama", enabled: false, available: true,
+                       detail: "Modèle local llama3.2:3b, servi par Ollama : rien ne sort de la machine. Présélection quand il rejoint une autre étape."),
+    ]
+
+    /// « Dossiers ponctuels »: two folders, the default folder for « Sans workspace ».
+    static let oneOff = OneOffSettingsView(
+        folders: [
+            OneOffFolderView(path: "~/Documents/outils/sauvegarde", label: "~/Documents/outils/sauvegarde"),
+            OneOffFolderView(path: "~/Downloads", label: "~/Downloads"),
+        ],
+        scratchFolder: "~/Mirador", scratchIsDefault: true, defaultScratchFolder: "~/Mirador", editorName: "Cursor")
+
+    /// The core's words without an Anthropic key, the TypeSafe key locked: nothing to send with.
+    static let replySuggestion = ReplySuggestionSettingView(
+        title: "Réponse proposée",
+        detail: "À la fin d'un tour de Claude, une réponse courte en italique dans le champ ; Tab l'écrit, rien ne part sans ↩. Clé TypeSafe ou Anthropic à enregistrer dans Clés API. Sans clé, rien n'est envoyé.",
+        available: false)
+
+    static var state: SettingsPreviewState {
+        SettingsPreviewState(
+            keys: keys, steps: steps, replySuggestion: replySuggestion, dictation: DictationSamples.setting,
+            editors: WindowPreviews.sampleEditors, oneOff: oneOff)
+    }
+}

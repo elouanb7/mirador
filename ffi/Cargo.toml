@@ -1,0 +1,27 @@
+[package]
+name = "mirador-ffi"
+description = "The Mirador core for the macOS app, through UniFFI."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lib]
+name = "mirador_ffi"
+crate-type = ["lib", "staticlib", "cdylib"]
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bin/uniffi-bindgen.rs"
+required-features = ["bindgen"]
+
+[features]
+bindgen = ["uniffi/cli"]
+
+[dependencies]
+mirador-core.workspace = true
+uniffi = "0.33"
+thiserror = "2"
+serde.workspace = true
+serde_json.workspace = true

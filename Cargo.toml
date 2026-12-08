@@ -1,0 +1,21 @@
+[workspace]
+resolver = "3"
+members = ["core", "hook", "cli", "ffi"]
+exclude = ["apps/desktop/src-tauri"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+license = "MIT"
+repository = "https://github.com/elouanb7/mirador"
+
+[workspace.dependencies]
+mirador-core = { path = "core" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true

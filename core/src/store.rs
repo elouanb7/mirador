@@ -1,0 +1,1298 @@
+//! The SQLite base: workspaces, sessions, requests, rules and settings.
+
+use crate::detect::Candidate;
+use crate::model::{
+    Channel, Request, RequestKind, RequestStatus, Session, SessionState, Snapshot, Workspace,
+    WorkspaceStatus,
+};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, Row, params};
+use serde_json::Value;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+#[derive(Debug, thiserror::Error)]
+pub enum StoreError {
+    #[error("database error: {0}")]
+    Sqlite(#[from] rusqlite::Error),
+    #[error("cannot create {path}: {source}")]
+    Dir {
+        path: PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
+    #[error("the database was written by a newer Mirador (schema {0})")]
+    TooNew(i64),
+}
+
+type Result<T> = std::result::Result<T, StoreError>;
+
+const MIGRATIONS: &[&str] = &[
+    r#"
+CREATE TABLE workspaces (
+    id INTEGER PRIMARY KEY,
+    key TEXT NOT NULL UNIQUE,
+    name TEXT NOT NULL,
+    client TEXT,
+    folders TEXT NOT NULL DEFAULT '[]',
+    code_workspace TEXT,
+    keywords TEXT NOT NULL DEFAULT '[]',
+    description TEXT,
+    linear_team TEXT,
+    linear_label TEXT,
+    last_opened_at INTEGER,
+    status TEXT NOT NULL DEFAULT 'suggested',
+    sources TEXT NOT NULL DEFAULT '[]',
+    updated_at INTEGER NOT NULL
+);
+CREATE TABLE sessions (
+    session_id TEXT PRIMARY KEY,
+    workspace_id INTEGER REFERENCES workspaces(id) ON DELETE SET NULL,
+    title TEXT,
+    state TEXT NOT NULL,
+    cwd TEXT NOT NULL,
+    transcript_path TEXT,
+    entrypoint TEXT,
+    started_at INTEGER NOT NULL,
+    last_activity_at INTEGER NOT NULL,
+    summary TEXT,
+    ended_at INTEGER
+);
+CREATE TABLE requests (
+    id INTEGER PRIMARY KEY,
+    session_id TEXT NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE,
+    agent_id TEXT,
+    kind TEXT NOT NULL,
+    tool_name TEXT,
+    tool_input TEXT NOT NULL DEFAULT 'null',
+    suggestions TEXT NOT NULL DEFAULT '[]',
+    text TEXT NOT NULL,
+    received_at INTEGER NOT NULL,
+    status TEXT NOT NULL,
+    answer TEXT,
+    answered_at INTEGER,
+    channel TEXT
+);
+CREATE INDEX requests_by_status ON requests(status, session_id);
+CREATE TABLE rules (
+    id INTEGER PRIMARY KEY,
+    rule TEXT NOT NULL,
+    added_at INTEGER NOT NULL,
+    request_id INTEGER REFERENCES requests(id) ON DELETE SET NULL
+);
+CREATE TABLE settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+"#,
+    // 2: pinned workspaces come first in the sidebar and the overview.
+    "ALTER TABLE workspaces ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0;",
+    // 3: Linear. A workspace's team, project and label set by the user (kept apart from the
+    // `linear_*` columns, which detection rewrites from `mirador.json`), and the issues launched
+    // from Mirador with the session that started for them.
+    r#"
+CREATE TABLE linear_routes (
+    workspace_id INTEGER PRIMARY KEY REFERENCES workspaces(id) ON DELETE CASCADE,
+    team TEXT,
+    project TEXT,
+    label TEXT
+);
+CREATE TABLE linear_links (
+    issue_id TEXT PRIMARY KEY,
+    identifier TEXT NOT NULL,
+    workspace_id INTEGER REFERENCES workspaces(id) ON DELETE SET NULL,
+    session_id TEXT REFERENCES sessions(session_id) ON DELETE SET NULL,
+    launched_at INTEGER NOT NULL,
+    linked_at INTEGER
+);
+CREATE INDEX linear_links_by_session ON linear_links(session_id);
+"#,
+    // 4: sessions seen only in their transcript (no hook reported them yet).
+    "ALTER TABLE sessions ADD COLUMN source TEXT NOT NULL DEFAULT 'hook';",
+    // 5: titles taken from a block a tool put before the prompt (`<browser_instruction>…`):
+    // read again from the transcript, cleaned.
+    "UPDATE sessions SET title = NULL WHERE title LIKE '<%';",
+    // 6: the user's tags on a workspace, a JSON list.
+    "ALTER TABLE workspaces ADD COLUMN tags TEXT NOT NULL DEFAULT '[]';",
+    // 7: the app each session runs in (`editors::Editor::id`), told by the hook.
+    "CREATE TABLE session_hosts (session_id TEXT PRIMARY KEY, host TEXT NOT NULL);",
+    // 8: when the user last sent a message in a session: the order of the lists.
+    "ALTER TABLE sessions ADD COLUMN last_prompt_at INTEGER;",
+    // 9: a session without workspace set apart by the user (« Ponctuelle », 1) or put back in
+    // « Non classé » against its folder's rule (0); no row: its folder decides (`one_off`).
+    r#"
+CREATE TABLE session_one_off (
+    session_id TEXT PRIMARY KEY REFERENCES sessions(session_id) ON DELETE CASCADE,
+    one_off INTEGER NOT NULL
+);
+"#,
+];
+
+pub struct Store {
+    conn: Connection,
+}
+
+impl Store {
+    pub fn open(path: &Path) -> Result<Self> {
+        if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+            std::fs::create_dir_all(dir).map_err(|source| StoreError::Dir {
+                path: dir.to_path_buf(),
+                source,
+            })?;
+        }
+        let conn = Connection::open(path)?;
+        conn.query_row("PRAGMA journal_mode = WAL", [], |_| Ok(()))?;
+        Self::setup(conn)
+    }
+
+    pub fn open_in_memory() -> Result<Self> {
+        Self::setup(Connection::open_in_memory()?)
+    }
+
+    /// For reading the last known state while Mirador is not running.
+    pub fn open_read_only(path: &Path) -> Result<Self> {
+        let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        conn.busy_timeout(Duration::from_secs(2))?;
+        Ok(Self { conn })
+    }
+
+    fn setup(conn: Connection) -> Result<Self> {
+        conn.pragma_update(None, "foreign_keys", true)?;
+        conn.busy_timeout(Duration::from_secs(2))?;
+        let store = Self { conn };
+        store.migrate()?;
+        Ok(store)
+    }
+
+    fn migrate(&self) -> Result<()> {
+        let version: i64 = self
+            .conn
+            .query_row("PRAGMA user_version", [], |r| r.get(0))?;
+        let latest = MIGRATIONS.len() as i64;
+        if version > latest {
+            return Err(StoreError::TooNew(version));
+        }
+        for (index, sql) in MIGRATIONS.iter().enumerate().skip(version as usize) {
+            let tx = self.conn.unchecked_transaction()?;
+            tx.execute_batch(sql)?;
+            tx.pragma_update(None, "user_version", index as i64 + 1)?;
+            tx.commit()?;
+        }
+        Ok(())
+    }
+
+    // Workspaces
+
+    pub fn workspaces(&self) -> Result<Vec<Workspace>> {
+        let mut statement = self.conn.prepare(&format!(
+            "{WORKSPACE_SELECT} ORDER BY last_opened_at IS NULL, last_opened_at DESC, name"
+        ))?;
+        let rows = statement.query_map([], workspace_from_row)?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn workspace(&self, id: i64) -> Result<Option<Workspace>> {
+        Ok(self
+            .conn
+            .query_row(
+                &format!("{WORKSPACE_SELECT} WHERE id = ?1"),
+                [id],
+                workspace_from_row,
+            )
+            .optional()?)
+    }
+
+    /// Saves detection results: the whole list found by one detection. A new folder comes in as
+    /// a suggestion; a validated workspace keeps what the user set and only gets its dates and
+    /// sources refreshed; an ignored one stays ignored. A suggestion the detection no longer
+    /// finds is removed (its sessions are attached again on the next reload), unless the list
+    /// is empty, which more likely means the sources could not be read. Returns how many
+    /// workspaces are new.
+    pub fn upsert_candidates(&self, candidates: &[Candidate], now: i64) -> Result<usize> {
+        let tx = self.conn.unchecked_transaction()?;
+        let mut added = 0;
+        for c in candidates {
+            let key = c.key.to_string_lossy().into_owned();
+            let existing: Option<(i64, String)> = tx
+                .query_row(
+                    "SELECT id, status FROM workspaces WHERE key = ?1",
+                    [&key],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()?;
+            let folders = json_paths(&c.folders);
+            let sources = serde_json::to_string(&c.sources).unwrap_or_else(|_| "[]".into());
+            match existing {
+                None => {
+                    tx.execute(
+                        "INSERT INTO workspaces (key, name, client, folders, code_workspace, keywords,
+                            description, linear_team, linear_label, last_opened_at, status, sources, updated_at)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 'suggested', ?11, ?12)",
+                        params![
+                            key,
+                            c.name,
+                            c.client,
+                            folders,
+                            c.code_workspace.as_ref().map(|p| p.to_string_lossy().into_owned()),
+                            serde_json::to_string(&c.keywords).unwrap_or_else(|_| "[]".into()),
+                            c.description,
+                            c.linear_team,
+                            c.linear_label,
+                            c.last_opened_at,
+                            sources,
+                            now
+                        ],
+                    )?;
+                    added += 1;
+                }
+                Some((id, status)) if status == WorkspaceStatus::Suggested.as_str() => {
+                    tx.execute(
+                        "UPDATE workspaces SET name = ?2, client = ?3, folders = ?4, code_workspace = ?5,
+                            keywords = ?6, description = ?7, linear_team = ?8, linear_label = ?9,
+                            last_opened_at = ?10, sources = ?11, updated_at = ?12
+                         WHERE id = ?1",
+                        params![
+                            id,
+                            c.name,
+                            c.client,
+                            folders,
+                            c.code_workspace.as_ref().map(|p| p.to_string_lossy().into_owned()),
+                            serde_json::to_string(&c.keywords).unwrap_or_else(|_| "[]".into()),
+                            c.description,
+                            c.linear_team,
+                            c.linear_label,
+                            c.last_opened_at,
+                            sources,
+                            now
+                        ],
+                    )?;
+                }
+                Some((id, status)) if status == WorkspaceStatus::Validated.as_str() => {
+                    tx.execute(
+                        "UPDATE workspaces SET last_opened_at = MAX(COALESCE(last_opened_at, 0), COALESCE(?2, 0)),
+                            sources = ?3, updated_at = ?4 WHERE id = ?1",
+                        params![id, c.last_opened_at, sources, now],
+                    )?;
+                }
+                Some(_) => {}
+            }
+        }
+        if !candidates.is_empty() {
+            let found: std::collections::HashSet<String> = candidates
+                .iter()
+                .map(|c| c.key.to_string_lossy().into_owned())
+                .collect();
+            let suggested: Vec<(i64, String)> = tx
+                .prepare("SELECT id, key FROM workspaces WHERE status = ?1")?
+                .query_map([WorkspaceStatus::Suggested.as_str()], |r| {
+                    Ok((r.get(0)?, r.get(1)?))
+                })?
+                .collect::<rusqlite::Result<_>>()?;
+            for (id, key) in suggested {
+                if !found.contains(&key) {
+                    tx.execute("DELETE FROM workspaces WHERE id = ?1", [id])?;
+                }
+            }
+        }
+        tx.commit()?;
+        Ok(added)
+    }
+
+    /// A hidden (ignored) workspace loses its pin.
+    pub fn set_workspace_status(&self, id: i64, status: WorkspaceStatus) -> Result<bool> {
+        let changed = self.conn.execute(
+            "UPDATE workspaces SET status = ?2, updated_at = ?3,
+                pinned = CASE WHEN ?2 = 'ignored' THEN 0 ELSE pinned END
+             WHERE id = ?1",
+            params![id, status.as_str(), crate::util::now_ms()],
+        )?;
+        Ok(changed > 0)
+    }
+
+    /// Adds a workspace chosen by the user (« Créer un workspace pour ce dossier »), validated;
+    /// an existing one with the same key is validated again. Returns its id.
+    pub fn add_workspace(&self, c: &Candidate, now: i64) -> Result<i64> {
+        let key = c.key.to_string_lossy().into_owned();
+        self.conn.execute(
+            "INSERT INTO workspaces (key, name, client, folders, code_workspace, keywords,
+                description, linear_team, linear_label, last_opened_at, status, sources, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 'validated', ?11, ?12)
+             ON CONFLICT(key) DO UPDATE SET status = 'validated', updated_at = ?12",
+            params![
+                key,
+                c.name,
+                c.client,
+                json_paths(&c.folders),
+                c.code_workspace
+                    .as_ref()
+                    .map(|p| p.to_string_lossy().into_owned()),
+                serde_json::to_string(&c.keywords).unwrap_or_else(|_| "[]".into()),
+                c.description,
+                c.linear_team,
+                c.linear_label,
+                c.last_opened_at,
+                serde_json::to_string(&c.sources).unwrap_or_else(|_| "[]".into()),
+                now
+            ],
+        )?;
+        Ok(self
+            .conn
+            .query_row("SELECT id FROM workspaces WHERE key = ?1", [&key], |r| {
+                r.get(0)
+            })?)
+    }
+
+    /// Workspaces an editor window shows, or showed until a moment ago: their last opening
+    /// becomes `now`, so one just closed stays among the recent ones. True when one changed.
+    pub fn mark_workspaces_seen_open(&self, ids: &[i64], now: i64) -> Result<bool> {
+        let mut changed = 0;
+        for id in ids {
+            changed += self.conn.execute(
+                "UPDATE workspaces SET last_opened_at = ?2
+                 WHERE id = ?1 AND COALESCE(last_opened_at, 0) < ?2",
+                params![id, now],
+            )?;
+        }
+        Ok(changed > 0)
+    }
+
+    /// Pinning also validates the workspace (shown again if it was hidden): detection keeps it.
+    pub fn set_workspace_pinned(&self, id: i64, pinned: bool) -> Result<bool> {
+        let changed = self.conn.execute(
+            "UPDATE workspaces SET pinned = ?2, updated_at = ?3,
+                status = CASE WHEN ?2 THEN 'validated' ELSE status END
+             WHERE id = ?1",
+            params![id, pinned, crate::util::now_ms()],
+        )?;
+        Ok(changed > 0)
+    }
+
+    /// Replaces a workspace's tags (cleaned, see [`crate::tags::normalize`]). A tagged workspace
+    /// is validated too (shown again if it was hidden): detection keeps it.
+    pub fn set_workspace_tags(&self, id: i64, tags: &[String]) -> Result<bool> {
+        let tags = crate::tags::normalize(tags);
+        let changed = self.conn.execute(
+            "UPDATE workspaces SET tags = ?2, updated_at = ?3,
+                status = CASE WHEN ?4 THEN 'validated' ELSE status END
+             WHERE id = ?1",
+            params![
+                id,
+                serde_json::to_string(&tags).unwrap_or_else(|_| "[]".into()),
+                crate::util::now_ms(),
+                !tags.is_empty()
+            ],
+        )?;
+        Ok(changed > 0)
+    }
+
+    // Sessions
+
+    /// The app a session runs in, once known: kept, never replaced. True when saved now.
+    pub fn set_session_host(&self, session_id: &str, host: &str) -> Result<bool> {
+        let changed = self.conn.execute(
+            "INSERT OR IGNORE INTO session_hosts (session_id, host) VALUES (?1, ?2)",
+            params![session_id, host],
+        )?;
+        Ok(changed > 0)
+    }
+
+    /// Each session's app, by session id.
+    pub fn session_hosts(&self) -> Result<std::collections::HashMap<String, String>> {
+        let mut statement = self
+            .conn
+            .prepare("SELECT session_id, host FROM session_hosts")?;
+        let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
+    pub fn session(&self, session_id: &str) -> Result<Option<Session>> {
+        Ok(self
+            .conn
+            .query_row(
+                &format!("{SESSION_SELECT} WHERE session_id = ?1"),
+                [session_id],
+                session_from_row,
+            )
+            .optional()?)
+    }
+
+    /// Inserts or replaces the whole row.
+    pub fn save_session(&self, s: &Session) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO sessions (session_id, workspace_id, title, state, cwd, transcript_path,
+                entrypoint, started_at, last_activity_at, summary, ended_at, last_prompt_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+             ON CONFLICT(session_id) DO UPDATE SET workspace_id = ?2, title = ?3, state = ?4,
+                cwd = ?5, transcript_path = ?6, entrypoint = ?7, started_at = ?8,
+                last_activity_at = ?9, summary = ?10, ended_at = ?11, last_prompt_at = ?12",
+            params![
+                s.session_id,
+                s.workspace_id,
+                s.title,
+                s.state.as_str(),
+                s.cwd.to_string_lossy(),
+                s.transcript_path
+                    .as_ref()
+                    .map(|p| p.to_string_lossy().into_owned()),
+                s.entrypoint,
+                s.started_at,
+                s.last_activity_at,
+                s.summary,
+                s.ended_at,
+                s.last_prompt_at
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// Sessions active since `since` (milliseconds), most recent first.
+    pub fn sessions(&self, since: i64) -> Result<Vec<Session>> {
+        let mut statement = self.conn.prepare(&format!(
+            "{SESSION_SELECT} WHERE last_activity_at >= ?1 ORDER BY last_activity_at DESC"
+        ))?;
+        let rows = statement.query_map([since], session_from_row)?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Every session, whatever its age.
+    pub fn all_sessions(&self) -> Result<Vec<Session>> {
+        let mut statement = self.conn.prepare(SESSION_SELECT)?;
+        let rows = statement.query_map([], session_from_row)?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn unattached_sessions(&self) -> Result<Vec<Session>> {
+        let mut statement = self
+            .conn
+            .prepare(&format!("{SESSION_SELECT} WHERE workspace_id IS NULL"))?;
+        let rows = statement.query_map([], session_from_row)?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// The user's choice for a session without workspace: `Some(true)` « Ponctuelle »,
+    /// `Some(false)` kept in « Non classé » whatever its folder, `None` its folder decides.
+    pub fn set_session_one_off(&self, session_id: &str, mark: Option<bool>) -> Result<()> {
+        match mark {
+            Some(one_off) => self.conn.execute(
+                "INSERT INTO session_one_off (session_id, one_off) VALUES (?1, ?2)
+                 ON CONFLICT(session_id) DO UPDATE SET one_off = ?2",
+                params![session_id, one_off],
+            )?,
+            None => self.conn.execute(
+                "DELETE FROM session_one_off WHERE session_id = ?1",
+                [session_id],
+            )?,
+        };
+        Ok(())
+    }
+
+    /// Each session's choice (see [`Store::set_session_one_off`]), by session id.
+    pub fn session_one_off_marks(&self) -> Result<std::collections::HashMap<String, bool>> {
+        let mut statement = self
+            .conn
+            .prepare("SELECT session_id, one_off FROM session_one_off")?;
+        let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
+    // Requests
+
+    /// Inserts a request (its `id` is ignored) and returns the new id.
+    pub fn insert_request(&self, r: &Request) -> Result<i64> {
+        self.conn.execute(
+            "INSERT INTO requests (session_id, agent_id, kind, tool_name, tool_input, suggestions,
+                text, received_at, status)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            params![
+                r.session_id,
+                r.agent_id,
+                r.kind.as_str(),
+                r.tool_name,
+                r.tool_input.to_string(),
+                Value::Array(r.suggestions.clone()).to_string(),
+                r.text,
+                r.received_at,
+                r.status.as_str()
+            ],
+        )?;
+        Ok(self.conn.last_insert_rowid())
+    }
+
+    pub fn request(&self, id: i64) -> Result<Option<Request>> {
+        Ok(self
+            .conn
+            .query_row(
+                &format!("{REQUEST_SELECT} WHERE id = ?1"),
+                [id],
+                request_from_row,
+            )
+            .optional()?)
+    }
+
+    pub fn pending_requests(&self) -> Result<Vec<Request>> {
+        let mut statement = self.conn.prepare(&format!(
+            "{REQUEST_SELECT} WHERE status = 'pending' ORDER BY received_at DESC"
+        ))?;
+        let rows = statement.query_map([], request_from_row)?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn pending_for_session(&self, session_id: &str) -> Result<Vec<Request>> {
+        let mut statement = self.conn.prepare(&format!(
+            "{REQUEST_SELECT} WHERE status = 'pending' AND session_id = ?1 ORDER BY received_at"
+        ))?;
+        let rows = statement.query_map([session_id], request_from_row)?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// The requests that waited at some point from `since` (milliseconds) on: received or
+    /// closed since, or still pending; oldest first (the day's timeline).
+    pub fn requests_since(&self, since: i64) -> Result<Vec<Request>> {
+        let mut statement = self.conn.prepare(&format!(
+            "{REQUEST_SELECT} WHERE received_at >= ?1 OR answered_at >= ?1 OR status = 'pending'
+             ORDER BY received_at"
+        ))?;
+        let rows = statement.query_map([since], request_from_row)?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Closes a pending request. Returns false when it was not pending any more.
+    pub fn close_request(
+        &self,
+        id: i64,
+        status: RequestStatus,
+        answer: Option<&Value>,
+        channel: Option<Channel>,
+        at: i64,
+    ) -> Result<bool> {
+        let changed = self.conn.execute(
+            "UPDATE requests SET status = ?2, answer = ?3, channel = ?4, answered_at = ?5
+             WHERE id = ?1 AND status = 'pending'",
+            params![
+                id,
+                status.as_str(),
+                answer.map(Value::to_string),
+                channel.map(Channel::as_str),
+                at
+            ],
+        )?;
+        Ok(changed > 0)
+    }
+
+    /// At start-up: hooks from a previous run are gone, their requests can no longer be answered.
+    pub fn expire_all_pending(&self, at: i64) -> Result<usize> {
+        Ok(self.conn.execute(
+            "UPDATE requests SET status = 'expired', answered_at = ?1 WHERE status = 'pending'",
+            [at],
+        )?)
+    }
+
+    /// Drops closed requests older than `before` (history kept 30 days by default).
+    pub fn purge_closed_requests(&self, before: i64) -> Result<usize> {
+        Ok(self.conn.execute(
+            "DELETE FROM requests WHERE status != 'pending' AND received_at < ?1",
+            [before],
+        )?)
+    }
+
+    // Rules and settings
+
+    pub fn insert_rule(&self, rule: &Value, request_id: i64, at: i64) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO rules (rule, added_at, request_id) VALUES (?1, ?2, ?3)",
+            params![rule.to_string(), at, request_id],
+        )?;
+        Ok(())
+    }
+
+    pub fn setting(&self, key: &str) -> Result<Option<String>> {
+        Ok(self
+            .conn
+            .query_row("SELECT value FROM settings WHERE key = ?1", [key], |r| {
+                r.get(0)
+            })
+            .optional()?)
+    }
+
+    pub fn set_setting(&self, key: &str, value: &str) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO settings (key, value) VALUES (?1, ?2)
+             ON CONFLICT(key) DO UPDATE SET value = ?2",
+            params![key, value],
+        )?;
+        Ok(())
+    }
+
+    /// Workspaces not ignored, sessions active since `sessions_since`, pending requests.
+    pub fn snapshot(&self, sessions_since: i64) -> Result<Snapshot> {
+        Ok(Snapshot {
+            workspaces: self
+                .workspaces()?
+                .into_iter()
+                .filter(|w| w.status != WorkspaceStatus::Ignored)
+                .collect(),
+            sessions: self.sessions(sessions_since)?,
+            pending: self.pending_requests()?,
+            one_off: Default::default(),
+        })
+    }
+}
+
+const WORKSPACE_SELECT: &str = "SELECT id, key, name, client, folders, code_workspace, keywords,
+    description, linear_team, linear_label, last_opened_at, status, sources, pinned, tags
+    FROM workspaces";
+
+fn workspace_from_row(row: &Row) -> rusqlite::Result<Workspace> {
+    Ok(Workspace {
+        id: row.get(0)?,
+        key: row.get(1)?,
+        name: row.get(2)?,
+        client: row.get(3)?,
+        folders: parse_json_list::<String>(&row.get::<_, String>(4)?)
+            .into_iter()
+            .map(PathBuf::from)
+            .collect(),
+        code_workspace: row.get::<_, Option<String>>(5)?.map(PathBuf::from),
+        keywords: parse_json_list(&row.get::<_, String>(6)?),
+        description: row.get(7)?,
+        linear_team: row.get(8)?,
+        linear_label: row.get(9)?,
+        last_opened_at: row.get(10)?,
+        status: WorkspaceStatus::parse(&row.get::<_, String>(11)?)
+            .unwrap_or(WorkspaceStatus::Suggested),
+        sources: parse_json_list(&row.get::<_, String>(12)?),
+        pinned: row.get(13)?,
+        tags: parse_json_list(&row.get::<_, String>(14)?),
+    })
+}
+
+const SESSION_SELECT: &str = "SELECT session_id, workspace_id, title, state, cwd, transcript_path,
+    entrypoint, started_at, last_activity_at, summary, ended_at, last_prompt_at FROM sessions";
+
+fn session_from_row(row: &Row) -> rusqlite::Result<Session> {
+    Ok(Session {
+        session_id: row.get(0)?,
+        workspace_id: row.get(1)?,
+        title: row.get(2)?,
+        state: SessionState::parse(&row.get::<_, String>(3)?).unwrap_or(SessionState::Idle),
+        cwd: PathBuf::from(row.get::<_, String>(4)?),
+        transcript_path: row.get::<_, Option<String>>(5)?.map(PathBuf::from),
+        entrypoint: row.get(6)?,
+        started_at: row.get(7)?,
+        last_activity_at: row.get(8)?,
+        summary: row.get(9)?,
+        ended_at: row.get(10)?,
+        last_prompt_at: row.get(11)?,
+    })
+}
+
+const REQUEST_SELECT: &str = "SELECT id, session_id, agent_id, kind, tool_name, tool_input,
+    suggestions, text, received_at, status, answer, answered_at, channel FROM requests";
+
+fn request_from_row(row: &Row) -> rusqlite::Result<Request> {
+    let json = |text: String| serde_json::from_str::<Value>(&text).unwrap_or(Value::Null);
+    Ok(Request {
+        id: row.get(0)?,
+        session_id: row.get(1)?,
+        agent_id: row.get(2)?,
+        kind: RequestKind::parse(&row.get::<_, String>(3)?).unwrap_or(RequestKind::Notice),
+        tool_name: row.get(4)?,
+        tool_input: json(row.get(5)?),
+        suggestions: match json(row.get(6)?) {
+            Value::Array(items) => items,
+            _ => Vec::new(),
+        },
+        text: row.get(7)?,
+        received_at: row.get(8)?,
+        status: RequestStatus::parse(&row.get::<_, String>(9)?).unwrap_or(RequestStatus::Expired),
+        answer: row.get::<_, Option<String>>(10)?.map(json),
+        answered_at: row.get(11)?,
+        channel: row
+            .get::<_, Option<String>>(12)?
+            .and_then(|c| Channel::parse(&c)),
+    })
+}
+
+fn parse_json_list<T: for<'de> serde::Deserialize<'de>>(text: &str) -> Vec<T> {
+    serde_json::from_str(text).unwrap_or_default()
+}
+
+fn json_paths(paths: &[PathBuf]) -> String {
+    let list: Vec<String> = paths
+        .iter()
+        .map(|p| p.to_string_lossy().into_owned())
+        .collect();
+    serde_json::to_string(&list).unwrap_or_else(|_| "[]".into())
+}
+
+// Linear
+
+impl Store {
+    pub fn linear_routes(&self) -> Result<Vec<crate::linear::Route>> {
+        let mut statement = self
+            .conn
+            .prepare(&format!("{LINEAR_ROUTE_SELECT} ORDER BY workspace_id"))?;
+        let rows = statement.query_map([], linear_route_from_row)?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn linear_route(&self, workspace_id: i64) -> Result<Option<crate::linear::Route>> {
+        Ok(self
+            .conn
+            .query_row(
+                &format!("{LINEAR_ROUTE_SELECT} WHERE workspace_id = ?1"),
+                [workspace_id],
+                linear_route_from_row,
+            )
+            .optional()?)
+    }
+
+    /// Saves a workspace's Linear team, project and label; empty fields are cleared, and a
+    /// route left empty is removed.
+    pub fn set_linear_route(&self, route: &crate::linear::Route) -> Result<()> {
+        let clean = |value: &Option<String>| {
+            value
+                .as_deref()
+                .map(str::trim)
+                .filter(|v| !v.is_empty())
+                .map(str::to_string)
+        };
+        let (team, project, label) = (
+            clean(&route.team),
+            clean(&route.project),
+            clean(&route.label),
+        );
+        if team.is_none() && project.is_none() && label.is_none() {
+            self.conn.execute(
+                "DELETE FROM linear_routes WHERE workspace_id = ?1",
+                [route.workspace_id],
+            )?;
+        } else {
+            self.conn.execute(
+                "INSERT INTO linear_routes (workspace_id, team, project, label) VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT(workspace_id) DO UPDATE SET team = ?2, project = ?3, label = ?4",
+                params![route.workspace_id, team, project, label],
+            )?;
+        }
+        Ok(())
+    }
+
+    /// Issues launched from Mirador, oldest launch first.
+    pub fn linear_links(&self) -> Result<Vec<crate::linear::Link>> {
+        let mut statement = self.conn.prepare(&format!(
+            "{LINEAR_LINK_SELECT} ORDER BY launched_at, issue_id"
+        ))?;
+        let rows = statement.query_map([], linear_link_from_row)?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// « Lancer avec Claude »: the issue waits for a session in this workspace. Launching it
+    /// again starts over (new workspace, no session).
+    pub fn record_linear_launch(
+        &self,
+        issue_id: &str,
+        identifier: &str,
+        workspace_id: i64,
+        at: i64,
+    ) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO linear_links (issue_id, identifier, workspace_id, session_id, launched_at, linked_at)
+             VALUES (?1, ?2, ?3, NULL, ?4, NULL)
+             ON CONFLICT(issue_id) DO UPDATE SET identifier = ?2, workspace_id = ?3,
+                session_id = NULL, launched_at = ?4, linked_at = NULL",
+            params![issue_id, identifier, workspace_id, at],
+        )?;
+        Ok(())
+    }
+
+    /// The editor could not open: the issue no longer waits for a session.
+    pub fn forget_linear_launch(&self, issue_id: &str) -> Result<()> {
+        self.conn.execute(
+            "DELETE FROM linear_links WHERE issue_id = ?1 AND session_id IS NULL",
+            [issue_id],
+        )?;
+        Ok(())
+    }
+
+    /// Launches still waiting for their session, launched at `since` or later, oldest first.
+    pub fn pending_linear_launches(&self, since: i64) -> Result<Vec<crate::linear::Link>> {
+        let mut statement = self.conn.prepare(&format!(
+            "{LINEAR_LINK_SELECT} WHERE session_id IS NULL AND launched_at >= ?1 ORDER BY launched_at, issue_id"
+        ))?;
+        let rows = statement.query_map([since], linear_link_from_row)?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn linear_link_of_session(&self, session_id: &str) -> Result<Option<crate::linear::Link>> {
+        Ok(self
+            .conn
+            .query_row(
+                &format!("{LINEAR_LINK_SELECT} WHERE session_id = ?1"),
+                [session_id],
+                linear_link_from_row,
+            )
+            .optional()?)
+    }
+
+    /// Links a waiting launch to its session. False when it had one already.
+    pub fn link_linear_session(&self, issue_id: &str, session_id: &str, at: i64) -> Result<bool> {
+        let changed = self.conn.execute(
+            "UPDATE linear_links SET session_id = ?2, linked_at = ?3 WHERE issue_id = ?1 AND session_id IS NULL",
+            params![issue_id, session_id, at],
+        )?;
+        Ok(changed > 0)
+    }
+}
+
+const LINEAR_ROUTE_SELECT: &str = "SELECT workspace_id, team, project, label FROM linear_routes";
+
+fn linear_route_from_row(row: &Row) -> rusqlite::Result<crate::linear::Route> {
+    Ok(crate::linear::Route {
+        workspace_id: row.get(0)?,
+        team: row.get(1)?,
+        project: row.get(2)?,
+        label: row.get(3)?,
+    })
+}
+
+const LINEAR_LINK_SELECT: &str = "SELECT issue_id, identifier, workspace_id, session_id, launched_at, linked_at FROM linear_links";
+
+fn linear_link_from_row(row: &Row) -> rusqlite::Result<crate::linear::Link> {
+    Ok(crate::linear::Link {
+        issue_id: row.get(0)?,
+        identifier: row.get(1)?,
+        workspace_id: row.get(2)?,
+        session_id: row.get(3)?,
+        launched_at: row.get(4)?,
+        linked_at: row.get(5)?,
+    })
+}
+
+// Sessions seen in their transcript (`transcript::feed`). The hooks' rows are only completed,
+// never overridden.
+
+impl Store {
+    pub fn session_with_source(
+        &self,
+        session_id: &str,
+    ) -> Result<Option<(Session, crate::model::SessionSource)>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT session_id, workspace_id, title, state, cwd, transcript_path, entrypoint,
+                    started_at, last_activity_at, summary, ended_at, last_prompt_at, source
+                 FROM sessions WHERE session_id = ?1",
+                [session_id],
+                |row| {
+                    let source: String = row.get(12)?;
+                    Ok((
+                        session_from_row(row)?,
+                        crate::model::SessionSource::parse(&source)
+                            .unwrap_or(crate::model::SessionSource::Hook),
+                    ))
+                },
+            )
+            .optional()?)
+    }
+
+    /// A hook reported the session: from now on its state is theirs.
+    pub fn mark_session_hooked(&self, session_id: &str) -> Result<()> {
+        self.conn.execute(
+            "UPDATE sessions SET source = 'hook' WHERE session_id = ?1 AND source != 'hook'",
+            [session_id],
+        )?;
+        Ok(())
+    }
+
+    /// Adds a session found in its transcript; false when the session already exists.
+    pub fn insert_transcript_session(&self, s: &Session) -> Result<bool> {
+        let added = self.conn.execute(
+            "INSERT INTO sessions (session_id, workspace_id, title, state, cwd, transcript_path,
+                entrypoint, started_at, last_activity_at, summary, ended_at, last_prompt_at, source)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, 'transcript')
+             ON CONFLICT(session_id) DO NOTHING",
+            params![
+                s.session_id,
+                s.workspace_id,
+                s.title,
+                s.state.as_str(),
+                s.cwd.to_string_lossy(),
+                s.transcript_path
+                    .as_ref()
+                    .map(|p| p.to_string_lossy().into_owned()),
+                s.entrypoint,
+                s.started_at,
+                s.last_activity_at,
+                s.summary,
+                s.ended_at,
+                s.last_prompt_at
+            ],
+        )?;
+        Ok(added > 0)
+    }
+
+    /// Updates what a transcript says about a session no hook reported; false when a hook
+    /// took it over meanwhile.
+    pub fn update_transcript_session(&self, s: &Session) -> Result<bool> {
+        let changed = self.conn.execute(
+            "UPDATE sessions SET title = ?2, state = ?3, transcript_path = ?4, entrypoint = ?5,
+                last_activity_at = ?6, summary = ?7,
+                last_prompt_at = COALESCE(MAX(last_prompt_at, ?8), last_prompt_at, ?8)
+             WHERE session_id = ?1 AND source = 'transcript'",
+            params![
+                s.session_id,
+                s.title,
+                s.state.as_str(),
+                s.transcript_path
+                    .as_ref()
+                    .map(|p| p.to_string_lossy().into_owned()),
+                s.entrypoint,
+                s.last_activity_at,
+                s.summary,
+                s.last_prompt_at
+            ],
+        )?;
+        Ok(changed > 0)
+    }
+
+    /// What a transcript adds to a session the hooks reported: the title, entry point and
+    /// transcript they left empty, a later activity and a later message from the user. Never
+    /// its state.
+    pub fn complete_hooked_session(&self, s: &Session) -> Result<bool> {
+        let changed = self.conn.execute(
+            "UPDATE sessions SET title = COALESCE(title, ?2), entrypoint = COALESCE(entrypoint, ?3),
+                transcript_path = COALESCE(transcript_path, ?4),
+                last_activity_at = MAX(last_activity_at, ?5),
+                last_prompt_at = COALESCE(MAX(last_prompt_at, ?6), last_prompt_at, ?6),
+                started_at = MIN(started_at, ?7)
+             WHERE session_id = ?1",
+            params![
+                s.session_id,
+                s.title,
+                s.entrypoint,
+                s.transcript_path
+                    .as_ref()
+                    .map(|p| p.to_string_lossy().into_owned()),
+                s.last_activity_at,
+                s.last_prompt_at,
+                s.started_at
+            ],
+        )?;
+        Ok(changed > 0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use std::collections::BTreeSet;
+
+    fn candidate(key: &str, name: &str) -> Candidate {
+        Candidate {
+            key: PathBuf::from(key),
+            name: name.into(),
+            folders: vec![PathBuf::from(key)],
+            sources: BTreeSet::from(["cursor".to_string()]),
+            ..Candidate::default()
+        }
+    }
+
+    #[test]
+    fn migrates_and_reopens() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("sub/mirador.db");
+        Store::open(&path).unwrap();
+        let store = Store::open(&path).unwrap();
+        assert!(store.workspaces().unwrap().is_empty());
+        Store::open_read_only(&path).unwrap();
+    }
+
+    #[test]
+    fn detection_never_overrides_the_user() {
+        let store = Store::open_in_memory().unwrap();
+        assert_eq!(
+            store
+                .upsert_candidates(&[candidate("/w/a", "a")], 1)
+                .unwrap(),
+            1
+        );
+        let id = store.workspaces().unwrap()[0].id;
+
+        // A suggestion follows detection.
+        store
+            .upsert_candidates(&[candidate("/w/a", "a2")], 2)
+            .unwrap();
+        assert_eq!(store.workspace(id).unwrap().unwrap().name, "a2");
+
+        // A validated workspace keeps its name.
+        store
+            .set_workspace_status(id, WorkspaceStatus::Validated)
+            .unwrap();
+        let mut renamed = candidate("/w/a", "a3");
+        renamed.last_opened_at = Some(50);
+        store.upsert_candidates(&[renamed], 3).unwrap();
+        let w = store.workspace(id).unwrap().unwrap();
+        assert_eq!(w.name, "a2");
+        assert_eq!(w.last_opened_at, Some(50));
+
+        // An ignored workspace stays out of the snapshot.
+        store
+            .set_workspace_status(id, WorkspaceStatus::Ignored)
+            .unwrap();
+        assert!(store.snapshot(0).unwrap().workspaces.is_empty());
+    }
+
+    #[test]
+    fn a_workspace_added_by_hand_is_validated_and_kept() {
+        let store = Store::open_in_memory().unwrap();
+        let id = store.add_workspace(&candidate("/w/new", "new"), 1).unwrap();
+        let w = store.workspace(id).unwrap().unwrap();
+        assert_eq!(w.status, WorkspaceStatus::Validated);
+        assert_eq!(w.folders, vec![PathBuf::from("/w/new")]);
+        // Added again after being hidden: the same one, shown again.
+        store
+            .set_workspace_status(id, WorkspaceStatus::Ignored)
+            .unwrap();
+        assert_eq!(
+            store.add_workspace(&candidate("/w/new", "x"), 2).unwrap(),
+            id
+        );
+        assert_eq!(
+            store.workspace(id).unwrap().unwrap().status,
+            WorkspaceStatus::Validated
+        );
+        // A later detection that does not find it keeps it.
+        store
+            .upsert_candidates(&[candidate("/w/other", "other")], 3)
+            .unwrap();
+        assert!(store.workspace(id).unwrap().is_some());
+    }
+
+    #[test]
+    fn pinning_validates_and_hiding_unpins() {
+        let store = Store::open_in_memory().unwrap();
+        store
+            .upsert_candidates(&[candidate("/w/a", "a"), candidate("/w/b", "b")], 1)
+            .unwrap();
+        let id = store.workspaces().unwrap()[0].id;
+        assert!(store.set_workspace_pinned(id, true).unwrap());
+        let w = store.workspace(id).unwrap().unwrap();
+        assert!(w.pinned);
+        assert_eq!(w.status, WorkspaceStatus::Validated);
+
+        // Detection keeps a pinned workspace even when it no longer finds it.
+        store
+            .upsert_candidates(&[candidate("/w/b", "b")], 2)
+            .unwrap();
+        assert!(store.workspace(id).unwrap().unwrap().pinned);
+
+        store
+            .set_workspace_status(id, WorkspaceStatus::Ignored)
+            .unwrap();
+        assert!(!store.workspace(id).unwrap().unwrap().pinned);
+        assert!(!store.set_workspace_pinned(999, true).unwrap());
+    }
+
+    #[test]
+    fn a_session_host_is_kept_once_known() {
+        let store = Store::open_in_memory().unwrap();
+        assert!(store.set_session_host("s1", "cursor").unwrap());
+        assert!(
+            !store.set_session_host("s1", "iterm").unwrap(),
+            "the first one stays"
+        );
+        assert_eq!(
+            store.session_hosts().unwrap().get("s1").map(String::as_str),
+            Some("cursor")
+        );
+    }
+
+    #[test]
+    fn tags_are_cleaned_kept_by_detection_and_validate() {
+        let store = Store::open_in_memory().unwrap();
+        store
+            .upsert_candidates(&[candidate("/w/a", "a"), candidate("/w/b", "b")], 1)
+            .unwrap();
+        let id = store.workspaces().unwrap()[0].id;
+        let tags = vec![
+            " Freelance ".to_string(),
+            "freelance".into(),
+            "Perso".into(),
+        ];
+        assert!(store.set_workspace_tags(id, &tags).unwrap());
+        let w = store.workspace(id).unwrap().unwrap();
+        assert_eq!(w.tags, vec!["Freelance", "Perso"]);
+        assert_eq!(w.status, WorkspaceStatus::Validated);
+        // A new detection leaves the tags alone.
+        store
+            .upsert_candidates(&[candidate("/w/a", "a"), candidate("/w/b", "b")], 2)
+            .unwrap();
+        assert_eq!(store.workspace(id).unwrap().unwrap().tags.len(), 2);
+        assert!(store.set_workspace_tags(id, &[]).unwrap());
+        assert!(store.workspace(id).unwrap().unwrap().tags.is_empty());
+        assert!(!store.set_workspace_tags(999, &tags).unwrap());
+    }
+
+    #[test]
+    fn detection_removes_stale_suggestions_only() {
+        let store = Store::open_in_memory().unwrap();
+        store
+            .upsert_candidates(
+                &[
+                    candidate("/w/commissions/backend", "backend"),
+                    candidate("/w/commissions/frontend", "frontend"),
+                    candidate("/w/kept", "kept"),
+                    candidate("/w/set-aside", "set-aside"),
+                ],
+                1,
+            )
+            .unwrap();
+        let id_of = |key: &str| {
+            store
+                .workspaces()
+                .unwrap()
+                .into_iter()
+                .find(|w| w.key == key)
+                .map(|w| w.id)
+        };
+        let kept = id_of("/w/kept").unwrap();
+        let set_aside = id_of("/w/set-aside").unwrap();
+        store
+            .set_workspace_status(kept, WorkspaceStatus::Validated)
+            .unwrap();
+        store
+            .set_workspace_status(set_aside, WorkspaceStatus::Ignored)
+            .unwrap();
+        let backend = id_of("/w/commissions/backend").unwrap();
+        let mut session = Session {
+            session_id: "s1".into(),
+            workspace_id: Some(backend),
+            title: None,
+            state: SessionState::Idle,
+            cwd: PathBuf::from("/w/commissions/backend"),
+            transcript_path: None,
+            entrypoint: None,
+            started_at: 1,
+            last_activity_at: 1,
+            summary: None,
+            ended_at: None,
+            last_prompt_at: None,
+        };
+        store.save_session(&session).unwrap();
+
+        // The new rules find one workspace for the opened folder instead of its two repos.
+        assert_eq!(
+            store
+                .upsert_candidates(&[candidate("/w/commissions", "commissions")], 2)
+                .unwrap(),
+            1
+        );
+        let mut keys: Vec<String> = store
+            .workspaces()
+            .unwrap()
+            .into_iter()
+            .map(|w| w.key)
+            .collect();
+        keys.sort();
+        assert_eq!(keys, vec!["/w/commissions", "/w/kept", "/w/set-aside"]);
+        session.workspace_id = None;
+        assert_eq!(store.unattached_sessions().unwrap(), vec![session]);
+
+        // An empty detection removes nothing.
+        store.upsert_candidates(&[], 3).unwrap();
+        assert_eq!(store.workspaces().unwrap().len(), 3);
+    }
+
+    #[test]
+    fn requests_close_once() {
+        let store = Store::open_in_memory().unwrap();
+        let session = Session {
+            session_id: "s1".into(),
+            workspace_id: None,
+            title: None,
+            state: SessionState::Waiting,
+            cwd: PathBuf::from("/w/a"),
+            transcript_path: None,
+            entrypoint: Some("claude-vscode".into()),
+            started_at: 1,
+            last_activity_at: 1,
+            summary: None,
+            ended_at: None,
+            last_prompt_at: None,
+        };
+        store.save_session(&session).unwrap();
+        let request = Request {
+            id: 0,
+            session_id: "s1".into(),
+            agent_id: None,
+            kind: RequestKind::Permission,
+            tool_name: Some("Bash".into()),
+            tool_input: json!({"command": "ls"}),
+            suggestions: vec![json!({"type": "addRules"})],
+            text: "ls".into(),
+            received_at: 2,
+            status: RequestStatus::Pending,
+            answer: None,
+            answered_at: None,
+            channel: None,
+        };
+        let id = store.insert_request(&request).unwrap();
+        assert_eq!(store.pending_for_session("s1").unwrap().len(), 1);
+        let answer = json!({"kind": "allow"});
+        assert!(
+            store
+                .close_request(
+                    id,
+                    RequestStatus::Answered,
+                    Some(&answer),
+                    Some(Channel::Cli),
+                    3
+                )
+                .unwrap()
+        );
+        assert!(
+            !store
+                .close_request(id, RequestStatus::Expired, None, None, 4)
+                .unwrap()
+        );
+        let stored = store.request(id).unwrap().unwrap();
+        assert_eq!(stored.status, RequestStatus::Answered);
+        assert_eq!(store.requests_since(3).unwrap().len(), 1, "closed at 3");
+        assert!(store.requests_since(4).unwrap().is_empty());
+        assert_eq!(stored.channel, Some(Channel::Cli));
+        assert_eq!(stored.suggestions, vec![json!({"type": "addRules"})]);
+        assert_eq!(store.purge_closed_requests(10).unwrap(), 1);
+    }
+
+    #[test]
+    fn settings_round_trip() {
+        let store = Store::open_in_memory().unwrap();
+        assert_eq!(store.setting("scan_roots").unwrap(), None);
+        store.set_setting("scan_roots", "[]").unwrap();
+        store.set_setting("scan_roots", "[\"/w\"]").unwrap();
+        assert_eq!(
+            store.setting("scan_roots").unwrap().as_deref(),
+            Some("[\"/w\"]")
+        );
+    }
+
+    #[test]
+    fn a_workspace_seen_open_counts_as_opened() {
+        let store = Store::open_in_memory().unwrap();
+        let mut opened = candidate("/w/mirador", "mirador");
+        opened.last_opened_at = Some(100);
+        let id = store.add_workspace(&opened, 1).unwrap();
+        assert!(store.mark_workspaces_seen_open(&[id], 500).unwrap());
+        assert_eq!(
+            store.workspace(id).unwrap().unwrap().last_opened_at,
+            Some(500)
+        );
+        // Never back in time.
+        assert!(!store.mark_workspaces_seen_open(&[id], 400).unwrap());
+        assert_eq!(
+            store.workspace(id).unwrap().unwrap().last_opened_at,
+            Some(500)
+        );
+        assert!(!store.mark_workspaces_seen_open(&[id + 1], 600).unwrap());
+    }
+}

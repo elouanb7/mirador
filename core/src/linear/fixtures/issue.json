@@ -1,0 +1,16 @@
+{
+  "data": {
+    "issue": {
+      "id": "issue-150",
+      "identifier": "ELO-150",
+      "title": "Afficher la version dans le pied de page",
+      "url": "https://linear.app/atelier/issue/ELO-150/afficher-la-version",
+      "branchName": "",
+      "state": {"name": "Todo", "type": "unstarted"},
+      "team": {"id": "team-elo", "key": "ELO", "name": "Elouan"},
+      "project": null,
+      "labels": {"nodes": []},
+      "attachments": {"nodes": []}
+    }
+  }
+}

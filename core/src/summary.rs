@@ -1,0 +1,112 @@
+//! The short summary shown under a session that finished its turn.
+
+use crate::util::truncate;
+use serde_json::Value;
+use std::io::{Read, Seek, SeekFrom};
+use std::path::Path;
+
+const MAX_SUMMARY_CHARS: usize = 280;
+/// How much of the end of a transcript is read to find the last answer.
+const TRANSCRIPT_TAIL_BYTES: u64 = 512 * 1024;
+const CLOSING_MARKERS: [&str; 4] = ["fait", "à valider", "a valider", "suite"];
+
+/// The closing "Fait — À valider — Suite" lines when Claude wrote them, else the start of the
+/// message.
+pub fn summarize(message: &str) -> Option<String> {
+    let lines: Vec<&str> = message
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect();
+    if lines.is_empty() {
+        return None;
+    }
+    let closing: Vec<&str> = lines
+        .iter()
+        .rev()
+        .take(3)
+        .rev()
+        .copied()
+        .filter(|l| is_closing_line(l))
+        .collect();
+    if closing.len() >= 2 {
+        return Some(truncate(&closing.join("\n"), MAX_SUMMARY_CHARS * 2));
+    }
+    let body: Vec<&str> = lines
+        .iter()
+        .copied()
+        .filter(|l| !l.starts_with('#') && !l.starts_with("```"))
+        .take(3)
+        .collect();
+    Some(truncate(&body.join(" "), MAX_SUMMARY_CHARS))
+}
+
+fn is_closing_line(line: &str) -> bool {
+    let bare = line
+        .trim_start_matches(['-', '*', '•', ' '])
+        .trim_start_matches("**")
+        .to_lowercase();
+    CLOSING_MARKERS.iter().any(|m| bare.starts_with(m))
+}
+
+/// Text of the last assistant message in a transcript (`.jsonl`), reading only its end.
+pub fn last_assistant_text(transcript: &Path) -> Option<String> {
+    let mut file = std::fs::File::open(transcript).ok()?;
+    let length = file.metadata().ok()?.len();
+    let start = length.saturating_sub(TRANSCRIPT_TAIL_BYTES);
+    file.seek(SeekFrom::Start(start)).ok()?;
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes).ok()?;
+    let text = String::from_utf8_lossy(&bytes);
+    text.lines().rev().find_map(|line| {
+        let entry: Value = serde_json::from_str(line).ok()?;
+        if entry.get("type")?.as_str()? != "assistant" {
+            return None;
+        }
+        let content = entry.get("message")?.get("content")?.as_array()?;
+        let parts: Vec<&str> = content
+            .iter()
+            .filter(|b| b.get("type").and_then(Value::as_str) == Some("text"))
+            .filter_map(|b| b.get("text").and_then(Value::as_str))
+            .collect();
+        (!parts.is_empty()).then(|| parts.join("\n"))
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    #[test]
+    fn keeps_the_closing_block() {
+        let message = "J'ai fait des choses.\n\nFait — Export CSV ajouté.\nÀ valider — Le nom des colonnes.\nSuite — Les filtres.";
+        assert_eq!(
+            summarize(message).unwrap(),
+            "Fait — Export CSV ajouté.\nÀ valider — Le nom des colonnes.\nSuite — Les filtres."
+        );
+    }
+
+    #[test]
+    fn falls_back_to_the_start() {
+        assert_eq!(
+            summarize("# Titre\nLe bug venait du cache.").unwrap(),
+            "Le bug venait du cache."
+        );
+        assert_eq!(summarize("   \n"), None);
+    }
+
+    #[test]
+    fn reads_the_last_assistant_text() {
+        let mut file = tempfile::NamedTempFile::new().unwrap();
+        writeln!(file, r#"{{"type":"user","message":{{"content":"salut"}}}}"#).unwrap();
+        writeln!(
+            file,
+            r#"{{"type":"assistant","message":{{"content":[{{"type":"text","text":"premier"}}]}}}}"#
+        )
+        .unwrap();
+        writeln!(file, r#"{{"type":"assistant","message":{{"content":[{{"type":"tool_use","name":"Bash"}},{{"type":"text","text":"dernier"}}]}}}}"#).unwrap();
+        writeln!(file, r#"{{"type":"system"}}"#).unwrap();
+        assert_eq!(last_assistant_text(file.path()).unwrap(), "dernier");
+    }
+}

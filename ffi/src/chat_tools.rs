@@ -1,0 +1,400 @@
+//! The chat's composer and « Liens et fichiers », as Swift sees them. The work is in
+//! `mirador_core::chat_tools`; this file only crosses the bridge.
+
+use super::{CoreError, MiradorCore, failed};
+use mirador_core::chat_tools::{self, Route, commands, compose, files, links};
+use mirador_core::conversation;
+use std::path::{Path, PathBuf};
+
+/// Where a chat message goes.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum ChatTarget {
+    /// A conversation open in the editor: the message is a follow-up.
+    Session { session_id: String },
+    /// A new session in this workspace: the request is pre-filled in the editor.
+    Workspace { workspace_id: i64 },
+    /// « Sans workspace » : a new session in the scratch folder of Réglages (`~/Mirador` by
+    /// default), one-off.
+    Scratch,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum ChatLinkKind {
+    File,
+    Image,
+    Link,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum ChatLinkSender {
+    /// « Moi ».
+    User,
+    Claude,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum ChatLinkFilter {
+    All,
+    /// Files and images.
+    Files,
+    Links,
+}
+
+/// One item of « Liens et fichiers ».
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct ChatLinkView {
+    pub kind: ChatLinkKind,
+    pub sender: ChatLinkSender,
+    /// Short: a path relative to the session's folder, an address without `https://`.
+    pub name: String,
+    /// The full path, address, or query.
+    pub target: String,
+    /// What « Ouvrir » opens (an address, a file's path); `None` for a search or a pasted
+    /// image.
+    pub open: Option<String>,
+    /// « Lu », « Modifié · +42 −9 », « Créé », « Image », « Lien ».
+    pub label: String,
+    /// « Moi » or « Claude ».
+    pub sender_label: String,
+    /// Milliseconds; 0 when unknown.
+    pub at: i64,
+    /// « 17:52 ».
+    pub time: String,
+    /// The thread's message it belongs to.
+    pub message_id: String,
+    /// Messages from that one to the last, both counted: how many the thread must hold.
+    pub messages_from_end: u64,
+    /// Events merged into this item (« Lu 3 fois »).
+    pub count: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct ConversationLinksView {
+    /// In the order they were sent.
+    pub items: Vec<ChatLinkView>,
+    /// Items without filter, files and images, links.
+    pub total: u32,
+    pub files: u32,
+    pub links: u32,
+    /// The conversation's chat messages, as far as it was read.
+    pub message_count: u64,
+    /// `false` when the transcript was too long to be read from its start.
+    pub complete: bool,
+}
+
+/// A file of the workspace, for `@`.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct WorkspaceFileView {
+    /// Relative to the folder: what goes after `@`.
+    pub path: String,
+    pub name: String,
+    /// The folder, relative; empty at the root.
+    pub dir: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum SlashCommandSource {
+    BuiltIn,
+    User,
+    Project,
+}
+
+/// A `/` command of the composer's menu.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct SlashCommandView {
+    /// `/compact`, `/frontend:component`.
+    pub name: String,
+    pub detail: String,
+    /// `[branche]`.
+    pub argument_hint: Option<String>,
+    pub source: SlashCommandSource,
+    pub is_skill: bool,
+    /// Why it cannot go from here, in a line; `None` when it can.
+    pub unavailable: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ChatModelOption {
+    /// `opus`.
+    pub alias: String,
+    /// « Opus 5.5 ».
+    pub label: String,
+    /// « par défaut ».
+    pub detail: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ChatEffortOption {
+    /// `xhigh`.
+    pub level: String,
+    /// « Très élevé ».
+    pub label: String,
+    /// 1 to 5.
+    pub rank: u8,
+}
+
+/// What the composer offers for a target, and what it cannot carry, in words.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ChatComposerInfo {
+    pub models: Vec<ChatModelOption>,
+    pub efforts: Vec<ChatEffortOption>,
+    /// The session's model (« Opus 5.5 »), read from its transcript; `None` for a new
+    /// session or when it does not tell.
+    pub current_model: Option<String>,
+    /// The matching alias of `models`, when one matches.
+    pub current_model_alias: Option<String>,
+    /// The session's effort level (`xhigh`).
+    pub current_effort: Option<String>,
+    /// The model and the effort can be chosen from Mirador.
+    pub model_and_effort: bool,
+    pub model_and_effort_help: String,
+    /// Files can be mentioned and joined.
+    pub attachments: bool,
+    pub attachments_help: String,
+    pub commands_help: String,
+    /// The folder the files are listed from and joined to, `~/…`.
+    pub folder: Option<String>,
+}
+
+#[uniffi::export]
+impl MiradorCore {
+    /// « Liens et fichiers » of a session: every link and file, in the order they were sent,
+    /// with who sent it and what happened to it. Reads its transcript (whole the first time,
+    /// then only what was appended): call it off the main thread.
+    pub fn conversation_links(
+        &self,
+        session_id: String,
+        filter: ChatLinkFilter,
+    ) -> Result<ConversationLinksView, CoreError> {
+        let filter = match filter {
+            ChatLinkFilter::All => links::LinkFilter::All,
+            ChatLinkFilter::Files => links::LinkFilter::Files,
+            ChatLinkFilter::Links => links::LinkFilter::Links,
+        };
+        let found = self
+            .handle
+            .conversation_links(&session_id, filter)
+            .map_err(failed)?;
+        Ok(ConversationLinksView {
+            items: found.items.into_iter().map(link_view).collect(),
+            total: found.total,
+            files: found.files,
+            links: found.links,
+            message_count: found.message_count,
+            complete: found.complete,
+        })
+    }
+
+    /// The composer's models, efforts and help lines for a target, with the session's model
+    /// and effort. Reads its transcript: call it off the main thread.
+    pub fn chat_composer_info(&self, target: ChatTarget) -> ChatComposerInfo {
+        let route = route(&target);
+        let (model, effort) = match &target {
+            ChatTarget::Session { session_id } => self
+                .handle
+                .conversation_model_parts(session_id)
+                .unwrap_or_default(),
+            ChatTarget::Workspace { .. } | ChatTarget::Scratch => (None, None),
+        };
+        let models = compose::models();
+        let alias = model.as_deref().and_then(|id| {
+            models
+                .iter()
+                .find(|m| id.contains(&format!("-{}-", m.alias)))
+                .map(|m| m.alias.clone())
+        });
+        let capabilities = compose::capabilities(route);
+        ChatComposerInfo {
+            models: models
+                .into_iter()
+                .map(|m| ChatModelOption {
+                    alias: m.alias,
+                    label: m.label,
+                    detail: m.detail,
+                })
+                .collect(),
+            efforts: compose::efforts()
+                .into_iter()
+                .map(|e| ChatEffortOption {
+                    level: e.level,
+                    label: e.label,
+                    rank: e.rank,
+                })
+                .collect(),
+            current_model: model.as_deref().map(conversation::model_label),
+            current_model_alias: alias,
+            current_effort: effort,
+            model_and_effort: capabilities.model_and_effort,
+            model_and_effort_help: capabilities.model_and_effort_help,
+            attachments: capabilities.attachments,
+            attachments_help: capabilities.attachments_help,
+            commands_help: capabilities.commands_help,
+            folder: self
+                .chat_folder(&target)
+                .map(|f| mirador_core::present::tilde(&f.to_string_lossy())),
+        }
+    }
+
+    /// The target's files matching `query`, best first (the latest changed when it is
+    /// empty), for `@`. Lists the folder (kept 30 s): call it off the main thread.
+    pub fn chat_files(
+        &self,
+        target: ChatTarget,
+        query: String,
+        limit: u32,
+    ) -> Vec<WorkspaceFileView> {
+        let Some(folder) = self.chat_folder(&target) else {
+            return Vec::new();
+        };
+        self.handle
+            .workspace_files(&folder, &query, limit as usize)
+            .into_iter()
+            .map(|f: files::WorkspaceFile| WorkspaceFileView {
+                path: f.path,
+                name: f.name,
+                dir: f.dir,
+            })
+            .collect()
+    }
+
+    /// The `/` commands matching `query` (what follows `/`): the extension's, then the user's
+    /// and the project's commands and skills. Those that cannot go to this target say why.
+    pub fn chat_commands(&self, target: ChatTarget, query: String) -> Vec<SlashCommandView> {
+        let folder = self.chat_folder(&target);
+        commands::commands(folder.as_deref(), route(&target), &query)
+            .into_iter()
+            .map(|c| SlashCommandView {
+                name: c.name,
+                detail: c.detail,
+                argument_hint: c.argument_hint,
+                source: match c.source {
+                    commands::CommandSource::BuiltIn => SlashCommandSource::BuiltIn,
+                    commands::CommandSource::User => SlashCommandSource::User,
+                    commands::CommandSource::Project => SlashCommandSource::Project,
+                },
+                is_skill: c.is_skill,
+                unavailable: c.unavailable,
+            })
+            .collect()
+    }
+
+    /// The message as Claude Code will get it: the text, then the `@` mentions of the files
+    /// picked (`mentions`, relative paths) and joined (`attachments`, absolute paths; those
+    /// outside the project are copied into its `.mirador/attachments` first). Only after the
+    /// user's ↩ or click: it writes into the project.
+    pub fn compose_chat_message(
+        &self,
+        target: ChatTarget,
+        text: String,
+        mentions: Vec<String>,
+        attachments: Vec<String>,
+    ) -> Result<String, CoreError> {
+        let folder = match target {
+            // Created now: the joined files are copied into it.
+            ChatTarget::Scratch => self.handle.ready_scratch_folder().map_err(failed)?,
+            _ => self
+                .chat_folder(&target)
+                .ok_or_else(|| failed("Dossier du projet introuvable."))?,
+        };
+        let attachments: Vec<PathBuf> = attachments.into_iter().map(PathBuf::from).collect();
+        compose::compose(&folder, &text, &mentions, &attachments).map_err(|e| failed(e.to_string()))
+    }
+}
+
+impl MiradorCore {
+    /// The folder of a target: the session's, the first folder of the workspace (where a new
+    /// session of it starts), or the scratch folder (it may not exist yet).
+    pub(crate) fn chat_folder(&self, target: &ChatTarget) -> Option<PathBuf> {
+        if *target == ChatTarget::Scratch {
+            return self.handle.scratch_folder().ok();
+        }
+        let snapshot = self.handle.snapshot().ok()?;
+        match target {
+            ChatTarget::Scratch => None,
+            ChatTarget::Session { session_id } => Some(snapshot.session(session_id)?.cwd.clone()),
+            ChatTarget::Workspace { workspace_id } => {
+                let workspace = snapshot.workspaces.iter().find(|w| w.id == *workspace_id)?;
+                workspace.folders.first().cloned().or_else(|| {
+                    let key = Path::new(&workspace.key);
+                    if key.is_dir() {
+                        Some(key.to_path_buf())
+                    } else {
+                        key.parent().map(Path::to_path_buf)
+                    }
+                })
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum ComposerTokenKind {
+    /// `@que`: the project's files.
+    Mention,
+    /// `/com` at the start: the commands.
+    Command,
+}
+
+/// The word under the composer's caret that opens a list, in UTF-16 units (NSString's).
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ComposerToken {
+    pub kind: ComposerTokenKind,
+    /// What follows the `@` or the `/`, up to the caret.
+    pub query: String,
+    /// Where the word starts (its `@` or `/`) and ends: the range a choice replaces.
+    pub start: u32,
+    pub end: u32,
+}
+
+/// The `@…` or leading `/…` word the caret is in (`caret` in UTF-16 units), if any: what the
+/// composer's list shows while typing. Pure and quick: fine on the main thread.
+#[uniffi::export]
+pub fn composer_token(text: String, caret: u32) -> Option<ComposerToken> {
+    let token = compose::token_at(&text, caret as usize)?;
+    Some(ComposerToken {
+        kind: match token.kind {
+            compose::TokenKind::Mention => ComposerTokenKind::Mention,
+            compose::TokenKind::Command => ComposerTokenKind::Command,
+        },
+        query: token.query,
+        start: u32::try_from(token.start).ok()?,
+        end: u32::try_from(token.end).ok()?,
+    })
+}
+
+fn route(target: &ChatTarget) -> Route {
+    match target {
+        ChatTarget::Session { .. } => Route::FollowUp,
+        ChatTarget::Workspace { .. } | ChatTarget::Scratch => Route::NewSession,
+    }
+}
+
+fn link_view(link: links::ChatLink) -> ChatLinkView {
+    ChatLinkView {
+        kind: match link.kind {
+            links::LinkKind::File => ChatLinkKind::File,
+            links::LinkKind::Image => ChatLinkKind::Image,
+            links::LinkKind::Link => ChatLinkKind::Link,
+        },
+        sender: match link.sender {
+            links::Sender::User => ChatLinkSender::User,
+            links::Sender::Claude => ChatLinkSender::Claude,
+        },
+        name: link.name,
+        target: link.target,
+        open: link.open,
+        label: link.label,
+        sender_label: link.sender_label,
+        at: link.at,
+        time: link.time,
+        message_id: link.message_id,
+        messages_from_end: link.messages_from_end,
+        count: link.count,
+    }
+}
+
+/// Whether a follow-up starting with `/` may go to the session in `folder` (see
+/// `chat_tools::commands::sendable`).
+pub(crate) fn sends_command(text: &str, folder: Option<&Path>) -> bool {
+    chat_tools::commands::sendable(text, folder)
+}

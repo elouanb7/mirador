@@ -1,0 +1,1084 @@
+import AppKit
+import Carbon.HIToolbox
+import MiradorCore
+import SwiftUI
+
+/// Applies one change to the settings, and sends them only when something changed.
+private func change(_ settings: SettingsView, _ onChange: (SettingsView) -> Void, _ edit: (inout SettingsView) -> Void) {
+    var next = settings
+    edit(&next)
+    if next != settings { onChange(next) }
+}
+
+// MARK: - Général
+
+/// Général: the look (theme, glass, « Couleur », Autoriser's style, and what they change), then
+/// how Mirador lives on the Mac (Dock, menu bar, login, global shortcut).
+struct GeneralTab: View {
+    let settings: SettingsView
+    let swatches: [Swatch]
+    let onChange: (SettingsView) -> Void
+
+    @State private var loginIsOn = LaunchAtLogin.isEnabled || LaunchAtLogin.needsApproval
+    @State private var loginNeedsApproval = LaunchAtLogin.needsApproval
+    @State private var loginError: String?
+
+    @State private var isEditingShortcut = false
+    @State private var shortcutText = ""
+    @State private var shortcutError: String?
+    @FocusState private var isShortcutFocused: Bool
+
+    var body: some View {
+        ControlSection(title: "Apparence") {
+            SettingsPanel {
+                SettingsRow {
+                    SettingText(SettingsIndex.appearance)
+                    SegmentedControl(
+                        label: SettingsIndex.appearance.title,
+                        options: [(.auto, "Auto"), (.light, "Clair"), (.dark, "Sombre")],
+                        selection: settings.appearance
+                    ) { value in edit { $0.appearance = value } }
+                }
+                .settingsAnchor(.appearance)
+                SettingsRow {
+                    SettingText(SettingsIndex.glass)
+                    SegmentedControl(
+                        label: SettingsIndex.glass.title,
+                        options: [(false, "Barres seulement"), (true, "Aussi le contenu")],
+                        selection: settings.glassContent
+                    ) { value in edit { $0.glassContent = value } }
+                }
+                .settingsAnchor(.glass)
+                SettingsRow {
+                    SettingText(SettingsIndex.signalColor)
+                    SwatchPicker(swatches: swatches, selectedHex: selectedSwatchHex) { swatch in
+                        // The first swatch is the charter's orange: choosing it stores no color.
+                        edit { $0.signalColor = swatch == swatches.first ? nil : swatch.hex }
+                    }
+                }
+                .settingsAnchor(.signalColor)
+                SettingsRow {
+                    SettingText(SettingsIndex.allowButtonStyle)
+                    SegmentedControl(
+                        label: SettingsIndex.allowButtonStyle.title,
+                        options: [(.color, "Couleur"), (.ink, "Encre")],
+                        selection: settings.allowButtonStyle
+                    ) { value in edit { $0.allowButtonStyle = value } }
+                }
+                .settingsAnchor(.allowButtonStyle)
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Aperçu")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Palette.ink3)
+                    ColorIllustration()
+                        // Redrawn with the chosen color and button style.
+                        .id("\(settings.signalColor ?? "")-\(settings.allowButtonStyle)")
+                }
+                .padding(.top, 14)
+                .padding(.horizontal, Theme.Space.s4)
+                .padding(.bottom, Theme.Space.s4)
+            }
+        }
+        ControlSection(title: "Fenêtre") {
+            SettingsPanel {
+                SettingsRow {
+                    SettingText(SettingsIndex.sidebarHideIdle)
+                    SettingsSwitch(label: SettingsIndex.sidebarHideIdle.title, isOn: settings.sidebarHideIdle) { value in
+                        edit { $0.sidebarHideIdle = value }
+                    }
+                }
+                .settingsAnchor(.sidebarHideIdle)
+            }
+        }
+        ControlSection(title: "Sur le Mac") {
+            SettingsPanel {
+                SettingsRow {
+                    SettingText(SettingsIndex.dockIcon)
+                    SettingsSwitch(label: SettingsIndex.dockIcon.title, isOn: settings.showInDock) { value in
+                        edit { $0.showInDock = value }
+                    }
+                }
+                .settingsAnchor(.dockIcon)
+                SettingsRow {
+                    SettingText(SettingsIndex.menuBarIcon)
+                    SettingsSwitch(label: SettingsIndex.menuBarIcon.title, isOn: settings.showInMenuBar) { value in
+                        edit { $0.showInMenuBar = value }
+                    }
+                }
+                .settingsAnchor(.menuBarIcon)
+                loginRow
+                    .settingsAnchor(.launchAtLogin)
+                shortcutRow
+                    .settingsAnchor(.globalShortcut)
+            }
+        }
+        .onAppear(perform: readLoginState)
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            readLoginState()
+        }
+    }
+
+    private var selectedSwatchHex: String? {
+        (settings.signalColor ?? swatches.first?.hex)?.lowercased()
+    }
+
+    // MARK: Login
+
+    private var loginRow: some View {
+        SettingsRow {
+            SettingText(
+                SettingsIndex.launchAtLogin,
+                subtitle: loginNeedsApproval ? "macOS attend une autorisation dans Réglages Système" : nil,
+                error: loginError
+            )
+            if loginNeedsApproval {
+                Button("Autoriser dans Réglages Système") { LaunchAtLogin.openSettings() }
+                    .buttonStyle(.window(.secondary, size: .sm))
+                    .fixedSize()
+            }
+            SettingsSwitch(label: SettingsIndex.launchAtLogin.title, isOn: loginIsOn, onChange: setLaunchAtLogin)
+        }
+    }
+
+    private func readLoginState() {
+        loginIsOn = LaunchAtLogin.isEnabled || LaunchAtLogin.needsApproval
+        loginNeedsApproval = LaunchAtLogin.needsApproval
+    }
+
+    private func setLaunchAtLogin(_ enabled: Bool) {
+        do {
+            try LaunchAtLogin.set(enabled)
+            loginError = nil
+        } catch {
+            loginError = error.localizedDescription
+        }
+        readLoginState()
+        let isOn = loginIsOn
+        edit { $0.launchAtLogin = isOn }
+    }
+
+    // MARK: Global shortcut
+
+    private var shortcutRow: some View {
+        SettingsRow {
+            SettingText(SettingsIndex.globalShortcut, error: shortcutError)
+            if isEditingShortcut {
+                HStack(spacing: Theme.Space.s2) {
+                    TextField("Raccourci global", text: $shortcutText, prompt: Text("⌃⌥Espace"))
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 12, design: .monospaced))
+                        .focused($isShortcutFocused)
+                        .onAppear { isShortcutFocused = true }
+                        .onSubmit(saveShortcut)
+                        .onExitCommand(perform: cancelShortcut)
+                        .padding(.horizontal, 8)
+                        .frame(width: 120, height: Theme.Size.controlMd)
+                        .background(RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous).fill(Palette.card))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous)
+                                .strokeBorder(Palette.fieldBorder, lineWidth: 0.5)
+                        )
+                    Button("Annuler", action: cancelShortcut)
+                        .buttonStyle(.window(.quiet, size: .sm))
+                    Button("Enregistrer", action: saveShortcut)
+                        .buttonStyle(.window(.secondary, size: .sm))
+                }
+                .fixedSize()
+            } else {
+                HStack(spacing: Theme.Space.s2) {
+                    Button(action: editShortcut) {
+                        ShortcutKeyCaps(shortcut: settings.globalShortcut)
+                    }
+                    .buttonStyle(.plain)
+                    .help("Modifier le raccourci")
+                    Button("Modifier", action: editShortcut)
+                        .buttonStyle(.window(.quiet, size: .sm))
+                }
+                .fixedSize()
+            }
+        }
+    }
+
+    private func editShortcut() {
+        shortcutText = settings.globalShortcut
+        shortcutError = nil
+        isEditingShortcut = true
+    }
+
+    private func cancelShortcut() {
+        shortcutError = nil
+        isEditingShortcut = false
+    }
+
+    private func saveShortcut() {
+        let text = shortcutText.trimmingCharacters(in: .whitespaces)
+        // macOS refuses hot keys whose only modifiers are ⌥ or ⌥⇧ (see `GlobalShortcut`).
+        guard let keys = GlobalShortcut.parse(text), keys.modifiers & UInt32(controlKey | cmdKey) != 0 else {
+            shortcutError = "Raccourci non reconnu. Exemples : ⌃⌥Espace, ⌘⇧K."
+            isShortcutFocused = true
+            return
+        }
+        shortcutError = nil
+        isEditingShortcut = false
+        edit { $0.globalShortcut = text }
+    }
+
+    /// « ⌃⌥Space » as « ⌃⌥ Espace », the way the charter shows it.
+    static func displayed(_ shortcut: String) -> String {
+        if shortcut.isEmpty { return "Aucun" }
+        let key = shortcut.drop { "⌃⌥⇧⌘".contains($0) }
+        guard key.trimmingCharacters(in: .whitespaces).lowercased() == "space" else { return shortcut }
+        return shortcut.dropLast(key.count) + " Espace"
+    }
+
+    private func edit(_ body: (inout SettingsView) -> Void) {
+        change(settings, onChange, body)
+    }
+}
+
+// MARK: - Encoche
+
+/// Encoche: open on hover and after how long, the sound, the cards shown; a picture of the
+/// open notch follows them.
+struct NotchTab: View {
+    let settings: SettingsView
+    let onChange: (SettingsView) -> Void
+    /// Plays the sound just chosen; the previews leave it silent.
+    var playSound: (String) -> Void = { NSSound(named: $0)?.play() }
+
+    @Environment(\.drawsFieldsAsText) private var isPreview
+
+    private static let delayRange = 200...1000
+    private static let cardRange = 1...5
+    /// The core's sounds, « Tink » first.
+    private static let sounds = notchSounds()
+
+    var body: some View {
+        ControlSection(title: "Encoche") {
+            SettingsPanel {
+                SettingsRow {
+                    SettingText(SettingsIndex.notchHover)
+                    SettingsSwitch(label: SettingsIndex.notchHover.title, isOn: settings.notchOpenOnHover) { isOn in
+                        edit { $0.notchOpenOnHover = isOn }
+                    }
+                }
+                .settingsAnchor(.notchHover)
+                SettingsRow {
+                    SettingText(SettingsIndex.notchDelay)
+                    SettingsSlider(
+                        label: SettingsIndex.notchDelay.title,
+                        value: delay,
+                        range: Self.delayRange,
+                        step: 100,
+                        format: Self.seconds
+                    ) { value in edit { $0.notchHoverDelayMs = UInt32(value) } }
+                }
+                .opacity(settings.notchOpenOnHover ? 1 : 0.5)
+                .disabled(!settings.notchOpenOnHover)
+                .settingsAnchor(.notchDelay)
+                SettingsRow {
+                    SettingText(SettingsIndex.notchSound)
+                    SegmentedControl(
+                        label: SettingsIndex.notchSound.title,
+                        options: [("", "Aucun")] + Self.sounds.map { ($0, $0) },
+                        selection: settings.notchSound ? settings.notchSoundName : ""
+                    ) { name in
+                        if !name.isEmpty, !isPreview { playSound(name) }
+                        edit {
+                            $0.notchSound = !name.isEmpty
+                            if !name.isEmpty { $0.notchSoundName = name }
+                        }
+                    }
+                }
+                .settingsAnchor(.notchSound)
+                SettingsRow {
+                    SettingText(SettingsIndex.notchCards)
+                    ValueStepper(
+                        label: SettingsIndex.notchCards.title,
+                        value: cards,
+                        range: Self.cardRange
+                    ) { value in edit { $0.notchCards = UInt32(value) } }
+                }
+                .settingsAnchor(.notchCards)
+                NotchIllustration(
+                    cards: cards,
+                    opening: settings.notchOpenOnHover ? "S’ouvre après \(Self.seconds(delay)) de survol" : "S’ouvre d’un clic",
+                    sound: settings.notchSound ? "son \(settings.notchSoundName)" : "sans son"
+                )
+                .padding(.top, 14)
+                .padding(.horizontal, Theme.Space.s4)
+                .padding(.bottom, 20)
+            }
+        }
+    }
+
+    private var delay: Int { Int(settings.notchHoverDelayMs).clamped(to: Self.delayRange) }
+    private var cards: Int { Int(settings.notchCards).clamped(to: Self.cardRange) }
+
+    /// 400 → « 0,4 s ».
+    static func seconds(_ milliseconds: Int) -> String {
+        let tenths = (milliseconds + 50) / 100
+        return "\(tenths / 10),\(tenths % 10) s"
+    }
+
+    private func edit(_ body: (inout SettingsView) -> Void) {
+        change(settings, onChange, body)
+    }
+}
+
+// MARK: - Éditeurs
+
+/// Éditeurs: the editors Mirador follows and where new sessions start, then what Mirador does
+/// with their windows: live thumbnails (screen recording, asked when the switch is turned on,
+/// never at launch) and follow-up messages typed from Mirador (fragile, off by default).
+struct CursorTab: View {
+    let settings: SettingsView
+    let onChange: (SettingsView) -> Void
+    /// The editors Mirador knows; nil while read.
+    var editors: [EditorView]? = nil
+
+    @State private var screenRecordingAllowed = ScreenRecording.isAllowed
+    @State private var accessibilityAllowed = WindowRaiser.isTrusted
+
+    private static let accessibilityMissing =
+        "Accessibilité non autorisée. À autoriser dans Réglages Système › Confidentialité et sécurité › Accessibilité."
+
+    var body: some View {
+        ControlSection(title: "Éditeurs") {
+            Button("Relancer la configuration") {
+                change(settings, onChange) { $0.setupDone = false }
+            }
+            .buttonStyle(.window(.quiet, size: .sm))
+            .fixedSize()
+            .settingsAnchor(.setupAgain)
+        } content: {
+            VStack(alignment: .leading, spacing: Theme.Space.s3) {
+                EditorChoice(
+                    editors: editors,
+                    chosen: editors.map { EditorChoice.preselection($0, settings: settings) } ?? settings.editors,
+                    defaultEditor: settings.editor
+                ) { ids, main in
+                    change(settings, onChange) {
+                        $0.editors = ids
+                        $0.editor = main
+                    }
+                }
+                HelpText("Les fenêtres des éditeurs cochés ont leur vignette et passent devant sur « Ouvrir ». Un workspace s’ouvre dans l’éditeur de sa dernière session.")
+            }
+        }
+        ControlSection(title: "Fenêtres") {
+            VStack(alignment: .leading, spacing: Theme.Space.s3) {
+                SettingsPanel {
+                    SettingsRow {
+                        SettingText(SettingsIndex.liveThumbnails)
+                        SettingsSwitch(label: SettingsIndex.liveThumbnails.title, isOn: settings.liveThumbnails, onChange: setLiveThumbnails)
+                    }
+                    .settingsAnchor(.liveThumbnails)
+                    SettingsRow {
+                        SettingText(SettingsIndex.followUp)
+                        SettingsSwitch(label: SettingsIndex.followUp.title, isOn: settings.followUpMessages, onChange: setFollowUp)
+                    }
+                    .settingsAnchor(.followUp)
+                }
+                if let thumbnailsError {
+                    PermissionWarning(text: thumbnailsError, action: ScreenRecording.openSystemSettings)
+                }
+                if let followUpError {
+                    PermissionWarning(text: followUpError, action: Self.openAccessibilitySettings)
+                }
+                HelpText("Les vignettes se rafraîchissent toutes les 2 s tant que Mirador est à l’écran, jamais sinon ; elles demandent l’autorisation d’enregistrer l’écran. Le message de suivi ajoute un champ « Message à Claude » sous chaque session lancée dans un éditeur de la famille VS Code : le texte est collé dans la conversation, puis envoyé, seulement sur un clic sur « Envoyer ». Il demande l’autorisation d’Accessibilité.")
+            }
+        }
+        ControlSection(title: "Sans éditeur") {
+            VStack(alignment: .leading, spacing: Theme.Space.s3) {
+                SettingsPanel {
+                    SettingsRow {
+                        SettingText(SettingsIndex.hostedSessions)
+                        SettingsSwitch(label: SettingsIndex.hostedSessions.title, isOn: settings.hostedSessions) { isOn in
+                            change(settings, onChange) { $0.hostedSessions = isOn }
+                        }
+                    }
+                    .settingsAnchor(.hostedSessions)
+                }
+                HelpText("Le chat propose « Lancer dans Mirador » à côté de l’éditeur : Claude Code, celui installé sur ce Mac, démarre dans le projet, dans un terminal que Mirador garde pour lui ; la conversation se suit et se poursuit dans le chat. Mirador n’écrit dans ce terminal que les messages envoyés depuis le chat, et les touches des boutons cliqués. Ces sessions s’arrêtent quand Mirador quitte ; « Reprendre dans Cursor » arrête la session puis rouvre sa conversation dans l’éditeur.")
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            screenRecordingAllowed = ScreenRecording.isAllowed
+            accessibilityAllowed = WindowRaiser.isTrusted
+        }
+    }
+
+    private var thumbnailsError: String? {
+        settings.liveThumbnails && !screenRecordingAllowed ? ScreenRecording.missingMessage : nil
+    }
+
+    private var followUpError: String? {
+        settings.followUpMessages && !accessibilityAllowed ? Self.accessibilityMissing : nil
+    }
+
+    /// Turning it on asks for the screen recording permission, on this click only.
+    private func setLiveThumbnails(_ isOn: Bool) {
+        if isOn { screenRecordingAllowed = ScreenRecording.request() }
+        change(settings, onChange) { $0.liveThumbnails = isOn }
+    }
+
+    /// Typing into the editor needs the Accessibility permission: asked on this click when missing.
+    private func setFollowUp(_ isOn: Bool) {
+        if isOn, !WindowRaiser.isTrusted { WindowRaiser.requestTrust() }
+        accessibilityAllowed = WindowRaiser.isTrusted
+        change(settings, onChange) { $0.followUpMessages = isOn }
+    }
+
+    private static func openAccessibilitySettings() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+}
+
+// MARK: - Workspaces
+
+/// The workspaces shown (pin, hide) and the hidden ones (show again), each with its callsign in
+/// a sunken column, like the tables of « Vue d’ensemble ».
+struct WorkspacesTab: View {
+    let workspaces: [WorkspaceView]
+    let setAside: [WorkspaceView]
+    let isDetecting: Bool
+    let onIgnore: (Int64) -> Void
+    let onRestore: (Int64) -> Void
+    let onDetect: () -> Void
+    let onSetPinned: (Int64, Bool) -> Void
+    /// « Dossiers ponctuels »; nil before the core answers (the group is not shown).
+    var oneOff: OneOffSettingsView?
+    /// Why the last folder for « Sans workspace » was refused.
+    var scratchError: String?
+    var oneOffActions = OneOffSettingsActions()
+
+    var body: some View {
+        ControlSection(title: "Affichés", count: workspaces.isEmpty ? nil : workspaces.count) {
+            SettingsDetectButton(isDetecting: isDetecting, action: onDetect)
+        } content: {
+            VStack(alignment: .leading, spacing: Theme.Space.s3) {
+                SettingsPanel {
+                    if workspaces.isEmpty {
+                        SettingsPanelNote(text: "Aucun workspace détecté. Une nouvelle détection peut en trouver.")
+                    } else {
+                        ForEach(sortedWorkspaces, id: \.id) { workspace in
+                            workspaceRow(workspace)
+                                .settingsAnchor(.workspace(workspace.id))
+                        }
+                    }
+                }
+                .settingsAnchor(.workspacesShown, isList: true)
+                HelpText("Mirador lit les dossiers récents de Cursor et de Claude Code, et les fichiers .code-workspace. Un workspace épinglé reste en tête de la barre latérale ; un workspace masqué disparaît des listes et ses sessions vont au workspace qui le contient.")
+            }
+        }
+        ControlSection(title: "Masqués", count: setAside.isEmpty ? nil : setAside.count) {
+            VStack(alignment: .leading, spacing: Theme.Space.s3) {
+                SettingsPanel {
+                    if setAside.isEmpty {
+                        SettingsPanelNote(text: "Aucun workspace masqué.")
+                    } else {
+                        ForEach(setAside, id: \.id) { workspace in
+                            WorkspaceSettingsRow(workspace: workspace) {
+                                Button("Afficher") { onRestore(workspace.id) }
+                                    .buttonStyle(.window(.secondary, size: .sm))
+                                    .fixedSize()
+                            }
+                            .settingsAnchor(.workspace(workspace.id))
+                        }
+                    }
+                }
+                .settingsAnchor(.workspacesHidden, isList: true)
+                HelpText(SettingsIndex.hiddenWorkspaces.subtitle.map { $0 + "." } ?? "")
+            }
+        }
+        if let oneOff {
+            OneOffFoldersSection(settings: oneOff, scratchError: scratchError, actions: oneOffActions)
+        }
+    }
+
+    /// Pinned first, then by name.
+    private var sortedWorkspaces: [WorkspaceView] {
+        workspaces.sorted { lhs, rhs in
+            if lhs.pinned != rhs.pinned { return lhs.pinned }
+            return lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending
+        }
+    }
+
+    private func workspaceRow(_ workspace: WorkspaceView) -> some View {
+        WorkspaceSettingsRow(workspace: workspace) {
+            HStack(spacing: Theme.Space.s2) {
+                Button {
+                    onSetPinned(workspace.id, !workspace.pinned)
+                } label: {
+                    Label(workspace.pinned ? "Désépingler" : "Épingler", systemImage: workspace.pinned ? "pin.fill" : "pin")
+                        .labelStyle(.iconOnly)
+                }
+                .buttonStyle(.window(.secondary, size: .sm))
+                .help(workspace.pinned ? "Désépingler" : "Épingler en tête de la barre latérale")
+                .accessibilityLabel(workspace.pinned ? "Désépingler" : "Épingler")
+                Button("Masquer") { onIgnore(workspace.id) }
+                    .buttonStyle(.window(.secondary, size: .sm))
+            }
+            .fixedSize()
+        }
+    }
+}
+
+/// A workspace in Réglages: its callsign in the sunken column, its name and folders, its
+/// buttons at the right.
+private struct WorkspaceSettingsRow<Actions: View>: View {
+    let workspace: WorkspaceView
+    @ViewBuilder var actions: Actions
+
+    var body: some View {
+        HStack(spacing: 0) {
+            CallsignCell(text: workspace.callsign.isEmpty ? "—" : workspace.callsign, width: 168)
+            HStack(spacing: Theme.Space.s4) {
+                SettingsRowText(title: workspace.name, subtitle: workspace.reposLabel, subtitleLines: 1)
+                actions
+            }
+            .padding(.vertical, 10)
+            .padding(.horizontal, Theme.Space.s4)
+        }
+        .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+/// What « Dossiers ponctuels » does (core `one_off`).
+struct OneOffSettingsActions {
+    /// « Retirer » (the folder's full path).
+    var remove: (String) -> Void = { _ in }
+    /// The folder of « Sans workspace »; nil for the default one.
+    var setScratch: (String?) -> Void = { _ in }
+}
+
+/// « Dossiers ponctuels » : where « Sans workspace » starts a conversation, then the folders
+/// whose sessions are always one-off, each with « Retirer ».
+private struct OneOffFoldersSection: View {
+    let settings: OneOffSettingsView
+    let scratchError: String?
+    let actions: OneOffSettingsActions
+
+    var body: some View {
+        ControlSection(title: "Dossiers ponctuels", count: settings.folders.isEmpty ? nil : settings.folders.count) {
+            VStack(alignment: .leading, spacing: Theme.Space.s3) {
+                SettingsPanel {
+                    scratchRow
+                        .settingsAnchor(.scratchFolder)
+                    if settings.folders.isEmpty {
+                        SettingsPanelNote(text: "Aucun dossier. « Toujours ponctuel dans ce dossier », sur une session de « Non classé », en ajoute un.")
+                    } else {
+                        ForEach(settings.folders, id: \.path) { folder in
+                            folderRow(folder)
+                                .settingsAnchor(.oneOffFolder(folder.path))
+                        }
+                    }
+                }
+                .settingsAnchor(.oneOffFolders, isList: true)
+                if let scratchError {
+                    Text(scratchError)
+                        .font(.calloutText)
+                        .foregroundStyle(Palette.danger)
+                        .padding(.horizontal, 4)
+                }
+                HelpText("Une session lancée dans un de ces dossiers, pas dans ses sous-dossiers, est ponctuelle : elle quitte « Non classé » sans workspace, et ses demandes arrivent toujours dans l’encoche. Un workspace qui couvre le dossier l’emporte.")
+            }
+        }
+    }
+
+    private var scratchRow: some View {
+        SettingsRow {
+            SettingsRowText(
+                title: SettingsIndex.scratchFolder.title,
+                subtitle: settings.scratchIsDefault ? "\(settings.scratchFolder) · par défaut" : settings.scratchFolder,
+                subtitleLines: 1)
+            HStack(spacing: Theme.Space.s2) {
+                if !settings.scratchIsDefault {
+                    Button("Par défaut") { actions.setScratch(nil) }
+                        .buttonStyle(.window(.quiet, size: .sm))
+                        .help("Revenir à \(settings.defaultScratchFolder)")
+                }
+                Button("Choisir…", action: chooseScratch)
+                    .buttonStyle(.window(.secondary, size: .sm))
+                    .help("Le dossier où « Sans workspace » lance une conversation")
+            }
+            .fixedSize()
+        }
+    }
+
+    private func folderRow(_ folder: OneOffFolderView) -> some View {
+        SettingsRow {
+            Image(systemName: "folder")
+                .font(.system(size: 12))
+                .foregroundStyle(Palette.ink3)
+                .accessibilityHidden(true)
+            Text(folder.label)
+                .font(.system(size: 12, design: .monospaced))
+                .foregroundStyle(Palette.ink)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Button("Retirer") { actions.remove(folder.path) }
+                .buttonStyle(.window(.secondary, size: .sm))
+                .fixedSize()
+                .help("Ses sessions reviennent dans « Non classé »")
+                .accessibilityLabel("Retirer \(folder.label)")
+        }
+    }
+
+    /// The folder picker, as a sheet on the window.
+    private func chooseScratch() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.prompt = "Choisir"
+        panel.message = "Le dossier où « Sans workspace » lance une conversation"
+        let choose = actions.setScratch
+        let handle: (NSApplication.ModalResponse) -> Void = { response in
+            if response == .OK, let url = panel.url { choose(url.path) }
+        }
+        if let window = NSApp.keyWindow {
+            panel.beginSheetModal(for: window, completionHandler: handle)
+        } else {
+            handle(panel.runModal())
+        }
+    }
+}
+
+/// « Détecter les workspaces », at the right of « Affichés ».
+private struct SettingsDetectButton: View {
+    let isDetecting: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            if isDetecting {
+                HStack(spacing: 6) {
+                    BusyIndicator()
+                    Text("Lecture…")
+                }
+            } else {
+                Label("Détecter les workspaces", systemImage: "arrow.clockwise")
+            }
+        }
+        .buttonStyle(.window(.secondary, size: .sm))
+        .disabled(isDetecting)
+        .fixedSize()
+    }
+}
+
+// MARK: - Intégrations
+
+/// Claude Code's hooks (written only after a confirmation), and Linear's connection (its key
+/// lives in Clés API).
+struct IntegrationsTab: View {
+    let status: IntegrationStatus?
+    /// Where the plan's usage comes from, in the core's words.
+    var usageLabel: String?
+    @Binding var removeOtherApps: Bool
+    @Binding var replaceNotifications: Bool
+    let onConnect: (SettingsConfirmation) -> Void
+    let onDisconnect: (SettingsConfirmation) -> Void
+    let linear: LinearKeyStatus?
+    let onOpenLinearKey: () -> Void
+    /// For « Quotas demandés à Claude Code ».
+    var settings: SettingsView?
+    var onChange: (SettingsView) -> Void = { _ in }
+
+    var body: some View {
+        ControlSection(title: "Claude Code") {
+            VStack(alignment: .leading, spacing: Theme.Space.s3) {
+                SettingsPanel {
+                    if let status {
+                        claudeCodeRow(status)
+                            .settingsAnchor(.claudeCode)
+                        if canConnect(status), !status.otherApps.isEmpty {
+                            CheckboxRow(
+                                title: "Retirer les hooks de : \(status.otherApps.joined(separator: ", "))",
+                                subtitle: "Ces apps reçoivent aussi les demandes de Claude Code",
+                                isOn: $removeOtherApps
+                            )
+                        }
+                        if canConnect(status), !status.foreignNotifications.isEmpty {
+                            CheckboxRow(
+                                title: "Remplacer le hook de notification actuel",
+                                subtitle: "Mirador prévient déjà quand Claude attend une réponse",
+                                commands: status.foreignNotifications,
+                                isOn: $replaceNotifications
+                            )
+                        }
+                        if let settings {
+                            SettingsRow {
+                                SettingText(SettingsIndex.usageFromClaudeCode)
+                                SettingsSwitch(
+                                    label: SettingsIndex.usageFromClaudeCode.title,
+                                    isOn: settings.usageFromClaudeCode,
+                                    onChange: { isOn in change(settings, onChange) { $0.usageFromClaudeCode = isOn } })
+                            }
+                            .settingsAnchor(.usageFromClaudeCode)
+                        }
+                    } else {
+                        SettingsRow {
+                            SettingText(title: "Claude Code", subtitle: "Mirador ne peut pas lire les réglages de Claude Code pour l’instant")
+                        }
+                        .settingsAnchor(.claudeCode)
+                    }
+                }
+                HelpText("Mirador ne modifie les réglages de Claude Code qu’après un clic, et toujours après une copie settings.json.bak. Pour les quotas, Mirador lance Claude Code sans message, sans hook ni serveur MCP, et lit sa réponse à « get_usage » : toutes les 2 min pendant le travail, toutes les 20 min sinon. Aucun identifiant du compte n’est lu.")
+            }
+        }
+        ControlSection(title: "Linear") {
+            SettingsPanel {
+                LinearConnectionRow(status: linear, onOpenKey: onOpenLinearKey)
+                    .settingsAnchor(.linearConnection)
+            }
+        }
+    }
+
+    private func claudeCodeRow(_ status: IntegrationStatus) -> some View {
+        SettingsRow(alignment: .top) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Claude Code")
+                    .font(.system(size: 13))
+                    .foregroundStyle(Palette.ink)
+                if status.readable {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        StateGlyph(state: connectionState(status), size: 11)
+                            .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 4 }
+                        Text(status.label)
+                            .font(.system(size: 12))
+                            .foregroundStyle(Palette.ink2)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    if let usageLabel, !usageLabel.isEmpty {
+                        Text(usageLabel)
+                            .font(.system(size: 12))
+                            .foregroundStyle(Palette.ink3)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                } else {
+                    InlineError(text: status.label)
+                }
+                Text(status.settingsPath)
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundStyle(Palette.ink3)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(SunkenFill().clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous)))
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            HStack(spacing: Theme.Space.s2) {
+                if status.installed {
+                    Button("Déconnecter") { onDisconnect(.disconnect(settingsPath: status.settingsPath)) }
+                        .buttonStyle(.window(.secondary, size: .sm))
+                        .disabled(!status.readable)
+                }
+                if canConnect(status) {
+                    Button(status.installed ? "Mettre à jour" : "Connecter Claude Code") {
+                        onConnect(.connect(options(status)))
+                    }
+                    .buttonStyle(.window(.ink, size: .sm))
+                    .disabled(!connectChangesSomething(status))
+                }
+            }
+            .fixedSize()
+        }
+    }
+
+    /// Connected and up to date: done; to connect or to update: waits (the user's move).
+    private func connectionState(_ status: IntegrationStatus) -> SessionState {
+        if status.installed && status.upToDate { return .review }
+        return status.installed ? .error : .idle
+    }
+
+    /// Not plugged, plugged with old hooks, or other hooks the user may want gone.
+    private func canConnect(_ status: IntegrationStatus) -> Bool {
+        status.readable
+            && (!status.installed || !status.upToDate
+                || !status.otherApps.isEmpty || !status.foreignNotifications.isEmpty)
+    }
+
+    /// Up to date already: only the checked removals would change the file.
+    private func connectChangesSomething(_ status: IntegrationStatus) -> Bool {
+        if !status.installed || !status.upToDate { return true }
+        return (removeOtherApps && !status.otherApps.isEmpty)
+            || (replaceNotifications && !status.foreignNotifications.isEmpty)
+    }
+
+    private func options(_ status: IntegrationStatus) -> SettingsConfirmation.ConnectOptions {
+        let removeOthers = removeOtherApps && !status.otherApps.isEmpty
+        return SettingsConfirmation.ConnectOptions(
+            isUpdate: status.installed,
+            settingsPath: status.settingsPath,
+            removing: removeOthers ? status.otherApps : [],
+            replaceNotifications: replaceNotifications && !status.foreignNotifications.isEmpty,
+            removeOtherApps: removeOthers
+        )
+    }
+}
+
+// MARK: - Règles
+
+/// « Toujours autorisé » : the rules Claude Code no longer asks about. Hundreds of them (every
+/// « Toujours autoriser » clicked adds one), so each file is a folded card with its count, a
+/// filter opens the cards on what matches, and an open card draws its rows lazily, the first
+/// `pageSize` first.
+struct AllowRulesTab: View {
+    /// nil while the files are being read.
+    let rules: [AllowRuleView]?
+    let onRemove: (AllowRuleView) -> Void
+
+    @State private var filter = ""
+    @State private var expanded: Set<String> = []
+    /// Group title → rows shown, for « Afficher les … autres ».
+    @State private var shown: [String: Int] = [:]
+    @Environment(\.drawsFieldsAsText) private var drawsFieldsAsText
+
+    private static let pageSize = 60
+
+    var body: some View {
+        ControlSection(title: SettingsIndex.allowRules.title, count: rules.flatMap { $0.isEmpty ? nil : $0.count }) {
+            if let rules, !rules.isEmpty {
+                Text(Set(rules.map(\.file)).count == 1 ? "1 fichier" : "\(Set(rules.map(\.file)).count) fichiers")
+            }
+        } content: {
+            VStack(alignment: .leading, spacing: Theme.Space.s3) {
+                if let rules {
+                    if rules.isEmpty {
+                        SettingsPanel {
+                            SettingsPanelNote(text: "Aucune règle.")
+                        }
+                        .settingsAnchor(.allowRules, isList: true)
+                    } else {
+                        filterField
+                        let groups = Self.groups(of: rules, filter: filter)
+                        if groups.isEmpty {
+                            SettingsPanel {
+                                SettingsPanelNote(text: "Aucune règle ne correspond.")
+                            }
+                        } else {
+                            ForEach(Array(groups.enumerated()), id: \.element.title) { index, group in
+                                groupCard(group)
+                                    .settingsAnchor(index == 0 ? .allowRules : .allowRulesGroup(group.title), isList: true)
+                            }
+                        }
+                    }
+                } else {
+                    SettingsPanel {
+                        SettingsPanelNote(text: "Lecture des règles…", isBusy: true)
+                    }
+                }
+                HelpText("Claude Code ne demande plus d’autorisation pour ces commandes.\nTous les projets : ~/.claude/settings.json ; un projet : son .claude/settings.local.json.")
+            }
+        }
+    }
+
+    // MARK: Filter
+
+    private static let filterPrompt = "Filtrer les règles"
+
+    private var filterField: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "line.3.horizontal.decrease")
+                .font(.system(size: 13))
+                .foregroundStyle(Palette.ink3)
+            if drawsFieldsAsText {
+                Text(filter.isEmpty ? Self.filterPrompt : filter)
+                    .font(.system(size: 13))
+                    .foregroundStyle(filter.isEmpty ? Palette.ink3 : Palette.ink)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                TextField(Self.filterPrompt, text: $filter, prompt: Text(Self.filterPrompt).foregroundStyle(Palette.ink3))
+                    .textFieldStyle(.plain)
+                    .font(.bodyText)
+                    .foregroundStyle(Palette.ink)
+                    .onExitCommand { filter = "" }
+                    .accessibilityLabel("Filtrer les règles")
+            }
+            if !filter.isEmpty {
+                Button {
+                    filter = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Palette.ink3)
+                }
+                .buttonStyle(.plain)
+                .help("Effacer")
+                .accessibilityLabel("Effacer le filtre")
+            }
+        }
+        .padding(.horizontal, 10)
+        .frame(maxWidth: .infinity, minHeight: 30)
+        .background(RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous).fill(Palette.controlFill))
+    }
+
+    // MARK: Groups
+
+    struct RuleGroup {
+        var title: String
+        var rules: [AllowRuleView]
+        /// Before the filter.
+        var total: Int
+        var files: [String]
+    }
+
+    private func groupCard(_ group: RuleGroup) -> some View {
+        // A filter opens every card it leaves.
+        let isOpen = !filter.isEmpty || expanded.contains(group.title)
+        let limit = filter.isEmpty ? (shown[group.title] ?? Self.pageSize) : Int.max
+        let visible = group.rules.prefix(limit)
+        return VStack(alignment: .leading, spacing: 0) {
+            Button {
+                if expanded.contains(group.title) {
+                    expanded.remove(group.title)
+                } else {
+                    expanded.insert(group.title)
+                }
+            } label: {
+                HStack(spacing: Theme.Space.s3) {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(Palette.ink3)
+                        .rotationEffect(.degrees(isOpen ? 90 : 0))
+                        .frame(width: 12)
+                    SettingsRowText(title: group.title, subtitle: Self.filesLabel(group.files), subtitleLines: 1)
+                    Text(filter.isEmpty || group.rules.count == group.total
+                         ? "\(group.total)" : "\(group.rules.count) / \(group.total)")
+                        .font(.system(size: 12, design: .monospaced))
+                        .foregroundStyle(Palette.ink2)
+                }
+                .padding(.vertical, 10)
+                .padding(.horizontal, Theme.Space.s4)
+                .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("\(group.title), \(group.total) règles")
+            .accessibilityHint(isOpen ? "Replie la liste" : "Déplie la liste")
+
+            if isOpen {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    ForEach(visible, id: \.self) { rule in
+                        Rectangle()
+                            .fill(Palette.line)
+                            .frame(height: 1)
+                        ruleRow(rule)
+                    }
+                    if group.rules.count > visible.count {
+                        Rectangle()
+                            .fill(Palette.line)
+                            .frame(height: 1)
+                        let rest = group.rules.count - visible.count
+                        Button {
+                            shown[group.title] = limit + Self.pageSize * 4
+                        } label: {
+                            Text(rest == 1 ? "Afficher la dernière règle" : "Afficher les \(rest) autres règles")
+                                .font(.system(size: 12))
+                                .foregroundStyle(Palette.ink2)
+                                .frame(maxWidth: .infinity, minHeight: 36)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .controlPanel(isFlat: true)
+    }
+
+    /// Every project first, then each project by name; the core's order inside a group. Only
+    /// the rules (and groups) the filter matches, when there is one.
+    static func groups(of rules: [AllowRuleView], filter: String) -> [RuleGroup] {
+        let words = filter.split(separator: " ").map { Self.fold(String($0)) }
+        var groups: [RuleGroup] = []
+        var index: [String: Int] = [:]
+        for rule in rules {
+            let title = rule.project ?? Self.capitalizedFirst(rule.scopeLabel)
+            if let at = index[title] {
+                groups[at].rules.append(rule)
+                groups[at].total += 1
+                if !groups[at].files.contains(rule.file) { groups[at].files.append(rule.file) }
+            } else {
+                index[title] = groups.count
+                groups.append(RuleGroup(title: title, rules: [rule], total: 1, files: [rule.file]))
+            }
+        }
+        if !words.isEmpty {
+            groups = groups.compactMap { group in
+                let title = Self.fold(group.title)
+                var group = group
+                group.rules = group.rules.filter { rule in
+                    let text = Self.fold(rule.rule)
+                    return words.allSatisfy { text.contains($0) || title.contains($0) }
+                }
+                return group.rules.isEmpty ? nil : group
+            }
+        }
+        return groups.sorted { lhs, rhs in
+            let left = lhs.rules.first?.project == nil ? 0 : 1
+            let right = rhs.rules.first?.project == nil ? 0 : 1
+            if left != right { return left < right }
+            return lhs.title.localizedStandardCompare(rhs.title) == .orderedAscending
+        }
+    }
+
+    private static func fold(_ text: String) -> String {
+        text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+    }
+
+    /// `~/.claude/settings.json`, or « 2 fichiers ».
+    private static func filesLabel(_ files: [String]) -> String {
+        if files.count == 1, let file = files.first {
+            let home = NSHomeDirectory()
+            return file.hasPrefix(home) ? "~" + file.dropFirst(home.count) : file
+        }
+        return "\(files.count) fichiers"
+    }
+
+    /// « tous les projets » → « Tous les projets ».
+    private static func capitalizedFirst(_ text: String) -> String {
+        guard let first = text.first else { return text }
+        return first.uppercased() + text.dropFirst()
+    }
+
+    private func ruleRow(_ rule: AllowRuleView) -> some View {
+        HStack(spacing: Theme.Space.s3) {
+            Text(rule.rule)
+                .font(.system(size: 12, design: .monospaced))
+                .foregroundStyle(Palette.ink)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .help(rule.rule)
+            Button {
+                onRemove(rule)
+            } label: {
+                Image(systemName: "trash")
+            }
+            .buttonStyle(.window(.quiet, size: .sm))
+            .help("Retirer la règle")
+            .accessibilityLabel("Retirer \(rule.rule)")
+        }
+        .padding(.vertical, 4)
+        .padding(.leading, 44)
+        .padding(.trailing, 10)
+        .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
+        .contextMenu {
+            Button("Copier la règle") {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(rule.rule, forType: .string)
+            }
+            Button("Retirer la règle…", role: .destructive) { onRemove(rule) }
+        }
+    }
+}

@@ -1,0 +1,269 @@
+//! « Sessions sans éditeur (essai) » in the chat, for Windows and Linux: Claude Code runs in a
+//! terminal Mirador owns (core `hosted`: ConPTY on Windows, a pseudo-terminal on Linux), and the
+//! chat is its window. These commands cross to `mirador-ffi`'s calls, the Mac's own; the work and
+//! the words are the core's. Each follows the user's click or ↩: nothing is written into a
+//! session on its own, no screen of Claude Code is answered on its own.
+
+use crate::chat::TargetArg;
+use crate::commands::{CommandResult, off_main};
+use crate::desktop::Mirador;
+use mirador_ffi as ffi;
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Manager, State};
+
+/// Why « Lancer dans Mirador » is refused while the trial is off.
+const TRIAL_OFF: &str =
+    "Les sessions sans éditeur sont désactivées : Réglages › Éditeurs › Sans éditeur.";
+
+/// A blocking screen of Claude Code (`ffi::TerminalDialogKind`), as the interface names it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum TerminalDialogKind {
+    FolderTrust,
+    Theme,
+    Login,
+    ApiKey,
+    BypassPermissions,
+    McpServers,
+    McpServer,
+    Permission,
+    Continue,
+}
+
+impl TerminalDialogKind {
+    fn ffi(self) -> ffi::TerminalDialogKind {
+        match self {
+            Self::FolderTrust => ffi::TerminalDialogKind::FolderTrust,
+            Self::Theme => ffi::TerminalDialogKind::Theme,
+            Self::Login => ffi::TerminalDialogKind::Login,
+            Self::ApiKey => ffi::TerminalDialogKind::ApiKey,
+            Self::BypassPermissions => ffi::TerminalDialogKind::BypassPermissions,
+            Self::McpServers => ffi::TerminalDialogKind::McpServers,
+            Self::McpServer => ffi::TerminalDialogKind::McpServer,
+            Self::Permission => ffi::TerminalDialogKind::Permission,
+            Self::Continue => ffi::TerminalDialogKind::Continue,
+        }
+    }
+
+    fn from_ffi(kind: ffi::TerminalDialogKind) -> Self {
+        match kind {
+            ffi::TerminalDialogKind::FolderTrust => Self::FolderTrust,
+            ffi::TerminalDialogKind::Theme => Self::Theme,
+            ffi::TerminalDialogKind::Login => Self::Login,
+            ffi::TerminalDialogKind::ApiKey => Self::ApiKey,
+            ffi::TerminalDialogKind::BypassPermissions => Self::BypassPermissions,
+            ffi::TerminalDialogKind::McpServers => Self::McpServers,
+            ffi::TerminalDialogKind::McpServer => Self::McpServer,
+            ffi::TerminalDialogKind::Permission => Self::Permission,
+            ffi::TerminalDialogKind::Continue => Self::Continue,
+        }
+    }
+}
+
+/// What Claude Code waits for in its terminal, and the buttons that answer it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TerminalDialogView {
+    pub kind: TerminalDialogKind,
+    pub title: String,
+    pub detail: String,
+    /// The buttons' words, the main one first (`answer_hosted_dialog` takes the index). Empty
+    /// when it is answered elsewhere: « Arrêter » is then the only way out.
+    pub actions: Vec<String>,
+}
+
+/// A session Mirador started in this run.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HostedSessionView {
+    pub session_id: String,
+    pub running: bool,
+    /// « Lancée dans Mirador, arrêtée quand Mirador quitte », or how it ended.
+    pub status_label: String,
+    /// What Claude Code waits for in its terminal; `None` most of the time.
+    pub dialog: Option<TerminalDialogView>,
+    /// The terminal's last lines, when the session ended on its own; empty otherwise.
+    pub screen_tail: Vec<String>,
+    /// The editor « Reprendre dans … » opens (« Cursor »).
+    pub editor_name: String,
+    /// Milliseconds.
+    pub started_at: i64,
+}
+
+fn session_view(view: ffi::HostedSessionView) -> HostedSessionView {
+    HostedSessionView {
+        session_id: view.session_id,
+        running: view.running,
+        status_label: view.status_label,
+        dialog: view.dialog.map(dialog_view),
+        screen_tail: view.screen_tail,
+        editor_name: view.editor_name,
+        started_at: view.started_at,
+    }
+}
+
+fn dialog_view(view: ffi::TerminalDialogView) -> TerminalDialogView {
+    TerminalDialogView {
+        kind: TerminalDialogKind::from_ffi(view.kind),
+        title: view.title,
+        detail: view.detail,
+        actions: view.actions,
+    }
+}
+
+fn failed(message: &str) -> ffi::CoreError {
+    ffi::CoreError::Failed {
+        message: message.to_string(),
+    }
+}
+
+/// « Lancer dans Mirador » : Claude Code in the project (or the scratch folder of « Sans
+/// workspace »), in a terminal Mirador owns, with the user's request as its first message.
+/// Returns the session id: the chat shows it at once. Reads the login environment the first
+/// time (a few seconds at most).
+#[tauri::command]
+pub async fn launch_hosted(
+    mirador: State<'_, Mirador>,
+    target: TargetArg,
+    text: String,
+    suggested_id: Option<i64>,
+) -> CommandResult<String> {
+    off_main(&mirador, move |core| {
+        if !core.settings()?.hosted_sessions {
+            return Err(failed(TRIAL_OFF));
+        }
+        core.launch_hosted(target.ffi(), text, suggested_id)
+    })
+    .await
+}
+
+/// Where a session Mirador started stands; `None` for the others (and for those of a previous
+/// run).
+#[tauri::command]
+pub async fn hosted_session(
+    mirador: State<'_, Mirador>,
+    session_id: String,
+) -> CommandResult<Option<HostedSessionView>> {
+    off_main(&mirador, move |core| {
+        Ok(core.hosted_session(session_id).map(session_view))
+    })
+    .await
+}
+
+/// The user's message (after ↩), into the session's terminal: pasted, then Enter. Refused while
+/// Claude Code shows a screen (the Enter would answer it).
+#[tauri::command]
+pub async fn send_to_hosted(
+    mirador: State<'_, Mirador>,
+    session_id: String,
+    text: String,
+) -> CommandResult<()> {
+    off_main(&mirador, move |core| core.send_to_hosted(session_id, text)).await
+}
+
+/// « Interrompre » : Échap in the session's terminal (Claude stops its turn; the session stays).
+#[tauri::command]
+pub async fn interrupt_hosted(
+    mirador: State<'_, Mirador>,
+    session_id: String,
+) -> CommandResult<()> {
+    off_main(&mirador, move |core| core.interrupt_hosted(session_id)).await
+}
+
+/// A button of the screen Claude Code shows (`action`: its index): its key, sent only if that
+/// screen is still the one shown.
+#[tauri::command]
+pub async fn answer_hosted_dialog(
+    mirador: State<'_, Mirador>,
+    session_id: String,
+    kind: TerminalDialogKind,
+    action: u32,
+) -> CommandResult<()> {
+    off_main(&mirador, move |core| {
+        core.answer_hosted_dialog(session_id, kind.ffi(), action)
+    })
+    .await
+}
+
+/// « Arrêter » : the session ends as when its terminal is closed (a few seconds at most).
+#[tauri::command]
+pub async fn stop_hosted(mirador: State<'_, Mirador>, session_id: String) -> CommandResult<()> {
+    off_main(&mirador, move |core| core.stop_hosted(session_id)).await
+}
+
+/// « Reprendre dans Cursor » : the session stops in Mirador first, then the editor opens its
+/// folder and the extension brings the same conversation back.
+#[tauri::command]
+pub async fn resume_hosted_in_editor(
+    mirador: State<'_, Mirador>,
+    session_id: String,
+) -> CommandResult<()> {
+    off_main(&mirador, move |core| {
+        core.resume_hosted_in_editor(session_id)
+    })
+    .await
+}
+
+/// Mirador quits: the windows go, then every session it runs ends (the hang-up a closed terminal
+/// sends, the hard way after a few seconds). Blocks until they are gone; at once when none runs.
+pub fn stop_all(app: &AppHandle) {
+    let Some(core) = app.state::<Mirador>().core.clone() else {
+        return;
+    };
+    for window in app.webview_windows().values() {
+        let _ = window.hide();
+    }
+    core.stop_all_hosted();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dialog_kinds_cross_both_ways() {
+        for kind in [
+            TerminalDialogKind::FolderTrust,
+            TerminalDialogKind::Theme,
+            TerminalDialogKind::Login,
+            TerminalDialogKind::ApiKey,
+            TerminalDialogKind::BypassPermissions,
+            TerminalDialogKind::McpServers,
+            TerminalDialogKind::McpServer,
+            TerminalDialogKind::Permission,
+            TerminalDialogKind::Continue,
+        ] {
+            assert_eq!(TerminalDialogKind::from_ffi(kind.ffi()), kind);
+        }
+        assert_eq!(
+            serde_json::to_value(TerminalDialogKind::FolderTrust).unwrap(),
+            "folderTrust"
+        );
+        let kind: TerminalDialogKind = serde_json::from_str("\"mcpServers\"").unwrap();
+        assert_eq!(kind, TerminalDialogKind::McpServers);
+    }
+
+    #[test]
+    fn a_session_view_in_json() {
+        let view = session_view(ffi::HostedSessionView {
+            session_id: "s1".into(),
+            running: true,
+            status_label: "Lancée dans Mirador, arrêtée quand Mirador quitte".into(),
+            dialog: Some(ffi::TerminalDialogView {
+                kind: ffi::TerminalDialogKind::FolderTrust,
+                title: "Faire confiance à ce dossier ?".into(),
+                detail: "Claude Code demande d’abord.".into(),
+                actions: vec!["Faire confiance au dossier".into()],
+            }),
+            screen_tail: Vec::new(),
+            editor_name: "Cursor".into(),
+            started_at: 1_000,
+        });
+        let json = serde_json::to_value(&view).unwrap();
+        assert_eq!(json["sessionId"], "s1");
+        assert_eq!(json["dialog"]["kind"], "folderTrust");
+        assert_eq!(json["dialog"]["actions"][0], "Faire confiance au dossier");
+        assert_eq!(json["editorName"], "Cursor");
+        assert_eq!(json["screenTail"], serde_json::json!([]));
+    }
+}

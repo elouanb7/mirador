@@ -1,0 +1,161 @@
+//! Mirador for Windows and Linux: a Tauri shell around the Rust core (`mirador-ffi`, used as a
+//! plain Rust library). The core decides and words everything; this crate turns its views into
+//! JSON for the web interface, and owns what only a desktop shell can do: the tray icon, the
+//! floating window that replaces the Mac's notch, the global shortcut, the login item.
+
+mod chat;
+mod commands;
+mod desktop;
+mod dictation;
+mod dictation_settings;
+mod hook;
+mod hosted;
+mod keys;
+mod shortcut;
+mod tray_icon;
+mod views;
+
+use desktop::Mirador;
+use tauri::{Manager, RunEvent, WindowEvent};
+use tauri_plugin_global_shortcut::ShortcutState;
+
+pub fn run() {
+    let (mirador, changes) = Mirador::start();
+    let started_in_background = std::env::args().any(|arg| arg == desktop::BACKGROUND_ARG);
+
+    tauri::Builder::default()
+        // First: a second launch brings the running Mirador's window up instead.
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            desktop::show_main(app);
+        }))
+        .plugin(
+            tauri_plugin_global_shortcut::Builder::new()
+                .with_handler(|app, _shortcut, event| {
+                    if event.state == ShortcutState::Pressed {
+                        desktop::on_shortcut(app);
+                    }
+                })
+                .build(),
+        )
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            Some(vec![desktop::BACKGROUND_ARG]),
+        ))
+        .plugin(tauri_plugin_opener::init())
+        .manage(mirador)
+        .manage(dictation::Microphone::default())
+        .setup(move |app| {
+            let handle = app.handle().clone();
+            desktop::build_tray(&handle)?;
+            desktop::spawn_refresher(handle.clone(), changes);
+            handle.state::<Mirador>().request_refresh();
+            if !started_in_background {
+                desktop::show_main(&handle);
+            }
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                if window.label() == desktop::MAIN {
+                    desktop::close_main(window);
+                } else {
+                    let _ = window.hide();
+                }
+            }
+        })
+        .invoke_handler(tauri::generate_handler![
+            commands::get_state,
+            commands::allow,
+            commands::allow_always,
+            commands::deny,
+            commands::answer_questions,
+            commands::open_in_editor,
+            commands::workspace_requests,
+            commands::workspace_sessions,
+            commands::all_workspaces,
+            commands::validate_workspace,
+            commands::ignore_workspace,
+            commands::restore_workspace,
+            commands::create_workspace_for_session,
+            commands::set_session_one_off,
+            commands::keep_folder_one_off,
+            commands::remove_one_off_folder,
+            commands::one_off_settings,
+            commands::set_scratch_folder,
+            commands::launch_without_workspace,
+            commands::pin_workspace,
+            commands::open_workspace,
+            commands::detect_workspaces,
+            commands::reveal_folder,
+            commands::suggest_project,
+            commands::settle_project,
+            commands::pick_with_fallback,
+            commands::pick_project,
+            commands::launch,
+            commands::open_session,
+            commands::update_settings,
+            commands::normalize_shortcut,
+            commands::signal_swatches,
+            commands::editors,
+            commands::claude_integration,
+            commands::connect_claude_code,
+            commands::disconnect_claude_code,
+            commands::allow_rules,
+            commands::remove_allow_rule,
+            keys::api_keys,
+            keys::save_api_key,
+            keys::remove_api_key,
+            keys::retry_api_key,
+            dictation_settings::dictation_setting,
+            commands::show_main,
+            commands::hide_float,
+            commands::fit_float,
+            commands::refresh,
+            chat::chat_conversations,
+            chat::chat_messages,
+            chat::chat_model,
+            chat::reply_suggestion,
+            chat::reply_suggestion_setting,
+            chat::usage_missing_label,
+            chat::mark_session_read,
+            chat::set_focused_conversation,
+            chat::chat_links,
+            chat::chat_composer_info,
+            chat::chat_files,
+            chat::chat_commands,
+            chat::compose_chat_message,
+            chat::composer_token,
+            chat::inspect_attachments,
+            chat::save_attachment,
+            chat::attachment_preview,
+            chat::open_link,
+            chat::request_context,
+            chat::page_slice,
+            chat::overview_order,
+            hosted::launch_hosted,
+            hosted::hosted_session,
+            hosted::send_to_hosted,
+            hosted::interrupt_hosted,
+            hosted::answer_hosted_dialog,
+            hosted::stop_hosted,
+            hosted::resume_hosted_in_editor,
+            dictation::dictation_setup,
+            dictation::dictation_start,
+            dictation::dictation_level,
+            dictation::dictation_stop,
+            dictation::dictation_cancel,
+            dictation::dictation_review,
+            dictation::dictation_insert,
+            dictation::dictation_append,
+            dictation::dictation_replace,
+        ])
+        .build(tauri::generate_context!())
+        .expect("Mirador could not run")
+        .run(|app, event| {
+            // The sessions Mirador runs (Sessions sans éditeur) end with it.
+            if let RunEvent::Exit = event {
+                hosted::stop_all(app);
+            }
+        });
+}

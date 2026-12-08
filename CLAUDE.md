@@ -1,0 +1,31 @@
+# Mirador
+
+App de bureau open source, « tour de contrôle » des sessions Claude Code ouvertes dans Cursor (ou VS Code) : elle fait remonter dans l'encoche du Mac ce qui attend l'utilisateur (autorisations, questions), range les sessions par workspace, et lance une nouvelle session dans le bon projet. Mac d'abord (SwiftUI), Windows et Linux ensuite sur le même cœur Rust.
+
+## Sources de vérité
+
+- `docs/cahier-des-charges.md` : le cahier des charges technique. Il fait foi pour l'architecture, le périmètre et le plan.
+- `docs/charte/` : la charte graphique. `tokens.json` pour les valeurs (couleurs, typo, espacements), `README.md` pour les règles, `components/bundle.js` pour le rendu et le comportement attendus de chaque composant (référence React, à reprendre en SwiftUI avec les mêmes noms).
+- En cas d'écart : le cahier des charges pour le comportement, la charte pour les valeurs.
+
+## Où on en est
+
+Lire `STATUS.md` en début de session. Une étape du plan par session ; en fin de session, mettre `STATUS.md` à jour (fait, à valider, suite).
+
+## Architecture (résumé)
+
+- `core/` : crate Rust `mirador-core` (pont avec les hooks, socket local, SQLite, registre et détection des workspaces, choix du projet, lanceur d'éditeur par système, client Linear).
+- `hook/` : binaire Rust `mirador-hook`, appelé par les hooks de Claude Code ; il transmet l'événement au cœur par le socket et, pour une autorisation, attend la décision.
+- `cli/` : binaire `mirador` (commande `mirador status`) pour tester le cœur sans interface.
+- `apps/macos/` : app SwiftUI (encoche, fenêtre), cœur branché par UniFFI. macOS 26 minimum.
+- `apps/desktop/` : app Tauri pour Windows et Linux (V1.2).
+
+## Règles
+
+- Ne jamais modifier `~/.claude/settings.json` sans accord explicite dans la conversation, et toujours après une copie `settings.json.bak`.
+- Mirador ne répond jamais à une demande d'autorisation sans clic de l'utilisateur. Aucune autorisation automatique dans le code.
+- Mirador ne fait jamais travailler Claude de lui-même : pas d'Agent SDK, pas de `claude -p` pour coder, aucun message envoyé sans l'utilisateur. Exceptions prévues, en option : le choix du projet par Claude Haiku, la « Réponse proposée » (Jev et Haiku proposent un texte, rien ne part sans ↩) et la relecture de la dictée par Haiku. Les « sessions sans éditeur » (essai, désactivé par défaut) lancent le vrai Claude Code interactif dans un terminal de Mirador : chaque message y est tapé et envoyé par l'utilisateur.
+- Hook absent, socket fermé, message inattendu : `mirador-hook` sort vite, sans décision, et Claude Code se comporte comme sans Mirador.
+- Code et identifiants en anglais ; textes de l'interface, docs et commits en français.
+- Tout ce qui ne dépend pas de l'écran va dans le cœur Rust, jamais dans l'app Swift : la version Windows/Linux ne doit avoir que son interface à écrire.
+- Dépôt public à terme : aucun secret, aucun chemin personnel en dur dans le code (les chemins de l'utilisateur viennent des réglages).

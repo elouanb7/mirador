@@ -1,0 +1,226 @@
+//! Sessions seen in their transcript, the chat's messages and the plan's usage, through the
+//! server. Transcripts are synthetic, shaped like Claude Code's.
+
+use mirador_core::detect::DetectConfig;
+use mirador_core::model::SessionState;
+use mirador_core::protocol::{ClientMessage, write_message};
+use mirador_core::server::{Server, ServerConfig, ServerHandle};
+use mirador_core::transport;
+use serde_json::{Value, json};
+use std::io::Write;
+use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
+
+fn iso(ms: i64) -> String {
+    chrono::DateTime::from_timestamp_millis(ms)
+        .unwrap()
+        .to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+}
+
+fn line(kind: &str, at: i64, message: Value) -> String {
+    json!({"parentUuid": null, "isSidechain": false, "type": kind, "message": message,
+           "uuid": format!("{kind}-{at}"), "timestamp": iso(at), "entrypoint": "claude-vscode",
+           "cwd": "/w/app", "sessionId": "s9", "version": "2.1.336"})
+    .to_string()
+}
+
+fn append(path: &Path, lines: &[String]) {
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .unwrap();
+    for line in lines {
+        writeln!(file, "{line}").unwrap();
+    }
+}
+
+fn start(dir: &Path) -> (ServerHandle, String, Arc<AtomicUsize>) {
+    let address = if cfg!(windows) {
+        format!("mirador-transcripts-{}", std::process::id())
+    } else {
+        dir.join("m.sock").to_string_lossy().into_owned()
+    };
+    let changes = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&changes);
+    let server = Server::bind(ServerConfig {
+        address: address.clone(),
+        db_path: dir.join("mirador.db"),
+        detect: DetectConfig {
+            home: dir.to_path_buf(),
+            claude_home: dir.join(".claude"),
+            claude_json: dir.join(".claude.json"),
+            ..DetectConfig::default()
+        },
+        on_change: Some(Arc::new(move || {
+            counter.fetch_add(1, Ordering::SeqCst);
+        })),
+        probe_usage: false,
+    })
+    .unwrap();
+    let handle = server.handle();
+    std::thread::spawn(move || server.run());
+    (handle, address, changes)
+}
+
+fn wait_for<T>(what: &str, mut test: impl FnMut() -> Option<T>) -> T {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        if let Some(value) = test() {
+            return value;
+        }
+        assert!(Instant::now() < deadline, "timed out waiting for {what}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn a_session_without_hooks_shows_with_its_conversation() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join(".claude/projects/-w-app");
+    std::fs::create_dir_all(&folder).unwrap();
+    let transcript = folder.join("s9.jsonl");
+    let now = mirador_core::util::now_ms();
+    append(
+        &transcript,
+        &[
+            json!({"type": "queue-operation", "operation": "enqueue", "sessionId": "s9"}).to_string(),
+            line("user", now - 120_000, json!({"role": "user", "content": "Ajoute l'export CSV"})),
+            line(
+                "assistant",
+                now - 110_000,
+                json!({"role": "assistant", "stop_reason": "tool_use",
+                       "content": [{"type": "tool_use", "id": "t", "name": "Bash", "input": {"command": "npm test"}}]}),
+            ),
+            json!({"type": "user", "uuid": "r", "timestamp": iso(now - 100_000), "toolUseResult": {},
+                   "message": {"content": [{"type": "tool_result", "content": "ok"}]}})
+            .to_string(),
+            line(
+                "assistant",
+                now - 90_000,
+                json!({"role": "assistant", "stop_reason": "end_turn",
+                       "content": [{"type": "text", "text": "Export ajouté.\nFait — export.\nÀ valider — colonnes."}]}),
+            ),
+        ],
+    );
+    let (handle, address, changes) = start(dir.path());
+
+    // The background round may come first: either way the session shows.
+    handle.scan_transcripts();
+    let snapshot = handle.snapshot().unwrap();
+    let session = snapshot.session("s9").expect("the session shows");
+    assert_eq!(session.state, SessionState::Review);
+    assert_eq!(session.title.as_deref(), Some("Ajoute l'export CSV"));
+    assert_eq!(session.entrypoint.as_deref(), Some("claude-vscode"));
+    assert!(
+        session
+            .summary
+            .as_deref()
+            .unwrap()
+            .starts_with("Fait — export.")
+    );
+    assert!(changes.load(Ordering::SeqCst) > 0);
+    assert!(!handle.scan_transcripts(), "nothing new");
+
+    let conversations = handle.conversations().unwrap();
+    assert_eq!(conversations.len(), 1);
+    assert_eq!(conversations[0].title, "Ajoute l'export CSV");
+    assert_eq!(conversations[0].workspace_name, "Non classé");
+    assert_eq!(
+        conversations[0].last_message.as_deref(),
+        Some("Export ajouté.")
+    );
+    assert_eq!(conversations[0].state_label, "À relire");
+
+    let messages = handle.conversation_messages("s9", 10).unwrap();
+    let texts: Vec<&str> = messages.iter().map(|m| m.text.as_str()).collect();
+    assert_eq!(
+        texts,
+        vec![
+            "Ajoute l'export CSV",
+            "Bash · npm test",
+            "Export ajouté.\nFait — export.\nÀ valider — colonnes."
+        ]
+    );
+    assert!(handle.conversation_messages("nope", 10).is_err());
+
+    // A new prompt in the editor: running.
+    append(
+        &transcript,
+        &[line(
+            "user",
+            now,
+            json!({"role": "user", "content": "Et les filtres ?"}),
+        )],
+    );
+    assert!(handle.scan_transcripts());
+    assert_eq!(
+        handle.snapshot().unwrap().session("s9").unwrap().state,
+        SessionState::Running
+    );
+    let messages = handle.conversation_messages("s9", 2).unwrap();
+    assert_eq!(messages.last().unwrap().text, "Et les filtres ?");
+
+    // Mirador gets connected: a hook reports the session, its state is the hooks' from now on.
+    let stream = transport::connect(&address).unwrap();
+    let stop = json!({"session_id": "s9", "cwd": "/w/app", "hook_event_name": "Stop",
+                      "transcript_path": transcript.to_string_lossy(), "last_assistant_message": "Filtres ajoutés."});
+    write_message(
+        &stream,
+        &ClientMessage::Hook {
+            event: stop,
+            entrypoint: None,
+            host: None,
+        },
+    )
+    .unwrap();
+    wait_for("the hook's state", || {
+        let snapshot = handle.snapshot().unwrap();
+        (snapshot.session("s9")?.summary.as_deref() == Some("Filtres ajoutés.")).then_some(())
+    });
+    // The transcript still ends with the prompt; the hooks' « À relire » stays.
+    handle.scan_transcripts();
+    assert_eq!(
+        handle.snapshot().unwrap().session("s9").unwrap().state,
+        SessionState::Review
+    );
+}
+
+#[test]
+fn the_status_line_hands_over_the_usage() {
+    let dir = tempfile::tempdir().unwrap();
+    let (handle, address, changes) = start(dir.path());
+    assert!(handle.usage().is_none());
+    let resets = mirador_core::util::now_ms() / 1000 + 3600;
+    let stream = transport::connect(&address).unwrap();
+    write_message(
+        &stream,
+        &ClientMessage::StatusLine {
+            rate_limits: json!({"five_hour": {"used_percentage": 42, "resets_at": resets}}),
+        },
+    )
+    .unwrap();
+    drop(stream);
+    let usage = wait_for("the usage", || handle.usage());
+    assert_eq!(usage.windows.len(), 1);
+    assert_eq!(usage.windows[0].name, "5 heures");
+    assert_eq!(usage.windows[0].used_percent, Some(42.0));
+    assert_eq!(usage.windows[0].resets_at, Some(resets * 1000));
+    assert!(usage.windows[0].detail.starts_with("42 % · reprise "));
+    assert!(changes.load(Ordering::SeqCst) > 0);
+
+    // Something that is not a reading changes nothing.
+    let stream = transport::connect(&address).unwrap();
+    write_message(
+        &stream,
+        &ClientMessage::StatusLine {
+            rate_limits: json!("nope"),
+        },
+    )
+    .unwrap();
+    drop(stream);
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(handle.usage().unwrap().windows.len(), 1);
+}

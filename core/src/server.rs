@@ -1,0 +1,1587 @@
+//! The core's server: listens on the local socket, feeds hook events to the engine, holds the
+//! hooks that wait for a decision, and answers the interfaces.
+//!
+//! Hook events are recorded in the order they arrive, by the accepting thread: an event sent
+//! right after another (parallel tool calls) is never applied before it. Only the wait for a
+//! decision, and the replies to interfaces, run in their own threads. A waiting hook is watched
+//! for disconnection, so a request whose hook was stopped by Claude Code leaves the list at once.
+//!
+//! The app embeds the server and uses a [`ServerHandle`] directly; other clients (the CLI) go
+//! through the socket. Both end up in the same functions.
+
+use crate::answer::Answer;
+use crate::chat_tools::{files::FileIndex, links::LinkReader};
+use crate::detect::{self, DetectConfig};
+use crate::engine::Engine;
+use crate::hook_event::HookEvent;
+use crate::launcher;
+use crate::model::{Channel, RequestKind, SessionState, Snapshot, Workspace, WorkspaceStatus};
+use crate::protocol::{ClientMessage, ServerMessage, read_message, write_message};
+use crate::settings::{self, AppSettings};
+use crate::store::{Store, StoreError};
+use crate::transcript::tokens::{ActivityMinute, SessionTokens, TokenMeter};
+use crate::transcript::{feed, scan::Scanner};
+use crate::transport::{self, ListenError, LocalStream};
+use crate::util::now_ms;
+use crate::{chat_tools, conversation, editors, hosted, one_off, usage, usage_probe};
+use interprocess::local_socket::Listener;
+use interprocess::local_socket::traits::{ListenerExt, Stream as _};
+use serde_json::Value;
+use std::collections::{BTreeSet, HashMap};
+use std::io::BufReader;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::thread;
+use std::time::Duration;
+
+/// Why a request of a hosted session is not handed to an editor.
+pub const HOSTED_REQUEST: &str =
+    "Cette demande vient d’une session lancée dans Mirador : elle se règle ici, dans le chat.";
+
+/// A hook writes its event as soon as it connects.
+const FIRST_MESSAGE_TIMEOUT: Duration = Duration::from_secs(2);
+const SCAN_ROOTS_SETTING: &str = "scan_roots";
+/// How often Claude Code's transcripts are listed again (sessions no hook reports).
+const TRANSCRIPT_INTERVAL: Duration = Duration::from_secs(10);
+/// The tokens of the conversations, read live.
+const TOKENS_INTERVAL: Duration = Duration::from_secs(3);
+/// The usage limits: first asked a few seconds after start, then checked every 20 s whether a
+/// new request is due.
+const USAGE_FIRST_DELAY: Duration = Duration::from_secs(5);
+const USAGE_TICK: Duration = Duration::from_secs(20);
+const USAGE_ACTIVE_EVERY_MS: i64 = 2 * 60 * 1000;
+const USAGE_IDLE_EVERY_MS: i64 = 20 * 60 * 1000;
+/// A session active this recently keeps the requests frequent.
+const USAGE_ACTIVE_WINDOW_MS: i64 = 15 * 60 * 1000;
+
+/// Called after every change of state (new event, answer, detection), outside any lock.
+pub type ChangeListener = Arc<dyn Fn() + Send + Sync>;
+
+#[derive(Debug, thiserror::Error)]
+pub enum ServerError {
+    #[error(transparent)]
+    Store(#[from] StoreError),
+    #[error(transparent)]
+    Listen(#[from] ListenError),
+}
+
+pub struct ServerConfig {
+    pub address: String,
+    pub db_path: PathBuf,
+    /// Editors and Claude Code folders to read. Code folders come from the settings.
+    pub detect: DetectConfig,
+    pub on_change: Option<ChangeListener>,
+    /// Asks Claude Code for the plan's usage limits now and then (`usage_probe`), when the
+    /// setting allows it. Off in tests: it starts the real Claude Code.
+    pub probe_usage: bool,
+}
+
+impl ServerConfig {
+    pub fn for_current_user() -> Self {
+        Self {
+            address: crate::paths::socket_address(),
+            db_path: crate::paths::db_path(),
+            detect: DetectConfig::for_current_user(Vec::new()),
+            on_change: None,
+            probe_usage: true,
+        }
+    }
+}
+
+enum Resolution {
+    Decision(Value),
+    Release,
+    /// The hook closed the connection.
+    Gone,
+    /// The hook saw the request answered in the editor.
+    Elsewhere,
+}
+
+struct State {
+    engine: Engine,
+    waiters: HashMap<i64, Sender<Resolution>>,
+}
+
+struct Shared {
+    state: Mutex<State>,
+    detect: DetectConfig,
+    detecting: AtomicBool,
+    on_change: Option<ChangeListener>,
+    /// The recent transcripts. Never held while waiting for `state`.
+    transcripts: Mutex<Scanner>,
+    /// The chat's messages, kept per transcript.
+    messages: Mutex<conversation::MessageReader>,
+    /// The chat's « Liens et fichiers », kept per transcript.
+    links: Mutex<LinkReader>,
+    /// The workspaces' files for `@` in the chat, kept a little.
+    files: Mutex<FileIndex>,
+    /// The app's project picker, for `mirador pick`; none in `mirador serve`.
+    picker: Mutex<Option<PickHandler>>,
+    probe_usage: bool,
+    /// The last time Claude Code was asked for the usage limits, and how it went.
+    usage_probe: Mutex<UsageProbe>,
+    /// The editors and apps Mirador knows, those of this machine with their app (read at start
+    /// and with each detection).
+    editors: Mutex<Vec<editors::Editor>>,
+    /// Kept by the tokens' thread only.
+    token_meter: Mutex<TokenMeter>,
+    /// Each session's tokens, by session id, as last read.
+    tokens: Mutex<HashMap<String, SessionTokens>>,
+    /// Each session's minutes of work of the last two days, by session id, as last read (the
+    /// day's timeline).
+    activity: Mutex<HashMap<String, Vec<ActivityMinute>>>,
+    /// « Sessions sans éditeur (essai) » : the Claude Code sessions Mirador runs itself.
+    hosted: hosted::HostedSessions,
+}
+
+#[derive(Default)]
+struct UsageProbe {
+    /// Milliseconds; `None`: to ask at the next round.
+    asked_at: Option<i64>,
+    /// Why the last attempt gave nothing, in words for the interface.
+    error: Option<String>,
+}
+
+/// Each workspace's editor and each session's app ([`ServerHandle::editor_map`]).
+pub struct EditorMap {
+    pub default: editors::Editor,
+    by_workspace: HashMap<i64, editors::Editor>,
+    by_session: HashMap<String, editors::Editor>,
+}
+
+impl EditorMap {
+    /// The editor of the workspace's latest session that ran in one, else the default.
+    pub fn workspace(&self, id: i64) -> &editors::Editor {
+        self.by_workspace.get(&id).unwrap_or(&self.default)
+    }
+
+    /// The session's own app, else its workspace's editor, else the default.
+    pub fn session(&self, session_id: &str, workspace_id: Option<i64>) -> &editors::Editor {
+        self.by_session
+            .get(session_id)
+            .or_else(|| workspace_id.and_then(|id| self.by_workspace.get(&id)))
+            .unwrap_or(&self.default)
+    }
+
+    /// The session's own app, when the hook told it.
+    pub fn host(&self, session_id: &str) -> Option<&editors::Editor> {
+        self.by_session.get(session_id)
+    }
+}
+
+/// Runs the project picker on a request and words what each step said.
+pub type PickHandler = Arc<dyn Fn(&str) -> Result<String, String> + Send + Sync>;
+
+pub struct Server {
+    shared: Arc<Shared>,
+    listener: Listener,
+}
+
+/// In-process access to a running server, for the app's own interface.
+#[derive(Clone)]
+pub struct ServerHandle {
+    shared: Arc<Shared>,
+}
+
+impl Server {
+    /// Opens the base, forgets requests whose hooks died with the previous run, and listens.
+    pub fn bind(config: ServerConfig) -> Result<Self, ServerError> {
+        let store = Store::open(&config.db_path)?;
+        let now = now_ms();
+        store.expire_all_pending(now)?;
+        let history_days = settings::load(&store)?.history_days;
+        store.purge_closed_requests(now - i64::from(history_days) * 24 * 3600 * 1000)?;
+        let listener = transport::listen(&config.address)?;
+        let mut engine = Engine::new(store)?;
+        engine.set_home(config.detect.home.clone());
+        let shared = Arc::new(Shared {
+            state: Mutex::new(State {
+                engine,
+                waiters: HashMap::new(),
+            }),
+            transcripts: Mutex::new(Scanner::new(
+                config.detect.claude_home.join("projects"),
+                &config.detect.ignored,
+            )),
+            messages: Mutex::new(conversation::MessageReader::with_images_dir(
+                crate::chat_tools::images::cache_dir(),
+            )),
+            links: Mutex::new(LinkReader::default()),
+            files: Mutex::new(FileIndex::default()),
+            picker: Mutex::new(None),
+            probe_usage: config.probe_usage,
+            usage_probe: Mutex::new(UsageProbe::default()),
+            editors: Mutex::new(editors::all(&config.detect.home)),
+            token_meter: Mutex::new(TokenMeter::default()),
+            tokens: Mutex::new(HashMap::new()),
+            activity: Mutex::new(HashMap::new()),
+            hosted: hosted::HostedSessions::new(config.on_change.clone()),
+            detect: config.detect,
+            detecting: AtomicBool::new(false),
+            on_change: config.on_change,
+        });
+        // A hosted session's process ended: closed in the store when no hook did it.
+        let weak = Arc::downgrade(&shared);
+        shared
+            .hosted
+            .set_exit_listener(Arc::new(move |session_id: &str| {
+                if let Some(shared) = weak.upgrade() {
+                    shared.close_hosted_session(session_id);
+                }
+            }));
+        Ok(Self { shared, listener })
+    }
+
+    pub fn handle(&self) -> ServerHandle {
+        ServerHandle {
+            shared: Arc::clone(&self.shared),
+        }
+    }
+
+    /// Reads the editors and Claude Code in the background, then serves forever.
+    pub fn run(self) {
+        Arc::clone(&self.shared).detect_in_background();
+        self.shared.watch_transcripts();
+        self.shared.watch_tokens();
+        if self.shared.probe_usage {
+            self.shared.watch_usage();
+        }
+        for connection in self.listener.incoming() {
+            let stream = match connection {
+                Ok(stream) => Arc::new(stream),
+                Err(error) => {
+                    eprintln!("mirador: accept failed: {error}");
+                    continue;
+                }
+            };
+            // A peer that connects and stays silent must not hold the others back.
+            let _ = stream.set_recv_timeout(Some(FIRST_MESSAGE_TIMEOUT));
+            let message = match read_message::<ClientMessage, _>(BufReader::new(&*stream)) {
+                Ok(Some(message)) => message,
+                Ok(None) => continue,
+                Err(error) => {
+                    eprintln!("mirador: unreadable message: {error}");
+                    continue;
+                }
+            };
+            let _ = stream.set_recv_timeout(None);
+            let shared = Arc::clone(&self.shared);
+            match message {
+                ClientMessage::Hook {
+                    event,
+                    entrypoint,
+                    host,
+                } => {
+                    if let Some(wait) = shared.record_hook(&stream, event, entrypoint, host) {
+                        thread::spawn(move || shared.wait_for_decision(stream, wait));
+                    }
+                }
+                // Fire and forget: the status line does not wait for a reply.
+                ClientMessage::StatusLine { rate_limits } => {
+                    shared.record_status_line(&rate_limits)
+                }
+                other => {
+                    thread::spawn(move || shared.reply(&stream, other));
+                }
+            }
+        }
+    }
+}
+
+impl ServerHandle {
+    /// The app hands over its project picker, for `mirador pick`.
+    pub fn set_pick_handler(&self, handler: PickHandler) {
+        *lock(&self.shared.picker) = Some(handler);
+    }
+
+    pub fn snapshot(&self) -> Result<Snapshot, String> {
+        self.shared.snapshot()
+    }
+
+    /// The user's answer. Errors are sentences to show as they are.
+    pub fn answer(&self, request_id: i64, answer: Answer, channel: Channel) -> Result<(), String> {
+        self.shared.answer(request_id, answer, channel)
+    }
+
+    /// « Ouvrir dans Cursor » : hands the request back to the editor and opens its workspace,
+    /// in the app its session runs in. Never for a session Mirador hosts: released, the request
+    /// would wait in a terminal nobody sees.
+    pub fn open_in_editor(&self, request_id: i64, channel: Channel) -> Result<(), String> {
+        let target = self.shared.editor_target(request_id)?;
+        let session = self.request_session(request_id)?;
+        if session
+            .as_deref()
+            .is_some_and(|id| self.shared.hosted.is_running(id))
+        {
+            return Err(HOSTED_REQUEST.to_string());
+        }
+        let editor = match session {
+            Some(session_id) => self.editor_for_session(&session_id),
+            None => self.default_editor(),
+        };
+        // Already answered elsewhere: opening the editor is still what the user wants.
+        let _ = self.shared.answer(request_id, Answer::Release, channel);
+        launcher::open_workspace(&editor, &target).map_err(|e| e.to_string())
+    }
+
+    /// The session a request comes from.
+    fn request_session(&self, request_id: i64) -> Result<Option<String>, String> {
+        let state = self.shared.lock();
+        Ok(state
+            .engine
+            .store()
+            .request(request_id)
+            .map_err(internal)?
+            .map(|r| r.session_id))
+    }
+
+    /// The editors and apps Mirador knows; those of this machine carry their app.
+    pub fn editors(&self) -> Vec<editors::Editor> {
+        lock(&self.shared.editors).clone()
+    }
+
+    /// The editor new sessions open in (Réglages), installed or not; Cursor when unknown.
+    pub fn default_editor(&self) -> editors::Editor {
+        let id = self
+            .app_settings()
+            .map(|s| s.editor)
+            .unwrap_or_else(|_| editors::DEFAULT_EDITOR.to_string());
+        editors::by_id_or_default(&self.editors(), &id)
+    }
+
+    /// The editors whose windows Mirador watches (thumbnails, putting a window in front): those
+    /// chosen at setup; without a choice, every editor found with the Claude Code extension,
+    /// and the default one.
+    pub fn chosen_editors(&self) -> Vec<editors::Editor> {
+        let all = self.editors();
+        let chosen = self.app_settings().map(|s| s.editors).unwrap_or_default();
+        let default = self.default_editor();
+        let home = &self.shared.detect.home;
+        let mut list: Vec<editors::Editor> = if chosen.is_empty() {
+            all.iter()
+                .filter(|e| {
+                    e.family == editors::Family::VsCode
+                        && e.is_installed()
+                        && e.has_claude_extension(home)
+                })
+                .cloned()
+                .collect()
+        } else {
+            chosen
+                .iter()
+                .filter_map(|id| all.iter().find(|e| &e.id == id).cloned())
+                .collect()
+        };
+        if !list.iter().any(|e| e.id == default.id) {
+            list.insert(0, default);
+        }
+        list
+    }
+
+    /// Each session's app (`editors::Editor::id`), by session id.
+    pub fn session_hosts(&self) -> std::collections::HashMap<String, String> {
+        self.shared
+            .lock()
+            .engine
+            .store()
+            .session_hosts()
+            .unwrap_or_default()
+    }
+
+    /// Every workspace's editor and every session's app, in one pass over a snapshot.
+    pub fn editor_map(&self, snapshot: &Snapshot) -> EditorMap {
+        let hosts = self.session_hosts();
+        let all = self.editors();
+        let default = self.default_editor();
+        let mut sessions: Vec<_> = snapshot.sessions.iter().collect();
+        sessions.sort_by_key(|s| std::cmp::Reverse(s.last_activity_at));
+        let mut by_workspace = HashMap::new();
+        let mut by_session = HashMap::new();
+        for session in sessions {
+            let Some(editor) = hosts
+                .get(&session.session_id)
+                .and_then(|id| all.iter().find(|e| &e.id == id))
+            else {
+                continue;
+            };
+            by_session.insert(session.session_id.clone(), editor.clone());
+            if let Some(workspace) = session.workspace_id {
+                if editor.family != editors::Family::Terminal {
+                    by_workspace
+                        .entry(workspace)
+                        .or_insert_with(|| editor.clone());
+                }
+            }
+        }
+        EditorMap {
+            default,
+            by_workspace,
+            by_session,
+        }
+    }
+
+    /// The app a workspace opens in: the editor of its latest session that ran in one (VS Code
+    /// family or JetBrains), else the default editor.
+    pub fn editor_for_workspace(&self, workspace_id: i64) -> editors::Editor {
+        match self.snapshot() {
+            Ok(snapshot) => self.editor_map(&snapshot).workspace(workspace_id).clone(),
+            Err(_) => self.default_editor(),
+        }
+    }
+
+    /// The app a session runs in, when known; else its workspace's editor.
+    pub fn editor_for_session(&self, session_id: &str) -> editors::Editor {
+        let Ok(snapshot) = self.snapshot() else {
+            return self.default_editor();
+        };
+        let workspace = snapshot.session(session_id).and_then(|s| s.workspace_id);
+        self.editor_map(&snapshot)
+            .session(session_id, workspace)
+            .clone()
+    }
+
+    pub fn set_workspace_status(&self, id: i64, status: WorkspaceStatus) -> Result<(), String> {
+        self.shared.set_workspace_status(id, status)
+    }
+
+    /// « Créer un workspace pour ce dossier » on a session without workspace: its repository
+    /// becomes a validated workspace, prefilled like a detected one. Returns its id.
+    pub fn create_workspace_for_session(&self, session_id: &str) -> Result<i64, String> {
+        self.shared.create_workspace_for_session(session_id)
+    }
+
+    /// Pinned workspaces come first; pinning one also validates it.
+    pub fn set_workspace_pinned(&self, id: i64, pinned: bool) -> Result<(), String> {
+        self.shared.set_workspace_pinned(id, pinned)
+    }
+
+    /// The workspaces an editor window shows now, and those it stopped showing: seen open now
+    /// (`Workspace::last_opened_at`), so a workspace just closed stays among the recent ones
+    /// instead of going back to its old place. The apps are told when one changed.
+    pub fn mark_workspaces_seen_open(&self, ids: &[i64]) -> Result<(), String> {
+        let changed = {
+            let mut state = self.shared.lock();
+            let changed = state
+                .engine
+                .store()
+                .mark_workspaces_seen_open(ids, crate::util::now_ms())
+                .map_err(internal)?;
+            if changed {
+                state.engine.reload_workspaces().map_err(internal)?;
+            }
+            changed
+        };
+        if changed {
+            self.shared.notify();
+        }
+        Ok(())
+    }
+
+    /// The user opened the session from Mirador: « À relire » becomes « Au repos » (`review`).
+    /// The apps are told when it changed.
+    pub fn mark_session_read(&self, session_id: &str) -> Result<(), String> {
+        let changed = {
+            let state = self.shared.lock();
+            crate::review::mark_read(state.engine.store(), session_id).map_err(|e| e.to_string())?
+        };
+        if changed {
+            self.shared.notify();
+        }
+        Ok(())
+    }
+
+    // « Ponctuelle » (`one_off`)
+
+    /// « Marquer ponctuelle » (`true`) or « Remettre dans Non classé » (`false`) on a session
+    /// no workspace covers. The apps are told.
+    pub fn set_session_one_off(&self, session_id: &str, one_off: bool) -> Result<(), String> {
+        {
+            let state = self.shared.lock();
+            one_off::mark(
+                state.engine.store(),
+                session_id,
+                one_off,
+                state.engine.home(),
+            )
+            .map_err(one_off_error)?;
+        }
+        self.shared.notify();
+        Ok(())
+    }
+
+    /// « Toujours ponctuel dans ce dossier » on a session: its folder joins « Dossiers
+    /// ponctuels », and every session started there is one-off. Returns the folder.
+    pub fn keep_folder_one_off(&self, session_id: &str) -> Result<PathBuf, String> {
+        let folder = {
+            let state = self.shared.lock();
+            one_off::keep_folder_of(state.engine.store(), session_id).map_err(one_off_error)?
+        };
+        self.shared.notify();
+        Ok(folder)
+    }
+
+    /// Takes a folder out of « Dossiers ponctuels »: its sessions go back to « Non classé ».
+    pub fn remove_one_off_folder(&self, folder: &Path) -> Result<(), String> {
+        let removed = {
+            let state = self.shared.lock();
+            one_off::remove_folder(state.engine.store(), folder).map_err(internal)?
+        };
+        if !removed {
+            return Err(format!(
+                "{} n'est plus dans les dossiers ponctuels.",
+                crate::present::tilde(&folder.to_string_lossy())
+            ));
+        }
+        self.shared.notify();
+        Ok(())
+    }
+
+    /// « Dossiers ponctuels » and the scratch folder (Réglages › Workspaces).
+    pub fn one_off_settings(&self) -> Result<one_off::Settings, String> {
+        let state = self.shared.lock();
+        one_off::settings(state.engine.store(), state.engine.home()).map_err(internal)
+    }
+
+    /// The scratch folder of « Sans workspace » (`~/…` stands for the home folder; empty: the
+    /// default, `~/Mirador`). Returns the folder now in use; errors are sentences.
+    pub fn set_scratch_folder(&self, text: Option<&str>) -> Result<PathBuf, String> {
+        let folder = {
+            let state = self.shared.lock();
+            one_off::set_scratch_folder(state.engine.store(), text, state.engine.home())
+                .map_err(one_off_error)?
+        };
+        self.shared.notify();
+        Ok(folder)
+    }
+
+    /// The scratch folder, created if it does not exist yet: « Sans workspace » starts there.
+    pub fn ready_scratch_folder(&self) -> Result<PathBuf, String> {
+        let state = self.shared.lock();
+        one_off::ready_scratch_folder(state.engine.store(), state.engine.home())
+            .map_err(one_off_error)
+    }
+
+    /// The scratch folder, as set (it may not exist yet).
+    pub fn scratch_folder(&self) -> Result<PathBuf, String> {
+        let state = self.shared.lock();
+        one_off::scratch_folder(state.engine.store(), state.engine.home()).map_err(internal)
+    }
+
+    /// Replaces a workspace's tags (cleaned by the store).
+    pub fn set_workspace_tags(&self, id: i64, tags: Vec<String>) -> Result<(), String> {
+        self.shared.set_workspace_tags(id, &tags)
+    }
+
+    /// Every workspace of the registry, the ignored ones too (the snapshot leaves them out).
+    pub fn all_workspaces(&self) -> Result<Vec<Workspace>, String> {
+        self.shared.workspaces()
+    }
+
+    /// « Ouvrir dans Cursor » on a workspace: its `.code-workspace`, else its first folder, in
+    /// the editor of its latest session (else the one chosen in Réglages). Waits for the
+    /// editor: call it off the main thread.
+    pub fn open_workspace(&self, id: i64) -> Result<(), String> {
+        let workspace = self
+            .shared
+            .lock()
+            .engine
+            .store()
+            .workspace(id)
+            .map_err(internal)?
+            .ok_or_else(|| format!("Workspace n° {id} introuvable."))?;
+        let editor = self.editor_for_workspace(id);
+        launcher::open_workspace(&editor, &workspace.open_target()).map_err(|e| e.to_string())
+    }
+
+    /// Opens one of the workspace's folders alone in its editor: the window already open on it
+    /// comes back, instead of a new window for the whole `.code-workspace`.
+    pub fn open_workspace_folder(&self, id: i64, folder: &std::path::Path) -> Result<(), String> {
+        let workspace = self
+            .shared
+            .lock()
+            .engine
+            .store()
+            .workspace(id)
+            .map_err(internal)?
+            .ok_or_else(|| format!("Workspace n° {id} introuvable."))?;
+        if !workspace.folders.iter().any(|f| f == folder) {
+            return Err(format!(
+                "{} ne fait pas partie du workspace {}.",
+                folder.display(),
+                workspace.name
+            ));
+        }
+        let editor = self.editor_for_workspace(id);
+        launcher::open_workspace(&editor, folder).map_err(|e| e.to_string())
+    }
+
+    pub fn detect(&self) -> Result<Vec<Workspace>, String> {
+        self.shared.detect_and_store().map_err(internal)?;
+        self.shared.workspaces()
+    }
+
+    pub fn setting(&self, key: &str) -> Result<Option<String>, String> {
+        self.shared
+            .lock()
+            .engine
+            .store()
+            .setting(key)
+            .map_err(internal)
+    }
+
+    pub fn set_setting(&self, key: &str, value: &str) -> Result<(), String> {
+        self.shared
+            .lock()
+            .engine
+            .store()
+            .set_setting(key, value)
+            .map_err(internal)
+    }
+
+    /// The app's settings (« Réglages »), defaults filled in.
+    pub fn app_settings(&self) -> Result<AppSettings, String> {
+        settings::load(self.shared.lock().engine.store()).map_err(internal)
+    }
+
+    /// Checks and saves the settings, then tells the listener. Returns what was saved (values
+    /// brought back into range). Errors are sentences to show as they are.
+    pub fn update_app_settings(&self, new: AppSettings) -> Result<AppSettings, String> {
+        let new = new.validated()?;
+        settings::save(self.shared.lock().engine.store(), &new).map_err(internal)?;
+        if new.usage_from_claude_code {
+            // Switched on: ask at the next round rather than after the full delay.
+            lock(&self.shared.usage_probe).asked_at = None;
+        }
+        self.shared.notify();
+        Ok(new)
+    }
+
+    /// Tells the listener that something it shows changed outside the server's own state (a
+    /// Claude Code settings file, for instance).
+    pub fn notify_change(&self) {
+        self.shared.notify();
+    }
+
+    // « Sessions sans éditeur (essai) »
+
+    /// The Claude Code sessions Mirador runs in its own terminals.
+    pub fn hosted(&self) -> &hosted::HostedSessions {
+        &self.shared.hosted
+    }
+
+    /// Starts Claude Code in `folder` with the user's first message, in a terminal Mirador
+    /// owns; returns the session id. The session is listed at once (« En cours »), before a hook
+    /// or its transcript tells of it, and remembered as Mirador's. Reads the login environment
+    /// the first time: call it off the interface's thread. Errors are sentences.
+    pub fn start_hosted_session(&self, folder: &Path, prompt: &str) -> Result<String, String> {
+        if !self.app_settings()?.hosted_sessions {
+            return Err(
+                "Les sessions sans éditeur sont désactivées dans Réglages › Éditeurs.".to_string(),
+            );
+        }
+        let prompt = crate::follow_up::validate_with(prompt, |text| {
+            chat_tools::commands::sendable(text, Some(folder))
+        })
+        .map_err(|e| e.to_string())?;
+        let spawn = hosted::command::claude_spawn(folder, &prompt).map_err(|e| e.to_string())?;
+        self.host(spawn, &prompt)
+    }
+
+    /// Starts `spawn` as a hosted session (Claude Code; a harmless stand-in in the tests),
+    /// lists it at once with `prompt` as its title, and remembers it as Mirador's.
+    pub fn host(&self, spawn: hosted::Spawn, prompt: &str) -> Result<String, String> {
+        let session_id = spawn.session_id.clone();
+        let cwd = spawn.cwd.clone();
+        self.shared.hosted.start(spawn).map_err(|e| e.to_string())?;
+        self.shared.record_hosted_start(&session_id, &cwd, prompt);
+        self.shared.notify();
+        Ok(session_id)
+    }
+
+    /// Every session Mirador started, running or stopped (remembered across runs).
+    pub fn hosted_history(&self) -> BTreeSet<String> {
+        hosted::history::list(self.shared.lock().engine.store()).unwrap_or_default()
+    }
+
+    /// Reads the transcripts that changed now, instead of waiting for the next round (every
+    /// 10 s). Returns whether a session shown changed; the listener is told then.
+    pub fn scan_transcripts(&self) -> bool {
+        let changed = self.shared.scan_transcripts();
+        if changed {
+            self.shared.notify();
+        }
+        changed
+    }
+
+    /// Each session's tokens (subagents included), by session id, as last read from the
+    /// transcripts (every 3 s).
+    pub fn session_tokens(&self) -> HashMap<String, SessionTokens> {
+        lock(&self.shared.tokens).clone()
+    }
+
+    /// Each session's minutes of work of the last two days (subagents included), by session id,
+    /// as last read from the transcripts (every 3 s). Never waits for the transcripts.
+    pub fn day_activity(&self) -> HashMap<String, Vec<ActivityMinute>> {
+        lock(&self.shared.activity).clone()
+    }
+
+    /// Why the last request to Claude Code for the usage limits gave nothing; `None` when it
+    /// worked or was not made.
+    pub fn usage_probe_error(&self) -> Option<String> {
+        lock(&self.shared.usage_probe).error.clone()
+    }
+
+    /// The chat's list: the sessions of the last 7 days, most recent first.
+    pub fn conversations(&self) -> Result<Vec<conversation::Conversation>, String> {
+        let snapshot = self.shared.snapshot()?;
+        let previews = lock(&self.shared.transcripts).previews();
+        Ok(conversation::list(&snapshot, |id| {
+            previews.get(id).cloned()
+        }))
+    }
+
+    /// The last `limit` messages of a session, oldest first, read from its transcript. Reads
+    /// files: call it off the main thread.
+    pub fn conversation_messages(
+        &self,
+        session_id: &str,
+        limit: usize,
+    ) -> Result<Vec<conversation::ChatMessage>, String> {
+        let (path, cwd) = self.transcript_of(session_id)?;
+        lock(&self.shared.messages)
+            .read(&path, cwd.as_deref(), limit)
+            .map_err(|e| format!("Conversation illisible : {e}"))
+    }
+
+    /// « Opus 5.5 · effort très élevé »: the model and the effort of the session's latest
+    /// answer, from its transcript; `None` when it does not tell. Reads files.
+    pub fn conversation_model(&self, session_id: &str) -> Result<Option<String>, String> {
+        let (path, cwd) = self.transcript_of(session_id)?;
+        let mut reader = lock(&self.shared.messages);
+        reader
+            .read(&path, cwd.as_deref(), 50)
+            .map_err(|e| format!("Conversation illisible : {e}"))?;
+        let (model, effort) = reader.model_of(&path);
+        Ok(conversation::model_line(
+            model.as_deref(),
+            effort.as_deref(),
+        ))
+    }
+
+    /// The model id and the effort of the session's latest answer, from its transcript
+    /// (`claude-opus-5-5`, `xhigh`). Reads files.
+    pub fn conversation_model_parts(
+        &self,
+        session_id: &str,
+    ) -> Result<(Option<String>, Option<String>), String> {
+        let (path, cwd) = self.transcript_of(session_id)?;
+        let mut reader = lock(&self.shared.messages);
+        reader
+            .read(&path, cwd.as_deref(), 50)
+            .map_err(|e| format!("Conversation illisible : {e}"))?;
+        Ok(reader.model_of(&path))
+    }
+
+    /// « Liens et fichiers » of a session, from its transcript: read whole the first time,
+    /// then only what was appended. Reads files: call it off the main thread.
+    pub fn conversation_links(
+        &self,
+        session_id: &str,
+        filter: chat_tools::links::LinkFilter,
+    ) -> Result<chat_tools::links::ConversationLinks, String> {
+        let (path, cwd) = self.transcript_of(session_id)?;
+        lock(&self.shared.links)
+            .read(&path, cwd.as_deref(), filter)
+            .map_err(|e| format!("Conversation illisible : {e}"))
+    }
+
+    /// The files of `folder` matching `query`, for `@` in the chat (listed again after 30 s).
+    /// Lists folders: call it off the main thread.
+    pub fn workspace_files(
+        &self,
+        folder: &Path,
+        query: &str,
+        limit: usize,
+    ) -> Vec<chat_tools::files::WorkspaceFile> {
+        lock(&self.shared.files).search(folder, query, limit)
+    }
+
+    /// A session's transcript and folder.
+    fn transcript_of(&self, session_id: &str) -> Result<(PathBuf, Option<PathBuf>), String> {
+        let session = self
+            .shared
+            .lock()
+            .engine
+            .store()
+            .session(session_id)
+            .map_err(internal)?;
+        let from_store = session
+            .as_ref()
+            .and_then(|s| s.transcript_path.clone())
+            .filter(|p| p.is_file());
+        let (path, cwd) = match from_store {
+            Some(path) => (Some(path), session.map(|s| s.cwd)),
+            None => {
+                let scanner = lock(&self.shared.transcripts);
+                match scanner.by_session(session_id) {
+                    Some(t) => (Some(t.path.clone()), t.cwd.clone()),
+                    None => (None, session.map(|s| s.cwd)),
+                }
+            }
+        };
+        let path = path.ok_or_else(|| {
+            "Conversation introuvable : Claude Code n'en a pas gardé le fil.".to_string()
+        })?;
+        Ok((path, cwd))
+    }
+
+    /// The plan's limits from the last status line; `None` when none was received, or every
+    /// window has reset since.
+    pub fn usage(&self) -> Option<usage::Usage> {
+        let reading = usage::load(self.shared.lock().engine.store()).ok()??;
+        usage::present(&reading, now_ms())
+    }
+
+    /// Runs `f` on the store, under the server's lock (Linear's links and routes). Keep it
+    /// short: hook events wait for the lock.
+    pub fn with_store<T>(&self, f: impl FnOnce(&Store) -> T) -> T {
+        f(self.shared.lock().engine.store())
+    }
+
+    /// The workspace of a request's session, pending or not; `None` when the session is not
+    /// attached to a workspace or the request is unknown.
+    pub fn request_workspace(&self, request_id: i64) -> Result<Option<i64>, String> {
+        let state = self.shared.lock();
+        let store = state.engine.store();
+        let Some(request) = store.request(request_id).map_err(internal)? else {
+            return Ok(None);
+        };
+        Ok(store
+            .session(&request.session_id)
+            .map_err(internal)?
+            .and_then(|session| session.workspace_id))
+    }
+}
+
+/// A hook waiting for the user's decision.
+struct Wait {
+    request_id: i64,
+    sender: Sender<Resolution>,
+    receiver: Receiver<Resolution>,
+}
+
+impl Shared {
+    fn lock(&self) -> MutexGuard<'_, State> {
+        self.state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// Lists the transcripts again every 10 s, in its own thread, until the server is gone.
+    fn watch_transcripts(self: &Arc<Self>) {
+        let shared = Arc::downgrade(self);
+        let spawned = thread::Builder::new()
+            .name("mirador-transcripts".into())
+            .spawn(move || {
+                while let Some(shared) = shared.upgrade() {
+                    let scanned = shared.scan_transcripts();
+                    if scanned | shared.settle_reviews() {
+                        shared.notify();
+                    }
+                    drop(shared);
+                    thread::sleep(TRANSCRIPT_INTERVAL);
+                }
+            });
+        if let Err(error) = spawned {
+            eprintln!("mirador: cannot watch the transcripts: {error}");
+        }
+    }
+
+    /// Reads the tokens appended to the transcripts every 3 s, in its own thread: the first
+    /// round reads the last 7 days (about 1 s for 1 GB), the next ones only what was appended.
+    fn watch_tokens(self: &Arc<Self>) {
+        let shared = Arc::downgrade(self);
+        let spawned = thread::Builder::new()
+            .name("mirador-tokens".into())
+            .spawn(move || {
+                while let Some(shared) = shared.upgrade() {
+                    if shared.read_tokens() {
+                        shared.notify();
+                    }
+                    drop(shared);
+                    thread::sleep(TOKENS_INTERVAL);
+                }
+            });
+        if let Err(error) = spawned {
+            eprintln!("mirador: cannot count the tokens: {error}");
+        }
+    }
+
+    /// True when a session's tokens changed.
+    fn read_tokens(&self) -> bool {
+        let files = lock(&self.transcripts).files();
+        let since = now_ms() - crate::timeline::KEPT_MS;
+        let mut read = HashMap::with_capacity(files.len());
+        let mut activity = HashMap::with_capacity(files.len());
+        let mut changed = false;
+        {
+            let mut meter = lock(&self.token_meter);
+            for (session_id, path) in &files {
+                let (tokens, moved) = meter.update(path);
+                changed |= moved;
+                read.insert(session_id.clone(), tokens);
+                let minutes = meter.activity(path, since);
+                if !minutes.is_empty() {
+                    activity.insert(session_id.clone(), minutes);
+                }
+            }
+            let kept: Vec<PathBuf> = files.into_iter().map(|(_, path)| path).collect();
+            meter.retain(&kept);
+        }
+        *lock(&self.activity) = activity;
+        let mut tokens = lock(&self.tokens);
+        changed |= tokens.len() != read.len();
+        *tokens = read;
+        changed
+    }
+
+    /// Asks Claude Code for the plan's usage limits (`usage_probe`) in its own thread: every
+    /// 2 min while a session works or worked in the last 15 min, every 20 min otherwise. Not
+    /// while a reading is that fresh already (the status line of a terminal session), nor with
+    /// the setting off.
+    fn watch_usage(self: &Arc<Self>) {
+        let shared = Arc::downgrade(self);
+        let spawned = thread::Builder::new()
+            .name("mirador-usage".into())
+            .spawn(move || {
+                thread::sleep(USAGE_FIRST_DELAY);
+                while let Some(shared) = shared.upgrade() {
+                    shared.probe_usage_if_due(now_ms());
+                    drop(shared);
+                    thread::sleep(USAGE_TICK);
+                }
+            });
+        if let Err(error) = spawned {
+            eprintln!("mirador: cannot watch the usage limits: {error}");
+        }
+    }
+
+    fn probe_usage_if_due(&self, now: i64) {
+        let (enabled, reading_at, active) = {
+            let state = self.lock();
+            let store = state.engine.store();
+            let enabled = settings::load(store).is_ok_and(|s| s.usage_from_claude_code);
+            let reading_at = usage::load(store).ok().flatten().map(|r| r.received_at);
+            let active = state.engine.snapshot(now).is_ok_and(|snapshot| {
+                snapshot.sessions.iter().any(|session| {
+                    matches!(session.state, SessionState::Running | SessionState::Waiting)
+                        || now - session.last_activity_at < USAGE_ACTIVE_WINDOW_MS
+                })
+            });
+            (enabled, reading_at, active)
+        };
+        if !enabled {
+            return;
+        }
+        let every = if active {
+            USAGE_ACTIVE_EVERY_MS
+        } else {
+            USAGE_IDLE_EVERY_MS
+        };
+        {
+            let mut probe = lock(&self.usage_probe);
+            let asked_recently = probe.asked_at.is_some_and(|at| now - at < every);
+            let fresh = reading_at.is_some_and(|at| now - at < every);
+            if asked_recently || fresh {
+                return;
+            }
+            probe.asked_at = Some(now);
+        }
+        let result = usage_probe::ask();
+        let mut changed = match &result {
+            Ok(limits) => usage::record(self.lock().engine.store(), limits, now_ms())
+                .unwrap_or_else(|error| {
+                    eprintln!("mirador: cannot record the usage limits: {error}");
+                    false
+                }),
+            Err(error) => {
+                eprintln!("mirador: usage limits: {error}");
+                false
+            }
+        };
+        let error = result.err().map(|error| error.to_string());
+        {
+            let mut probe = lock(&self.usage_probe);
+            changed |= probe.error != error;
+            probe.error = error;
+        }
+        if changed {
+            self.notify();
+        }
+    }
+
+    /// Puts « Au repos » the sessions « À relire » for a day (`review`). Returns whether one
+    /// changed.
+    fn settle_reviews(&self) -> bool {
+        let state = self.lock();
+        crate::review::settle(state.engine.store(), now_ms()).unwrap_or_else(|error| {
+            eprintln!("mirador: cannot put the reviewed sessions to rest: {error}");
+            false
+        })
+    }
+
+    /// Reads the transcripts that changed (without the state's lock), then saves what changed
+    /// for the sessions. Returns whether a session shown changed.
+    fn scan_transcripts(&self) -> bool {
+        let now = now_ms();
+        let updates = {
+            let mut scanner = lock(&self.transcripts);
+            scanner.scan(now);
+            scanner.take_updates(now)
+        };
+        if updates.is_empty() {
+            return false;
+        }
+        let mut changed = false;
+        let mut failed = Vec::new();
+        {
+            let state = self.lock();
+            for update in &updates {
+                match feed::apply(state.engine.store(), state.engine.workspaces(), update) {
+                    Ok(applied) => changed |= applied,
+                    Err(error) => {
+                        eprintln!("mirador: cannot save a session from its transcript: {error}");
+                        failed.push(update.transcript.session_id.clone());
+                    }
+                }
+            }
+        }
+        if !failed.is_empty() {
+            let mut scanner = lock(&self.transcripts);
+            for session_id in &failed {
+                scanner.forget(session_id);
+            }
+        }
+        changed
+    }
+
+    /// The status line's `rate_limits`: kept, and the apps told when they changed.
+    fn record_status_line(&self, rate_limits: &Value) {
+        let Some(limits) = usage::RateLimits::parse(rate_limits) else {
+            return;
+        };
+        let changed =
+            usage::record(self.lock().engine.store(), &limits, now_ms()).unwrap_or_else(|error| {
+                eprintln!("mirador: cannot record the usage limits: {error}");
+                false
+            });
+        if changed {
+            self.notify();
+        }
+    }
+
+    /// A hosted session just started: listed as running at once, its title from the first
+    /// message, and remembered as Mirador's. Its transcript and its hooks take over from here.
+    fn record_hosted_start(&self, session_id: &str, cwd: &Path, prompt: &str) {
+        let now = now_ms();
+        let state = self.lock();
+        let session = crate::model::Session {
+            session_id: session_id.to_string(),
+            workspace_id: detect::attach(state.engine.workspaces(), cwd),
+            title: Some(crate::util::first_line(
+                &crate::transcript::clean_prompt(prompt),
+                crate::engine::MAX_TITLE_CHARS,
+            ))
+            .filter(|t| !t.is_empty()),
+            state: SessionState::Running,
+            cwd: cwd.to_path_buf(),
+            transcript_path: None,
+            entrypoint: Some("cli".to_string()),
+            started_at: now,
+            last_activity_at: now,
+            summary: None,
+            ended_at: None,
+            last_prompt_at: Some(now),
+        };
+        let store = state.engine.store();
+        if let Err(error) = store.insert_transcript_session(&session) {
+            eprintln!("mirador: cannot list a hosted session: {error}");
+        }
+        if let Err(error) = hosted::history::remember(store, session_id) {
+            eprintln!("mirador: cannot remember a hosted session: {error}");
+        }
+    }
+
+    /// A hosted session's process ended. Its `SessionEnd` hook closes it when the hooks are
+    /// connected and it left cleanly; otherwise the same end is recorded here: « Au repos »,
+    /// its pending requests expired (no process is left to answer).
+    fn close_hosted_session(&self, session_id: &str) {
+        {
+            let mut state = self.lock();
+            let Ok(Some(session)) = state.engine.store().session(session_id) else {
+                return;
+            };
+            if session.ended_at.is_some() {
+                return;
+            }
+            let raw = serde_json::json!({
+                "hook_event_name": crate::hook_event::SESSION_END,
+                "session_id": session_id,
+                "cwd": session.cwd,
+            });
+            let Ok(event) = HookEvent::parse(raw) else {
+                return;
+            };
+            match state.engine.handle(&event, None, now_ms()) {
+                Ok(outcome) => {
+                    for id in &outcome.settled {
+                        if let Some(waiter) = state.waiters.remove(id) {
+                            let _ = waiter.send(Resolution::Release);
+                        }
+                    }
+                }
+                Err(error) => eprintln!("mirador: cannot close a hosted session: {error}"),
+            }
+        }
+        self.notify();
+    }
+
+    /// Never called with the lock held: the listener may read the state right away.
+    fn notify(&self) {
+        if let Some(listener) = &self.on_change {
+            listener();
+        }
+    }
+
+    fn reply(&self, stream: &LocalStream, message: ClientMessage) {
+        let reply = match message {
+            ClientMessage::Hook { .. }
+            | ClientMessage::StatusLine { .. }
+            | ClientMessage::AnsweredInEditor => return,
+            ClientMessage::Status => self
+                .snapshot()
+                .map(|snapshot| ServerMessage::Status { snapshot }),
+            ClientMessage::Tokens => Ok(ServerMessage::Tokens {
+                sessions: lock(&self.tokens)
+                    .iter()
+                    .filter(|(_, t)| t.used.answers > 0)
+                    .map(|(id, t)| (id.clone(), t.summary()))
+                    .collect(),
+            }),
+            ClientMessage::Answer {
+                request_id,
+                answer,
+                channel,
+            } => self
+                .answer(request_id, answer, channel)
+                .map(|()| ServerMessage::Ok),
+            ClientMessage::Detect => self
+                .detect_and_store()
+                .map_err(internal)
+                .and_then(|_| self.workspaces())
+                .map(|workspaces| ServerMessage::Workspaces { workspaces }),
+            ClientMessage::SetWorkspaceStatus { id, status } => self
+                .set_workspace_status(id, status)
+                .map(|()| ServerMessage::Ok),
+            ClientMessage::SetWorkspacePinned { id, pinned } => self
+                .set_workspace_pinned(id, pinned)
+                .map(|()| ServerMessage::Ok),
+            ClientMessage::SetWorkspaceTags { id, tags } => self
+                .set_workspace_tags(id, &tags)
+                .map(|()| ServerMessage::Ok),
+            ClientMessage::ScanRoots { set } => self
+                .scan_roots(set)
+                .map(|roots| ServerMessage::ScanRoots { roots }),
+            ClientMessage::Ping => Ok(ServerMessage::Pong {
+                version: crate::VERSION.to_string(),
+            }),
+            ClientMessage::PickProject { text } => {
+                let handler = lock(&self.picker).clone();
+                match handler {
+                    Some(pick) => pick(&text).map(|text| ServerMessage::Text { text }),
+                    None => Err(
+                        "Le choix du projet tourne dans l'app Mirador, pas dans `mirador serve`."
+                            .to_string(),
+                    ),
+                }
+            }
+        };
+        let reply = reply.unwrap_or_else(|message| ServerMessage::Error { message });
+        if let Err(error) = write_message(stream, &reply) {
+            eprintln!("mirador: reply failed: {error}");
+        }
+    }
+
+    /// Records a hook event. Returns the wait when the hook must hold for a decision.
+    fn record_hook(
+        self: &Arc<Self>,
+        stream: &LocalStream,
+        raw: Value,
+        entrypoint: Option<String>,
+        host: Option<editors::HostEnv>,
+    ) -> Option<Wait> {
+        // Unreadable input: dropping the connection lets the hook leave without a decision.
+        let event = match HookEvent::parse(raw) {
+            Ok(event) => event,
+            Err(error) => {
+                eprintln!("mirador: ignored hook input: {error}");
+                return None;
+            }
+        };
+        if let Some(host) = host {
+            self.record_host(&event.session_id, &host);
+        }
+        let (outcome, wait) = {
+            let mut state = self.lock();
+            let outcome = match state.engine.handle(&event, entrypoint.as_deref(), now_ms()) {
+                Ok(outcome) => outcome,
+                Err(error) => {
+                    eprintln!("mirador: cannot record {}: {error}", event.name);
+                    return None;
+                }
+            };
+            for id in &outcome.settled {
+                if let Some(waiter) = state.waiters.remove(id) {
+                    let _ = waiter.send(Resolution::Release);
+                }
+            }
+            let wait = outcome.wait_for.map(|request_id| {
+                let (sender, receiver) = mpsc::channel();
+                state.waiters.insert(request_id, sender.clone());
+                Wait {
+                    request_id,
+                    sender,
+                    receiver,
+                }
+            });
+            (outcome, wait)
+        };
+        if outcome.unknown_folder {
+            Arc::clone(self).detect_in_background();
+        }
+        if let Some(delay) = outcome.reveal_in {
+            // The request shows once its delay is over, if it still waits: tell the app then.
+            let shared = Arc::clone(self);
+            thread::spawn(move || {
+                thread::sleep(Duration::from_millis(delay.unsigned_abs() + 50));
+                shared.notify();
+            });
+        }
+        if wait.is_none() && event.is_blocking() {
+            let _ = write_message(stream, &ServerMessage::Release);
+        }
+        self.notify();
+        wait
+    }
+
+    fn wait_for_decision(&self, stream: Arc<LocalStream>, wait: Wait) {
+        // End of stream means Claude Code stopped the hook; the hook may say first that the
+        // request was answered in the editor.
+        let watched = Arc::clone(&stream);
+        let sender = wait.sender;
+        thread::spawn(move || {
+            let mut reader = BufReader::new(&*watched);
+            loop {
+                match read_message::<ClientMessage, _>(&mut reader) {
+                    Ok(Some(ClientMessage::AnsweredInEditor)) => {
+                        let _ = sender.send(Resolution::Elsewhere);
+                        return;
+                    }
+                    Ok(Some(_)) => continue,
+                    _ => break,
+                }
+            }
+            let _ = sender.send(Resolution::Gone);
+        });
+
+        match wait.receiver.recv().unwrap_or(Resolution::Gone) {
+            Resolution::Decision(output) => {
+                if write_message(&*stream, &ServerMessage::Decision { output }).is_err() {
+                    self.forget(wait.request_id);
+                }
+            }
+            Resolution::Release => {
+                let _ = write_message(&*stream, &ServerMessage::Release);
+            }
+            Resolution::Gone => self.forget(wait.request_id),
+            Resolution::Elsewhere => self.answered_in_editor(wait.request_id),
+        }
+    }
+
+    /// The request was answered in the editor while its hook waited.
+    fn answered_in_editor(&self, id: i64) {
+        {
+            let mut state = self.lock();
+            state.waiters.remove(&id);
+            if let Err(error) = state.engine.answered_in_editor(id, now_ms()) {
+                eprintln!("mirador: cannot close request {id}: {error}");
+            }
+        }
+        self.notify();
+    }
+
+    /// The hook is gone: the request can no longer be answered from Mirador.
+    fn forget(&self, id: i64) {
+        {
+            let mut state = self.lock();
+            state.waiters.remove(&id);
+            if let Err(error) = state.engine.expire(id, now_ms()) {
+                eprintln!("mirador: cannot expire request {id}: {error}");
+            }
+        }
+        self.notify();
+    }
+
+    fn snapshot(&self) -> Result<Snapshot, String> {
+        self.lock().engine.snapshot(now_ms()).map_err(internal)
+    }
+
+    fn workspaces(&self) -> Result<Vec<Workspace>, String> {
+        self.lock().engine.store().workspaces().map_err(internal)
+    }
+
+    fn answer(&self, id: i64, answer: Answer, channel: Channel) -> Result<(), String> {
+        {
+            let mut state = self.lock();
+            let request = state
+                .engine
+                .store()
+                .request(id)
+                .map_err(internal)?
+                .ok_or_else(|| format!("Demande n° {id} introuvable."))?;
+            let waiter = state.waiters.get(&id).cloned();
+            let needs_hook = request.kind != RequestKind::Notice && answer != Answer::Release;
+            if waiter.is_none() && needs_hook {
+                return Err(format!(
+                    "La demande n° {id} n'attend plus de réponse ici : elle se traite dans l'éditeur."
+                ));
+            }
+            let output = state
+                .engine
+                .answer(id, &answer, channel, now_ms())
+                .map_err(|e| e.to_string())?;
+            if let Some(waiter) = waiter {
+                state.waiters.remove(&id);
+                let _ = waiter.send(match output {
+                    Some(output) => Resolution::Decision(output),
+                    None => Resolution::Release,
+                });
+            }
+        }
+        self.notify();
+        Ok(())
+    }
+
+    /// Where « Ouvrir dans Cursor » goes: the workspace's file or folder, else the session's
+    /// folder.
+    fn editor_target(&self, request_id: i64) -> Result<PathBuf, String> {
+        let state = self.lock();
+        let store = state.engine.store();
+        let request = store
+            .request(request_id)
+            .map_err(internal)?
+            .ok_or_else(|| format!("Demande n° {request_id} introuvable."))?;
+        let session = store
+            .session(&request.session_id)
+            .map_err(internal)?
+            .ok_or_else(|| format!("Session de la demande n° {request_id} introuvable."))?;
+        let workspace = match session.workspace_id {
+            Some(id) => store.workspace(id).map_err(internal)?,
+            None => None,
+        };
+        Ok(workspace
+            .and_then(|w| w.code_workspace.or_else(|| w.folders.first().cloned()))
+            .unwrap_or(session.cwd))
+    }
+
+    fn set_workspace_status(&self, id: i64, status: WorkspaceStatus) -> Result<(), String> {
+        self.change_workspace(id, |store| store.set_workspace_status(id, status))
+    }
+
+    fn create_workspace_for_session(&self, session_id: &str) -> Result<i64, String> {
+        let (cwd, scan_roots) = {
+            let state = self.lock();
+            let store = state.engine.store();
+            let session = store
+                .session(session_id)
+                .map_err(internal)?
+                .ok_or_else(|| "Session introuvable.".to_string())?;
+            (session.cwd, read_scan_roots(store).map_err(internal)?)
+        };
+        // The code folders of the settings hold projects: they never are one.
+        let config = DetectConfig {
+            scan_roots,
+            ..self.detect.clone()
+        };
+        let folder = detect::project_folder(&cwd);
+        let sighting = detect::Sighting {
+            path: folder.clone(),
+            kind: detect::SightingKind::Folder,
+            source: "manual".to_string(),
+            seen_at: Some(now_ms()),
+            editor_rank: None,
+        };
+        let Some(candidate) = detect::merge(vec![sighting], &config).into_iter().next() else {
+            return Err(format!(
+                "{} ne peut pas devenir un workspace : dossier personnel, dossier de code ou dossier temporaire.",
+                crate::present::tilde(&folder.to_string_lossy())
+            ));
+        };
+        let id = {
+            let mut state = self.lock();
+            let id = state
+                .engine
+                .store()
+                .add_workspace(&candidate, now_ms())
+                .map_err(internal)?;
+            state.engine.reload_workspaces().map_err(internal)?;
+            id
+        };
+        self.notify();
+        Ok(id)
+    }
+
+    fn set_workspace_pinned(&self, id: i64, pinned: bool) -> Result<(), String> {
+        self.change_workspace(id, |store| store.set_workspace_pinned(id, pinned))
+    }
+
+    fn set_workspace_tags(&self, id: i64, tags: &[String]) -> Result<(), String> {
+        self.change_workspace(id, |store| store.set_workspace_tags(id, tags))
+    }
+
+    /// Applies a change to one workspace, then attaches the sessions again and tells the app.
+    fn change_workspace(
+        &self,
+        id: i64,
+        change: impl FnOnce(&Store) -> Result<bool, StoreError>,
+    ) -> Result<(), String> {
+        {
+            let mut state = self.lock();
+            if !change(state.engine.store()).map_err(internal)? {
+                return Err(format!("Workspace n° {id} introuvable."));
+            }
+            state.engine.reload_workspaces().map_err(internal)?;
+        }
+        self.notify();
+        Ok(())
+    }
+
+    fn scan_roots(&self, set: Option<Vec<String>>) -> Result<Vec<String>, String> {
+        let state = self.lock();
+        if let Some(roots) = set {
+            let value = serde_json::to_string(&roots).unwrap_or_else(|_| "[]".into());
+            state
+                .engine
+                .store()
+                .set_setting(SCAN_ROOTS_SETTING, &value)
+                .map_err(internal)?;
+        }
+        Ok(read_scan_roots(state.engine.store())
+            .map_err(internal)?
+            .iter()
+            .map(|r| r.to_string_lossy().into_owned())
+            .collect())
+    }
+
+    fn detect_in_background(self: Arc<Self>) {
+        if self.detecting.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        thread::spawn(move || {
+            if let Err(error) = self.detect_and_store() {
+                eprintln!("mirador: workspace detection failed: {error}");
+            }
+            self.detecting.store(false, Ordering::SeqCst);
+        });
+    }
+
+    /// The app a session runs in, the first time the hook tells it (the editor's process is
+    /// looked up then, without the state's lock).
+    fn record_host(&self, session_id: &str, host: &editors::HostEnv) {
+        let known = self
+            .lock()
+            .engine
+            .store()
+            .session_hosts()
+            .is_ok_and(|hosts| hosts.contains_key(session_id));
+        if known {
+            return;
+        }
+        let all = lock(&self.editors).clone();
+        let Some(id) = editors::host_of(&all, host, editors::executable_of) else {
+            return;
+        };
+        if let Err(error) = self.lock().engine.store().set_session_host(session_id, &id) {
+            eprintln!("mirador: cannot record the app of a session: {error}");
+        }
+    }
+
+    /// Detection runs without the lock (it reads files); only saving takes it.
+    fn detect_and_store(&self) -> Result<usize, StoreError> {
+        // Editors installed or removed since: read again.
+        *lock(&self.editors) = editors::all(&self.detect.home);
+        let (roots, one_off_folders) = {
+            let state = self.lock();
+            let store = state.engine.store();
+            (
+                read_scan_roots(store)?,
+                one_off::never_workspaces(store, state.engine.home())?,
+            )
+        };
+        // The one-off folders hold no project: never proposed (`one_off`).
+        let mut excluded = self.detect.excluded.clone();
+        excluded.extend(one_off_folders);
+        let config = DetectConfig {
+            scan_roots: roots,
+            excluded,
+            ..self.detect.clone()
+        };
+        let candidates = detect::detect(&config);
+        let added = {
+            let mut state = self.lock();
+            let added = state
+                .engine
+                .store()
+                .upsert_candidates(&candidates, now_ms())?;
+            state.engine.reload_workspaces()?;
+            added
+        };
+        self.notify();
+        Ok(added)
+    }
+}
+
+fn read_scan_roots(store: &Store) -> Result<Vec<PathBuf>, StoreError> {
+    let home = crate::paths::home();
+    Ok(store
+        .setting(SCAN_ROOTS_SETTING)?
+        .and_then(|text| serde_json::from_str::<Vec<String>>(&text).ok())
+        .unwrap_or_default()
+        .into_iter()
+        .map(|root| match root.strip_prefix("~/") {
+            Some(rest) => home.join(rest),
+            None => PathBuf::from(root),
+        })
+        .collect())
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// A store failure is internal; the rest are sentences for the user.
+fn one_off_error(error: one_off::OneOffError) -> String {
+    match error {
+        one_off::OneOffError::Store(error) => internal(error),
+        other => other.to_string(),
+    }
+}
+
+fn internal(error: impl std::fmt::Display) -> String {
+    eprintln!("mirador: {error}");
+    format!("Erreur interne de Mirador : {error}")
+}

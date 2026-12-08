@@ -1,0 +1,71 @@
+//! Where Mirador keeps its data and listens. No user path is written in the code: everything
+//! derives from the system's standard folders, and two variables override them (tests, dev).
+
+use std::path::PathBuf;
+
+/// Overrides the data folder (SQLite base, and the socket on macOS).
+pub const ENV_DATA_DIR: &str = "MIRADOR_DATA_DIR";
+/// Overrides the socket: a file path on macOS and Linux, a pipe name on Windows.
+pub const ENV_SOCKET: &str = "MIRADOR_SOCKET";
+
+/// `~/Library/Application Support/Mirador` on macOS, `%APPDATA%\Mirador` on Windows,
+/// `~/.local/share/mirador` on Linux.
+pub fn data_dir() -> PathBuf {
+    if let Some(dir) = std::env::var_os(ENV_DATA_DIR) {
+        return PathBuf::from(dir);
+    }
+    let base = dirs::data_dir().unwrap_or_else(std::env::temp_dir);
+    if cfg!(target_os = "linux") {
+        base.join("mirador")
+    } else {
+        base.join("Mirador")
+    }
+}
+
+pub fn db_path() -> PathBuf {
+    data_dir().join("mirador.db")
+}
+
+/// The socket address: `<data dir>/mirador.sock` on macOS, `$XDG_RUNTIME_DIR/mirador.sock` on
+/// Linux, the pipe `\\.\pipe\mirador` on Windows.
+pub fn socket_address() -> String {
+    if let Some(addr) = std::env::var_os(ENV_SOCKET) {
+        return addr.to_string_lossy().into_owned();
+    }
+    if cfg!(windows) {
+        return "mirador".to_string();
+    }
+    let dir = if cfg!(target_os = "linux") {
+        std::env::var_os("XDG_RUNTIME_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(data_dir)
+    } else {
+        data_dir()
+    };
+    dir.join("mirador.sock").to_string_lossy().into_owned()
+}
+
+/// `~/.claude`, or `$CLAUDE_CONFIG_DIR` when Claude Code is configured to live elsewhere.
+pub fn claude_home() -> PathBuf {
+    if let Some(dir) = std::env::var_os("CLAUDE_CONFIG_DIR") {
+        return PathBuf::from(dir);
+    }
+    home().join(".claude")
+}
+
+/// `~/.claude.json` (Claude Code's own state, including the folders it ran in).
+pub fn claude_json() -> PathBuf {
+    if let Some(dir) = std::env::var_os("CLAUDE_CONFIG_DIR") {
+        return PathBuf::from(dir).join(".claude.json");
+    }
+    home().join(".claude.json")
+}
+
+/// The user's settings file, where "Brancher Claude Code" installs the hooks.
+pub fn claude_user_settings() -> PathBuf {
+    claude_home().join("settings.json")
+}
+
+pub fn home() -> PathBuf {
+    dirs::home_dir().unwrap_or_else(|| PathBuf::from("."))
+}

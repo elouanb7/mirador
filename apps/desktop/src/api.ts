@@ -1,0 +1,197 @@
+// The Tauri commands (src-tauri/src/commands.rs). Each one is called after a click or a key
+// press: nothing here answers a request on its own.
+import { invoke } from "@tauri-apps/api/core";
+import type {
+  AllowRuleView,
+  ApiKeyKind,
+  ApiKeyView,
+  AppState,
+  AttachmentView,
+  ChatMessageView,
+  ChatTarget,
+  ComposerInfoView,
+  ComposerToken,
+  ConversationLinksView,
+  ConversationList,
+  DictationSettingView,
+  DictationReviewView,
+  DictationSetupView,
+  EditorView,
+  HostedSessionView,
+  IntegrationStatus,
+  LaunchArg,
+  OneOffSettingsView,
+  PageSlice,
+  ProjectSuggestion,
+  ReplySuggestionSettingView,
+  RequestAction,
+  RequestView,
+  SessionView,
+  SettingsView,
+  SlashCommandView,
+  SplicedView,
+  Swatch,
+  TerminalDialogKind,
+  TranscriptView,
+  WorkspaceFileView,
+  WorkspaceView,
+} from "./types";
+
+export const api = {
+  state: () => invoke<AppState>("get_state"),
+
+  // Requests
+  allow: (id: number) => invoke<void>("allow", { id }),
+  allowAlways: (id: number, ruleIndex: number) => invoke<void>("allow_always", { id, ruleIndex }),
+  deny: (id: number) => invoke<void>("deny", { id }),
+  answerQuestions: (id: number, answers: Record<string, string>) => invoke<void>("answer_questions", { id, answers }),
+  openInEditor: (id: number) => invoke<void>("open_in_editor", { id }),
+
+  // Workspaces
+  workspaceRequests: (workspaceId: number) => invoke<RequestView[]>("workspace_requests", { workspaceId }),
+  workspaceSessions: (workspaceId: number) => invoke<SessionView[]>("workspace_sessions", { workspaceId }),
+  allWorkspaces: () => invoke<WorkspaceView[]>("all_workspaces"),
+  validateWorkspace: (id: number) => invoke<void>("validate_workspace", { id }),
+  ignoreWorkspace: (id: number) => invoke<void>("ignore_workspace", { id }),
+  restoreWorkspace: (id: number) => invoke<void>("restore_workspace", { id }),
+  createWorkspaceForSession: (sessionId: string) => invoke<number>("create_workspace_for_session", { sessionId }),
+  // « Ponctuelle » (core `one_off`)
+  setSessionOneOff: (sessionId: string, oneOff: boolean) => invoke<void>("set_session_one_off", { sessionId, oneOff }),
+  keepFolderOneOff: (sessionId: string) => invoke<string>("keep_folder_one_off", { sessionId }),
+  removeOneOffFolder: (path: string) => invoke<void>("remove_one_off_folder", { path }),
+  oneOffSettings: () => invoke<OneOffSettingsView>("one_off_settings"),
+  setScratchFolder: (path: string | null) => invoke<void>("set_scratch_folder", { path }),
+  normalizeShortcut: (text: string) => invoke<string>("normalize_shortcut", { text }),
+  refresh: () => invoke<void>("refresh"),
+  pinWorkspace: (id: number, pinned: boolean) => invoke<void>("pin_workspace", { id, pinned }),
+  openWorkspace: (workspaceId: number) => invoke<void>("open_workspace", { workspaceId }),
+  detectWorkspaces: () => invoke<void>("detect_workspaces"),
+  revealFolder: (folder: string) => invoke<void>("reveal_folder", { folder }),
+
+  // Command bar
+  suggestProject: (text: string) => invoke<ProjectSuggestion>("suggest_project", { text }),
+  settleProject: (text: string, modelAnswer: string | null) =>
+    invoke<ProjectSuggestion>("settle_project", { text, modelAnswer }),
+  pickWithFallback: (text: string) => invoke<string | null>("pick_with_fallback", { text }),
+  pickProject: (text: string) => invoke<ProjectSuggestion>("pick_project", { text }),
+  launch: (workspaceId: number, text: string, suggestedId: number | null) =>
+    invoke<void>("launch", { workspaceId, text, suggestedId }),
+  launchWithoutWorkspace: (text: string) => invoke<void>("launch_without_workspace", { text }),
+  openSession: (sessionId: string) => invoke<void>("open_session", { sessionId }),
+
+  // Réglages
+  updateSettings: (settings: SettingsView) => invoke<void>("update_settings", { settings }),
+  swatches: () => invoke<Swatch[]>("signal_swatches"),
+  editors: () => invoke<EditorView[]>("editors"),
+  claudeIntegration: () => invoke<IntegrationStatus>("claude_integration"),
+  connectClaudeCode: (replaceNotifications: boolean, removeOtherApps: boolean) =>
+    invoke<void>("connect_claude_code", { replaceNotifications, removeOtherApps }),
+  disconnectClaudeCode: () => invoke<void>("disconnect_claude_code"),
+  allowRules: () => invoke<AllowRuleView[]>("allow_rules"),
+  removeAllowRule: (file: string, rule: string) => invoke<void>("remove_allow_rule", { file, rule }),
+  replySuggestionSetting: () => invoke<ReplySuggestionSettingView>("reply_suggestion_setting"),
+  // « Clés API » : a key goes to the core once, to be checked and saved; it never comes back.
+  apiKeys: () => invoke<ApiKeyView[]>("api_keys"),
+  /** Checked with its provider before it is saved: waits on the network; rejects with the reason. */
+  saveApiKey: (kind: ApiKeyKind, key: string) => invoke<void>("save_api_key", { kind, key }),
+  removeApiKey: (kind: ApiKeyKind) => invoke<void>("remove_api_key", { kind }),
+  /** « Réessayer » after the system refused the keychain; true when the key could be read. */
+  retryApiKey: (kind: ApiKeyKind) => invoke<boolean>("retry_api_key", { kind }),
+  /** « Dictée » : the engines this platform offers, in the core's words. */
+  dictationSetting: () => invoke<DictationSettingView>("dictation_setting"),
+
+  // Chat
+  conversations: (launched: LaunchArg | null) => invoke<ConversationList>("chat_conversations", { launched }),
+  messages: (sessionId: string, limit: number) => invoke<ChatMessageView[]>("chat_messages", { sessionId, limit }),
+  conversationModel: (sessionId: string) => invoke<string | null>("chat_model", { sessionId }),
+  /**
+   * « Réponse proposée » : the reply to propose once Claude's turn is over (null when off, while
+   * Claude works, or on any failure). Waits a few seconds at most; nothing is sent to Claude.
+   */
+  replySuggestion: (sessionId: string) => invoke<string | null>("reply_suggestion", { sessionId }),
+  usageMissingLabel: () => invoke<string>("usage_missing_label"),
+  markSessionRead: (sessionId: string) => invoke<void>("mark_session_read", { sessionId }),
+  /** The conversation the chat shows in the focused window (null: none): the floating window leaves its requests out. */
+  setFocusedConversation: (sessionId: string | null) => invoke<void>("set_focused_conversation", { sessionId }),
+  links: (sessionId: string) => invoke<ConversationLinksView>("chat_links", { sessionId }),
+  composerInfo: (target: ChatTarget) => invoke<ComposerInfoView>("chat_composer_info", { target }),
+  chatFiles: (target: ChatTarget, query: string) => invoke<WorkspaceFileView[]>("chat_files", { target, query }),
+  chatCommands: (target: ChatTarget, query: string) => invoke<SlashCommandView[]>("chat_commands", { target, query }),
+  composeMessage: (target: ChatTarget, text: string, mentions: string[], attachments: string[]) =>
+    invoke<string>("compose_chat_message", { target, text, mentions, attachments }),
+  composerToken: (text: string, caret: number) => invoke<ComposerToken | null>("composer_token", { text, caret }),
+  inspectAttachments: (paths: string[]) => invoke<AttachmentView[]>("inspect_attachments", { paths }),
+  /** A pasted or picked file (the web view only gives its bytes): written in the temporary folder. */
+  saveAttachment: async (file: File) =>
+    invoke<AttachmentView>("save_attachment", new Uint8Array(await file.arrayBuffer()), {
+      headers: { "x-file-name": encodeURIComponent(file.name) },
+    }),
+  /** An image's bytes (a chip's thumbnail, its preview); images only. */
+  attachmentPreview: (path: string) => invoke<ArrayBuffer>("attachment_preview", { path }),
+  /** A web page in the browser, or a file still there in its app. */
+  openLink: (target: string) => invoke<void>("open_link", { target }),
+  requestContext: (sessionId: string, receivedAt: number) =>
+    invoke<string | null>("request_context", { sessionId, receivedAt }),
+  pageSlice: (total: number, pageSize: number, page: number) =>
+    invoke<PageSlice>("page_slice", { total, pageSize, page }),
+  /**
+   * « Workspaces » on « Vue d’ensemble »: what waits, then what runs, then what has an editor window
+   * open, then the rest (core `present::overview_order`); the indexes, in that order.
+   */
+  overviewOrder: (items: Array<{ waits: boolean; runs: boolean; open: boolean }>) =>
+    invoke<number[]>("overview_order", { items }),
+
+  // Sessions sans éditeur (src-tauri/src/hosted.rs): each after a click or ↩, nothing on its own.
+  /** « Lancer dans Mirador » : Claude Code in the project, the request as its first message; the session id. */
+  launchHosted: (target: ChatTarget, text: string, suggestedId: number | null) =>
+    invoke<string>("launch_hosted", { target, text, suggestedId }),
+  hostedSession: (sessionId: string) => invoke<HostedSessionView | null>("hosted_session", { sessionId }),
+  sendToHosted: (sessionId: string, text: string) => invoke<void>("send_to_hosted", { sessionId, text }),
+  interruptHosted: (sessionId: string) => invoke<void>("interrupt_hosted", { sessionId }),
+  answerHostedDialog: (sessionId: string, kind: TerminalDialogKind, action: number) =>
+    invoke<void>("answer_hosted_dialog", { sessionId, kind, action }),
+  stopHosted: (sessionId: string) => invoke<void>("stop_hosted", { sessionId }),
+  resumeHostedInEditor: (sessionId: string) => invoke<void>("resume_hosted_in_editor", { sessionId }),
+
+  // Dictée (src-tauri/src/dictation.rs): the text goes into the field, never sent.
+  dictationSetup: () => invoke<DictationSetupView>("dictation_setup"),
+  dictationStart: () => invoke<void>("dictation_start"),
+  dictationLevel: () => invoke<number>("dictation_level"),
+  /** The microphone stops; the engine's text, or why there is none. Waits on the network. */
+  dictationStop: (language: string) => invoke<TranscriptView>("dictation_stop", { language }),
+  dictationCancel: () => invoke<void>("dictation_cancel"),
+  dictationReview: (text: string) => invoke<DictationReviewView>("dictation_review", { text }),
+  dictationInsert: (draft: string, start: number, end: number, text: string) =>
+    invoke<SplicedView>("dictation_insert", { draft, start, end, text }),
+  dictationAppend: (draft: string, text: string) => invoke<string>("dictation_append", { draft, text }),
+  dictationReplace: (draft: string, start: number, end: number, expected: string, text: string) =>
+    invoke<SplicedView | null>("dictation_replace", { draft, start, end, expected, text }),
+
+  // Windows
+  showMain: () => invoke<void>("show_main"),
+  hideFloat: () => invoke<void>("hide_float"),
+  fitFloat: (height: number) => invoke<void>("fit_float", { height }),
+};
+
+/** Sends what the user clicked on a request card. */
+export function performRequest(request: RequestView, action: RequestAction): Promise<void> {
+  switch (action.type) {
+    case "allow":
+      return api.allow(request.id);
+    case "always":
+      return api.allowAlways(request.id, action.rule);
+    case "deny":
+      return api.deny(request.id);
+    case "answer":
+      return api.answerQuestions(request.id, action.answers);
+    case "open":
+      return api.openInEditor(request.id);
+  }
+}
+
+/** A command's error as a sentence: the core's errors are already written for the user. */
+export function errorText(error: unknown): string {
+  if (typeof error === "string") return error;
+  if (error instanceof Error) return error.message;
+  return String(error);
+}

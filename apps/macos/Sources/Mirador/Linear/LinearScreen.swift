@@ -1,0 +1,262 @@
+import AppKit
+import MiradorCore
+import SwiftUI
+import WebKit
+
+/// The Linear page in the window: reads the model's Linear state and runs the clicks
+/// (« Lancer avec Claude » waits for the editor and Linear, off the main thread).
+struct LinearScreen: View {
+    /// nil: no core (the page says where the key goes).
+    let model: (any LinearModel)?
+    let onOpenSettings: () -> Void
+    /// A sentence at the bottom of the window.
+    let onToast: (String) -> Void
+
+    @State private var fallbackLayout: LinearLayout = .board
+
+    var body: some View {
+        if let model {
+            page(model, state: model.linear)
+        } else {
+            LinearPage(board: nil, layout: $fallbackLayout, workspaces: [], actions: LinearActions(openSettings: onOpenSettings)) {
+                EmptyView()
+            }
+        }
+    }
+
+    private func page(_ model: any LinearModel, state: LinearState) -> some View {
+        let actions = actions(model, state: state)
+        return LinearPage(
+            board: state.board,
+            layout: Binding(get: { state.layout }, set: { state.layout = $0 }),
+            workspaces: model.workspaces,
+            picks: state.picks,
+            launching: state.launching,
+            actions: actions
+        ) {
+            LinearWebTab(
+                page: state.webPage(),
+                state: state,
+                workspaces: model.workspaces,
+                picks: state.picks,
+                launching: state.launching,
+                actions: actions,
+                lookup: { await model.linearIssue(identifier: $0) }
+            )
+        }
+    }
+
+    private func actions(_ model: any LinearModel, state: LinearState) -> LinearActions {
+        LinearActions(
+            pick: { issueId, workspaceId in state.picks[issueId] = workspaceId },
+            launch: { issue, workspaceId in
+                guard !state.launching.contains(issue.id) else { return }
+                state.launching.insert(issue.id)
+                Task {
+                    let message = await model.launchLinearIssue(issue.id, in: workspaceId)
+                    state.launching.remove(issue.id)
+                    state.picks[issue.id] = nil
+                    if let message { onToast(message) }
+                }
+            },
+            openSession: { sessionId in Task { await model.openSession(sessionId) } },
+            showInLinear: { url in
+                guard let url = URL(string: url) else { return }
+                state.layout = .web
+                _ = state.webPage().load(url)
+            },
+            openInBrowser: { url in
+                if let url = URL(string: url) { NSWorkspace.shared.open(url) }
+            },
+            refresh: { model.refreshLinear() },
+            openSettings: onOpenSettings
+        )
+    }
+}
+
+/// Linear itself, in a web view signed in with the user's own Linear session (cahier des
+/// charges, « Linear intégré »). On an issue's page, the core reads its identifier in the
+/// address, and « Lancer avec Claude » floats over the page.
+struct LinearWebTab: View {
+    let page: WebPage
+    /// Back, forward, reload, sign out.
+    var state: LinearState?
+    let workspaces: [WorkspaceView]
+    let picks: [String: Int64]
+    let launching: Set<String>
+    let actions: LinearActions
+    /// The issue for an identifier (may read Linear).
+    let lookup: (String) async -> LinearIssueView?
+
+    @State private var issue: LinearIssueView?
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if let state {
+                LinearWebBar(page: page, state: state)
+                Rectangle().fill(Palette.line).frame(height: 0.5)
+            }
+            webView
+        }
+    }
+
+    private var webView: some View {
+        WebView(page)
+            .webViewBackForwardNavigationGestures(.enabled)
+            .overlay(alignment: .bottom) {
+                if let issue {
+                    LinearLaunchBar(
+                        issue: issue,
+                        workspaces: workspaces,
+                        picked: picks[issue.id],
+                        isLaunching: launching.contains(issue.id),
+                        actions: actions
+                    )
+                    .padding(.bottom, 18)
+                    .padding(.horizontal, Theme.Space.s6)
+                    .transition(.opacity.combined(with: .move(edge: .bottom)))
+                }
+            }
+            .animation(.easeOut(duration: 0.2), value: issue?.id)
+            // Again when the address changes, and once a launch is over (the issue moved).
+            .task(id: LookupKey(url: page.url, launching: launching)) {
+                guard let address = page.url?.absoluteString,
+                      let identifier = linearIssueIdentifier(url: address)
+                else {
+                    issue = nil
+                    return
+                }
+                if issue?.identifier != identifier { issue = nil }
+                let found = await lookup(identifier)
+                guard !Task.isCancelled else { return }
+                issue = found
+            }
+    }
+
+    private struct LookupKey: Equatable {
+        var url: URL?
+        var launching: Set<String>
+    }
+}
+
+/// Above the embedded Linear: back, forward, reload, where the page is, and a way out of a
+/// wrong sign-in (« Effacer la connexion »).
+struct LinearWebBar: View {
+    let page: WebPage
+    let state: LinearState
+
+    @State private var confirmsSignOut = false
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Button(action: state.goBack) {
+                Image(systemName: "chevron.left")
+            }
+            .disabled(page.backForwardList.backList.isEmpty)
+            .help("Page précédente")
+            .accessibilityLabel("Page précédente")
+            Button(action: state.goForward) {
+                Image(systemName: "chevron.right")
+            }
+            .disabled(page.backForwardList.forwardList.isEmpty)
+            .help("Page suivante")
+            .accessibilityLabel("Page suivante")
+            Button(action: state.reload) {
+                Image(systemName: page.isLoading ? "xmark" : "arrow.clockwise")
+            }
+            .help(page.isLoading ? "Arrêter" : "Recharger")
+            .accessibilityLabel(page.isLoading ? "Arrêter" : "Recharger")
+
+            Text(address)
+                .font(.calloutText)
+                .foregroundStyle(Palette.ink3)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.leading, 4)
+
+            Button {
+                if let url = page.url { NSWorkspace.shared.open(url) }
+            } label: {
+                Label("Ouvrir dans le navigateur", systemImage: "safari")
+            }
+            .disabled(page.url == nil)
+            .help("Ouvre cette page dans le navigateur par défaut (une autre session Linear que celle de Mirador).")
+            Menu {
+                Button("Accueil de Linear", systemImage: "house", action: state.goHome)
+                Divider()
+                Button("Effacer la connexion…", systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) {
+                    confirmsSignOut = true
+                }
+            } label: {
+                Image(systemName: "ellipsis")
+            }
+            .menuStyle(.button)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .help("Plus")
+            .accessibilityLabel("Plus")
+        }
+        .buttonStyle(.window(.quiet, size: .sm))
+        .padding(.horizontal, Theme.Space.s4)
+        .padding(.vertical, 6)
+        .alert("Effacer la connexion à Linear ?", isPresented: $confirmsSignOut) {
+            Button("Effacer", role: .destructive) {
+                Task { await state.signOut() }
+            }
+            Button("Annuler", role: .cancel) {}
+        } message: {
+            Text("Mirador oublie la session Linear et le compte Google de sa vue intégrée, puis revient à la page de connexion. Les navigateurs ne sont pas touchés ; la clé API reste.")
+        }
+    }
+
+    /// `linear.app/acme/issue/ACM-12`, without the scheme.
+    private var address: String {
+        guard let url = page.url else { return "" }
+        let host = url.host() ?? ""
+        let path = url.path()
+        return path == "/" ? host : host + path
+    }
+}
+
+/// The bar over an issue's page in the embedded Linear: its identifier and title, its
+/// workspace, « Lancer avec Claude » (or where it stands).
+struct LinearLaunchBar: View {
+    let issue: LinearIssueView
+    let workspaces: [WorkspaceView]
+    var picked: Int64?
+    var isLaunching = false
+    var actions = LinearActions()
+
+    var body: some View {
+        HStack(spacing: Theme.Space.s3) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text("\(issue.identifier) · \(issue.stateLabel)")
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundStyle(Palette.ink2)
+                    .lineLimit(1)
+                Text(issue.title)
+                    .font(.bodyStrong)
+                    .foregroundStyle(Palette.ink)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+            .frame(maxWidth: 360, alignment: .leading)
+            // The workspace chip and « Lancer avec Claude ».
+            LinearIssueAction(
+                issue: issue,
+                workspaces: workspaces,
+                picked: picked,
+                isLaunching: isLaunching,
+                actions: actions,
+                prominent: true
+            )
+            .fixedSize()
+        }
+        .padding(.vertical, 10)
+        .padding(.leading, Theme.Space.s4)
+        .padding(.trailing, Theme.Space.s3)
+        .windowOverlay(radius: Theme.Radius.xl)
+        .frame(maxWidth: 760)
+    }
+}

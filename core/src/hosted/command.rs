@@ -1,0 +1,183 @@
+//! The command line of a hosted session: the user's own `claude`, interactive (no `-p`, no
+//! Agent SDK), in the project's folder, with the user's login environment.
+
+use super::HostedError;
+use std::ffi::OsStr;
+use std::path::{Path, PathBuf};
+
+/// What to start in the pseudo-terminal. The integration tests start a harmless program with
+/// it instead of `claude`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Spawn {
+    /// The session id Claude Code is told to use: how Mirador links the process to its
+    /// transcript and to the hooks' events.
+    pub session_id: String,
+    pub program: PathBuf,
+    pub args: Vec<String>,
+    pub cwd: PathBuf,
+    /// The whole environment (nothing else is inherited).
+    pub env: Vec<(String, String)>,
+}
+
+/// A new session id: Claude Code takes any UUID (`claude --session-id <uuid>`, read in
+/// `claude --help`, version 2.1.336).
+pub fn new_session_id() -> String {
+    uuid::Uuid::new_v4().to_string()
+}
+
+/// `claude --session-id <id> -- <prompt>`: an interactive session (the REPL Claude Code shows
+/// in a terminal) that submits the user's first message itself once it is ready, after its own
+/// setup screens (folder trust, first run). Passing it there rather than typing it means
+/// nothing can land in one of those screens by mistake. `--` keeps a message that starts with
+/// `-` from being read as an option.
+pub fn claude_args(session_id: &str, prompt: &str) -> Vec<String> {
+    vec![
+        "--session-id".to_string(),
+        session_id.to_string(),
+        "--".to_string(),
+        prompt.to_string(),
+    ]
+}
+
+/// Variables that must not reach the hosted session: a parent Claude Code (`claude` refuses
+/// to nest), an editor or terminal Mirador itself was started from (the hook would take the
+/// session for theirs), the shell's own folder.
+const DROPPED: [&str; 14] = [
+    "CLAUDECODE",
+    "CLAUDE_CODE_ENTRYPOINT",
+    "CLAUDE_CODE_SSE_PORT",
+    "ENABLE_IDE_INTEGRATION",
+    "TERM_PROGRAM",
+    "TERM_PROGRAM_VERSION",
+    "TERM_SESSION_ID",
+    "TERMINAL_EMULATOR",
+    "ITERM_SESSION_ID",
+    "TMUX",
+    "STY",
+    "PWD",
+    "OLDPWD",
+    "SHLVL",
+];
+const DROPPED_PREFIXES: [&str; 2] = ["VSCODE_", "CURSOR_"];
+
+/// The session's environment: the login environment without [`DROPPED`], as a terminal that
+/// draws in 256 colors.
+pub fn session_env(base: impl IntoIterator<Item = (String, String)>) -> Vec<(String, String)> {
+    let mut env: Vec<(String, String)> = base
+        .into_iter()
+        .filter(|(key, _)| {
+            !key.is_empty()
+                && key != "_"
+                && !DROPPED.contains(&key.as_str())
+                && !DROPPED_PREFIXES.iter().any(|p| key.starts_with(p))
+                && key != "TERM"
+                && key != "COLORTERM"
+        })
+        .collect();
+    env.push(("TERM".into(), "xterm-256color".into()));
+    env.push(("COLORTERM".into(), "truecolor".into()));
+    env.sort();
+    env.dedup_by(|a, b| a.0 == b.0);
+    env
+}
+
+/// The `claude` of this machine: in the login environment's `PATH` first, then where the
+/// installers put it (`picker::haiku::claude_candidates`).
+pub fn find_claude(path_var: Option<&OsStr>, home: &Path) -> Option<PathBuf> {
+    crate::picker::haiku::claude_candidates(home, path_var)
+        .into_iter()
+        .find(|candidate| candidate.is_file())
+}
+
+/// Everything to start Claude Code for `prompt` in `folder`. Reads the login environment the
+/// first time (up to a few seconds): call it off the interface's thread.
+pub fn claude_spawn(folder: &Path, prompt: &str) -> Result<Spawn, HostedError> {
+    if !folder.is_dir() {
+        return Err(HostedError::NoFolder(folder.to_path_buf()));
+    }
+    let base = super::login_env::login_environment();
+    let path_var = base
+        .iter()
+        .find(|(key, _)| key == "PATH")
+        .map(|(_, value)| std::ffi::OsString::from(value));
+    let program = find_claude(path_var.as_deref(), &crate::paths::home())
+        .ok_or(HostedError::ClaudeCodeMissing)?;
+    let session_id = new_session_id();
+    Ok(Spawn {
+        args: claude_args(&session_id, prompt),
+        session_id,
+        program,
+        cwd: folder.to_path_buf(),
+        env: session_env(base),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_command_line_is_interactive() {
+        let args = claude_args("0a1b", "-v ? Corrige le bug");
+        assert_eq!(args, ["--session-id", "0a1b", "--", "-v ? Corrige le bug"]);
+        assert!(
+            !args.iter().any(|a| a == "-p" || a == "--print"),
+            "never -p"
+        );
+        let id = new_session_id();
+        assert!(uuid::Uuid::parse_str(&id).is_ok() && id.len() == 36);
+        assert_ne!(id, new_session_id());
+    }
+
+    #[test]
+    fn the_environment_leaves_out_what_would_mislead() {
+        let base = [
+            ("PATH", "/opt/homebrew/bin:/usr/bin"),
+            ("HOME", "/Users/someone"),
+            ("CLAUDECODE", "1"),
+            ("VSCODE_PID", "42"),
+            ("TERM_PROGRAM", "iTerm.app"),
+            ("TERM", "dumb"),
+            ("PWD", "/Users/someone"),
+            ("_", "/usr/bin/env"),
+            ("ANTHROPIC_BASE_URL", "https://example.invalid"),
+        ]
+        .map(|(k, v)| (k.to_string(), v.to_string()));
+        let env = session_env(base);
+        let get = |key: &str| env.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_str());
+        assert_eq!(get("PATH"), Some("/opt/homebrew/bin:/usr/bin"));
+        assert_eq!(
+            get("ANTHROPIC_BASE_URL"),
+            Some("https://example.invalid"),
+            "the user's own settings stay"
+        );
+        assert_eq!(get("TERM"), Some("xterm-256color"));
+        assert_eq!(get("COLORTERM"), Some("truecolor"));
+        for gone in ["CLAUDECODE", "VSCODE_PID", "TERM_PROGRAM", "PWD", "_"] {
+            assert_eq!(get(gone), None, "{gone}");
+        }
+    }
+
+    #[test]
+    fn finds_claude_in_the_path_first() {
+        let dir = tempfile::tempdir().unwrap();
+        let bin = dir.path().join("bin");
+        std::fs::create_dir(&bin).unwrap();
+        let claude = bin.join(format!("claude{}", std::env::consts::EXE_SUFFIX));
+        std::fs::write(&claude, "").unwrap();
+        let path = std::env::join_paths([bin.clone()]).unwrap();
+        assert_eq!(find_claude(Some(&path), dir.path()), Some(claude));
+        assert_eq!(
+            find_claude(None, &dir.path().join("nobody")).filter(|p| p.starts_with(dir.path())),
+            None
+        );
+    }
+
+    #[test]
+    fn a_missing_folder_is_refused() {
+        assert!(matches!(
+            claude_spawn(Path::new("/nonexistent/mirador-hosted"), "Bonjour"),
+            Err(HostedError::NoFolder(_))
+        ));
+    }
+}

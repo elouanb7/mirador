@@ -1,0 +1,64 @@
+{
+  "data": {
+    "issues": {
+      "nodes": [
+        {
+          "id": "issue-142",
+          "identifier": "ELO-142",
+          "title": "Ajouter le scope studio au portail",
+          "url": "https://linear.app/atelier/issue/ELO-142/ajouter-le-scope-studio-au-portail",
+          "branchName": "elouan/elo-142-ajouter-le-scope-studio",
+          "state": {"name": "Todo", "type": "unstarted"},
+          "team": {"id": "team-elo", "key": "ELO", "name": "Elouan"},
+          "project": {"id": "project-portail", "name": "Portail client"},
+          "labels": {"nodes": [{"name": "claude"}, {"name": "Feature"}]},
+          "attachments": {"nodes": []}
+        },
+        {
+          "id": "issue-143",
+          "identifier": "ELO-143",
+          "title": "Export USB des réponses de la borne",
+          "url": "https://linear.app/atelier/issue/ELO-143/export-usb",
+          "branchName": "elouan/elo-143-export-usb",
+          "state": {"name": "Backlog", "type": "backlog"},
+          "team": {"id": "team-elo", "key": "ELO", "name": "Elouan"},
+          "project": null,
+          "labels": {"nodes": [{"name": "claude"}]},
+          "attachments": {"nodes": []}
+        },
+        {
+          "id": "issue-jal-12",
+          "identifier": "JAL-12",
+          "title": "Refresh token OIDC du studio",
+          "url": "https://linear.app/atelier/issue/JAL-12/refresh-token-oidc",
+          "branchName": "elouan/jal-12-refresh-token",
+          "state": {"name": "In Review", "type": "started"},
+          "team": {"id": "team-jal", "key": "JAL", "name": "Jalon"},
+          "project": null,
+          "labels": {"nodes": [{"name": "Claude"}]},
+          "attachments": {"nodes": [{"url": "https://github.com/atelier/portail/pull/12"}]}
+        },
+        {
+          "id": "issue-broken",
+          "identifier": "ELO-1",
+          "title": "Sans état",
+          "url": "https://linear.app/atelier/issue/ELO-1",
+          "team": {"id": "team-elo", "key": "ELO", "name": "Elouan"}
+        },
+        {
+          "id": "issue-mir-7",
+          "identifier": "MIR-7",
+          "title": "Corriger la synthèse des sessions",
+          "url": "https://linear.app/atelier/issue/MIR-7/corriger-la-synthese",
+          "branchName": "elouan/mir-7-synthese",
+          "state": {"name": "In Progress", "type": "started"},
+          "team": {"id": "team-mir", "key": "MIR", "name": "Mirador"},
+          "project": null,
+          "labels": {"nodes": [{"name": "claude"}]},
+          "attachments": {"nodes": [{"url": "https://www.figma.com/file/abc/maquette"}]}
+        }
+      ],
+      "pageInfo": {"hasNextPage": true, "endCursor": "cursor-2"}
+    }
+  }
+}

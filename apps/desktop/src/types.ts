@@ -1,0 +1,684 @@
+// The JSON the Tauri shell sends (src-tauri/src/views.rs): the core's ready-to-draw views.
+// Every word below comes from the core; the interface only lays them out.
+
+export type RequestKind = "permission" | "question" | "notice";
+export type SessionState = "running" | "waiting" | "review" | "idle" | "error";
+export type WorkspaceStatus = "suggested" | "validated" | "ignored";
+export type Appearance = "auto" | "light" | "dark";
+export type AllowButtonStyle = "color" | "ink";
+/** VS Code and its forks (the Claude Code extension), JetBrains IDEs, terminals. */
+export type EditorFamily = "vscode" | "jetbrains" | "terminal";
+export type FallbackPicker = "off" | "ollama" | "haiku";
+export type Platform = "windows" | "linux" | "macos";
+
+export interface QuestionView {
+  question: string;
+  header: string | null;
+  /** The labels, in order: what an answer sends back. */
+  options: string[];
+  multiSelect: boolean;
+  /** Each option with its explanation and preview, same order as `options`. */
+  details: QuestionOptionView[];
+}
+
+/** An option as Claude Code shows it: label, explanation, optional preview (ASCII mockup, code). */
+export interface QuestionOptionView {
+  label: string;
+  description: string | null;
+  preview: string | null;
+}
+
+export interface RequestView {
+  id: number;
+  kind: RequestKind;
+  /** « Projet · session ». */
+  label: string;
+  workspaceId: number | null;
+  /** The workspace's name, or « Non classé ». */
+  project: string;
+  session: string | null;
+  /** « Claude veut lancer une commande. » */
+  sentence: string;
+  /** The command, the file, the URL: shown as code, never cut. */
+  detail: string | null;
+  questions: QuestionView[];
+  /** Rules « Toujours » can add: « Bash(npm test) · ce projet ». */
+  rules: string[];
+  fromSubagent: boolean;
+  receivedAt: number;
+  /** « il y a 4 min ». */
+  receivedLabel: string;
+  /** Where « Ouvrir » takes it: its session's app (« Cursor », « Kiro »). */
+  opensIn: string;
+  /** Its session, to find the session's figures. */
+  sessionId: string;
+  /** The tool Claude wants to use (« Bash », « Edit »), for a permission. */
+  tool: string | null;
+  /** « COO·TOURNÉES », or the folder's for « Non classé ». */
+  callsign: string;
+}
+
+export interface SessionView {
+  sessionId: string;
+  workspaceId: number | null;
+  label: string;
+  state: SessionState;
+  stateLabel: string;
+  summary: string | null;
+  lastActivityAt: number;
+  /** « il y a 5 min », from the core. */
+  lastActivityLabel: string;
+  inEditor: boolean;
+  /** Where it runs, `~/…` under the home folder. */
+  folder: string;
+  /** The tokens it used; null before the first answer (or without a transcript). */
+  tokens: SessionTokensView | null;
+  /** The app it runs in, when the hook told it: « Cursor », « Windsurf ». */
+  hostName: string | null;
+  /** Where « Ouvrir » takes it: « Kiro » in « Ouvrir dans Kiro ». */
+  opensIn: string;
+  /** Its workspace's callsign (« COO·TOURNÉES »), or its folder's for « Non classé ». */
+  callsign: string;
+  /** No workspace covers it and the user set it apart from « Non classé » (« Ponctuelle »). */
+  oneOff: boolean;
+  /** When it started (ms); 0 when unknown. */
+  startedAt: number;
+  /** « 1 h 25 »: to now while it works, to its last activity once it rests. */
+  durationLabel: string | null;
+  /** « 18:20 ». */
+  lastActivityClock: string;
+}
+
+export interface SessionTokensView {
+  /** Every token of the conversation, subagents included. */
+  total: number;
+  /** « 1,2 M tokens ». */
+  totalLabel: string;
+  context: number | null;
+  /** « contexte 84 k ». */
+  contextLabel: string | null;
+  /** The breakdown, as a sentence. */
+  detail: string;
+  /** « ≈ 412,30 $ au tarif de l'API ». */
+  costLabel: string;
+  /** Model by model, kind by kind. */
+  costLines: TokenCostLineView[];
+  /** What the API-equivalent cost means, and the date of the prices. */
+  costNote: string;
+  /** « 18,4 M », for a box of figures. */
+  totalShort: string;
+  /** « 142 k ». */
+  contextShort: string | null;
+  /** « ≈ 31,20 $ ». */
+  costShort: string;
+  /** The model that cost the most: « Opus 5.5 ». */
+  model: string | null;
+}
+
+export interface TokenCostLineView {
+  /** « Opus 5.5 · cache lu ». */
+  label: string;
+  /** « 1,1 M ». */
+  amount: string;
+  /** « 0,22 $ ». */
+  cost: string;
+}
+
+/** An editor Mirador knows (Réglages › Éditeurs, first setup). */
+export interface EditorView {
+  /** `cursor`, `vscode`, `windsurf`…: what `SettingsView.editor` and `editors` hold. */
+  id: string;
+  /** « Cursor », « VS Code ». */
+  name: string;
+  family: EditorFamily;
+  /** Found on this machine. */
+  installed: boolean;
+  /** The Claude Code extension is installed in it. */
+  claudeExtension: boolean;
+  /** New sessions can start there with a prompt filled in. */
+  canLaunch: boolean;
+  bundleIdentifier: string | null;
+}
+
+export interface ProjectStatusView {
+  done: string[];
+  toValidate: string[];
+  next: string[];
+  blockers: string[];
+  updatedAt: number | null;
+  /** « il y a 2 h », from the core. */
+  updatedLabel: string | null;
+}
+
+export interface WorkspaceView {
+  id: number;
+  name: string;
+  client: string | null;
+  /** « COO·TOURNÉES ». */
+  callsign: string;
+  reposLabel: string;
+  /** Its folders' names alone: « portail · studio ». */
+  foldersLabel: string;
+  /** Place in the sidebar (0 first): by activity, then by name (the core's order). */
+  sidebarRank: number;
+  folders: string[];
+  /** The user's tags (« Freelance »), as given. */
+  tags: string[];
+  status: WorkspaceStatus;
+  statusLabel: string;
+  state: SessionState;
+  stateLabel: string;
+  waitingCount: number;
+  runningCount: number;
+  /** « 2 demandes », « 2 en cours », or the state's word: the card's badge. */
+  badgeLabel: string;
+  lastLine: string;
+  lastOpenedAt: number | null;
+  /** « 18:20 ». */
+  lastOpenedClock: string | null;
+  /** « 15:07 » today, « hier », « avant-hier », « il y a 3 jours »; « — » when never. */
+  activityLabel: string;
+  pinned: boolean;
+  /** The editor it opens in: its latest session's, else the default one (« Cursor »). */
+  editorName: string;
+  /** `cursor`, `windsurf`… */
+  editorId: string;
+  editorBundleIdentifier: string | null;
+  /** Where a new session starts (« Lancer dans Cursor »). */
+  launchEditorName: string;
+  projectStatus: ProjectStatusView | null;
+}
+
+export interface CoreSnapshot {
+  pending: RequestView[];
+  sessions: SessionView[];
+  pendingLabel: string;
+  runningCount: number;
+  /** « 3 en cours », only when some run. */
+  runningLabel: string | null;
+  reviewCount: number;
+  /** « 1 à relire », only when some wait for a review. */
+  reviewLabel: string | null;
+}
+
+export interface SettingsView {
+  appearance: Appearance;
+  signalColor: string | null;
+  allowButtonStyle: AllowButtonStyle;
+  /** « Verre » : « Aussi le contenu » (true) or « Barres seulement ». */
+  glassContent: boolean;
+  notchOpenOnHover: boolean;
+  notchHoverDelayMs: number;
+  notchSound: boolean;
+  notchCards: number;
+  globalShortcut: string;
+  /** The editor new sessions open in (`EditorView.id`). */
+  editor: string;
+  /** The editors chosen at setup; empty: every one found with the Claude Code extension. */
+  editors: string[];
+  /** The first setup was gone through (or skipped). */
+  setupDone: boolean;
+  historyDays: number;
+  launchAtLogin: boolean;
+  showInDock: boolean;
+  showInMenuBar: boolean;
+  fallbackPicker: FallbackPicker;
+  ollamaModel: string;
+  /** « Quotas demandés à Claude Code ». */
+  usageFromClaudeCode: boolean;
+  /** « Réponse proposée » : at the end of Claude's turn, a reply to send (Jev, Claude Haiku). */
+  suggestReplies: boolean;
+  /** « Masquer les workspaces au repos » : the sidebar drops them (pinned and open ones stay). */
+  sidebarHideIdle: boolean;
+  /** « Sessions sans éditeur (essai) » : the chat can start Claude Code in a terminal of Mirador. */
+  hostedSessions: boolean;
+  /** « Dictée » : the engine chosen. Apple's is the stored default, offered on the Mac only. */
+  dictationEngine: DictationEngine;
+  /** « Relecture par Haiku » : Claude Haiku corrects the dictated text (with an Anthropic key). */
+  dictationReview: boolean;
+}
+
+/** « Réponse proposée » in Réglages, in the core's words: what leaves the machine, with which key. */
+export interface ReplySuggestionSettingView {
+  title: string;
+  detail: string;
+  /** A TypeSafe or Anthropic key is saved: the switch can be turned on. */
+  available: boolean;
+}
+
+/** Who turns the chat's dictation into text (core `dictation::Engine`). */
+export type DictationEngine = "apple" | "elevenlabs" | "wispr_flow";
+
+/** A key of « Clés API » (Linear's is not offered on this platform). */
+export type ApiKeyKind = "anthropic" | "typesafe" | "elevenlabs" | "wisprflow";
+
+/** A key in « Clés API », in the core's words. Never the key itself: only whether one is saved. */
+export interface ApiKeyView {
+  kind: ApiKeyKind;
+  name: string;
+  /** What it is for, and what leaves the machine with it. */
+  purpose: string;
+  saved: boolean;
+  /** In the keychain, but the system refused to hand it over: « Réessayer ». */
+  locked: boolean;
+  /** « Enregistrée dans le trousseau. », « Aucune clé. », or the last failure with it. */
+  status: string;
+  /** The provider's page where a key is created (https only). */
+  whereToGet: string | null;
+  /** « Créer une clé », « Demander l’accès ». */
+  getKeyLabel: string;
+}
+
+/** An engine in « Dictée », in the core's words. */
+export interface DictationEngineView {
+  engine: DictationEngine;
+  name: string;
+  /** What it is, what leaves the machine, and the key when it is missing. */
+  detail: string;
+  /** Its key is saved. */
+  available: boolean;
+  /** The key it needs, for « Enregistrer la clé ». */
+  key: ApiKeyKind | null;
+}
+
+/** « Dictée » in Réglages: the engines this platform offers, then « Relecture par Haiku ». */
+export interface DictationSettingView {
+  engines: DictationEngineView[];
+  /** The engine in use here; null before a cloud engine is chosen (none is chosen for the user). */
+  chosen: DictationEngine | null;
+  reviewTitle: string;
+  reviewDetail: string;
+  /** An Anthropic key is saved. */
+  reviewAvailable: boolean;
+  superwhisperNote: string;
+}
+
+export interface SignalPalette {
+  signal: string;
+  onSignal: string;
+  signalSoft: string;
+  signalText: string;
+}
+
+export interface Swatch {
+  name: string;
+  hex: string;
+}
+
+export interface AppState {
+  /** Why the core could not start (another Mirador owns the socket…); nothing else is set then. */
+  startError: string | null;
+  snapshot: CoreSnapshot;
+  /**
+   * The session whose conversation the chat shows in the focused main window: its requests are
+   * answered there, the floating window leaves them out (and makes no sound for them).
+   */
+  focusedConversation: string | null;
+  /** The floating window's count without them: « Aucune demande », « 2 demandes ». */
+  notchPendingLabel: string;
+  workspaces: WorkspaceView[];
+  settings: SettingsView | null;
+  /** `accent`: the accent from the same « Couleur » as the signal, light then dark. */
+  palettes: { light: SignalPalette; dark: SignalPalette; accent: [SignalPalette, SignalPalette] | null };
+  /** The default editor's name (« Cursor »), for what belongs to no workspace. */
+  editorLabel: string;
+  /** The global shortcut as this system writes it: « Ctrl + Alt + Espace ». */
+  shortcutLabel: string;
+  /** Why the global shortcut could not be registered, when it could not. */
+  shortcutError: string | null;
+  platform: Platform;
+  /** « lundi 7 décembre ». */
+  dayLabel: string;
+  /** « Forfait Claude »; null when the core has no reading. */
+  usage: UsageView | null;
+}
+
+export interface UsageWindowView {
+  /** « 5 heures », « Semaine ». */
+  name: string;
+  /** 0 to 100. */
+  usedPercent: number | null;
+  /** « 42 % ». */
+  percentLabel: string | null;
+  /** « Reprise à 16:00 ». */
+  resetLabel: string | null;
+  /** « 42 % · reprise à 16:00 », the whole line. */
+  detail: string;
+}
+
+export interface UsageView {
+  windows: UsageWindowView[];
+  /** The plan's usage page on claude.ai, opened by a click on the usage. */
+  pageUrl: string;
+}
+
+export interface WorkspaceChoice {
+  id: number;
+  name: string;
+  client: string | null;
+}
+
+export interface ProjectSuggestion {
+  chosen: number | null;
+  choices: WorkspaceChoice[];
+}
+
+export interface IntegrationStatus {
+  settingsPath: string;
+  readable: boolean;
+  installed: boolean;
+  upToDate: boolean;
+  otherApps: string[];
+  foreignNotifications: string[];
+  label: string;
+  /** The `mirador-hook` this app would install; null when it is missing from the install. */
+  hookPath: string | null;
+}
+
+export interface AllowRuleView {
+  rule: string;
+  scopeLabel: string;
+  project: string | null;
+  file: string;
+}
+
+/** What the user asked for on a request card. Mirador never answers without one of these. */
+export type RequestAction =
+  | { type: "allow" }
+  | { type: "always"; rule: number }
+  | { type: "deny" }
+  | { type: "answer"; answers: Record<string, string> }
+  | { type: "open" };
+
+// MARK: - Chat (src-tauri/src/chat.rs)
+
+/** A conversation of the chat's list: a Claude Code session. */
+export interface ConversationView {
+  sessionId: string;
+  workspaceId: number | null;
+  /** The workspace's name, « Ponctuelle » or « Non classé ». */
+  workspaceName: string;
+  /** No workspace covers it and the user set it apart from « Non classé ». */
+  oneOff: boolean;
+  /** The first prompt, shortened, or « Session sans titre ». */
+  title: string;
+  state: SessionState;
+  stateLabel: string;
+  /** The last prompt or answer, one line. */
+  lastMessage: string | null;
+  lastActivityAt: number;
+  /** « il y a 5 min »: when the user last wrote in it, else its last activity. */
+  timeLabel: string;
+  inEditor: boolean;
+  folder: string;
+  /** « COO·TOURNÉES », or the folder's for « Non classé ». */
+  callsign: string;
+  /** It runs in Mirador now (« Sessions sans éditeur ») : the chat is its window. */
+  hosted: boolean;
+  /** Mirador started it, running or stopped since: « Reprendre dans Cursor » continues it. */
+  launchedInMirador: boolean;
+}
+
+/** A request launched from the chat, as the chat noted it (the core follows it). */
+export interface LaunchArg {
+  text: string;
+  /** null for « Sans workspace ». */
+  workspaceId: number | null;
+  /** The scratch folder (`~/…`) of « Sans workspace ». */
+  folder: string | null;
+  at: number;
+  /** The conversations listed at launch. */
+  known: string[];
+}
+
+export type LaunchedStatus = { status: "waiting" } | { status: "expired" } | { status: "found"; sessionId: string };
+
+export interface ConversationList {
+  /** The core's order: what waits first, then by the user's last message. */
+  items: ConversationView[];
+  launched: LaunchedStatus | null;
+}
+
+export type ChatRole = "user" | "assistant" | "tool";
+export type DiffKind = "added" | "removed" | "context" | "hunk";
+
+export interface DiffLineView {
+  kind: DiffKind;
+  text: string;
+  /** In the new file, in the old one for a removed line. */
+  number: number | null;
+}
+
+export interface ChatMessageView {
+  /** Stable from one read to the next. */
+  id: string;
+  role: ChatRole;
+  /** Markdown for the user and Claude; one short line for a tool. */
+  text: string;
+  /** For a tool: the whole command, the full path. */
+  detail: string | null;
+  at: number;
+  /** For a tool: what it printed (its first lines); null until its result is written. */
+  output: string | null;
+  outputIsError: boolean;
+  diff: DiffLineView[];
+  added: number;
+  removed: number;
+  /** `Read`, `Bash`, `get_issue (linear)`. */
+  toolName: string | null;
+  /** `src/main.rs`, `npm test`. */
+  toolTarget: string | null;
+  /** « 182 lignes », « code 0 ». */
+  toolMeta: string | null;
+  /** For the user: the images joined to the message (pasted in the editor, or joined with `@`). */
+  images: ChatImageView[];
+}
+
+/** An image of a user's message: « image.png 735×112 », the image itself at a click. */
+export interface ChatImageView {
+  /** Absolute; read with `attachment_preview`. */
+  path: string;
+  name: string;
+  /** « 735×112 »; null when the file does not tell. */
+  sizeLabel: string | null;
+}
+
+export type LinkKind = "file" | "image" | "link";
+export type LinkFilter = "all" | "files" | "links";
+
+/** One item of « Images et liens »: an image or an address Claude showed. */
+export interface ChatLinkView {
+  kind: LinkKind;
+  sender: "user" | "claude";
+  /** Short: a path relative to the session's folder, an address without `https://`. */
+  name: string;
+  /** The full path, address or query. */
+  target: string;
+  /** What « Ouvrir » opens; null for a search or a pasted image. */
+  open: string | null;
+  /** « Lu », « Modifié · +42 −9 », « Lien ». */
+  label: string;
+  /** « Moi », « Claude ». */
+  senderLabel: string;
+  at: number;
+  /** « 17:52 ». */
+  time: string;
+  messageId: string;
+  /** How many of the last messages the thread must hold to show its message. */
+  messagesFromEnd: number;
+  count: number;
+}
+
+export interface ConversationLinksView {
+  items: ChatLinkView[];
+  total: number;
+  files: number;
+  links: number;
+  messageCount: number;
+  /** False when the transcript was too long to be read from its start. */
+  complete: boolean;
+}
+
+/** Where a chat message goes: a session, a workspace for a new session, or the scratch folder of « Sans workspace ». */
+export type ChatTarget =
+  { kind: "session"; sessionId: string } | { kind: "workspace"; workspaceId: number } | { kind: "scratch" };
+
+// MARK: - Sessions sans éditeur (src-tauri/src/hosted.rs)
+
+/** A screen Claude Code shows in its terminal before going on. */
+export type TerminalDialogKind =
+  | "folderTrust"
+  | "theme"
+  | "login"
+  | "apiKey"
+  | "bypassPermissions"
+  | "mcpServers"
+  | "mcpServer"
+  | "permission"
+  | "continue";
+
+/** What Claude Code waits for in its terminal, and the buttons that answer it. */
+export interface TerminalDialogView {
+  kind: TerminalDialogKind;
+  title: string;
+  detail: string;
+  /** The buttons' words, the main one first; empty when it is answered elsewhere (« Arrêter » then). */
+  actions: string[];
+}
+
+/** A session Mirador started in this run. */
+export interface HostedSessionView {
+  sessionId: string;
+  running: boolean;
+  /** « Lancée dans Mirador, arrêtée quand Mirador quitte », or how it ended. */
+  statusLabel: string;
+  dialog: TerminalDialogView | null;
+  /** The terminal's last lines, when the session ended on its own. */
+  screenTail: string[];
+  /** The editor « Reprendre dans … » opens (« Cursor »). */
+  editorName: string;
+  startedAt: number;
+}
+
+// MARK: - Dictée (src-tauri/src/dictation.rs)
+
+/** Where a dictation's issue is fixed: Réglages › Clés API, or › Dictée. */
+export type DictationFix = "apiKeys" | "dictation";
+
+/** What a dictation needs before it starts, in the core's words. */
+export interface DictationSetupView {
+  /** « ElevenLabs Scribe ». */
+  engineName: string;
+  /** Why it cannot run here; null when it can. */
+  unavailable: string | null;
+  fix: DictationFix | null;
+  /** « Relecture par Haiku » runs after each dictation. */
+  reviews: boolean;
+  /** The recording stops by itself after this long. */
+  maxSeconds: number;
+}
+
+/** What a recording gave: the text, or why there is none. */
+export type TranscriptView =
+  { kind: "text"; text: string } | { kind: "issue"; message: string; fix: DictationFix | null };
+
+/** « Relecture par Haiku » : the corrected text, or the raw one. */
+export interface DictationReviewView {
+  text: string;
+  reviewed: boolean;
+}
+
+/** A draft with a dictated text in it; `start..end` (UTF-16) is where it went, spaces included. */
+export interface SplicedView {
+  draft: string;
+  start: number;
+  end: number;
+}
+
+// MARK: - Ponctuelle (core `one_off`)
+
+/** A folder of « Dossiers ponctuels ». */
+export interface OneOffFolderView {
+  /** The full path, to hand back to `removeOneOffFolder`. */
+  path: string;
+  /** `~/…` under the home folder. */
+  label: string;
+}
+
+/** Réglages › Workspaces › « Dossiers ponctuels », and the folder of « Sans workspace ». */
+export interface OneOffSettingsView {
+  folders: OneOffFolderView[];
+  /** Where « Sans workspace » starts a conversation, `~/…`. */
+  scratchFolder: string;
+  scratchIsDefault: boolean;
+  /** What « Par défaut » goes back to (`~/Mirador`). */
+  defaultScratchFolder: string;
+  /** The editor « Sans workspace » opens. */
+  editorName: string;
+}
+
+export interface WorkspaceFileView {
+  /** Relative to the project: what goes after `@`. */
+  path: string;
+  name: string;
+  /** The folder, relative; empty at the root. */
+  dir: string;
+}
+
+export interface SlashCommandView {
+  /** `/compact`, `/frontend:component`. */
+  name: string;
+  detail: string;
+  argumentHint: string | null;
+  source: "builtin" | "user" | "project";
+  isSkill: boolean;
+  /** Why it cannot go from here, in a line; null when it can. */
+  unavailable: string | null;
+}
+
+export interface ComposerInfoView {
+  models: Array<{ alias: string; label: string; detail: string }>;
+  efforts: Array<{ level: string; label: string; rank: number }>;
+  /** « Opus 5.5 »; null for a new session. */
+  currentModel: string | null;
+  currentModelAlias: string | null;
+  /** `xhigh`. */
+  currentEffort: string | null;
+  /** The model and the effort can be chosen from Mirador. */
+  modelAndEffort: boolean;
+  modelAndEffortHelp: string;
+  attachments: boolean;
+  attachmentsHelp: string;
+  commandsHelp: string;
+  folder: string | null;
+}
+
+/** The `@…` or leading `/…` word under the caret, in UTF-16 units. */
+export interface ComposerToken {
+  kind: "mention" | "command";
+  query: string;
+  start: number;
+  end: number;
+}
+
+/** A file joined to the next message (dropped, pasted, picked). */
+export interface AttachmentView {
+  kind: "file" | "image";
+  /** Absolute. */
+  path: string;
+  name: string;
+  /** An image's « 1462×682 »; null for a file. */
+  sizeLabel: string | null;
+}
+
+/** One page of a list, from the core. */
+export interface PageSlice {
+  page: number;
+  pages: number;
+  start: number;
+  end: number;
+  /** « 1–10 sur 43 ». */
+  label: string;
+  hasPrevious: boolean;
+  hasNext: boolean;
+}
