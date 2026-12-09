@@ -116,6 +116,12 @@ struct MainWindowView<Model: WindowModel>: View {
         switch state.destination ?? .overview {
         case .overview:
             overview
+        case .activity:
+            if let recapModel = model as? any RecapModel {
+                RecapScreen(model: recapModel, onOpenWorkspace: { state.destination = .workspace($0) })
+            } else {
+                overview
+            }
         case .linear:
             LinearScreen(
                 model: model as? any LinearModel,
@@ -210,6 +216,7 @@ struct MainWindowView<Model: WindowModel>: View {
     private var title: String {
         switch state.destination ?? .overview {
         case .overview: tr("Vue d’ensemble")
+        case .activity: (model as? any RecapModel)?.recap.view?.title ?? tr("Activité")
         case .linear: "Linear"
         case .settings: tr("Réglages")
         case .workspace(let id): model.workspaces.first { $0.id == id }?.name ?? tr("Vue d’ensemble")

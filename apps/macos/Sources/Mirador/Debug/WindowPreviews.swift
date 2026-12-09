@@ -228,6 +228,7 @@ enum WindowPreviews {
 
             try renderEditorWindows(data: data, scheme: scheme, suffix: suffix, to: directory)
             try renderTaskProgressPreviews(data: data, scheme: scheme, suffix: suffix, to: directory)
+            try renderRecapPreviews(data: data, scheme: scheme, suffix: suffix, to: directory)
             try renderLinear(data: data, scheme: scheme, suffix: suffix, to: directory)
             try renderChat(data: data, scheme: scheme, suffix: suffix, to: directory)
             try renderTimelinePreviews(data: data, scheme: scheme, suffix: suffix, to: directory)
@@ -431,6 +432,9 @@ struct WindowReplica<Page: View>: View {
                         replicaRow(isSelected: false) {
                             SidebarAnchorRows(pendingCount: 0, sessionCount: currentSnapshot.sessions.count, onJump: { _ in })
                         }
+                    }
+                    replicaRow(isSelected: selection == .activity) {
+                        SidebarActivityRow()
                     }
                     replicaRow(isSelected: selection == .linear) {
                         SidebarLinearRow(count: Int(LinearSamples.toLaunchCount))

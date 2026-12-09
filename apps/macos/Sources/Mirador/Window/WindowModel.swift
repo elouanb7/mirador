@@ -195,6 +195,8 @@ private final class CreatedWorkspace: @unchecked Sendable {
 /// A page of the window.
 enum WindowDestination: Hashable {
     case overview
+    /// « Activité »: a week or a month of Claude Code (RecapPage.swift).
+    case activity
     /// The issues labelled « claude » (Linear/).
     case linear
     case workspace(Int64)

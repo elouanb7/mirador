@@ -27,6 +27,8 @@ final class AppModel {
     @ObservationIgnored private(set) var core: MiradorCore?
     /// The Linear page's state (Linear/LinearModel.swift).
     let linear = LinearState()
+    /// « Activité »'s state (Window/RecapModel.swift).
+    let recap = RecapState()
 
     /// Starts the core. Returns the sentence to show when it cannot start.
     func start() -> String? {
@@ -57,6 +59,7 @@ final class AppModel {
             // « Langue » changed: the views that show a text draw again in the new one.
             Localizer.shared.update(choice: settings?.language)
             reloadLinear()
+            reloadRecap()
             onSnapshot?(next)
             if arrived { onNewRequest?() }
             for id in core.takeEditorRaises() { showEditor(forRequest: id) }

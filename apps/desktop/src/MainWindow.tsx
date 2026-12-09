@@ -21,6 +21,7 @@ import { NewTaskButton } from "./components/NewTaskButton";
 import { Sidebar, type Destination, type TodaySection } from "./components/Sidebar";
 import { StateGlyph } from "./components/StatusBadge";
 import { Toast, type ToastMessage } from "./components/Toast";
+import { ActivityPage, RecapControls, useRecap } from "./pages/ActivityPage";
 import { Overview } from "./pages/Overview";
 import { SettingsPage, type SettingsTab } from "./pages/SettingsPage";
 import { SetupScreen } from "./pages/SetupScreen";
@@ -49,6 +50,8 @@ export function MainWindow(props: { state: AppState }) {
   const [settingsTarget, setSettingsTarget] = useState<{ tab: SettingsTab; count: number } | null>(null);
   const toastTimer = useRef<number | undefined>(undefined);
   const main = useRef<HTMLElement>(null);
+  // « Activité »: its period stays chosen while another page is open; read only while it shows.
+  const recap = useRecap(destination.page === "activity" && !state.startError, state);
 
   const show = useCallback((message: string, tone: "info" | "error" = "info") => {
     setToast({ id: Date.now(), message, tone });
@@ -223,6 +226,17 @@ export function MainWindow(props: { state: AppState }) {
         onConfirm={setConfirmation}
         onError={fail}
         onSetup={() => setSetupMode("open")}
+      />
+    );
+  } else if (destination.page === "activity") {
+    title = recap.view?.title ?? t("Activité");
+    subtitle = recap.view?.label ?? null;
+    actions = <RecapControls recap={recap} />;
+    page = (
+      <ActivityPage
+        recap={recap}
+        workspaces={state.workspaces}
+        onOpenWorkspace={(id) => navigate({ page: "workspace", id })}
       />
     );
   } else if (workspace) {

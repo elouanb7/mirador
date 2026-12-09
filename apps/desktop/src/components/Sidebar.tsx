@@ -1,7 +1,8 @@
 // The sidebar, a glass panel at the left of the window: « Vue d’ensemble » and its sections (« En
-// attente », « Sessions »), the workspaces (pinned first, then in the core's order) with the
-// shape of their state, « Non classé » when sessions run outside every workspace, then « Forfait
-// Claude » and « Réglages » at the foot. The signal counter appears only when something waits.
+// attente », « Sessions »), « Activité » (the recap of a week or a month), the workspaces (pinned
+// first, then in the core's order) with the shape of their state, « Non classé » when sessions run
+// outside every workspace, then « Forfait Claude » and « Réglages » at the foot. The signal
+// counter appears only when something waits.
 // With « Masquer les workspaces au repos », those at rest go, unless pinned or open.
 import type { ReactNode } from "react";
 import { api } from "../api";
@@ -12,7 +13,8 @@ import { Icon, type IconName } from "./Icon";
 import { Mark } from "./Mark";
 import { SignalCount, StateGlyph } from "./StatusBadge";
 
-export type Destination = { page: "today" } | { page: "workspace"; id: number } | { page: "settings" };
+export type Destination =
+  { page: "today" } | { page: "activity" } | { page: "workspace"; id: number } | { page: "settings" };
 
 /** A section of « Vue d’ensemble » the sidebar scrolls to. */
 export type TodaySection = "en-attente" | "sessions" | "non-classe";
@@ -89,6 +91,12 @@ export function Sidebar(props: {
               snapshot.sessions.length > 0 ? <span className="mi-nav-count">{snapshot.sessions.length}</span> : null
             }
             onClick={() => props.onShowSection("sessions")}
+          />
+          <NavItem
+            icon="chart"
+            label={t("Activité")}
+            active={destination.page === "activity"}
+            onClick={() => props.onNavigate({ page: "activity" })}
           />
         </div>
         {pinned.length > 0 ? (

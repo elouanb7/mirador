@@ -53,6 +53,8 @@ struct SidebarView: View {
                     SidebarOverviewRow()
                         .tag(WindowDestination.overview)
                     SidebarAnchorRows(pendingCount: pendingCount, sessionCount: sessionCount, onJump: onJump)
+                    SidebarActivityRow()
+                        .tag(WindowDestination.activity)
                     SidebarLinearRow(count: linearCount)
                         .tag(WindowDestination.linear)
                 }
@@ -237,6 +239,21 @@ struct SidebarWorkspaceRow: View {
     }
 }
 
+/// « Activité », under « Sessions »: the week or the month of Claude Code, a page of its own.
+struct SidebarActivityRow: View {
+    var body: some View {
+        HStack(spacing: Theme.Space.s2) {
+            Label {
+                Text(tr("Activité"))
+            } icon: {
+                Image(systemName: "chart.bar")
+                    .foregroundStyle(Palette.ink2)
+            }
+            Spacer(minLength: 0)
+        }
+    }
+}
+
 /// « En attente » and « Sessions » under « Vue d’ensemble »: rows that open the page at that
 /// section, not pages of their own (« Vue d’ensemble » stays selected). « En attente » only when
 /// something waits.
@@ -414,9 +431,11 @@ enum UsagePage {
     }
 }
 
-/// A 4-point track and its share in `ink-2` (also under the chat's conversations).
+/// A 4-point track and its share in `ink-2` (also under the chat's conversations, and in
+/// « Activité », where a week that reached the limit takes `signal`).
 struct UsageBar: View {
     let fraction: Double
+    var tint: Color = Palette.ink2
 
     var body: some View {
         Capsule()
@@ -425,7 +444,7 @@ struct UsageBar: View {
             .overlay(alignment: .leading) {
                 GeometryReader { proxy in
                     Capsule()
-                        .fill(Palette.ink2)
+                        .fill(tint)
                         .frame(width: proxy.size.width * min(max(fraction, 0), 1))
                 }
             }
