@@ -459,6 +459,34 @@ export interface StatusRuleView {
   backupNote: string;
 }
 
+/** A row of « Stockage » (src-tauri/src/storage.rs; the Mac's `StorageItemView`). */
+export type StorageKind = "history" | "chatImages" | "cache" | "claudeConversations";
+
+export interface StorageItemView {
+  kind: StorageKind;
+  /** « Images collées dans le chat ». */
+  name: string;
+  /** « 12 images ». */
+  detail: string;
+  /** « 1,9 Mo ». */
+  size: string;
+  bytes: number;
+  /** « Effacées après 7 jours ». */
+  purge: string;
+  /** After how many days it empties itself; null: never. */
+  keepDays: number | null;
+  /** « Vider » is offered (the images, the cache). */
+  canClear: boolean;
+  /** Mirador's own files, not Claude Code's conversations. */
+  isMirador: boolean;
+}
+
+export interface StorageReport {
+  items: StorageItemView[];
+  /** What Mirador's own rows take together: « 41 Mo ». */
+  miradorTotal: string;
+}
+
 export interface IntegrationStatus {
   settingsPath: string;
   readable: boolean;

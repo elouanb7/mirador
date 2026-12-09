@@ -5,7 +5,7 @@
 // core's words once it has sent them. A result opens its tab, scrolls to its row and lights it up
 // a moment.
 import { useState, type KeyboardEvent, type RefObject } from "react";
-import type { AllowRuleView, ApiKeyKind, ApiKeyView, DictationSettingView, WorkspaceView } from "../types";
+import type { AllowRuleView, ApiKeyKind, ApiKeyView, DictationSettingView, StorageKind, WorkspaceView } from "../types";
 import { cx } from "../components/cx";
 import { Icon } from "../components/Icon";
 import { Group, Row, Section } from "../components/Layout";
@@ -48,6 +48,11 @@ export function apiKeyAnchor(kind: ApiKeyKind): string {
 
 /** The mark of the engines' list, in « Dictée ». */
 export const DICTATION_ENGINES_ANCHOR = "dictation-engines";
+
+/** The mark of a place's row, in « Stockage ». */
+export function storageAnchor(kind: StorageKind): string {
+  return `storage-${kind}`;
+}
 
 // MARK: - Rule groups
 
@@ -410,6 +415,40 @@ const SETTINGS: SettingsEntry[] = [
     ],
     anchor: { row: tk("Modèle de secours") },
   },
+  // « Stockage » : the rows' names as the core words them (the Mac's `SettingsEntry.storage`).
+  {
+    tab: "storage",
+    title: tk("Historique de Mirador"),
+    subtitle: tk("Demandes, sessions, workspaces et réglages"),
+    keywords: [
+      tk("espace, disque, taille, place, effacer"),
+      tk("historique, durée, période, jours, conserver, base de données, demandes réglées"),
+    ],
+    anchor: { id: storageAnchor("history") },
+  },
+  {
+    tab: "storage",
+    title: tk("Images collées dans le chat"),
+    keywords: [tk("espace, disque, taille, place, effacer"), tk("images, captures, chat, vider")],
+    anchor: { id: storageAnchor("chatImages") },
+  },
+  {
+    tab: "storage",
+    title: tk("Cache de l'app"),
+    subtitle: tk("Pages et images déjà affichées ; il se reconstruit tout seul"),
+    keywords: [tk("espace, disque, taille, place, effacer"), "cache", "webview", "pages", tk("Vider")],
+    anchor: { id: storageAnchor("cache") },
+  },
+  {
+    tab: "storage",
+    title: tk("Conversations de Claude Code"),
+    keywords: [
+      tk("espace, disque, taille, place, effacer"),
+      "cleanupPeriodDays",
+      tk("conversations, transcriptions, claude code, durée, jours"),
+    ],
+    anchor: { id: storageAnchor("claudeConversations") },
+  },
   {
     tab: "rules",
     title: tk("Toujours autorisé"),
@@ -485,6 +524,7 @@ export function settingsEntries(
     ...apiKeyEntries(keys),
     ...at("picker"),
     ...dictationEntries(dictation),
+    ...at("storage"),
     ...at("rules"),
     ...ruleEntries(rules),
   ];

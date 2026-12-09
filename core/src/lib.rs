@@ -77,6 +77,7 @@ pub mod secrets;
 pub mod server;
 pub mod session_names;
 pub mod settings;
+pub mod storage;
 pub mod store;
 pub mod summary;
 pub mod tags;

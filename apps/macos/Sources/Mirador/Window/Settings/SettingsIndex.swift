@@ -14,6 +14,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
     case apiKeys
     case picker
     case dictation
+    case storage
     case rules
 
     var id: String { rawValue }
@@ -28,6 +29,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .apiKeys: tr("Clés API")
         case .picker: tr("Choix du projet")
         case .dictation: tr("Dictée")
+        case .storage: tr("Stockage")
         case .rules: tr("Règles")
         }
     }
@@ -42,6 +44,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .apiKeys: "key"
         case .picker: "arrow.triangle.branch"
         case .dictation: "mic"
+        case .storage: "internaldrive"
         case .rules: "checkmark.shield"
         }
     }
@@ -68,6 +71,8 @@ enum SettingsRowID: Hashable {
     case pickerStep(PickerStepKind)
     case replySuggestion
     case dictationEngine, dictationReview
+    /// One row of « Stockage ».
+    case storage(StorageKind)
     case allowRules
     /// The rules of one project, below those of every project.
     case allowRulesGroup(String)
@@ -253,6 +258,27 @@ enum SettingsIndex {
         subtitle: tr("Corrige les termes techniques, la ponctuation et les erreurs évidentes du texte dicté"),
         keywords: [tr("dictée, relecture, correction, corriger, haiku, claude, anthropic, ponctuation")]) }
 
+    /// « Stockage », one row per place; the core's words replace these once it has measured.
+    static func storage(_ kind: StorageKind) -> SettingsEntry {
+        let common = tr("espace, disque, taille, place, effacer")
+        switch kind {
+        case .history: return SettingsEntry(
+            anchor: .storage(kind), tab: .storage, title: tr("Historique de Mirador"),
+            subtitle: tr("Demandes, sessions, workspaces et réglages"),
+            keywords: [common, tr("historique, durée, période, jours, conserver, base de données, demandes réglées")])
+        case .chatImages: return SettingsEntry(
+            anchor: .storage(kind), tab: .storage, title: tr("Images collées dans le chat"),
+            keywords: [common, tr("images, captures, chat, vider")])
+        case .cache: return SettingsEntry(
+            anchor: .storage(kind), tab: .storage, title: tr("Cache de l'app"),
+            subtitle: tr("Pages et images déjà affichées ; il se reconstruit tout seul"),
+            keywords: [common, tr("cache, pages, linear, webkit, vider")])
+        case .claudeConversations: return SettingsEntry(
+            anchor: .storage(kind), tab: .storage, title: tr("Conversations de Claude Code"),
+            keywords: [common, "cleanupPeriodDays", tr("conversations, transcriptions, claude code, durée, jours")])
+        }
+    }
+
     static var allowRules: SettingsEntry { SettingsEntry(
         anchor: .allowRules, tab: .rules, title: tr("Toujours autorisé"),
         subtitle: tr("Les commandes que Claude Code ne fait plus valider"),
@@ -308,7 +334,7 @@ enum SettingsIndex {
     /// commands as well).
     static func entries(
         keys: [ApiKeyView], steps: [PickerStepView], replySuggestion: ReplySuggestionSettingView? = nil,
-        dictation: DictationSettingView? = nil,
+        dictation: DictationSettingView? = nil, storage: [StorageItemView] = [],
         workspaces: [WorkspaceView] = [], setAside: [WorkspaceView] = [], rules: [AllowRuleView] = [],
         oneOffFolders: [OneOffFolderView] = []
     ) -> [SettingsEntry] {
@@ -341,7 +367,7 @@ enum SettingsIndex {
             claudeCode, usageFromClaudeCode, statusRule, linearConnection,
         ]
         return firstTabs + workspacesTab + lastTabs + keyEntries + stepEntries
-            + [replySuggestionEntry(replySuggestion)] + dictationEntries(dictation)
+            + [replySuggestionEntry(replySuggestion)] + dictationEntries(dictation) + storageEntries(storage)
             + [allowRules] + ruleEntries(rules)
     }
 
@@ -354,6 +380,20 @@ enum SettingsIndex {
                 keywords: review.keywords)
         }
         return [dictationEngine, review]
+    }
+
+    /// « Stockage », in the core's words once it has measured: only the rows it sent (no cache
+    /// row without a cache folder).
+    private static func storageEntries(_ items: [StorageItemView]) -> [SettingsEntry] {
+        guard !items.isEmpty else {
+            return [StorageKind.history, .chatImages, .cache, .claudeConversations].map(storage)
+        }
+        return items.map { item in
+            let entry = storage(item.kind)
+            return SettingsEntry(
+                anchor: entry.anchor, tab: entry.tab, title: item.name, subtitle: item.detail,
+                keywords: entry.keywords + [item.purge])
+        }
     }
 
     /// « Réponse proposée », in the core's words when it has sent them.

@@ -14,6 +14,7 @@ mod keys;
 mod session_naming;
 mod shortcut;
 mod status_rule;
+mod storage;
 mod system_accent;
 mod task_progress;
 mod tray_icon;
@@ -167,6 +168,9 @@ pub fn run() {
             status_rule::status_rule,
             status_rule::install_status_rule,
             status_rule::remove_status_rule,
+            storage::storage_report,
+            storage::clear_chat_images,
+            storage::clear_webview_cache,
         ])
         .build(tauri::generate_context!())
         .expect("Mirador could not run")

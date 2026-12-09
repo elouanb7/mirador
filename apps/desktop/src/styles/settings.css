@@ -192,3 +192,29 @@
   font-size: 11px;
   color: var(--ink-3);
 }
+
+/* ---------- Réglages › Stockage ---------- */
+/* pages/settings/StorageSection.tsx: what a place holds and what empties it at the left; its
+   control, then its size at the right in tabular figures, so the sizes line up row after row. */
+.mi-storage-total {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-variant-numeric: tabular-nums;
+}
+.mi-storage-purge {
+  margin-top: 2px;
+}
+.mi-storage-size {
+  flex: none;
+  min-width: 64px;
+  text-align: right;
+  font-size: 13px;
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: var(--ink);
+}
+.mi-storage-error {
+  padding: 0 4px;
+}

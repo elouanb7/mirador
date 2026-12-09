@@ -4,7 +4,9 @@
 // Mirador into Claude Code (after a confirmation, and a .bak copy made by the core) and offers the
 // STATUS.md rule for ~/.claude/CLAUDE.md (`settings/StatusRuleSection`, same care); Clés API
 // saves the keys in the system's keychain (`settings/ApiKeysSection`; no Linear key: the desktop
-// app has no Linear page); Règles lists what Claude Code no longer asks about. « Rechercher »
+// app has no Linear page); Stockage measures what each place takes and empties the images and
+// the cache (`settings/StorageSection`, after a confirmation); Règles lists what Claude Code no
+// longer asks about. « Rechercher »
 // (Ctrl F), above the tabs, finds a setting, a workspace or a project's rules, and leads to its
 // row (`SettingsSearch`).
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -56,10 +58,20 @@ import { ApiKeysSection } from "./settings/ApiKeysSection";
 import { DictationSection, KeyButton } from "./settings/DictationSection";
 import { HostedSessionsSection } from "./settings/HostedSessionsSection";
 import { StatusRuleSection } from "./settings/StatusRuleSection";
+import { StorageSection } from "./settings/StorageSection";
 import { useKeysAndDictation } from "./settings/useKeysAndDictation";
 
 export type SettingsTab =
-  "general" | "float" | "workspaces" | "editors" | "integrations" | "keys" | "picker" | "dictation" | "rules";
+  | "general"
+  | "float"
+  | "workspaces"
+  | "editors"
+  | "integrations"
+  | "keys"
+  | "picker"
+  | "dictation"
+  | "storage"
+  | "rules";
 
 const TABS: Array<{ id: SettingsTab; label: string }> = [
   { id: "general", label: tk("Général") },
@@ -70,6 +82,7 @@ const TABS: Array<{ id: SettingsTab; label: string }> = [
   { id: "keys", label: tk("Clés API") },
   { id: "picker", label: tk("Choix du projet") },
   { id: "dictation", label: tk("Dictée") },
+  { id: "storage", label: tk("Stockage") },
   { id: "rules", label: tk("Règles") },
 ];
 const TAB_KEY = "settings.tab";
@@ -321,6 +334,10 @@ export function SettingsPage(props: {
     );
   } else if (tab === "dictation") {
     content = <DictationSection setting={dictation} settings={settings} change={change} onOpenKey={openKey} />;
+  } else if (tab === "storage") {
+    content = (
+      <StorageSection settings={settings} language={state.language} change={change} onConfirm={props.onConfirm} />
+    );
   } else {
     content = (
       <RulesSection

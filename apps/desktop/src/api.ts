@@ -37,6 +37,7 @@ import type {
   WorkspaceFileView,
   WorkspaceView,
   StatusRuleView,
+  StorageReport,
 } from "./types";
 
 export const api = {
@@ -117,6 +118,12 @@ export const api = {
   retryApiKey: (kind: ApiKeyKind) => invoke<boolean>("retry_api_key", { kind }),
   /** « Dictée » : the engines this platform offers, in the core's words. */
   dictationSetting: () => invoke<DictationSettingView>("dictation_setting"),
+  // « Stockage » (src-tauri/src/storage.rs): each « Vider » only after a click and its confirmation.
+  /** Every row, measured now: walks folders (Claude Code's conversations weigh gigabytes). */
+  storageReport: () => invoke<StorageReport>("storage_report"),
+  clearChatImages: () => invoke<void>("clear_chat_images"),
+  /** The web view empties its data on its own time, after this returns, its local storage included. */
+  clearWebviewCache: () => invoke<void>("clear_webview_cache"),
 
   // Chat
   conversations: (launched: LaunchArg | null) => invoke<ConversationList>("chat_conversations", { launched }),

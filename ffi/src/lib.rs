@@ -21,6 +21,7 @@ mod request_context;
 mod review;
 mod session_names;
 mod status_rule;
+mod storage;
 mod system_accent;
 mod task_progress;
 mod timeline;

@@ -69,6 +69,12 @@ protocol SettingsModel: AnyObject {
     /// Réglages › Dictée, in the core's words: the engines (and which can run with the keys
     /// saved), « Relecture par Haiku », the note on Superwhisper. No network, no keychain.
     func dictationSetting() async -> DictationSettingView?
+    /// Réglages › Stockage: each place's size and what empties it. Walks folders (Claude Code's
+    /// conversations weigh gigabytes): off the main thread. nil without a core.
+    func storageReport() async -> StorageReport?
+    /// « Vider » on the pasted images or the app's cache, after a confirmation. Returns the
+    /// error to show, nil when emptied.
+    func clearStorage(_ kind: StorageKind) async -> String?
 }
 
 extension AppModel: SettingsModel {}
@@ -86,6 +92,8 @@ extension SettingsModel {
     func loadEditors() async -> [EditorView] { [] }
     func replySuggestionSetting() async -> ReplySuggestionSettingView? { nil }
     func dictationSetting() async -> DictationSettingView? { nil }
+    func storageReport() async -> StorageReport? { nil }
+    func clearStorage(_ kind: StorageKind) async -> String? { nil }
 }
 
 /// What a preview shows without running anything: a tab or a search, the core's answers, a
@@ -106,15 +114,17 @@ struct SettingsPreviewState {
     /// « Suivi des tâches dans STATUS.md », its text unfolded or not.
     var statusRule: StatusRuleView?
     var showsRuleText = false
+    /// « Stockage », as measured.
+    var storage: StorageReport?
 }
 
 // MARK: - Page
 
-/// « Réglages » : a column with the search field (⌘F) and the nine tabs, then the tab's panels
+/// « Réglages » : a column with the search field (⌘F) and the ten tabs, then the tab's panels
 /// (« tour de contrôle »). Général, Encoche, Éditeurs, Choix du projet and Dictée write the
 /// core's settings; Workspaces pins, hides or shows what detection found; Intégrations plugs
-/// Mirador into Claude Code; Clés API keeps the keys in the keychain; Règles lists the commands
-/// Claude Code no longer asks about.
+/// Mirador into Claude Code; Clés API keeps the keys in the keychain; Stockage says what takes
+/// room on the disk; Règles lists the commands Claude Code no longer asks about.
 struct SettingsPage: View {
     /// nil: only the workspaces (no core).
     let model: (any SettingsModel)?
@@ -176,6 +186,10 @@ private struct SettingsContent: View {
     @State private var scratchError: String?
     @State private var replySuggestion: ReplySuggestionSettingView?
     @State private var dictation: DictationSettingView?
+    /// « Stockage » : measured off the main thread when the tab shows, and after « Vider ».
+    @State private var storage: StorageReport?
+    @State private var isMeasuring = false
+    @State private var storageError: String?
     @State private var removeOtherApps = true
     @State private var replaceNotifications = true
     @State private var confirmation: SettingsConfirmation?
@@ -197,6 +211,7 @@ private struct SettingsContent: View {
         _editors = State(initialValue: preview?.editors)
         _highlight = State(initialValue: preview?.highlight)
         _oneOff = State(initialValue: preview?.oneOff)
+        _storage = State(initialValue: preview?.storage)
     }
 
     /// A request to scroll to a row and light it up (a new one each time, even for the same row).
@@ -443,6 +458,18 @@ private struct SettingsContent: View {
                     onChange: onChange,
                     onOpenKey: { go(to: .apiKeys, highlight: .apiKey($0)) }
                 )
+            case .storage:
+                StorageTab(
+                    report: storage,
+                    isMeasuring: isMeasuring,
+                    error: storageError,
+                    settings: settings,
+                    onChange: onChange,
+                    onClear: { confirmation = .clearStorage($0) }
+                )
+                // Measured when the tab shows, and again when the history's period changes
+                // (its purge line).
+                .task(id: settings.historyDays) { await reloadStorage() }
             case .rules:
                 AllowRulesTab(
                     // The previews draw without `onAppear`: they read their samples here.
@@ -469,6 +496,7 @@ private struct SettingsContent: View {
     private var orderedResults: [SettingsEntry] {
         let entries = SettingsIndex.entries(
             keys: keys ?? [], steps: steps ?? [], replySuggestion: replySuggestion, dictation: dictation,
+            storage: storage?.items ?? [],
             workspaces: page.workspaces, setAside: page.setAside, rules: rules ?? [],
             oneOffFolders: oneOff?.folders ?? [])
         return SettingsIndex.grouped(SettingsIndex.search(query, in: entries)).flatMap(\.entries)
@@ -558,6 +586,23 @@ private struct SettingsContent: View {
         dictation = await model.dictationSetting()
     }
 
+    /// Walks folders in the core, off the main thread; the last sizes stay shown meanwhile.
+    private func reloadStorage() async {
+        guard let model, page.preview == nil else { return }
+        isMeasuring = true
+        defer { isMeasuring = false }
+        if let report = await model.storageReport() { storage = report }
+    }
+
+    /// « Vider », confirmed: the core empties the images, WebKit its cache; then measured again.
+    private func clearStorage(_ kind: StorageKind) {
+        guard let model else { return }
+        Task {
+            storageError = await model.clearStorage(kind)
+            await reloadStorage()
+        }
+    }
+
     private func perform(_ item: SettingsConfirmation) {
         guard let model else { return }
         switch item {
@@ -575,6 +620,8 @@ private struct SettingsContent: View {
             statusRuleError = model.installStatusRule()
         case .removeStatusRule:
             statusRuleError = model.removeStatusRule()
+        case .clearStorage(let item):
+            clearStorage(item.kind)
         }
         reload()
     }
@@ -582,7 +629,7 @@ private struct SettingsContent: View {
 
 // MARK: - Confirmations
 
-/// What asks before writing Claude Code's settings.
+/// What asks before writing Claude Code's settings, or before emptying a place of « Stockage ».
 enum SettingsConfirmation {
     struct ConnectOptions {
         var isUpdate: Bool
@@ -599,6 +646,8 @@ enum SettingsConfirmation {
     /// « Ajouter à CLAUDE.md » or « Mettre à jour » (`isUpdate`).
     case installStatusRule(path: String, isUpdate: Bool)
     case removeStatusRule(path: String)
+    /// « Vider » on the pasted images or the app's cache.
+    case clearStorage(StorageItemView)
 
     var title: String {
         switch self {
@@ -609,6 +658,8 @@ enum SettingsConfirmation {
         case .installStatusRule(_, let isUpdate):
             isUpdate ? tr("Mettre à jour la règle de STATUS.md ?") : tr("Ajouter la règle de STATUS.md ?")
         case .removeStatusRule: tr("Retirer la règle de STATUS.md ?")
+        case .clearStorage(let item):
+            item.kind == .cache ? tr("Vider le cache de l’app ?") : tr("Vider les images du chat ?")
         }
     }
 
@@ -619,13 +670,14 @@ enum SettingsConfirmation {
         case .removeRule: tr("Retirer")
         case .installStatusRule(_, let isUpdate): isUpdate ? tr("Mettre à jour") : tr("Ajouter")
         case .removeStatusRule: tr("Retirer")
+        case .clearStorage: tr("Vider")
         }
     }
 
     var isDestructive: Bool {
         switch self {
         case .connect, .installStatusRule: false
-        case .disconnect, .removeRule, .removeStatusRule: true
+        case .disconnect, .removeRule, .removeStatusRule, .clearStorage: true
         }
     }
 
@@ -653,6 +705,10 @@ enum SettingsConfirmation {
                 : tr("Mirador copie \(path) en CLAUDE.md.bak.<date>, puis ajoute à la fin le texte affiché. Le reste du fichier ne change pas. Les prochaines sessions de Claude Code tiendront STATUS.md et sa section « En cours ».")
         case .removeStatusRule(let path):
             return tr("Mirador copie \(path) en CLAUDE.md.bak.<date>, puis en retire son bloc, et rien d’autre. Claude ne tiendra plus STATUS.md à la demande de Mirador.")
+        case .clearStorage(let item):
+            return item.kind == .cache
+                ? tr("Les pages et images déjà affichées (\(item.size)) sont effacées ; elles se rechargent à la prochaine visite. La connexion à Linear est gardée.")
+                : tr("Mirador efface les copies qu’il garde pour afficher les images dans le chat (\(item.size)). Les conversations de Claude Code gardent leurs images.")
         }
     }
 }

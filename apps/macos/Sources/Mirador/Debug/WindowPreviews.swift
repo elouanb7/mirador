@@ -768,7 +768,8 @@ private final class SampleSettingsModel: SettingsModel {
         allowButtonStyle: AllowButtonStyle = .color,
         notchCards: UInt32 = 3,
         notchOpenOnHover: Bool = true,
-        fallbackPicker: FallbackPicker = .off
+        fallbackPicker: FallbackPicker = .off,
+        historyDays: UInt32 = 30
     ) -> SettingsView {
         SettingsView(
             appearance: .auto,
@@ -780,7 +781,7 @@ private final class SampleSettingsModel: SettingsModel {
             notchCards: notchCards,
             globalShortcut: "⌃⌥Space",
             editor: "cursor",
-            historyDays: 30,
+            historyDays: historyDays,
             launchAtLogin: true,
             showInDock: true,
             showInMenuBar: true,
@@ -1521,7 +1522,7 @@ extension WindowPreviews {
     ) throws {
         let heights: [SettingsTab: CGFloat] = [
             .general: 1220, .notch: 1120, .workspaces: 1320, .cursor: 1120,
-            .integrations: 1080, .apiKeys: 1100, .picker: 760, .dictation: 820, .rules: 640,
+            .integrations: 1080, .apiKeys: 1100, .picker: 760, .dictation: 820, .storage: 760, .rules: 640,
         ]
         for tab in SettingsTab.allCases {
             var state = SettingsSamples.state
@@ -1533,9 +1534,10 @@ extension WindowPreviews {
             // What a few searches find, to check the registry's words.
             let entries = SettingsIndex.entries(
                 keys: SettingsSamples.keys, steps: SettingsSamples.steps, dictation: DictationSamples.setting,
+                storage: SettingsSamples.storage.items,
                 workspaces: data.workspaces, rules: SampleSettingsModel.plain.rules,
                 oneOffFolders: SettingsSamples.oneOff.folders)
-            for query in ["claude.md", "status", "jauge", "raccourci", "clé", "dock", "son", "haiku", "jev", "linear", "apple", "règle", "ecran", "imprimante", "bornes", "atelier", "pnpm", "ponctuel", "sans workspace", "sauvegarde", "dictée", "micro", "wispr", "superwhisper"] {
+            for query in ["claude.md", "status", "jauge", "raccourci", "clé", "dock", "son", "haiku", "jev", "linear", "apple", "règle", "ecran", "imprimante", "bornes", "atelier", "pnpm", "ponctuel", "sans workspace", "sauvegarde", "dictée", "micro", "wispr", "superwhisper", "espace", "disque", "cache", "vider", "historique", "cleanupperioddays"] {
                 let titles = SettingsIndex.search(query, in: entries).map { "\($0.tab.title) › \($0.title)" }
                 print("Search « \(query) » → \(titles.isEmpty ? "nothing" : titles.joined(separator: ", "))")
             }
@@ -1584,6 +1586,8 @@ extension WindowPreviews {
             var narrow = SettingsSamples.state
             narrow.tab = .picker
             try writeSettings("window-settings-narrow-\(suffix).png", state: narrow, height: 760, width: 800, data: data, scheme: scheme, to: directory)
+            narrow.tab = .storage
+            try writeSettings("window-settings-storage-narrow-\(suffix).png", state: narrow, height: 1180, width: 800, data: data, scheme: scheme, to: directory)
         }
 
         // « Enregistrer la clé » on Jev: the TypeSafe key lit up; an Anthropic key refused.
@@ -1592,6 +1596,22 @@ extension WindowPreviews {
         lit.highlight = .apiKey(.typeSafe)
         lit.keyErrors = [.anthropic: "Clé refusée par Anthropic : la clé n'est pas enregistrée."]
         try writeSettings("window-settings-apikeys-lit-\(suffix).png", state: lit, height: 1100, data: data, scheme: scheme, to: directory)
+
+        // « Stockage » : measuring the first time; then a period saved before these choices
+        // (14 days), the images emptied, and a search result lit up.
+        var measuring = SettingsSamples.state
+        measuring.tab = .storage
+        measuring.storage = nil
+        try writeSettings("window-settings-storage-measuring-\(suffix).png", state: measuring, height: 760, data: data, scheme: scheme, to: directory)
+        var storageLit = SettingsSamples.state
+        storageLit.tab = .storage
+        storageLit.storage = SettingsSamples.storageEmptied
+        storageLit.highlight = .storage(.claudeConversations)
+        try writeSettings(
+            "window-settings-storage-lit-\(suffix).png", state: storageLit, height: 760, data: data, scheme: scheme, to: directory,
+            model: SampleSettingsModel(
+                settings: SampleSettingsModel.settings(historyDays: 14),
+                integration: SampleSettingsModel.plain.integration, rules: []))
 
         // « Enregistrer la clé » on ElevenLabs Scribe: its key lit up in Clés API.
         if scheme == .light {
@@ -1605,12 +1625,12 @@ extension WindowPreviews {
     @MainActor
     private static func writeSettings(
         _ name: String, state: SettingsPreviewState, height: CGFloat, width: CGFloat = 1180,
-        data: WindowSample, scheme: ColorScheme, to directory: URL
+        data: WindowSample, scheme: ColorScheme, to directory: URL, model: SampleSettingsModel = .plain
     ) throws {
         try write(name, scheme: scheme, to: directory) {
             WindowReplica(data: data, selection: .settings, title: "Réglages", width: width, height: height) {
                 SettingsPage(
-                    model: SampleSettingsModel.plain,
+                    model: model,
                     workspaces: data.workspaces + [WindowSample.suggested],
                     setAside: WindowSample.setAside,
                     onValidate: { _ in },
@@ -1673,9 +1693,45 @@ enum SettingsSamples {
         detail: "À la fin d'un tour de Claude, une réponse courte en italique dans le champ ; Tab l'écrit, rien ne part sans ↩. Clé TypeSafe ou Anthropic à enregistrer dans Clés API. Sans clé, rien n'est envoyé.",
         available: false)
 
+    /// « Stockage » as `ffi/src/storage.rs` sends it: a month of history, a week of pasted
+    /// images, Linear's cache, and Claude Code's conversations, much heavier.
+    static let storage = StorageReport(
+        items: [
+            StorageItemView(
+                kind: .history, name: "Historique de Mirador", detail: "Demandes, sessions, workspaces et réglages",
+                size: "6,8\u{a0}Mo", bytes: 6_800_000, purge: "Demandes réglées effacées après 30 jours",
+                keepDays: 30, canClear: false, isMirador: true),
+            StorageItemView(
+                kind: .chatImages, name: "Images collées dans le chat", detail: "14 images",
+                size: "3,2\u{a0}Mo", bytes: 3_200_000, purge: "Effacées après 7 jours",
+                keepDays: 7, canClear: true, isMirador: true),
+            StorageItemView(
+                kind: .cache, name: "Cache de l'app", detail: "Pages et images déjà affichées ; il se reconstruit tout seul",
+                size: "31\u{a0}Mo", bytes: 31_000_000, purge: "Pas de vidage automatique",
+                keepDays: nil, canClear: true, isMirador: true),
+            StorageItemView(
+                kind: .claudeConversations, name: "Conversations de Claude Code",
+                detail: "1284 conversations, lues par Mirador, gardées par Claude Code",
+                size: "4,7\u{a0}Go", bytes: 4_700_000_000,
+                purge: "Effacées par Claude Code après 30 jours sans activité (cleanupPeriodDays)",
+                keepDays: 30, canClear: false, isMirador: false),
+        ],
+        miradorTotal: "41\u{a0}Mo")
+
+    /// The same after « Vider » on the images, with a history kept 14 days.
+    static var storageEmptied: StorageReport {
+        var report = storage
+        report.items[0].purge = "Demandes réglées effacées après 14 jours"
+        report.items[1].detail = "0 image"
+        report.items[1].size = "0\u{a0}o"
+        report.items[1].bytes = 0
+        report.miradorTotal = "38\u{a0}Mo"
+        return report
+    }
+
     static var state: SettingsPreviewState {
         SettingsPreviewState(
             keys: keys, steps: steps, replySuggestion: replySuggestion, dictation: DictationSamples.setting,
-            editors: WindowPreviews.sampleEditors, oneOff: oneOff)
+            editors: WindowPreviews.sampleEditors, oneOff: oneOff, storage: storage)
     }
 }
