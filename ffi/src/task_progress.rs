@@ -58,11 +58,23 @@ pub struct FolderStatusView {
     pub tasks_label: Option<String>,
 }
 
+/// « récap de la semaine » → « Récap de la semaine » : a task's title as shown, whatever the
+/// case its heading starts with. Display only: the section keeps its own words to find its
+/// session (`task_owner`).
+fn shown_task_title(title: &str) -> String {
+    let mut chars = title.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().chain(chars).collect(),
+        None => String::new(),
+    }
+}
+
 /// A task as the core read it, without a session.
 pub(crate) fn task_progress_view(
-    task: TaskProgress,
+    mut task: TaskProgress,
     folder_name: Option<&str>,
 ) -> TaskProgressView {
+    task.title = shown_task_title(&task.title);
     let summary_label = match folder_name {
         Some(name) => format!("{name} · {}", task.summary_label()),
         None => task.summary_label(),
@@ -132,6 +144,8 @@ pub(crate) struct WorkspaceStatuses {
     pub folders: Vec<FolderStatusView>,
     /// The task most recently written to: its session's last write, else its file's date.
     pub task: Option<TaskProgressView>,
+    /// Every task under way, the most recently written to first (`task` heads it).
+    pub tasks: Vec<TaskProgressView>,
     /// The other tasks under way, every file counted.
     pub other_count: u32,
     /// « + 1 autre tâche en cours ».
@@ -151,39 +165,42 @@ pub(crate) fn workspace_statuses(
     let statuses = project_status::folder_statuses(folders, read);
     // The folder's name in the task's words only when there is more than one file.
     let several = statuses.len() > 1;
-    let mut newest: Option<(Recency, TaskProgressView)> = None;
-    let mut count: usize = 0;
+    let mut ranked: Vec<(Recency, TaskProgressView)> = Vec::new();
     let views: Vec<FolderStatusView> = statuses
         .iter()
         .enumerate()
         .map(|(rank, folder)| {
             let view = folder_status_view(snapshot, folder, several);
             for (index, task) in view.status.tasks.iter().enumerate() {
-                count += 1;
+                // The section's own words, not the capitalized title shown.
+                let heading = folder
+                    .status
+                    .tasks
+                    .get(index)
+                    .map_or(task.title.as_str(), |raw| raw.title.as_str());
                 let written = task
                     .session_id
                     .as_ref()
-                    .and_then(|_| {
-                        snapshot.task_owner(&folder.folder.join(STATUS_FILE), &task.title)
-                    })
+                    .and_then(|_| snapshot.task_owner(&folder.folder.join(STATUS_FILE), heading))
                     .map(|o| o.updated_at)
                     .or(folder.status.updated_at)
                     .unwrap_or(0);
                 // A later section in a file was added after the ones above it.
-                let key = (written, std::cmp::Reverse(rank), index);
-                if newest.as_ref().is_none_or(|(best, _)| key > *best) {
-                    newest = Some((key, task.clone()));
-                }
+                ranked.push(((written, std::cmp::Reverse(rank), index), task.clone()));
             }
             view
         })
         .collect();
-    let other_count = count.saturating_sub(1);
+    // The newest first; keys are unique (each task has its own place in its file).
+    ranked.sort_by(|(a, _), (b, _)| b.cmp(a));
+    let tasks: Vec<TaskProgressView> = ranked.into_iter().map(|(_, task)| task).collect();
+    let other_count = tasks.len().saturating_sub(1);
     WorkspaceStatuses {
         others_label: project_status::other_tasks_label(other_count),
         other_count: other_count as u32,
         folders: views,
-        task: newest.map(|(_, task)| task),
+        task: tasks.first().cloned(),
+        tasks,
     }
 }
 
@@ -312,6 +329,16 @@ mod tests {
             "Jauge d'avancement · 2 étapes faites sur 4"
         );
         assert_eq!(view.session_id, None);
+        let lower = parse_project_status("## En cours : récap de la semaine\n- [ ] Cœur\n");
+        let view_lower = task_progress_view(lower.tasks[0].clone(), Some("api"));
+        assert_eq!(view_lower.title, "Récap de la semaine");
+        assert!(
+            view_lower
+                .summary_label
+                .starts_with("api · Récap de la semaine")
+        );
+        assert_eq!(shown_task_title("été"), "Été");
+        assert_eq!(shown_task_title(""), "");
         let texts: Vec<(&str, bool)> = view
             .steps
             .iter()
@@ -457,5 +484,19 @@ mod tests {
         let statuses =
             workspace_statuses(&Snapshot::default(), &folders, |_| Some(status(SHARED, 40)));
         assert_eq!(statuses.task.unwrap().title, "Notes à la main");
+    }
+
+    #[test]
+    fn every_task_newest_first_whatever_the_case_of_its_heading() {
+        // « scopes » written in lowercase: shown « Scopes », still found by its session (70).
+        let text = SHARED.replace("En cours : Scopes", "En cours : scopes");
+        let mut snapshot = shared_snapshot();
+        snapshot.task_owners[1] = owner("/w/api/STATUS.md", "scopes", "b", 70);
+        let folders = [PathBuf::from("/w/api")];
+        let statuses = workspace_statuses(&snapshot, &folders, |_| Some(status(&text, 40)));
+        let titles: Vec<&str> = statuses.tasks.iter().map(|t| t.title.as_str()).collect();
+        assert_eq!(titles, ["Scopes", "Export", "Notes à la main"]);
+        assert_eq!(statuses.task.unwrap().title, "Scopes");
+        assert_eq!(statuses.other_count, 2);
     }
 }

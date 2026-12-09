@@ -286,6 +286,8 @@ pub struct WorkspaceView {
     pub other_tasks_label: Option<String>,
     /// How many tasks under way besides `task_progress` (« +2 »).
     pub other_task_count: u32,
+    /// Every task under way, `task_progress` first: the bubble of the overview's gauge.
+    pub tasks_in_progress: Vec<crate::task_progress::TaskProgressView>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -727,6 +729,11 @@ pub fn workspace(view: ffi::WorkspaceView, now: i64) -> WorkspaceView {
         task_progress: view.task_progress.map(crate::task_progress::task),
         other_tasks_label: view.other_tasks_label,
         other_task_count: view.other_task_count,
+        tasks_in_progress: view
+            .tasks_in_progress
+            .into_iter()
+            .map(crate::task_progress::task)
+            .collect(),
     }
 }
 

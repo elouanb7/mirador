@@ -17,11 +17,6 @@ export function compactTask(workspace: WorkspaceView): TaskProgressView | null {
   return task && task.totalCount > 0 ? task : null;
 }
 
-/** How many other tasks are under way in the workspace (the core counts). */
-export function otherTaskCount(workspace: WorkspaceView): number {
-  return workspace.otherTaskCount;
-}
-
 function percent(task: TaskProgressView): number {
   if (task.totalCount === 0) return 0;
   return Math.min(Math.max((task.doneCount / task.totalCount) * 100, 0), 100);
@@ -175,11 +170,12 @@ const POPOVER_WIDTH = 340;
 const MARGIN = 8;
 
 /**
- * The compact gauge in a conversation's header: a click shows the checklist in a bubble. A
- * session writing several sections shows the first one's gauge and « +1 »; the bubble lists them all.
+ * The compact gauge in a conversation's header and a workspace's row: a click shows the checklist
+ * in a bubble. Several sections show the first one's gauge and « +1 »; the bubble lists them all.
+ * In a row (`inRow`), the click stays on the gauge: the row behind it does not open.
  */
-export function TaskProgressButton(props: { tasks: TaskProgressView[] }) {
-  const { tasks } = props;
+export function TaskProgressButton(props: { tasks: TaskProgressView[]; inRow?: boolean }) {
+  const { tasks, inRow } = props;
   const task = tasks[0];
   const [open, setOpen] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
@@ -232,7 +228,7 @@ export function TaskProgressButton(props: { tasks: TaskProgressView[] }) {
       <button
         ref={button}
         type="button"
-        className={cx("mi-task-button", open && "is-open")}
+        className={cx("mi-task-button", inRow && "is-in-row", open && "is-open")}
         title={words}
         aria-label={tn(
           tasks.length,
@@ -241,7 +237,11 @@ export function TaskProgressButton(props: { tasks: TaskProgressView[] }) {
           words,
         )}
         aria-expanded={open}
-        onClick={() => setOpen(!open)}
+        onClick={(event) => {
+          event.stopPropagation();
+          setOpen(!open);
+        }}
+        onKeyDown={(event) => event.stopPropagation()}
       >
         <TaskProgressBar task={task} />
         <span className="mi-task-count">{task.progressLabel}</span>
@@ -254,6 +254,9 @@ export function TaskProgressButton(props: { tasks: TaskProgressView[] }) {
               className="mi-root mi-popover mi-task-pop"
               role="dialog"
               aria-label={t("Tâche en cours")}
+              // React carries a portal's events to the row behind the gauge: they stop here.
+              onClick={(event) => event.stopPropagation()}
+              onKeyDown={(event) => event.stopPropagation()}
               style={{
                 width: POPOVER_WIDTH,
                 top: position?.top ?? 0,

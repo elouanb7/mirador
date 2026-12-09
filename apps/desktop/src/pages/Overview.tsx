@@ -18,7 +18,7 @@ import { SessionMarks, useSessionNaming } from "../components/SessionNaming";
 import { Select } from "../components/Select";
 import type { TodaySection } from "../components/Sidebar";
 import { StateGlyph, StateLabel } from "../components/StatusBadge";
-import { compactTask, otherTaskCount, TaskProgressBadge } from "../components/TaskProgress";
+import { compactTask, TaskProgressButton } from "../components/TaskProgress";
 import { Callsign, ControlSection, Panel, rowAction, stopRow, Strip } from "../components/Tower";
 
 export function Overview(props: {
@@ -512,10 +512,10 @@ function WorkspaceRow(props: {
       </span>
       <span className="mi-cell is-stacked">
         <StateLabel state={workspace.state} label={workspace.badgeLabel} />
-        {/* « En cours » of its newest STATUS.md under its state: the gauge and « 3/7 », the task
-            on hover (components/TaskProgress.tsx). */}
+        {/* « En cours » of its newest STATUS.md under its state: the gauge and « 3/7 », a click
+            shows every task under way and its steps (components/TaskProgress.tsx). */}
         {task ? (
-          <TaskProgressBadge task={task} note={workspace.otherTasksLabel} others={otherTaskCount(workspace)} />
+          <TaskProgressButton inRow tasks={workspace.tasksInProgress.length > 0 ? workspace.tasksInProgress : [task]} />
         ) : null}
       </span>
       <span className="mi-cell is-wide is-quiet">{sessionCount(props.sessions.length)}</span>

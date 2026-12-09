@@ -397,6 +397,10 @@ pub struct WorkspaceView {
     /// How many tasks under way besides `task_progress` (« +2 »).
     #[uniffi(default = 0)]
     pub other_task_count: u32,
+    /// Every task under way, `task_progress` first, then by last write: the bubble of the
+    /// gauge in « Vue d’ensemble ».
+    #[uniffi(default = [])]
+    pub tasks_in_progress: Vec<TaskProgressView>,
     /// Read from `STATUS.md` in the first folder; `None` when there is no such file.
     pub project_status: Option<ProjectStatusView>,
 }
@@ -1808,6 +1812,7 @@ fn workspace_view(
         task_progress: statuses.task,
         other_tasks_label: statuses.others_label,
         other_task_count: statuses.other_count,
+        tasks_in_progress: statuses.tasks,
         project_status: workspace.folders.first().and_then(|folder| {
             read_status(folder)
                 .map(|status| task_progress::project_status_view(snapshot, folder, status, None))
@@ -2122,6 +2127,14 @@ mod tests {
         );
 
         assert_eq!(studio.other_task_count, 1);
+        // The bubble lists them all, the newest first.
+        let titles: Vec<&str> = studio
+            .tasks_in_progress
+            .iter()
+            .map(|t| t.title.as_str())
+            .collect();
+        assert_eq!(titles.len(), 2);
+        assert_eq!(titles[0], "Scopes");
 
         // The chat, no section known to be a session's: its folder's only one; elsewhere,
         // two candidates, none.

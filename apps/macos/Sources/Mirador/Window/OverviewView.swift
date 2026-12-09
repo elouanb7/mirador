@@ -425,11 +425,11 @@ struct OverviewView: View {
                     .foregroundStyle(workspace.state == .waiting ? Palette.signalText : Palette.ink2)
                     .lineLimit(1)
             }
-            // « En cours » of its newest STATUS.md under its state: the gauge and « 3/7 », the
-            // task (and « + 1 autre tâche en cours ») on hover (TaskProgress.swift).
-            if let task = workspace.compactTask {
-                TaskProgressBadge(
-                    progress: task, gaugeWidth: 32, note: workspace.otherTasksLabel, others: Int(workspace.otherTaskCount))
+            // « En cours » of its newest STATUS.md under its state: the gauge and « 3/7 »; a click
+            // shows every task under way and its steps (TaskProgress.swift).
+            let tasks = workspace.overviewTasks
+            if !tasks.isEmpty {
+                TaskProgressButton(tasks: tasks, isInRow: true)
             }
         }
         .padding(.horizontal, Theme.Space.s3)

@@ -66,6 +66,18 @@ extension WindowPreviews {
             }
         }
 
+        // The bubble a click on the portal's gauge opens in « Vue d’ensemble »: its three
+        // tasks, the newest first.
+        if let first = workspaces.first(where: { $0.id == portal.id }) {
+            try write("task-overview-steps-\(suffix).png", scheme: scheme, to: directory) {
+                TaskProgressDetail(tasks: first.overviewTasks)
+                    .background(Palette.overlay)
+                    .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.lg, style: .continuous))
+                    .padding(24)
+                    .background(Palette.paper)
+            }
+        }
+
         // The conversation of session s2: its own section (« Refresh token vitrine »), not s1's,
         // though both work in the same folder; the core chooses.
         let conversations = ChatSamples.conversations(now: now)
@@ -223,6 +235,7 @@ enum TaskSamples {
         status.updatedAt = now - 4 * WindowSample.minute
         workspace.projectStatus = status
         workspace.taskProgress = status.tasks[1]
+        workspace.tasksInProgress = [status.tasks[1], status.tasks[0], status.tasks[2]]
         workspace.otherTaskCount = 2
         workspace.otherTasksLabel = "+ 2 autres tâches en cours"
         workspace.folderStatuses = [FolderStatusView(

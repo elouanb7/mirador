@@ -26,6 +26,12 @@ extension WorkspaceView {
         return task
     }
 
+    /// The bubble of that gauge: every task under way, the newest first (the core ranks them).
+    var overviewTasks: [TaskProgressView] {
+        guard let task = compactTask else { return [] }
+        return tasksInProgress.isEmpty ? [task] : tasksInProgress
+    }
+
     /// The tasks the chat's header shows for a session working in `cwd`: the sections it writes,
     /// else the only one nobody is known to write (the core chooses).
     func sessionTasks(sessionId: String, cwd: String) -> [TaskProgressView] {
@@ -132,11 +138,13 @@ private struct TaskProgressRingFigure: View {
     }
 }
 
-/// The compact gauge in a conversation's header: a click shows the checklist in a bubble. A
-/// session writing several sections shows the first one's gauge and « +1 »; the bubble lists
-/// them all.
+/// The compact gauge in a conversation's header and a workspace's row: a click shows the
+/// checklist in a bubble. Several sections show the first one's gauge and « +1 »; the bubble
+/// lists them all. In a row (`isInRow`) the gauge keeps the state's left edge, its hover spills
+/// around it, and the click stays on it: the row behind does not open.
 struct TaskProgressButton: View {
     let tasks: [TaskProgressView]
+    var isInRow = false
 
     @State private var isShowingSteps = false
     @State private var isHovered = false
@@ -147,7 +155,7 @@ struct TaskProgressButton: View {
                 HStack(spacing: 4) {
                     // The bar when there is room, else a ring: the title keeps its place.
                     ViewThatFits(in: .horizontal) {
-                        TaskProgressFigure(progress: progress, gaugeWidth: 40)
+                        TaskProgressFigure(progress: progress, gaugeWidth: isInRow ? 32 : 40)
                         TaskProgressRingFigure(progress: progress)
                     }
                     if tasks.count > 1 {
@@ -158,10 +166,15 @@ struct TaskProgressButton: View {
                             .fixedSize()
                     }
                 }
-                .padding(.horizontal, Theme.Space.s2)
-                .frame(height: Theme.Size.controlSm)
-                .background(Capsule().fill(isHovered || isShowingSteps ? Palette.controlFill : .clear))
-                .contentShape(Capsule())
+                .padding(.horizontal, isInRow ? 0 : Theme.Space.s2)
+                .frame(height: isInRow ? nil : Theme.Size.controlSm)
+                .background(
+                    Capsule()
+                        .fill(isHovered || isShowingSteps ? Palette.controlFill : .clear)
+                        .padding(.horizontal, isInRow ? -6 : 0)
+                        .padding(.vertical, isInRow ? -3 : 0)
+                )
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .onHover { isHovered = $0 }
@@ -180,7 +193,7 @@ struct TaskProgressButton: View {
     }
 }
 
-/// The bubble of the chat's gauge: each task, its gauge and its checklist.
+/// The bubble of the gauge (chat, « Vue d’ensemble »): each task, its gauge and its checklist.
 struct TaskProgressDetail: View {
     let tasks: [TaskProgressView]
 

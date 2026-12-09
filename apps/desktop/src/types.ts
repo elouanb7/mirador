@@ -253,6 +253,8 @@ export interface WorkspaceView {
   otherTasksLabel: string | null;
   /** How many tasks under way besides `taskProgress` (« +2 »). */
   otherTaskCount: number;
+  /** Every task under way, `taskProgress` first: the bubble of the overview's gauge. */
+  tasksInProgress: TaskProgressView[];
 }
 
 export interface CoreSnapshot {

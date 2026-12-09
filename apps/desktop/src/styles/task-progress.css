@@ -69,6 +69,15 @@
 .mi-task-button.is-open {
   background: var(--control-fill);
 }
+/* In a workspace's row: the gauge stays on the state's left edge, the hover spills around it. */
+.mi-task-button.is-in-row {
+  align-self: flex-start;
+  height: 20px;
+  margin: -3px 0 -3px -8px;
+}
+.mi-task-button.is-in-row .mi-task-bar {
+  width: 32px;
+}
 .mi-task-button:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 1px;
