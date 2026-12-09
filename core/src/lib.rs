@@ -59,6 +59,7 @@ pub mod http;
 pub mod integration;
 pub mod launcher;
 pub mod linear;
+pub mod live_sessions;
 pub mod model;
 pub mod one_off;
 pub mod paging;

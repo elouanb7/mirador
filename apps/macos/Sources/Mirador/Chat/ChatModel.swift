@@ -82,6 +82,9 @@ protocol ChatModel: DictationServices {
     /// « Reprendre dans Cursor »: the session stops here, then its conversation opens in the
     /// editor. Nil, or why not.
     func resumeHostedInEditor(_ sessionId: String) async -> String?
+    /// « Continuer dans Mirador »: the editor's conversation goes on in a terminal Mirador owns
+    /// (its idle tab in the editor is asked to leave first). Nil, or why not.
+    func continueInMirador(_ sessionId: String) async -> String?
 }
 
 extension ChatModel {
@@ -99,6 +102,7 @@ extension ChatModel {
     func answerHostedDialog(_ sessionId: String, dialogId: UInt64, action: Int) async -> String? { nil }
     func stopHosted(_ sessionId: String) async -> String? { nil }
     func resumeHostedInEditor(_ sessionId: String) async -> String? { nil }
+    func continueInMirador(_ sessionId: String) async -> String? { nil }
 }
 
 /// Why a message could not be put together (a joined file vanished, is too large…).
@@ -258,6 +262,10 @@ extension AppModel: ChatModel {
     func resumeHostedInEditor(_ sessionId: String) async -> String? {
         raiseEditorWindow(ofSession: sessionId)
         return await hostedCall { try $0.resumeHostedInEditor(sessionId: sessionId) }
+    }
+
+    func continueInMirador(_ sessionId: String) async -> String? {
+        await hostedCall { try $0.continueInMirador(sessionId: sessionId) }
     }
 
     /// Mirador quits: every session it runs ends (core `stop_all_hosted`, a few seconds at most).

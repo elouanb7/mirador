@@ -324,6 +324,7 @@ export function MainWindow(props: { state: AppState }) {
         onOpenIntegrations={openIntegrations}
         onOpenSettings={openDictationSettings}
         onToast={show}
+        onConfirm={setConfirmation}
       />
       <Toast toast={toast} />
       <Dialog confirmation={confirmation} onClose={() => setConfirmation(null)} />

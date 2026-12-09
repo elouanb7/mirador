@@ -548,6 +548,13 @@ Mirador est une surcouche à Claude Code : son chat doit offrir les mêmes geste
   - Les liens et les artifacts de « Images et liens » ne prennent pas de place : ce sont des renvois lus dans les conversations.
   - Le cœur mesure et rédige les lignes pour les deux apps. Chaque interface vide son propre cache par son moteur web (WebKit sur Mac, Tauri ailleurs), sans effacer de fichiers sous une vue web ouverte.
   - Idée pour plus tard : un abonnement Mirador avec stockage dans le cloud (historique, images, chats) et une IA intégrée pour ceux qui n'ont pas de clé d'API. Claude, lui, passe par l'abonnement Claude (Claude Code), jamais par l'API pour coder pour l'instant.
+- **« Continuer dans Mirador »** (9 décembre) : une conversation de Cursor se poursuit dans Mirador, sans la fenêtre de l'éditeur. Mirador lance le vrai Claude Code interactif (`claude --resume <id>`, même conversation, même identifiant, sur l'abonnement) dans un terminal à lui, comme les sessions sans éditeur ; chaque message est tapé et envoyé par l'utilisateur.
+  - Une conversation ne tourne qu'à un seul endroit : deux processus écriraient le même fichier et la mélangeraient (Claude Code le dit lui-même). Mirador lit la liste des processus de Claude Code (`~/.claude/sessions/<pid>.json`, jamais les fichiers `.key` à côté) pour savoir qui la tient.
+  - Tenue par un onglet de Cursor au repos : Mirador lui demande de partir comme quand sa fenêtre se ferme (`SIGTERM`, 4 s au plus, jamais de façon forcée), puis la reprend. Claude qui travaille ou attend une réponse dans Cursor, un terminal ou un autre programme qui la tient : refusé, avec la raison.
+  - Retour : « Reprendre dans Cursor » arrête la session de Mirador, puis rouvre la conversation dans Cursor (confirmation si Claude travaille, son tour serait interrompu). Si Cursor la rouvre de lui-même (« Open here anyway »), Mirador s'en aperçoit en 2 s au plus et lâche la sienne.
+  - Derrière « Sessions sans éditeur (essai) » dans Réglages › Éditeurs, comme « Lancer dans Mirador ». Toujours après une confirmation.
+  - Pas `claude -p` à chaque message : la conversation se couperait en deux entre Cursor et Mirador, les autorisations n'auraient pas d'écran, et la règle du projet l'interdit.
+  - Pas encore sous Windows : Mirador ne sait pas encore demander à un processus de partir proprement ; la conversation doit d'abord être fermée dans l'éditeur.
 
 ## Plusieurs langues (9 décembre)
 

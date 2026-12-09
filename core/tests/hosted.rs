@@ -260,3 +260,112 @@ fn a_permission_answered_on_its_hook_card_leaves_the_terminal_alone() {
     assert_eq!(handle.hosted().status(id).unwrap().dialog, None);
     handle.hosted().stop(id, hosted::STOP_GRACE).unwrap();
 }
+
+/// A live process that is not Mirador's, listed by Claude Code as holding `session_id`.
+fn other_holder(
+    dir: &tempfile::TempDir,
+    session_id: &str,
+    entrypoint: &str,
+    status: &str,
+) -> std::process::Child {
+    let child = std::process::Command::new("sleep")
+        .arg("30")
+        .spawn()
+        .unwrap();
+    let sessions = dir.path().join(".claude").join("sessions");
+    std::fs::create_dir_all(&sessions).unwrap();
+    let record = serde_json::json!({
+        "pid": child.id(),
+        "sessionId": session_id,
+        "cwd": dir.path(),
+        "kind": "interactive",
+        "entrypoint": entrypoint,
+        "status": status,
+    });
+    std::fs::write(
+        sessions.join(format!("{}.json", child.id())),
+        record.to_string(),
+    )
+    .unwrap();
+    child
+}
+
+#[test]
+fn a_hosted_session_opened_elsewhere_is_let_go() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = start(&dir);
+    let id = "0b1c2d3e-0000-4000-8000-000000000010";
+    handle
+        .host(stand_in(id, dir.path().to_path_buf()), "Corrige le bug")
+        .unwrap();
+    assert!(handle.hosted().is_running(id));
+    // The editor's « Open here anyway »: its own process now holds the conversation.
+    let mut editor = other_holder(&dir, id, "claude-vscode", "idle");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while handle.hosted().status(id).is_some() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(!handle.hosted().is_running(id), "Mirador let it go");
+    assert!(handle.hosted().status(id).is_none(), "back to the editor's");
+    assert!(
+        eventually(|| handle
+            .snapshot()
+            .unwrap()
+            .session(id)
+            .is_some_and(|s| s.ended_at.is_none())),
+        "it goes on in the editor"
+    );
+    editor.kill().unwrap();
+    editor.wait().unwrap();
+}
+
+#[test]
+fn continue_in_mirador_leaves_a_working_or_terminal_conversation_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = start(&dir);
+    let id = "0b1c2d3e-0000-4000-8000-000000000011";
+    let off = handle.continue_in_mirador(id).unwrap_err();
+    assert!(off.contains("Réglages"), "{off}");
+
+    let mut settings = handle.app_settings().unwrap();
+    settings.hosted_sessions = true;
+    handle.update_app_settings(settings).unwrap();
+    let missing = handle.continue_in_mirador(id).unwrap_err();
+    assert!(missing.contains("introuvable"), "{missing}");
+
+    // The session, as the editor's hooks report it.
+    let address = dir.path().join("m.sock").to_string_lossy().into_owned();
+    let stream = transport::connect(&address).unwrap();
+    write_message(
+        &stream,
+        &ClientMessage::Hook {
+            event: serde_json::json!({
+                "session_id": id,
+                "cwd": dir.path(),
+                "hook_event_name": "SessionStart",
+            }),
+            entrypoint: Some("claude-vscode".into()),
+            host: None,
+        },
+    )
+    .unwrap();
+    assert!(snapshot_has(&handle, |s| s.session(id).is_some()));
+
+    let mut busy = other_holder(&dir, id, "claude-vscode", "busy");
+    let working = handle.continue_in_mirador(id).unwrap_err();
+    assert!(working.contains("travaille"), "{working}");
+    assert!(busy.try_wait().unwrap().is_none(), "never asked to leave");
+    busy.kill().unwrap();
+    busy.wait().unwrap();
+
+    let mut terminal = other_holder(&dir, id, "cli", "idle");
+    let in_terminal = handle.continue_in_mirador(id).unwrap_err();
+    assert!(in_terminal.contains("terminal"), "{in_terminal}");
+    assert!(
+        terminal.try_wait().unwrap().is_none(),
+        "never asked to leave"
+    );
+    terminal.kill().unwrap();
+    terminal.wait().unwrap();
+    assert!(handle.hosted().running().is_empty());
+}

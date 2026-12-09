@@ -24,7 +24,9 @@ use crate::transcript::tokens::{ActivityMinute, SessionTokens, TokenMeter};
 use crate::transcript::{feed, scan::Scanner};
 use crate::transport::{self, ListenError, LocalStream};
 use crate::util::now_ms;
-use crate::{chat_tools, conversation, editors, hosted, one_off, usage, usage_probe};
+use crate::{
+    chat_tools, conversation, editors, hosted, live_sessions, one_off, usage, usage_probe,
+};
 use interprocess::local_socket::Listener;
 use interprocess::local_socket::traits::{ListenerExt, Stream as _};
 use serde_json::Value;
@@ -49,6 +51,9 @@ const SCAN_ROOTS_SETTING: &str = "scan_roots";
 const TRANSCRIPT_INTERVAL: Duration = Duration::from_secs(10);
 /// The tokens of the conversations, read live.
 const TOKENS_INTERVAL: Duration = Duration::from_secs(3);
+/// How often the sessions Mirador runs are checked for another process opening them
+/// (`hosted::takeover`).
+const HOLDERS_INTERVAL: Duration = Duration::from_secs(2);
 /// The usage limits: first asked a few seconds after start, then checked every 20 s whether a
 /// new request is due.
 const USAGE_FIRST_DELAY: Duration = Duration::from_secs(5);
@@ -243,9 +248,9 @@ impl Server {
         let weak = Arc::downgrade(&shared);
         shared
             .hosted
-            .set_exit_listener(Arc::new(move |session_id: &str| {
+            .set_exit_listener(Arc::new(move |session_id: &str, exit: &hosted::Exit| {
                 if let Some(shared) = weak.upgrade() {
-                    shared.close_hosted_session(session_id);
+                    shared.close_hosted_session(session_id, exit.taken_elsewhere);
                 }
             }));
         Ok(Self { shared, listener })
@@ -262,6 +267,7 @@ impl Server {
         Arc::clone(&self.shared).detect_in_background();
         self.shared.watch_transcripts();
         self.shared.watch_tokens();
+        self.shared.watch_hosted_holders();
         // Only an app shows « En cours »: `mirador serve` has no one to tell.
         if self.shared.on_change.is_some() {
             self.shared.watch_project_status();
@@ -807,6 +813,48 @@ impl ServerHandle {
         self.host(spawn, &prompt)
     }
 
+    /// « Continuer dans Mirador » : the conversation of an editor goes on in a terminal Mirador
+    /// owns (`claude --resume <id>`, same id, same transcript). The editor's tab holding it is
+    /// asked to leave first, only when Claude neither works nor waits there; a terminal or
+    /// another program holding it is left alone (`hosted::takeover`). Blocks a few seconds at
+    /// most: call it off the interface's thread. Errors are sentences.
+    pub fn continue_in_mirador(&self, session_id: &str) -> Result<(), String> {
+        if !self.app_settings()?.hosted_sessions {
+            return Err(tr!(
+                "Les sessions sans éditeur sont désactivées dans Réglages › Éditeurs."
+            )
+            .to_string());
+        }
+        if self.shared.hosted.is_running(session_id) {
+            return Ok(());
+        }
+        let session = self
+            .shared
+            .lock()
+            .engine
+            .store()
+            .session(session_id)
+            .map_err(internal)?
+            .ok_or_else(|| tr!("Session introuvable.").to_string())?;
+        let held = self.shared.holders_elsewhere(session_id);
+        let leaving = hosted::takeover::to_release(&held).map_err(|e| e.to_string())?;
+        // Everything that can fail is checked before the editor's tab is asked to leave.
+        let spawn = hosted::command::claude_resume_spawn(&session.cwd, session_id)
+            .map_err(|e| e.to_string())?;
+        for pid in leaving {
+            if !live_sessions::ask_to_leave(pid, hosted::STOP_GRACE) {
+                return Err(hosted::takeover::TakeoverError::NotReleased.to_string());
+            }
+        }
+        if !self.shared.holders_elsewhere(session_id).is_empty() {
+            return Err(hosted::takeover::TakeoverError::NotReleased.to_string());
+        }
+        self.shared.hosted.start(spawn).map_err(|e| e.to_string())?;
+        self.shared.reopen_session(session_id);
+        self.shared.notify();
+        Ok(())
+    }
+
     /// Starts `spawn` as a hosted session (Claude Code; a harmless stand-in in the tests),
     /// lists it at once with `prompt` as its title, and remembers it as Mirador's.
     pub fn host(&self, spawn: hosted::Spawn, prompt: &str) -> Result<String, String> {
@@ -1317,10 +1365,80 @@ impl Shared {
         }
     }
 
+    /// The live Claude Code processes, other than Mirador's own, that hold `session_id`.
+    fn holders_elsewhere(&self, session_id: &str) -> Vec<live_sessions::LiveSession> {
+        let own: Vec<u32> = self
+            .hosted
+            .running_pids()
+            .into_iter()
+            .filter_map(|(_, pid)| pid)
+            .collect();
+        let listed = live_sessions::read_dir(&self.detect.claude_home.join("sessions"));
+        live_sessions::holders(&listed, session_id, &own, live_sessions::is_alive)
+            .into_iter()
+            .filter(|holder| !live_sessions::descends_from(holder.pid, &own))
+            .collect()
+    }
+
+    /// Every 2 s while Mirador runs a session: another process that opened one of them (the
+    /// editor's « Open here anyway ») gets it alone, Mirador's own leaves (`hosted::takeover`).
+    fn watch_hosted_holders(self: &Arc<Self>) {
+        let shared = Arc::downgrade(self);
+        let spawned = thread::Builder::new()
+            .name("mirador-hosted-holders".into())
+            .spawn(move || {
+                while let Some(shared) = shared.upgrade() {
+                    shared.let_go_of_taken_sessions();
+                    drop(shared);
+                    thread::sleep(HOLDERS_INTERVAL);
+                }
+            });
+        if let Err(error) = spawned {
+            eprintln!("mirador: cannot watch the hosted sessions: {error}");
+        }
+    }
+
+    fn let_go_of_taken_sessions(&self) {
+        for (session_id, _) in self.hosted.running_pids() {
+            let held = self.holders_elsewhere(&session_id);
+            if !hosted::takeover::taken_elsewhere(&held) {
+                continue;
+            }
+            if let Err(error) = self.hosted.let_go(&session_id, hosted::STOP_GRACE) {
+                eprintln!("mirador: cannot let a hosted session go: {error}");
+                continue;
+            }
+            // Back to the editor's: the chat follows it there again.
+            self.hosted.forget(&session_id);
+            self.notify();
+        }
+    }
+
+    /// A session goes on (« Continuer dans Mirador », or another process took it from
+    /// Mirador): no longer « ended », whatever the process that left reported.
+    fn reopen_session(&self, session_id: &str) {
+        let state = self.lock();
+        let store = state.engine.store();
+        let Ok(Some(mut session)) = store.session(session_id) else {
+            return;
+        };
+        session.ended_at = None;
+        session.last_activity_at = now_ms();
+        if let Err(error) = store.save_session(&session) {
+            eprintln!("mirador: cannot reopen a session: {error}");
+        }
+    }
+
     /// A hosted session's process ended. Its `SessionEnd` hook closes it when the hooks are
     /// connected and it left cleanly; otherwise the same end is recorded here: « Au repos »,
-    /// its pending requests expired (no process is left to answer).
-    fn close_hosted_session(&self, session_id: &str) {
+    /// its pending requests expired (no process is left to answer). Not when another process
+    /// took the conversation: it goes on there.
+    fn close_hosted_session(&self, session_id: &str, taken_elsewhere: bool) {
+        if taken_elsewhere {
+            self.reopen_session(session_id);
+            self.notify();
+            return;
+        }
         {
             let mut state = self.lock();
             let Ok(Some(session)) = state.engine.store().session(session_id) else {

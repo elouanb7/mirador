@@ -224,7 +224,9 @@ private struct ChatHost<Model: WindowModel>: View {
                 requests: conversationRequests,
                 onRequest: perform,
                 replySuggestion: replySuggestion,
-                dictation: chatModel == nil ? nil : chat.dictation
+                dictation: chatModel == nil ? nil : chat.dictation,
+                canContinueInMirador: chatModel?.hostedSessionsEnabled == true,
+                isContinuing: chat.selection.sessionId.map { chat.hostedBusy.contains($0) } ?? false
             )
         }
         .task(id: chat.selection) { await readLoop() }
@@ -588,6 +590,11 @@ private struct ChatHost<Model: WindowModel>: View {
             resume: { id in
                 hostedAction(id, success: tr("\(chat.hosted[id]?.editorName ?? tr("L’éditeur")) s’ouvre sur la conversation.")) {
                     await $0.resumeHostedInEditor(id)
+                }
+            },
+            continueHere: { id in
+                hostedAction(id, success: tr("La conversation continue dans Mirador.")) {
+                    await $0.continueInMirador(id)
                 }
             },
             answer: { id, dialogId, index in

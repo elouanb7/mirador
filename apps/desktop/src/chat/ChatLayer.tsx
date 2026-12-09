@@ -9,6 +9,7 @@
 // click. The microphone only writes in the field (ChatDictation).
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, errorText, performRequest } from "../api";
+import type { Confirmation } from "../components/Dialog";
 import type {
   AppState,
   ChatMessageView,
@@ -97,6 +98,8 @@ export function ChatLayer(props: {
   /** « Clés API » or « Réglages › Dictée », from a dictation that could not start. */
   onOpenSettings?: (fix: DictationFix) => void;
   onToast: (message: string, tone?: "info" | "error") => void;
+  /** « Continuer dans Mirador », « Reprendre dans Cursor » while Claude works: asked first. */
+  onConfirm: (confirmation: Confirmation) => void;
 }) {
   const { state, open, onClose, onToast } = props;
   const [selection, setSelection] = useState<ChatSelection>(NEW_SELECTION);
@@ -855,12 +858,41 @@ export function ChatLayer(props: {
     if (!selected || selected.sessionId !== sessionId || !selected.launchedInMirador || selected.inEditor) return null;
     return view ? hostedState(view, false, busy) : stoppedHostedState(opensIn, busy);
   })();
-  const resumeHosted = (id: string) =>
-    hostedAction(
-      id,
-      () => api.resumeHostedInEditor(id),
-      t("{0} s’ouvre sur la conversation.", hosted[id]?.editorName ?? session?.opensIn ?? t("L’éditeur")),
-    );
+  const resumeHosted = (id: string) => {
+    const editorName = hosted[id]?.editorName ?? session?.opensIn ?? t("L’éditeur");
+    const resume = () =>
+      hostedAction(id, () => api.resumeHostedInEditor(id), t("{0} s’ouvre sur la conversation.", editorName));
+    // Stopping it here ends Claude's turn: asked first while it works (the Mac's alert).
+    if (hosted[id]?.running && selected?.sessionId === id && selected.state === "running") {
+      props.onConfirm({
+        title: t("Reprendre dans {0} maintenant ?", editorName),
+        message: t(
+          "Claude travaille encore : arrêter la session dans Mirador interrompt son tour. La conversation reprend ensuite dans {0}.",
+          editorName,
+        ),
+        action: t("Interrompre et reprendre"),
+        destructive: true,
+        run: resume,
+      });
+    } else {
+      resume();
+    }
+  };
+  /** « Continuer dans Mirador » : the editor's tab stops, the conversation goes on here. */
+  const continueInMirador = (id: string) => {
+    const editorName = session?.opensIn ?? t("l’éditeur");
+    props.onConfirm({
+      title: t("Continuer dans Mirador ?"),
+      message: t(
+        "Claude Code s’arrête dans l’onglet de {0} et reprend la même conversation ici, où elle se suit et se poursuit. « Reprendre dans {1} » la lui rend. Elle s’arrête quand Mirador quitte.",
+        editorName,
+        editorName,
+      ),
+      action: t("Continuer dans Mirador"),
+      destructive: false,
+      run: () => hostedAction(id, () => api.continueInMirador(id), t("La conversation continue dans Mirador.")),
+    });
+  };
 
   /** The dictation, for the composer of `key`: the caret only for its own draft. */
   const dictationFor = (key: string) => ({
@@ -1071,6 +1103,8 @@ export function ChatLayer(props: {
           newShortcut={shortcutText(state.platform, "N")}
           onSelect={select}
           onOpenInEditor={(id) => api.openSession(id).catch((error) => onToast(errorText(error), "error"))}
+          onContinueInMirador={trialOn ? continueInMirador : undefined}
+          continuing={sessionId !== null && hostedBusy[sessionId] === true}
           onOpenIntegrations={() => {
             onClose();
             props.onOpenIntegrations();

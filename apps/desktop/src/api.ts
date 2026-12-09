@@ -178,6 +178,8 @@ export const api = {
     invoke<void>("answer_hosted_dialog", { sessionId, dialogId, action }),
   stopHosted: (sessionId: string) => invoke<void>("stop_hosted", { sessionId }),
   resumeHostedInEditor: (sessionId: string) => invoke<void>("resume_hosted_in_editor", { sessionId }),
+  /** « Continuer dans Mirador » : the editor's conversation goes on in a terminal Mirador owns. */
+  continueInMirador: (sessionId: string) => invoke<void>("continue_in_mirador", { sessionId }),
 
   // Dictée (src-tauri/src/dictation.rs): the text goes into the field, never sent.
   dictationSetup: () => invoke<DictationSetupView>("dictation_setup"),

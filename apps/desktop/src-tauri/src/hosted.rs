@@ -198,6 +198,16 @@ pub async fn resume_hosted_in_editor(
     .await
 }
 
+/// « Continuer dans Mirador » : the editor's conversation goes on in a terminal Mirador owns
+/// (`claude --resume`); its idle tab in the editor is asked to leave first.
+#[tauri::command]
+pub async fn continue_in_mirador(
+    mirador: State<'_, Mirador>,
+    session_id: String,
+) -> CommandResult<()> {
+    off_main(&mirador, move |core| core.continue_in_mirador(session_id)).await
+}
+
 /// Mirador quits: the windows go, then every session it runs ends (the hang-up a closed terminal
 /// sends, the hard way after a few seconds). Blocks until they are gone; at once when none runs.
 pub fn stop_all(app: &AppHandle) {

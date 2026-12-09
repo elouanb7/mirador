@@ -87,6 +87,10 @@ export function ChatPanel(props: {
   newShortcut: string;
   onSelect: (selection: ChatSelection) => void;
   onOpenInEditor: (sessionId: string) => void;
+  /** « Continuer dans Mirador », for the editor's conversations (Sessions sans éditeur on). */
+  onContinueInMirador?: (sessionId: string) => void;
+  /** « Continuer dans Mirador » is under way for the selected conversation. */
+  continuing?: boolean;
   onOpenIntegrations: () => void;
   onClose: () => void;
   onToggleLinks: () => void;
@@ -187,13 +191,26 @@ export function ChatPanel(props: {
               {props.composer.kind === "hosted" && props.composer.headerAction ? (
                 props.composer.headerAction
               ) : selected.inEditor ? (
-                <button
-                  type="button"
-                  className="mi-chat-fill-btn"
-                  onClick={() => props.onOpenInEditor(selected.sessionId)}
-                >
-                  {t("Ouvrir dans {0}", props.opensIn)}
-                </button>
+                <>
+                  {props.onContinueInMirador ? (
+                    <button
+                      type="button"
+                      className="mi-chat-fill-btn"
+                      disabled={props.continuing}
+                      title={t("Poursuivre cette conversation dans Mirador, sans la fenêtre de {0}", props.opensIn)}
+                      onClick={() => props.onContinueInMirador?.(selected.sessionId)}
+                    >
+                      {props.continuing ? t("Passage dans Mirador…") : t("Continuer dans Mirador")}
+                    </button>
+                  ) : null}
+                  <button
+                    type="button"
+                    className="mi-chat-fill-btn"
+                    onClick={() => props.onOpenInEditor(selected.sessionId)}
+                  >
+                    {t("Ouvrir dans {0}", props.opensIn)}
+                  </button>
+                </>
               ) : null}
             </div>
           ) : null}

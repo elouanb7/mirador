@@ -23,6 +23,7 @@ pub mod history;
 pub mod input;
 pub mod login_env;
 pub mod screen;
+pub mod takeover;
 pub mod waiting;
 
 pub use command::Spawn;
@@ -91,6 +92,9 @@ pub struct Exit {
     pub code: Option<u32>,
     /// « Arrêter », « Reprendre dans Cursor » or Mirador quitting stopped it.
     pub by_mirador: bool,
+    /// Mirador let it go because another process opened the same conversation
+    /// (`takeover::taken_elsewhere`).
+    pub taken_elsewhere: bool,
     /// Milliseconds.
     pub at: i64,
 }
@@ -98,6 +102,9 @@ pub struct Exit {
 impl Exit {
     /// One line for the chat.
     pub fn label(&self) -> String {
+        if self.taken_elsewhere {
+            return tr!("Conversation ouverte ailleurs : Mirador l’a lâchée.").to_string();
+        }
         match (self.by_mirador, self.code) {
             (true, _) => tr!("Session arrêtée depuis Mirador.").to_string(),
             (false, Some(0)) => tr!("Claude Code s’est arrêté.").to_string(),
@@ -131,9 +138,9 @@ impl Status {
     }
 }
 
-/// Told the session id when a hosted session's process ended (the server closes it in the
-/// store when no hook did).
-pub type ExitListener = Arc<dyn Fn(&str) + Send + Sync>;
+/// Told the session id and how it ended when a hosted session's process ended (the server
+/// closes it in the store when no hook did).
+pub type ExitListener = Arc<dyn Fn(&str, &Exit) + Send + Sync>;
 
 /// The sessions Mirador runs, by session id. Stopped ones stay until started again or
 /// forgotten, so the chat can tell how they ended.
@@ -158,6 +165,8 @@ struct Process {
     exited: Condvar,
     /// Set before Mirador stops it: its end is then « arrêtée depuis Mirador ».
     stopping: Mutex<bool>,
+    /// Set before Mirador lets it go for another process (`let_go`).
+    released: Mutex<bool>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -220,6 +229,7 @@ impl HostedSessions {
             exit: Mutex::new(None),
             exited: Condvar::new(),
             stopping: Mutex::new(false),
+            released: Mutex::new(false),
         });
         lock(&self.sessions).insert(spawn.session_id.clone(), Arc::clone(&process));
 
@@ -244,15 +254,16 @@ impl HostedSessions {
                 let exit = Exit {
                     code,
                     by_mirador: *lock(&watched.stopping),
+                    taken_elsewhere: *lock(&watched.released),
                     at: crate::util::now_ms(),
                 };
-                *lock(&watched.exit) = Some(exit);
+                *lock(&watched.exit) = Some(exit.clone());
                 watched.exited.notify_all();
                 // The terminal goes with it.
                 lock(&watched.master).take();
                 let listener = lock(&on_exit).clone();
                 if let Some(listener) = listener {
-                    listener(&watched.session_id);
+                    listener(&watched.session_id, &exit);
                 }
                 if let Some(notify) = &on_change {
                     notify();
@@ -267,6 +278,16 @@ impl HostedSessions {
     pub fn is_running(&self, session_id: &str) -> bool {
         self.process(session_id)
             .is_some_and(|p| lock(&p.exit).is_none())
+    }
+
+    /// The sessions running now, with their process's id (what Claude Code's own list of
+    /// processes names them by, `live_sessions`).
+    pub fn running_pids(&self) -> Vec<(String, Option<u32>)> {
+        lock(&self.sessions)
+            .values()
+            .filter(|p| lock(&p.exit).is_none())
+            .map(|p| (p.session_id.clone(), p.pid))
+            .collect()
     }
 
     /// The sessions running now.
@@ -418,6 +439,16 @@ impl HostedSessions {
         } else {
             Err(HostedError::StillRunning)
         }
+    }
+
+    /// Another process opened the conversation (`takeover::taken_elsewhere`): Mirador's own
+    /// leaves as on « Arrêter », and its end says why.
+    pub fn let_go(&self, session_id: &str, grace: Duration) -> Result<(), HostedError> {
+        let process = self.process(session_id).ok_or(HostedError::NotHosted)?;
+        if lock(&process.exit).is_none() {
+            *lock(&process.released) = true;
+        }
+        self.stop(session_id, grace)
     }
 
     /// Mirador quits: every session gets the hang-up at once, then each is waited for.
@@ -631,7 +662,9 @@ mod tests {
         })));
         let ended = Arc::new(Mutex::new(Vec::new()));
         let sink = Arc::clone(&ended);
-        hosted.set_exit_listener(Arc::new(move |id: &str| lock(&sink).push(id.to_string())));
+        hosted.set_exit_listener(Arc::new(move |id: &str, _: &Exit| {
+            lock(&sink).push(id.to_string())
+        }));
         // Bracketed paste on, as Claude Code asks; then every line read is echoed back.
         let echo = "printf '\\033[?2004hpret\\n'; while IFS= read -r line; do printf 'recu:%s\\n' \"$line\"; done";
         hosted.start(script("cat-1", echo)).unwrap();
@@ -667,10 +700,32 @@ mod tests {
             "start and end announced"
         );
         assert!(hosted.running().is_empty());
+        assert!(hosted.running_pids().is_empty());
         hosted.forget("cat-1");
         assert!(hosted.status("cat-1").is_none());
         assert!(matches!(
             hosted.interrupt("cat-1"),
+            Err(HostedError::NotHosted)
+        ));
+    }
+
+    #[test]
+    fn lets_go_when_opened_elsewhere() {
+        let hosted = HostedSessions::new(None);
+        hosted.start(script("held-1", "sleep 30")).unwrap();
+        let pids = hosted.running_pids();
+        assert_eq!(pids.len(), 1);
+        assert_eq!(pids[0].0, "held-1");
+        assert!(pids[0].1.is_some());
+        hosted.let_go("held-1", STOP_GRACE).unwrap();
+        let exit = hosted.status("held-1").unwrap().exit.unwrap();
+        assert!(exit.by_mirador && exit.taken_elsewhere);
+        assert_eq!(
+            exit.label(),
+            "Conversation ouverte ailleurs : Mirador l’a lâchée."
+        );
+        assert!(matches!(
+            hosted.let_go("none", STOP_GRACE),
             Err(HostedError::NotHosted)
         ));
     }

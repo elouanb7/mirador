@@ -153,6 +153,7 @@ pub fn run() {
             hosted::answer_hosted_dialog,
             hosted::stop_hosted,
             hosted::resume_hosted_in_editor,
+            hosted::continue_in_mirador,
             dictation::dictation_setup,
             dictation::dictation_start,
             dictation::dictation_level,

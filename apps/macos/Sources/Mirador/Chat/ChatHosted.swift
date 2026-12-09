@@ -45,6 +45,8 @@ struct ChatHostedActions {
     var interrupt: (String) -> Void = { _ in }
     var stop: (String) -> Void = { _ in }
     var resume: (String) -> Void = { _ in }
+    /// « Continuer dans Mirador »: a conversation of the editor goes on here.
+    var continueHere: (String) -> Void = { _ in }
     /// A dialog's button: the session, the dialog it answers (its number), the button's index.
     var answer: (String, UInt64, Int) -> Void = { _, _, _ in }
 }

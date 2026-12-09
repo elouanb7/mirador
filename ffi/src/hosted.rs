@@ -223,6 +223,20 @@ impl MiradorCore {
         Ok(())
     }
 
+    /// « Continuer dans Mirador » : a conversation of the editor goes on in a terminal Mirador
+    /// owns (`claude --resume <id>`, same conversation, same id), followed and written from the
+    /// chat. The editor's tab holding it is asked to leave first (as when its window closes),
+    /// only when Claude neither works nor waits there; refused when a terminal or another
+    /// program holds it. « Reprendre dans Cursor » gives it back. Off the main thread (a few
+    /// seconds at most).
+    pub fn continue_in_mirador(&self, session_id: String) -> Result<(), CoreError> {
+        self.handle
+            .continue_in_mirador(&session_id)
+            .map_err(failed)?;
+        self.handle.scan_transcripts();
+        Ok(())
+    }
+
     /// Mirador quits: every hosted session ends (the hang-up, then the hard way after a few
     /// seconds). Blocks until they are gone.
     pub fn stop_all_hosted(&self) {

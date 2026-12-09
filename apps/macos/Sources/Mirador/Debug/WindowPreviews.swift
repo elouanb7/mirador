@@ -237,6 +237,7 @@ enum WindowPreviews {
             try renderQuestionPreviews(data: data, scheme: scheme, suffix: suffix, to: directory)
             try renderStatePreviews(data: data, scheme: scheme, suffix: suffix, to: directory)
             try renderSessionNamingPreviews(data: data, scheme: scheme, suffix: suffix, to: directory)
+            try renderContinuePreviews(data: data, scheme: scheme, suffix: suffix, to: directory)
             try renderAccentPreviews(data: data, scheme: scheme, suffix: suffix, to: directory)
             try renderEditorPromptPreviews(data: data, scheme: scheme, suffix: suffix, to: directory)
             try renderTerminalDialogPreviews(data: data, scheme: scheme, suffix: suffix, to: directory)

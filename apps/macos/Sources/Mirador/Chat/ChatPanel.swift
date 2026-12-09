@@ -101,6 +101,16 @@ struct ChatPanel: View {
     var dictation: DictationController? = nil
     /// A conversation whose title shows as a field (« Renommer… »), for the previews.
     var renamingSessionId: String? = nil
+    /// « Continuer dans Mirador » is offered for the editor's conversations (Sessions sans
+    /// éditeur on).
+    var canContinueInMirador = false
+    /// « Continuer dans Mirador » is under way for the selected conversation.
+    var isContinuing = false
+
+    /// The conversation « Continuer dans Mirador » asks about.
+    @State private var confirmsContinue: String?
+    /// The session « Reprendre dans … » asks about while Claude works in it.
+    @State private var confirmsResume: String?
 
     static let listWidth: CGFloat = 288
     static let headerHeight: CGFloat = 56
@@ -219,6 +229,7 @@ struct ChatPanel: View {
             }
             .frame(maxWidth: .infinity)
             .background(Palette.paper)
+            .modifier(confirmationAlerts)
         }
         .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.xl, style: .continuous))
         .windowOverlay(radius: Theme.Radius.xl)
@@ -341,15 +352,41 @@ struct ChatPanel: View {
                 // The session leaves Mirador for the editor: stopped here first. Once stopped,
                 // the button is in place of the composer.
                 if hosted.running {
-                    HeaderFillButton(title: tr("Reprendre dans \(hosted.editorName)")) { actions.hosted.resume(selected.sessionId) }
-                        .disabled(hosted.isBusy)
-                        .help(tr("Arrêter la session dans Mirador, puis rouvrir la conversation dans \(hosted.editorName)"))
+                    HeaderFillButton(title: tr("Reprendre dans \(hosted.editorName)")) {
+                        // Stopping it here ends Claude's turn: asked first while it works.
+                        if selected.state == .running {
+                            confirmsResume = selected.sessionId
+                        } else {
+                            actions.hosted.resume(selected.sessionId)
+                        }
+                    }
+                    .disabled(hosted.isBusy)
+                    .help(tr("Arrêter la session dans Mirador, puis rouvrir la conversation dans \(hosted.editorName)"))
                 }
             } else if selected.inEditor {
+                if canContinueInMirador {
+                    HeaderFillButton(title: isContinuing ? tr("Passage dans Mirador…") : tr("Continuer dans Mirador")) {
+                        confirmsContinue = selected.sessionId
+                    }
+                    .disabled(isContinuing)
+                    .help(tr("Poursuivre cette conversation dans Mirador, sans la fenêtre de \(opensIn)"))
+                }
                 HeaderFillButton(title: tr("Ouvrir dans \(opensIn)")) { actions.openInCursor(selected.sessionId) }
             }
         }
         .fixedSize()
+    }
+
+    /// « Continuer dans Mirador » and « Reprendre dans … » while Claude works: what changes,
+    /// before it does.
+    private var confirmationAlerts: some ViewModifier {
+        ConfirmationAlerts(
+            confirmsContinue: $confirmsContinue,
+            confirmsResume: $confirmsResume,
+            opensIn: opensIn,
+            resumeEditor: hosted?.editorName ?? opensIn,
+            actions: actions.hosted
+        )
     }
 
     private func title(_ text: String) -> some View {
@@ -700,6 +737,47 @@ private struct LinksToggle: View {
 }
 
 /// « Ouvrir dans Cursor », on `fill`.
+/// The questions asked before the conversation moves: « Continuer dans Mirador » (the editor's
+/// tab stops), « Reprendre dans … » while Claude works (its turn ends).
+private struct ConfirmationAlerts: ViewModifier {
+    @Binding var confirmsContinue: String?
+    @Binding var confirmsResume: String?
+    /// The editor the conversation is in (« Cursor »).
+    let opensIn: String
+    /// The editor « Reprendre dans … » opens.
+    let resumeEditor: String
+    let actions: ChatHostedActions
+
+    func body(content: Content) -> some View {
+        content
+            .alert(
+                tr("Continuer dans Mirador ?"),
+                isPresented: Binding(get: { confirmsContinue != nil }, set: { if !$0 { confirmsContinue = nil } })
+            ) {
+                Button(tr("Continuer dans Mirador")) {
+                    if let id = confirmsContinue { actions.continueHere(id) }
+                    confirmsContinue = nil
+                }
+                .keyboardShortcut(.defaultAction)
+                Button(tr("Annuler"), role: .cancel) { confirmsContinue = nil }
+            } message: {
+                Text(tr("Claude Code s’arrête dans l’onglet de \(opensIn) et reprend la même conversation ici, où elle se suit et se poursuit. « Reprendre dans \(opensIn) » la lui rend. Elle s’arrête quand Mirador quitte."))
+            }
+            .alert(
+                tr("Reprendre dans \(resumeEditor) maintenant ?"),
+                isPresented: Binding(get: { confirmsResume != nil }, set: { if !$0 { confirmsResume = nil } })
+            ) {
+                Button(tr("Interrompre et reprendre"), role: .destructive) {
+                    if let id = confirmsResume { actions.resume(id) }
+                    confirmsResume = nil
+                }
+                Button(tr("Annuler"), role: .cancel) { confirmsResume = nil }
+            } message: {
+                Text(tr("Claude travaille encore : arrêter la session dans Mirador interrompt son tour. La conversation reprend ensuite dans \(resumeEditor)."))
+            }
+    }
+}
+
 private struct HeaderFillButton: View {
     let title: String
     let action: () -> Void
