@@ -54,7 +54,7 @@ private struct ControlPanel: ViewModifier {
                 if isFlat {
                     EmptyView()
                 } else if glass {
-                    OuterShadow(shape: shape, opacity: colorScheme == .dark ? 0.28 : 0.08)
+                    OuterShadow(radius: radius, opacity: colorScheme == .dark ? 0.28 : 0.08)
                 } else if colorScheme == .light {
                     shape.fill(Color.black.opacity(0.04)).offset(y: 1).blur(radius: 1)
                 }
@@ -62,26 +62,32 @@ private struct ControlPanel: ViewModifier {
     }
 }
 
-/// `0 10 30` of black, drawn only outside the shape: a glass panel must not darken what it
-/// lets through.
-private struct OuterShadow<S: Shape>: View {
-    let shape: S
+/// `0 10 30` of black, drawn only outside the panel: a glass panel must not darken what it
+/// lets through. Drawn in a canvas larger than the panel by `margin`, so the blur fades out
+/// before any edge: the blur masked before was cut off in a hard rectangle under the panel.
+private struct OuterShadow: View {
+    let radius: CGFloat
     let opacity: Double
 
+    /// Room for the blur (about twice its radius) below the 10 pt drop.
+    private static let margin: CGFloat = 48
+
     var body: some View {
-        shape
-            .fill(Color.black.opacity(opacity))
-            .blur(radius: 15)
-            .offset(y: 10)
-            .mask {
-                ZStack {
-                    Rectangle().padding(-48)
-                    shape.blendMode(.destinationOut)
-                }
-                .compositingGroup()
-            }
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
+        Canvas { context, size in
+            let margin = Self.margin
+            let rect = CGRect(x: margin, y: margin, width: size.width - 2 * margin, height: size.height - 2 * margin)
+            guard rect.width > 0, rect.height > 0 else { return }
+            let panel = RoundedRectangle(cornerRadius: radius, style: .continuous).path(in: rect)
+            var shadowed = context
+            shadowed.addFilter(.shadow(color: .black.opacity(opacity), radius: 15, x: 0, y: 10))
+            shadowed.fill(panel, with: .color(.black))
+            // The panel itself, and the shadow under it, go: only what falls outside stays.
+            context.blendMode = .clear
+            context.fill(panel, with: .color(.black))
+        }
+        .padding(-Self.margin)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }
 
