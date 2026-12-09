@@ -25,7 +25,7 @@ use crate::transcript::{feed, scan::Scanner};
 use crate::transport::{self, ListenError, LocalStream};
 use crate::util::now_ms;
 use crate::{
-    chat_tools, conversation, editors, hosted, live_sessions, one_off, usage, usage_probe,
+    chat_tools, conversation, editors, hosted, live_sessions, one_off, recap, usage, usage_probe,
 };
 use interprocess::local_socket::Listener;
 use interprocess::local_socket::traits::{ListenerExt, Stream as _};
@@ -62,6 +62,10 @@ const USAGE_ACTIVE_EVERY_MS: i64 = 2 * 60 * 1000;
 const USAGE_IDLE_EVERY_MS: i64 = 20 * 60 * 1000;
 /// A session active this recently keeps the requests frequent.
 const USAGE_ACTIVE_WINDOW_MS: i64 = 15 * 60 * 1000;
+/// « Activité »: the history of the transcripts is first synced this long after start (the
+/// app's first screens come first), then this often (`recap::history`).
+const RECAP_FIRST_DELAY: Duration = Duration::from_secs(20);
+const RECAP_INTERVAL: Duration = Duration::from_secs(10 * 60);
 
 /// Called after every change of state (new event, answer, detection), outside any lock.
 pub type ChangeListener = Arc<dyn Fn() + Send + Sync>;
@@ -150,6 +154,10 @@ struct Shared {
     /// The notices whose editor window the app should bring up, oldest first
     /// ([`ServerHandle::take_editor_raises`]).
     editor_raises: Mutex<Vec<i64>>,
+    /// « Activité »: a sync of the history runs (`recap::history`).
+    recap_syncing: AtomicBool,
+    /// A recap was read while a sync ran: the apps are told when it ends.
+    recap_shown_syncing: AtomicBool,
 }
 
 #[derive(Default)]
@@ -240,6 +248,8 @@ impl Server {
             bookmarked: Mutex::new(BTreeSet::new()),
             project_status: Mutex::new(project_status::StatusCache::default()),
             editor_raises: Mutex::new(Vec::new()),
+            recap_syncing: AtomicBool::new(false),
+            recap_shown_syncing: AtomicBool::new(false),
             detect: config.detect,
             detecting: AtomicBool::new(false),
             on_change: config.on_change,
@@ -268,9 +278,10 @@ impl Server {
         self.shared.watch_transcripts();
         self.shared.watch_tokens();
         self.shared.watch_hosted_holders();
-        // Only an app shows « En cours »: `mirador serve` has no one to tell.
+        // Only an app shows « En cours » and « Activité »: `mirador serve` has no one to tell.
         if self.shared.on_change.is_some() {
             self.shared.watch_project_status();
+            self.shared.watch_recap();
         }
         if self.shared.probe_usage {
             self.shared.watch_usage();
@@ -900,6 +911,36 @@ impl ServerHandle {
         lock(&self.shared.activity).clone()
     }
 
+    /// « Activité »: reads the transcripts that changed into the history now, in the background
+    /// (the page asks when it opens). Nothing when a sync runs already. The listener is told
+    /// when the history grew, and when a sync shown as running ends.
+    pub fn refresh_recap(&self) {
+        if self.shared.recap_syncing.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let shared = Arc::clone(&self.shared);
+        let spawned = thread::Builder::new()
+            .name("mirador-recap-now".into())
+            .spawn(move || shared.sync_recap_claimed());
+        if let Err(error) = spawned {
+            self.shared.recap_syncing.store(false, Ordering::Release);
+            eprintln!("mirador: cannot read the activity history: {error}");
+        }
+    }
+
+    /// True while a sync of the history runs (« Activité » may still grow). The sync then tells
+    /// the listener when it ends.
+    pub fn recap_syncing(&self) -> bool {
+        if !self.shared.recap_syncing.load(Ordering::SeqCst) {
+            return false;
+        }
+        self.shared
+            .recap_shown_syncing
+            .store(true, Ordering::SeqCst);
+        // Ended meanwhile, before it could see the mark: it is over.
+        self.shared.recap_syncing.load(Ordering::SeqCst)
+    }
+
     /// Why the last request to Claude Code for the usage limits gave nothing; `None` when it
     /// worked or was not made.
     pub fn usage_probe_error(&self) -> Option<String> {
@@ -1038,6 +1079,13 @@ impl ServerHandle {
     }
 }
 
+/// The history's sync writes through the server's lock, a batch at a time.
+impl recap::history::StoreAccess for Shared {
+    fn with_store<T>(&self, f: impl FnOnce(&Store) -> T) -> T {
+        f(self.lock().engine.store())
+    }
+}
+
 /// A hook waiting for the user's decision.
 struct Wait {
     request_id: i64,
@@ -1105,6 +1153,61 @@ impl Shared {
             });
         if let Err(error) = spawned {
             eprintln!("mirador: cannot count the tokens: {error}");
+        }
+    }
+
+    /// « Activité »: syncs the history of the transcripts 20 s after start (the first time, the
+    /// whole of Claude Code's folder, gently), then every 10 min, in its own thread.
+    fn watch_recap(self: &Arc<Self>) {
+        let shared = Arc::downgrade(self);
+        let spawned = thread::Builder::new()
+            .name("mirador-recap".into())
+            .spawn(move || {
+                thread::sleep(RECAP_FIRST_DELAY);
+                while let Some(shared) = shared.upgrade() {
+                    if !shared.recap_syncing.swap(true, Ordering::AcqRel) {
+                        shared.sync_recap_claimed();
+                    }
+                    drop(shared);
+                    thread::sleep(RECAP_INTERVAL);
+                }
+            });
+        if let Err(error) = spawned {
+            eprintln!("mirador: cannot keep the activity history: {error}");
+        }
+    }
+
+    /// Reads the transcripts that changed into the history. The caller set `recap_syncing`;
+    /// cleared here. The transcripts the tokens' thread holds are not read again.
+    fn sync_recap_claimed(&self) {
+        let source = recap::history::Source::new(
+            self.detect.claude_home.join("projects"),
+            &self.detect.ignored,
+        );
+        let live = |path: &Path| -> Option<Vec<ActivityMinute>> {
+            let mut meter = lock(&self.token_meter);
+            if !meter.knows(path) {
+                return None;
+            }
+            meter.update(path);
+            Some(meter.activity(path, 0))
+        };
+        let mut progress = || self.notify();
+        let result = recap::history::sync(
+            self,
+            &source,
+            &live,
+            recap::history::Pace::Gentle,
+            &mut progress,
+        );
+        self.recap_syncing.store(false, Ordering::SeqCst);
+        let report = result.unwrap_or_else(|error| {
+            eprintln!("mirador: cannot keep the activity history: {error}");
+            recap::history::SyncReport::default()
+        });
+        let shown = self.recap_shown_syncing.swap(false, Ordering::SeqCst);
+        if report.changed || shown {
+            self.notify();
         }
     }
 

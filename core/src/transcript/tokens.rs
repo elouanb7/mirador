@@ -96,6 +96,8 @@ pub struct ActivityMinute {
     pub cost: f64,
     /// An answer of a model Mirador cannot price.
     pub unpriced: bool,
+    /// The answers finished in it (API calls), subagents' included.
+    pub answers: u32,
     /// The main conversation's last line in this minute: when, and whether it ended the turn
     /// (`end_turn`); `None` when only subagents wrote, or the line does not tell.
     pub main_last: Option<i64>,
@@ -124,6 +126,7 @@ impl ActivityMinute {
 
     fn tokens(&mut self, answer: &Answer) {
         self.tokens += answer.count.total();
+        self.answers += answer.count.answers;
         match &answer.cost {
             Some(cost) => self.cost += cost.total(),
             None => self.unpriced = true,
@@ -137,6 +140,7 @@ impl ActivityMinute {
         self.tokens += other.tokens;
         self.cost += other.cost;
         self.unpriced |= other.unpriced;
+        self.answers += other.answers;
         if let Some(at) = other.main_last {
             if self.main_last.is_none_or(|last| at >= last) {
                 self.main_last = Some(at);
@@ -684,6 +688,11 @@ impl TokenMeter {
         merged.into_values().collect()
     }
 
+    /// The transcript was read already (its minutes are at hand for [`TokenMeter::activity`]).
+    pub fn knows(&self, transcript: &Path) -> bool {
+        self.files.contains_key(transcript)
+    }
+
     /// Forgets the files of the transcripts not in `kept` (older than the sessions shown).
     pub fn retain(&mut self, kept: &[PathBuf]) {
         let folders: Vec<PathBuf> = kept.iter().filter_map(|t| subagents_folder(t)).collect();
@@ -859,6 +868,7 @@ mod tests {
         );
         assert_eq!(second.last, nine + 90_000);
         assert!(second.cost > 0.0 && !second.unpriced);
+        assert_eq!((first.answers, second.answers), (1, 2));
         assert!(meter.activity(&path, nine + 120_000).is_empty());
     }
 

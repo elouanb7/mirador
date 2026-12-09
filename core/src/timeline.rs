@@ -808,6 +808,7 @@ mod tests {
                 tokens: 1_000,
                 cost: 0.01,
                 unpriced: false,
+                answers: 1,
                 main_last: Some(t),
                 main_finished: Some(finished && t + MINUTE > to),
             });

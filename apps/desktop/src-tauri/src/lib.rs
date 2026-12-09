@@ -11,6 +11,7 @@ mod dictation_settings;
 mod hook;
 mod hosted;
 mod keys;
+mod recap;
 mod session_naming;
 mod shortcut;
 mod status_rule;
@@ -172,6 +173,8 @@ pub fn run() {
             storage::storage_report,
             storage::clear_chat_images,
             storage::clear_webview_cache,
+            recap::recap,
+            recap::refresh_recap,
         ])
         .build(tauri::generate_context!())
         .expect("Mirador could not run")

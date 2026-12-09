@@ -489,6 +489,187 @@ export interface StorageReport {
   miradorTotal: string;
 }
 
+/** « Activité » (src-tauri/src/recap.rs; the Mac's `RecapView`): a week (Monday to Sunday) or a month. */
+export type RecapKind = "week" | "month";
+
+/** One figure of the head of the page: « Temps actif », « 23 h 40 ». */
+export interface RecapFigureView {
+  /** « Tokens », « Équivalent API », « Temps actif », « Sessions », « Jours actifs ». */
+  label: string;
+  /** « 51,2 M », « ≈ 84,70 $ », « 23 h 40 », « 12 », « 5 ». */
+  value: string;
+  /** « +12 % par rapport à la semaine précédente », « 1 240 réponses », « sur 7 »; null for the others. */
+  detail: string | null;
+}
+
+/** The tokens against the period before, over as many days as have passed of this one. */
+export interface RecapComparisonView {
+  /** Rounded and signed: 12, −8, 0. */
+  percent: number;
+  /** « +12 % par rapport à la semaine précédente », « Autant que le mois précédent ». */
+  label: string;
+}
+
+/** One day of the period: a bar of the chart. */
+export interface RecapDayView {
+  /** `2026-12-07`: stable, for the chart's keys. */
+  date: string;
+  /** Under the bar: « lun. 7 » in a week, « 7 » in a month. */
+  label: string;
+  /** « lundi 7 décembre ». */
+  longLabel: string;
+  tokens: number;
+  /** « 4,2 M ». */
+  tokensShort: string;
+  /** Dollars, API equivalent. */
+  cost: number;
+  /** « ≈ 7,40 $ ». */
+  costShort: string;
+  /** Minutes Claude was at work that day, every session together. */
+  activeMinutes: number;
+  /** « 2 h 10 ». */
+  activeLabel: string;
+  sessions: number;
+  /** Its tokens against the period's busiest day, 0 to 1: the bar's height. */
+  ratio: number;
+  /** Its active time against the period's most active day, 0 to 1. */
+  activeRatio: number;
+  isToday: boolean;
+  /** A day still to come: shown, empty. */
+  isFuture: boolean;
+  /** « 4,2 M tokens · ≈ 7,40 $ · actif 2 h 10 », « Pas d'activité », « À venir »: the bar's help. */
+  summary: string;
+}
+
+/** A line of « Tokens par workspace », most tokens first. */
+export interface RecapWorkspaceView {
+  /** `workspace-12`, `unsorted` (« Non classé »), `others` (the smallest together, last). */
+  id: string;
+  /** « COO·TOURNÉES », « Non classé », « 4 autres ». */
+  label: string;
+  /** The workspace, to open its page; null for `unsorted` and `others`. */
+  workspaceId: number | null;
+  tokens: number;
+  tokensShort: string;
+  cost: number;
+  costShort: string;
+  activeMinutes: number;
+  /** « 6 h 20 ». */
+  activeLabel: string;
+  sessions: number;
+  /** Its tokens over the first line's, 0 to 1: the length of its bar. */
+  share: number;
+}
+
+/** A window of the plan: 5 hours, or a week. */
+export interface RecapQuotaWindowView {
+  /** When it started and when it resets, in milliseconds. */
+  start: number;
+  end: number;
+  /** The highest use read in it, 0 to 100. */
+  peak: number;
+  /** « 46 % ». */
+  percentLabel: string;
+  /** « lun. 7 · 09:00–14:00 » (5 hours), « Semaine du 1er déc. » (a week). */
+  label: string;
+  /** Its peak reached the limit (99.5 % or more). */
+  reachedLimit: boolean;
+}
+
+/** « Forfait Claude »: known only from the readings Claude Code handed over while it ran. */
+export interface RecapQuotaView {
+  /** « Forfait Claude ». */
+  title: string;
+  /** « Fenêtres de 5 heures ». */
+  fiveHourTitle: string;
+  /** « Quota hebdomadaire ». */
+  weeklyTitle: string;
+  /** 5-hour windows that started in the period. */
+  windowsUsed: number;
+  /** 0 to 100; null without a window. */
+  averagePeak: number | null;
+  highestPeak: number | null;
+  limitReached: number;
+  /** « 14 fenêtres de 5 heures utilisées »; null without a window. */
+  windowsLabel: string | null;
+  /** « Pic moyen 46 % · plus haut 100 % ». */
+  peaksLabel: string | null;
+  /** « Limite atteinte dans 2 fenêtres », « Limite jamais atteinte ». */
+  limitLabel: string | null;
+  /** The 5-hour windows, oldest first. */
+  windows: RecapQuotaWindowView[];
+  /** The weekly windows overlapping the period, oldest first. */
+  weeks: RecapQuotaWindowView[];
+  /** Instead of the 5-hour figures when there is no window (no reading yet, history starting later…). */
+  emptyLabel: string | null;
+  /** « Historique des quotas depuis le 9 décembre. » when the readings began within the period. */
+  sinceLabel: string | null;
+  /** Where these figures come from (a footnote). */
+  note: string;
+}
+
+/** « Activité » for one week or month, ready to show: every word comes from the core. */
+export interface RecapView {
+  kind: RecapKind;
+  /** 0: the current period, −1 the one before… (never positive). */
+  offset: number;
+  /** « Activité ». */
+  title: string;
+  /** « Semaine », « Mois »: the page's two choices. */
+  weekLabel: string;
+  monthLabel: string;
+  /** « Semaine du 1er au 7 décembre », « Décembre 2026 ». */
+  label: string;
+  /** `2026-12-01`, `2026-12-07`. */
+  firstDay: string;
+  lastDay: string;
+  /** Something is kept before this period: the « previous » arrow is on. */
+  hasPrevious: boolean;
+  /** A later period exists: the « next » arrow is on. */
+  hasNext: boolean;
+  /** « Semaine précédente », « Mois suivant »: the arrows' help. */
+  previousLabel: string;
+  nextLabel: string;
+  tokens: number;
+  /** « 51,2 M ». */
+  tokensShort: string;
+  cost: number;
+  /** « ≈ 84,70 $ », « ≈ 84,70 $ + ? » when a model's prices are unknown. */
+  costShort: string;
+  /** What the API equivalent means (help on the cost). */
+  costNote: string;
+  /** Minutes Claude was at work, every session together (two at once count once). */
+  activeMinutes: number;
+  /** « 23 h 40 ». */
+  activeLabel: string;
+  sessions: number;
+  answers: number;
+  activeDays: number;
+  /** Days of the period up to today (all of them for a past period). */
+  elapsedDays: number;
+  /** 7, or 28 to 31. */
+  dayCount: number;
+  /** The head of the page, in order: tokens, API equivalent, active time, sessions, active days. */
+  figures: RecapFigureView[];
+  /** null when the period before used no token. */
+  comparison: RecapComparisonView | null;
+  /** « Tokens par jour ». */
+  daysTitle: string;
+  /** Every day of the period, in order, those to come included (`isFuture`). */
+  days: RecapDayView[];
+  /** « Tokens par workspace ». */
+  workspacesTitle: string;
+  /** At most eight lines, the smallest together on the last one. */
+  workspaces: RecapWorkspaceView[];
+  quota: RecapQuotaView;
+  /** « Historique depuis le 3 novembre : Mirador garde ces chiffres… » (a footnote); null before anything is kept. */
+  historyNote: string | null;
+  /** Instead of the figures and charts when the period has no activity. */
+  emptyLabel: string | null;
+  /** Mirador is reading the conversations: the figures may still grow (a refresh follows). */
+  syncing: boolean;
+}
+
 export interface IntegrationStatus {
   settingsPath: string;
   readable: boolean;

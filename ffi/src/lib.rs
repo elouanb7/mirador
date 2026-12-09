@@ -16,6 +16,7 @@ mod linear;
 mod one_off;
 mod overview;
 mod paging;
+mod recap;
 mod reply_suggestion;
 mod request_context;
 mod review;
@@ -37,6 +38,11 @@ pub use dictation::{
 // « Langue » : the Tauri shell hands the language to its windows, which carry the catalogs.
 pub use i18n::{LanguageOption, interface_catalog, interface_language, interface_languages};
 pub use keys::{ApiKeyKind, ApiKeyView};
+// « Activité » : the Tauri shell lays the recap out as JSON.
+pub use recap::{
+    RecapComparisonView, RecapDayView, RecapFigureView, RecapKind, RecapQuotaView,
+    RecapQuotaWindowView, RecapView, RecapWorkspaceView,
+};
 pub use reply_suggestion::ReplySuggestionSettingView;
 // « Sessions sans éditeur » : the Tauri shell answers a dialog by its kind.
 pub use hosted::{HostedSessionView, TerminalDialogKind, TerminalDialogView};

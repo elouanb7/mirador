@@ -33,6 +33,8 @@
 //! - [`session_names`] reads the names Claude Code gives a session and renames it as Claude
 //!   Code does; [`pins`] keeps the sessions pinned in Mirador; [`bookmarks`] tells which
 //!   sessions hold an answer bookmarked in Claude Code.
+//! - [`recap`] (« Activité ») keeps a history of the work, day by day, and of the plan's quotas,
+//!   past Claude Code's cleanup of its transcripts, and lays out a week or a month of it.
 
 // First: `tr!`, `trn!` and `tr_key!` are then known to every module below.
 #[macro_use]
@@ -71,6 +73,7 @@ pub mod present;
 pub mod pricing;
 pub mod project_status;
 pub mod protocol;
+pub mod recap;
 pub mod reply_suggestion;
 pub mod request_context;
 pub mod review;

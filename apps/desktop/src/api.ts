@@ -38,6 +38,8 @@ import type {
   WorkspaceView,
   StatusRuleView,
   StorageReport,
+  RecapKind,
+  RecapView,
 } from "./types";
 
 export const api = {
@@ -124,6 +126,13 @@ export const api = {
   clearChatImages: () => invoke<void>("clear_chat_images"),
   /** The web view empties its data on its own time, after this returns, its local storage included. */
   clearWebviewCache: () => invoke<void>("clear_webview_cache"),
+
+  // « Activité » (src-tauri/src/recap.rs): reads Mirador's history only, nothing is sent anywhere.
+  /** The week or month `offset` steps back (0: the current one). Quick: call it at each arrow. */
+  recap: (kind: RecapKind, offset: number) => invoke<RecapView>("recap", { kind, offset }),
+  /** Reads the conversations that changed into the history, in the background: call it when the page opens.
+   * Returns at once; the usual refresh follows when the history grew (then call `recap` again). */
+  refreshRecap: () => invoke<void>("refresh_recap"),
 
   // Chat
   conversations: (launched: LaunchArg | null) => invoke<ConversationList>("chat_conversations", { launched }),

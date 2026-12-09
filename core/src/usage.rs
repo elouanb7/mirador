@@ -136,7 +136,8 @@ pub fn load(store: &Store) -> Result<Option<Reading>, StoreError> {
 }
 
 /// Keeps a new reading. Returns whether the limits changed (the apps then redraw); the same
-/// limits only move the date forward, once a minute at most.
+/// limits only move the date forward, once a minute at most. A change also goes to the quotas'
+/// history (`recap::quota`).
 pub fn record(store: &Store, limits: &RateLimits, now: i64) -> Result<bool, StoreError> {
     let previous = load(store)?;
     let changed = previous.is_none_or(|p| p.limits != *limits);
@@ -148,6 +149,12 @@ pub fn record(store: &Store, limits: &RateLimits, now: i64) -> Result<bool, Stor
         };
         let text = serde_json::to_string(&reading).unwrap_or_default();
         store.set_setting(USAGE_SETTING, &text)?;
+    }
+    // « Activité » keeps every change; the reading stands without it.
+    if changed {
+        if let Err(error) = crate::recap::quota::record(store, limits, now) {
+            eprintln!("mirador: cannot keep the quota reading: {error}");
+        }
     }
     Ok(changed)
 }
@@ -267,20 +274,12 @@ fn reset_words<Tz: TimeZone>(resets_at_s: i64, now_ms: i64, tz: &Tz) -> Option<S
     Some(match days {
         ..=0 => tr!("reprise à {0}", time),
         1 => tr!("reprise demain {0}", time),
-        _ => tr!("reprise {0} {1}", weekday(at.weekday()), time),
+        _ => tr!(
+            "reprise {0} {1}",
+            crate::present::weekday_name(at.weekday()),
+            time
+        ),
     })
-}
-
-fn weekday(day: chrono::Weekday) -> &'static str {
-    match day {
-        chrono::Weekday::Mon => tr!("lundi"),
-        chrono::Weekday::Tue => tr!("mardi"),
-        chrono::Weekday::Wed => tr!("mercredi"),
-        chrono::Weekday::Thu => tr!("jeudi"),
-        chrono::Weekday::Fri => tr!("vendredi"),
-        chrono::Weekday::Sat => tr!("samedi"),
-        chrono::Weekday::Sun => tr!("dimanche"),
-    }
 }
 
 /// The status line Mirador prints in the terminal: « 5 h 42 % · semaine 18 % »; `None` when
@@ -461,5 +460,13 @@ mod tests {
         };
         assert!(record(&store, &more, 71_000).unwrap());
         assert_eq!(load(&store).unwrap().unwrap().limits, more);
+        // Each change is kept for « Activité »; the same limits are not.
+        let kept: Vec<i64> = store
+            .quota_readings(0, i64::MAX)
+            .unwrap()
+            .iter()
+            .map(|r| r.at)
+            .collect();
+        assert_eq!(kept, vec![1_000, 71_000]);
     }
 }

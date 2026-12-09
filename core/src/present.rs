@@ -191,45 +191,56 @@ pub fn day(at_ms: i64) -> String {
 }
 
 fn day_in<Tz: chrono::TimeZone>(at_ms: i64, tz: &Tz) -> String {
-    use crate::i18n::Language;
-    use chrono::Datelike;
-    let days = [
-        tr!("lundi"),
-        tr!("mardi"),
-        tr!("mercredi"),
-        tr!("jeudi"),
-        tr!("vendredi"),
-        tr!("samedi"),
-        tr!("dimanche"),
-    ];
-    let months = [
-        tr!("janvier"),
-        tr!("février"),
-        tr!("mars"),
-        tr!("avril"),
-        tr!("mai"),
-        tr!("juin"),
-        tr!("juillet"),
-        tr!("août"),
-        tr!("septembre"),
-        tr!("octobre"),
-        tr!("novembre"),
-        tr!("décembre"),
-    ];
     tz.timestamp_millis_opt(at_ms)
         .single()
-        .map(|at| {
-            let day = days[at.weekday().num_days_from_monday() as usize];
-            let month = months[at.month0() as usize];
-            let number = at.day();
-            // The words' order is each language's.
-            match crate::i18n::current() {
-                Language::Fr if number == 1 => format!("{day} 1er {month}"),
-                Language::Fr => format!("{day} {number} {month}"),
-                Language::En => format!("{day}, {month} {number}"),
-            }
-        })
+        .map(|at| date_words(at.date_naive()))
         .unwrap_or_default()
+}
+
+/// A date: « lundi 7 décembre », « mardi 1er décembre » (English: "Monday, December 7").
+pub fn date_words(date: chrono::NaiveDate) -> String {
+    use crate::i18n::Language;
+    use chrono::Datelike;
+    let day = weekday_name(date.weekday());
+    let month = month_name(date.month0());
+    let number = date.day();
+    // The words' order is each language's.
+    match crate::i18n::current() {
+        Language::Fr if number == 1 => format!("{day} 1er {month}"),
+        Language::Fr => format!("{day} {number} {month}"),
+        Language::En => format!("{day}, {month} {number}"),
+    }
+}
+
+/// « lundi » (English: "Monday").
+pub fn weekday_name(day: chrono::Weekday) -> &'static str {
+    match day {
+        chrono::Weekday::Mon => tr!("lundi"),
+        chrono::Weekday::Tue => tr!("mardi"),
+        chrono::Weekday::Wed => tr!("mercredi"),
+        chrono::Weekday::Thu => tr!("jeudi"),
+        chrono::Weekday::Fri => tr!("vendredi"),
+        chrono::Weekday::Sat => tr!("samedi"),
+        chrono::Weekday::Sun => tr!("dimanche"),
+    }
+}
+
+/// « décembre » for 11 (English: "December"); 0 is January.
+pub fn month_name(month0: u32) -> &'static str {
+    match month0 {
+        0 => tr!("janvier"),
+        1 => tr!("février"),
+        2 => tr!("mars"),
+        3 => tr!("avril"),
+        4 => tr!("mai"),
+        5 => tr!("juin"),
+        6 => tr!("juillet"),
+        7 => tr!("août"),
+        8 => tr!("septembre"),
+        9 => tr!("octobre"),
+        10 => tr!("novembre"),
+        _ => tr!("décembre"),
+    }
 }
 
 /// What stands for a session's project: its workspace's name, « Ponctuelle » or « Non classé ».

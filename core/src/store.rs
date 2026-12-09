@@ -5,8 +5,12 @@ use crate::model::{
     Channel, Request, RequestKind, RequestStatus, Session, SessionState, Snapshot, Workspace,
     WorkspaceStatus,
 };
+use crate::recap::history::{DayMinutes, DayUsage, SessionRead, Signature};
+use crate::recap::quota::QuotaReading;
+use chrono::NaiveDate;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Row, params};
 use serde_json::Value;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -152,6 +156,36 @@ CREATE TABLE task_owners (
     session_id TEXT NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE,
     updated_at INTEGER NOT NULL,
     PRIMARY KEY (file, title)
+);
+"#,
+    // 13: « Activité » (`recap`). Each session's local days as its transcript told them (kept
+    // after Claude Code deletes it): tokens, API cost, answers and the minutes at work (1 440
+    // bits); the signature of each transcript read (sizes and latest date of the file and its
+    // subagents'), to skip those unchanged; and every reading of the plan's quotas.
+    r#"
+CREATE TABLE day_usage (
+    day TEXT NOT NULL, -- local date, YYYY-MM-DD
+    session_id TEXT NOT NULL,
+    cwd TEXT NOT NULL,
+    tokens INTEGER NOT NULL,
+    cost REAL NOT NULL,
+    unpriced INTEGER NOT NULL,
+    answers INTEGER NOT NULL,
+    minutes BLOB NOT NULL, -- 1 440 bits: the local minutes of that day Claude was at work
+    PRIMARY KEY (day, session_id)
+);
+CREATE INDEX day_usage_by_session ON day_usage(session_id);
+CREATE TABLE usage_files (
+    path TEXT PRIMARY KEY,
+    size INTEGER NOT NULL,
+    modified INTEGER NOT NULL
+);
+CREATE TABLE quota_readings (
+    at INTEGER PRIMARY KEY,
+    five_hour REAL,
+    five_hour_resets INTEGER,
+    seven_day REAL,
+    seven_day_resets INTEGER
 );
 "#,
 ];
@@ -669,6 +703,154 @@ impl Store {
         Ok(forgotten)
     }
 
+    // « Activité » (`recap`)
+
+    /// Each transcript's signature when its days were last kept, by path.
+    pub fn usage_signatures(&self) -> Result<HashMap<String, Signature>> {
+        let mut statement = self
+            .conn
+            .prepare("SELECT path, size, modified FROM usage_files")?;
+        let rows = statement.query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                Signature {
+                    size: row.get::<_, i64>(1)?.max(0) as u64,
+                    modified: row.get(2)?,
+                },
+            ))
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// A session's days kept, oldest first.
+    pub fn session_days(&self, session_id: &str) -> Result<Vec<DayUsage>> {
+        let mut statement = self.conn.prepare(&format!(
+            "{DAY_USAGE_SELECT} WHERE session_id = ?1 ORDER BY day"
+        ))?;
+        let rows = statement.query_map([session_id], day_usage_from_row)?;
+        Ok(rows
+            .collect::<rusqlite::Result<Vec<_>>>()?
+            .into_iter()
+            .flatten()
+            .collect())
+    }
+
+    /// In one transaction: each transcript's days, when they changed (`true`: its rows are
+    /// replaced by `days`), and its signature. True when a day changed.
+    pub fn save_session_days(&self, reads: &[(SessionRead, bool)]) -> Result<bool> {
+        let tx = self.conn.unchecked_transaction()?;
+        let mut changed = false;
+        for (read, days_changed) in reads {
+            if *days_changed {
+                changed = true;
+                tx.execute(
+                    "DELETE FROM day_usage WHERE session_id = ?1",
+                    [&read.session_id],
+                )?;
+                for day in &read.days {
+                    tx.execute(
+                        "INSERT OR REPLACE INTO day_usage (day, session_id, cwd, tokens, cost,
+                            unpriced, answers, minutes)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                        params![
+                            day.day.format("%Y-%m-%d").to_string(),
+                            day.session_id,
+                            day.cwd,
+                            day.tokens.min(i64::MAX as u64) as i64,
+                            day.cost,
+                            day.unpriced,
+                            day.answers,
+                            day.minutes.as_bytes()
+                        ],
+                    )?;
+                }
+            }
+            tx.execute(
+                "INSERT INTO usage_files (path, size, modified) VALUES (?1, ?2, ?3)
+                 ON CONFLICT (path) DO UPDATE SET size = ?2, modified = ?3",
+                params![
+                    read.path,
+                    read.signature.size.min(i64::MAX as u64) as i64,
+                    read.signature.modified
+                ],
+            )?;
+        }
+        tx.commit()?;
+        Ok(changed)
+    }
+
+    /// The days kept from `from` to `to` (excluded), by day then session.
+    pub fn day_usage_between(&self, from: NaiveDate, to: NaiveDate) -> Result<Vec<DayUsage>> {
+        let mut statement = self.conn.prepare(&format!(
+            "{DAY_USAGE_SELECT} WHERE day >= ?1 AND day < ?2 ORDER BY day, session_id"
+        ))?;
+        let rows = statement.query_map(params![day_key(from), day_key(to)], day_usage_from_row)?;
+        Ok(rows
+            .collect::<rusqlite::Result<Vec<_>>>()?
+            .into_iter()
+            .flatten()
+            .collect())
+    }
+
+    /// The tokens of the days from `from` to `to` (excluded).
+    pub fn usage_tokens_between(&self, from: NaiveDate, to: NaiveDate) -> Result<u64> {
+        let total: i64 = self.conn.query_row(
+            "SELECT COALESCE(SUM(tokens), 0) FROM day_usage WHERE day >= ?1 AND day < ?2",
+            params![day_key(from), day_key(to)],
+            |row| row.get(0),
+        )?;
+        Ok(total.max(0) as u64)
+    }
+
+    /// The oldest day kept.
+    pub fn first_usage_day(&self) -> Result<Option<NaiveDate>> {
+        let day: Option<String> =
+            self.conn
+                .query_row("SELECT MIN(day) FROM day_usage", [], |row| row.get(0))?;
+        Ok(day.and_then(|d| NaiveDate::parse_from_str(&d, "%Y-%m-%d").ok()))
+    }
+
+    pub fn add_quota_reading(&self, reading: &QuotaReading) -> Result<()> {
+        self.conn.execute(
+            "INSERT OR REPLACE INTO quota_readings (at, five_hour, five_hour_resets, seven_day,
+                seven_day_resets)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![
+                reading.at,
+                reading.five_hour,
+                reading.five_hour_resets,
+                reading.seven_day,
+                reading.seven_day_resets
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// The quota readings from `from` to `to` (excluded, milliseconds), oldest first.
+    pub fn quota_readings(&self, from: i64, to: i64) -> Result<Vec<QuotaReading>> {
+        let mut statement = self.conn.prepare(
+            "SELECT at, five_hour, five_hour_resets, seven_day, seven_day_resets
+             FROM quota_readings WHERE at >= ?1 AND at < ?2 ORDER BY at",
+        )?;
+        let rows = statement.query_map([from, to], |row| {
+            Ok(QuotaReading {
+                at: row.get(0)?,
+                five_hour: row.get(1)?,
+                five_hour_resets: row.get(2)?,
+                seven_day: row.get(3)?,
+                seven_day_resets: row.get(4)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// When the first quota reading arrived, in milliseconds.
+    pub fn first_quota_reading(&self) -> Result<Option<i64>> {
+        Ok(self
+            .conn
+            .query_row("SELECT MIN(at) FROM quota_readings", [], |row| row.get(0))?)
+    }
+
     // Requests
 
     /// Inserts a request (its `id` is ignored) and returns the new id.
@@ -826,6 +1008,31 @@ impl Store {
             task_owners: Vec::new(),
         })
     }
+}
+
+const DAY_USAGE_SELECT: &str =
+    "SELECT day, session_id, cwd, tokens, cost, unpriced, answers, minutes FROM day_usage";
+
+/// A row of `day_usage`; `None` for a day that does not read as a date.
+fn day_usage_from_row(row: &Row) -> rusqlite::Result<Option<DayUsage>> {
+    let day: String = row.get(0)?;
+    let Ok(day) = NaiveDate::parse_from_str(&day, "%Y-%m-%d") else {
+        return Ok(None);
+    };
+    Ok(Some(DayUsage {
+        day,
+        session_id: row.get(1)?,
+        cwd: row.get(2)?,
+        tokens: row.get::<_, i64>(3)?.max(0) as u64,
+        cost: row.get(4)?,
+        unpriced: row.get(5)?,
+        answers: row.get(6)?,
+        minutes: DayMinutes::from_bytes(&row.get::<_, Vec<u8>>(7)?),
+    }))
+}
+
+fn day_key(day: NaiveDate) -> String {
+    day.format("%Y-%m-%d").to_string()
 }
 
 const WORKSPACE_SELECT: &str = "SELECT id, key, name, client, folders, code_workspace, keywords,
