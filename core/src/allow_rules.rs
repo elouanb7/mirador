@@ -21,8 +21,8 @@ pub enum RuleScope {
 impl RuleScope {
     pub fn label(self) -> &'static str {
         match self {
-            Self::AllProjects => "tous les projets",
-            Self::Project => "ce projet",
+            Self::AllProjects => tr!("tous les projets"),
+            Self::Project => tr!("ce projet"),
         }
     }
 }

@@ -66,6 +66,7 @@ final class NotchController {
         case .open(let id):
             model.openInEditor(id)
             collapse()
+        case .terminal(let id, let action): model.answerTerminal(id, action: action)
         case .openWindow:
             onOpenWindow?()
             collapse()
@@ -207,7 +208,7 @@ struct NotchRoot: View {
         .onHover(perform: onHover)
         .onGeometryChange(for: CGSize.self) { $0.size } action: { onSize($0) }
         .contextMenu {
-            Button("Quitter Mirador") { NSApp.terminate(nil) }
+            Button(tr("Quitter Mirador")) { NSApp.terminate(nil) }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }

@@ -4,6 +4,7 @@
 //! written by a newer Mirador never resets the others.
 
 use crate::dictation;
+use crate::i18n::Language;
 use crate::palette;
 use crate::picker::{DEFAULT_OLLAMA_MODEL, FallbackPicker};
 use crate::store::{Store, StoreError};
@@ -44,11 +45,18 @@ pub enum AllowButtonStyle {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppSettings {
+    /// « Langue » : the interface's language; `None` follows the system (English when the
+    /// system's is one Mirador does not speak). See [`crate::i18n`].
+    pub language: Option<Language>,
     pub appearance: Appearance,
     /// « Couleur » : `#rrggbb`; `None` is the charter's orange (see [`palette::SWATCHES`]).
     /// It colors what waits for an answer and, through [`AppSettings::accent_palette`], the
     /// accent too (« En cours », selection, switches, focus).
     pub signal_color: Option<String>,
+    /// « Couleur d'accent du Mac » (« du système » on Windows and Linux) : « Couleur » follows
+    /// the system's accent, which the app reads and hands to the core; `signal_color` is then
+    /// left aside (kept for when a swatch is chosen again). Off for settings saved before it.
+    pub follow_system_accent: bool,
     pub allow_button: AllowButtonStyle,
     /// « Verre » : the glass (translucent material) also on the content's blocks, not only on the
     /// sidebar and the toolbar. The system's « Réduire la transparence » wins over it.
@@ -63,6 +71,10 @@ pub struct AppSettings {
     pub notch_sound_name: String,
     /// Requests shown in the open notch; the others wait in the window.
     pub notch_cards: u32,
+    /// « Ramener l'éditeur quand une autorisation l'attend » : when Claude Code shows a
+    /// permission in the editor (auto mode took it back from the hook), the editor's window of
+    /// that session comes to the front. Only shows the window: never an answer. Off by default.
+    pub raise_editor_for_prompts: bool,
     /// Opens the command bar from any app; empty: none.
     pub global_shortcut: String,
     /// The editor new sessions open in (`cursor`, `vscode`, `windsurf`…: `editors::Editor::id`).
@@ -129,8 +141,10 @@ pub struct AppSettings {
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
+            language: None,
             appearance: Appearance::Auto,
             signal_color: None,
+            follow_system_accent: false,
             allow_button: AllowButtonStyle::Color,
             glass_content: true,
             notch_open_on_hover: true,
@@ -138,6 +152,7 @@ impl Default for AppSettings {
             notch_sound: true,
             notch_sound_name: NOTCH_SOUNDS[0].to_string(),
             notch_cards: 3,
+            raise_editor_for_prompts: false,
             global_shortcut: DEFAULT_SHORTCUT.to_string(),
             editor: crate::editors::DEFAULT_EDITOR.to_string(),
             editors: Vec::new(),
@@ -234,8 +249,9 @@ impl AppSettings {
     /// into range.
     pub fn validated(self) -> Result<Self, String> {
         match &self.signal_color {
-            Some(color) if palette::normalize_hex(color).is_none() => Err(format!(
-                "« {color} » n'est pas une couleur : il faut la forme #rrggbb."
+            Some(color) if palette::normalize_hex(color).is_none() => Err(tr!(
+                "« {0} » n'est pas une couleur : il faut la forme #rrggbb.",
+                color
             )),
             _ => Ok(self.sanitized()),
         }
@@ -282,13 +298,41 @@ impl AppSettings {
 
     /// The signal colors for a theme.
     pub fn signal_palette(&self, dark: bool) -> palette::SignalPalette {
-        palette::signal_palette(self.signal_color.as_deref(), dark)
+        self.signal_palette_with(None, dark)
     }
 
     /// The accent colors for a theme (fill, soft background, text on the fill): the same
     /// « Couleur » as the signal (see [`palette::accent_palette`]).
     pub fn accent_palette(&self, dark: bool) -> palette::SignalPalette {
-        palette::accent_palette(&self.signal_palette(dark), dark)
+        self.accent_palette_with(None, dark)
+    }
+
+    /// The signal colors for a theme, `system_accent` being the system's accent as the app
+    /// read it (`#rrggbb`; `None`: none). It only counts with [`Self::follow_system_accent`].
+    pub fn signal_palette_with(
+        &self,
+        system_accent: Option<&str>,
+        dark: bool,
+    ) -> palette::SignalPalette {
+        if self.follow_system_accent {
+            palette::system_signal_palette(system_accent, dark)
+        } else {
+            palette::signal_palette(self.signal_color.as_deref(), dark)
+        }
+    }
+
+    /// The accent colors for a theme, with the system's accent (see
+    /// [`Self::signal_palette_with`]).
+    pub fn accent_palette_with(
+        &self,
+        system_accent: Option<&str>,
+        dark: bool,
+    ) -> palette::SignalPalette {
+        if self.follow_system_accent {
+            palette::system_accent_palette(system_accent, dark)
+        } else {
+            palette::accent_palette(&self.signal_palette(dark), dark)
+        }
     }
 }
 
@@ -328,14 +372,17 @@ mod tests {
     #[test]
     fn defaults_follow_the_cahier() {
         let s = AppSettings::default();
+        assert_eq!(s.language, None, "the system's");
         assert_eq!(s.appearance, Appearance::Auto);
         assert_eq!(s.signal_color, None);
+        assert!(!s.follow_system_accent, "the charter's orange");
         assert_eq!(s.allow_button, AllowButtonStyle::Color);
         assert!(s.notch_open_on_hover);
         assert_eq!(s.notch_hover_delay_ms, 400);
         assert!(s.notch_sound);
         assert_eq!(s.notch_sound_name, "Tink");
         assert_eq!(s.notch_cards, 3);
+        assert!(!s.raise_editor_for_prompts, "takes the focus: asked for");
         assert_eq!(s.global_shortcut, "⌃⌥Space");
         assert_eq!(s.editor, "cursor");
         assert!(
@@ -363,6 +410,34 @@ mod tests {
         assert_eq!(s.dictation_engine, dictation::Engine::Apple, "on the Mac");
         assert!(s.dictation_review, "runs once an Anthropic key is saved");
         assert_eq!(s.signal_palette(false), palette::charter_palette(false));
+    }
+
+    #[test]
+    fn the_language_is_kept_and_an_unknown_one_is_the_system() {
+        let store = Store::open_in_memory().unwrap();
+        let english = AppSettings {
+            language: Some(Language::En),
+            ..AppSettings::default()
+        };
+        save(&store, &english).unwrap();
+        assert_eq!(load(&store).unwrap().language, Some(Language::En));
+        assert!(english.to_json().contains(r#""language":"en""#));
+        let unknown = AppSettings::from_json(r#"{"language": "tlh", "notch_cards": 2}"#);
+        assert_eq!(unknown.language, None);
+        assert_eq!(unknown.notch_cards, 2, "the other fields are kept");
+    }
+
+    #[test]
+    fn raising_the_editor_for_a_prompt_is_kept() {
+        let before = AppSettings::from_json(r#"{"notch_cards": 2}"#);
+        assert!(!before.raise_editor_for_prompts, "settings saved before it");
+        let store = Store::open_in_memory().unwrap();
+        let on = AppSettings {
+            raise_editor_for_prompts: true,
+            ..AppSettings::default()
+        };
+        save(&store, &on).unwrap();
+        assert!(load(&store).unwrap().raise_editor_for_prompts);
     }
 
     #[test]
@@ -531,6 +606,80 @@ mod tests {
             AppSettings::from_json("pas du json"),
             AppSettings::default()
         );
+    }
+
+    #[test]
+    fn following_the_system_accent_is_kept() {
+        let before = AppSettings::from_json(r##"{"signal_color": "#2f74c0"}"##);
+        assert!(
+            !before.follow_system_accent,
+            "settings saved before it keep their swatch"
+        );
+        assert_eq!(before.signal_color.as_deref(), Some("#2f74c0"));
+        let unreadable = AppSettings::from_json(r#"{"follow_system_accent": "oui"}"#);
+        assert!(!unreadable.follow_system_accent);
+
+        let store = Store::open_in_memory().unwrap();
+        let follow = AppSettings {
+            signal_color: Some("#2F74C0".into()),
+            follow_system_accent: true,
+            ..AppSettings::default()
+        }
+        .validated()
+        .unwrap();
+        save(&store, &follow).unwrap();
+        let read = load(&store).unwrap();
+        assert!(read.follow_system_accent);
+        assert_eq!(
+            read.signal_color.as_deref(),
+            Some("#2f74c0"),
+            "the swatch waits for its turn"
+        );
+        let stored: Value =
+            serde_json::from_str(&store.setting(SETTINGS_KEY).unwrap().unwrap()).unwrap();
+        assert_eq!(stored["follow_system_accent"], true);
+    }
+
+    #[test]
+    fn the_palettes_follow_the_system_accent_when_asked() {
+        let blue = Some("#007aff");
+        let swatch = AppSettings {
+            signal_color: Some("#3f9a5c".into()),
+            ..AppSettings::default()
+        };
+        // Not following: the system's accent changes nothing.
+        assert_eq!(
+            swatch.signal_palette_with(blue, true),
+            palette::signal_palette(Some("#3f9a5c"), true)
+        );
+        assert_eq!(
+            swatch.accent_palette_with(blue, false),
+            swatch.accent_palette(false)
+        );
+        let follow = AppSettings {
+            follow_system_accent: true,
+            ..swatch
+        };
+        for dark in [false, true] {
+            assert_eq!(
+                follow.signal_palette_with(blue, dark),
+                palette::system_signal_palette(blue, dark)
+            );
+            assert_eq!(
+                follow.accent_palette_with(blue, dark),
+                palette::system_accent_palette(blue, dark)
+            );
+            // Graphite: the orange signal, a gray accent.
+            let graphite = Some("#8e8e93");
+            assert_eq!(
+                follow.signal_palette_with(graphite, dark),
+                palette::charter_palette(dark)
+            );
+            assert_eq!(follow.accent_palette_with(graphite, true).signal, "#8e8e93");
+            // Nothing read from the system (yet): the charter's orange.
+            assert_eq!(follow.signal_palette(dark), palette::charter_palette(dark));
+        }
+        assert_eq!(follow.signal_palette_with(blue, true).signal, "#007aff");
     }
 
     #[test]

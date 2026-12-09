@@ -23,14 +23,14 @@ const REQUEST_ID: &str = "mirador-usage";
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ProbeError {
-    #[error("Claude Code introuvable sur ce Mac.")]
+    #[error("{}", tr!("Claude Code introuvable sur ce Mac."))]
     ClaudeCodeMissing,
-    #[error("Claude Code n'a pas répondu en {}s.", TIMEOUT.as_secs())]
+    #[error("{}", tr!("Claude Code n'a pas répondu en {0}s.", TIMEOUT.as_secs()))]
     Timeout,
-    #[error("Claude Code n'a pas donné les quotas : {0}")]
+    #[error("{}", tr!("Claude Code n'a pas donné les quotas : {0}", .0))]
     Failed(String),
     /// An API key account, or a plan without usage limits.
-    #[error("Ce compte Claude n'a pas de quotas de forfait.")]
+    #[error("{}", tr!("Ce compte Claude n'a pas de quotas de forfait."))]
     NoLimits,
 }
 
@@ -80,7 +80,7 @@ pub fn parse_reply(line: &str) -> Option<Result<RateLimits, ProbeError>> {
         let error = response
             .get("error")
             .and_then(Value::as_str)
-            .unwrap_or("réponse inattendue");
+            .unwrap_or(tr!("réponse inattendue"));
         return Some(Err(ProbeError::Failed(error.chars().take(160).collect())));
     }
     let usage = response.get("response")?;
@@ -123,7 +123,7 @@ pub fn ask() -> Result<RateLimits, ProbeError> {
                 return;
             }
         }
-        let _ = sender.send(Err(ProbeError::Failed("aucune réponse".into())));
+        let _ = sender.send(Err(ProbeError::Failed(tr!("aucune réponse").into())));
     });
     let reply = receiver
         .recv_timeout(TIMEOUT)

@@ -5,6 +5,7 @@
 use crate::desktop::{self, Mirador};
 use crate::views::{self, Answers};
 use crate::{hook, shortcut};
+use mirador_core::tr;
 use mirador_ffi as ffi;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -17,7 +18,7 @@ pub(crate) fn core(mirador: &Mirador) -> CommandResult<Arc<ffi::MiradorCore>> {
         mirador
             .start_error
             .clone()
-            .unwrap_or_else(|| "Le cœur de Mirador n’a pas démarré.".to_string())
+            .unwrap_or_else(|| tr!("Le cœur de Mirador n’a pas démarré.").to_string())
     })
 }
 
@@ -68,9 +69,26 @@ pub async fn answer_questions(
 }
 
 /// « Ouvrir dans Cursor » : the request goes back to the editor, which opens the workspace.
+/// A request of a session Mirador runs (Sessions sans éditeur) is answered in the chat instead:
+/// the main window comes up on its conversation (the Mac's `AppModel.openInEditor`).
 #[tauri::command]
-pub async fn open_in_editor(mirador: State<'_, Mirador>, id: i64) -> CommandResult<()> {
-    off_main(&mirador, move |core| core.open_in_editor(id)).await
+pub async fn open_in_editor(
+    app: AppHandle,
+    mirador: State<'_, Mirador>,
+    id: i64,
+) -> CommandResult<()> {
+    let in_chat = off_main(&mirador, move |core| {
+        let pending = core.snapshot().map(|s| s.pending).unwrap_or_default();
+        match desktop::chat_session_of_request(&pending, id) {
+            Some(session_id) => Ok(Some(session_id)),
+            None => core.open_in_editor(id).map(|()| None),
+        }
+    })
+    .await?;
+    if let Some(session_id) = in_chat {
+        desktop::show_conversation(&app, &session_id);
+    }
+    Ok(())
 }
 
 // MARK: Workspaces
@@ -247,7 +265,7 @@ pub fn reveal_folder(app: AppHandle, folder: String) -> CommandResult<()> {
     };
     app.opener()
         .open_path(path.to_string_lossy(), None::<&str>)
-        .map_err(|e| format!("Impossible d’ouvrir {folder} : {e}"))
+        .map_err(|e| tr!("Impossible d’ouvrir {0} : {1}", folder, e))
 }
 
 // MARK: Command bar
@@ -312,15 +330,28 @@ pub async fn launch(
 }
 
 /// « Ouvrir dans Cursor » on a session: looking at it from Mirador ends « À relire » (core
-/// `review`), then the editor opens its conversation.
+/// `review`), then the editor opens its conversation. A session Mirador runs has no editor: the
+/// main window comes up, its chat on the conversation (the Mac's `AppModel.openSession`).
 #[tauri::command]
-pub async fn open_session(mirador: State<'_, Mirador>, session_id: String) -> CommandResult<()> {
-    off_main(&mirador, move |core| {
+pub async fn open_session(
+    app: AppHandle,
+    mirador: State<'_, Mirador>,
+    session_id: String,
+) -> CommandResult<()> {
+    let id = session_id.clone();
+    let in_chat = off_main(&mirador, move |core| {
+        if core.hosted_session(id.clone()).is_some_and(|h| h.running) {
+            return Ok(true);
+        }
         // The editor opens even when the store could not note it.
-        let _ = core.mark_session_read(session_id.clone());
-        core.open_session(session_id)
+        let _ = core.mark_session_read(id.clone());
+        core.open_session(id).map(|()| false)
     })
-    .await
+    .await?;
+    if in_chat {
+        desktop::show_conversation(&app, &session_id);
+    }
+    Ok(())
 }
 
 // MARK: Réglages
@@ -343,7 +374,9 @@ pub async fn update_settings(
 pub fn normalize_shortcut(text: String) -> CommandResult<String> {
     shortcut::parse(&text)
         .map(|keys| keys.stored())
-        .ok_or_else(|| "Raccourci non reconnu. Exemples : Ctrl+Alt+Espace, Ctrl+Maj+K.".to_string())
+        .ok_or_else(|| {
+            tr!("Raccourci non reconnu. Exemples : Ctrl+Alt+Espace, Ctrl+Maj+K.").to_string()
+        })
 }
 
 /// The editors of the VS Code family Mirador knows, installed first (Réglages › Éditeurs,
@@ -360,6 +393,18 @@ pub fn signal_swatches() -> Vec<views::Swatch> {
     ffi::signal_swatches()
         .into_iter()
         .map(views::swatch)
+        .collect()
+}
+
+/// « Langue » : the languages Mirador speaks, after « Système » (`SettingsView.language` null).
+#[tauri::command]
+pub fn interface_languages() -> Vec<views::LanguageOption> {
+    ffi::interface_languages()
+        .into_iter()
+        .map(|option| views::LanguageOption {
+            code: option.code,
+            name: option.name,
+        })
         .collect()
 }
 

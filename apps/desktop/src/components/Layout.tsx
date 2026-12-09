@@ -1,5 +1,6 @@
 // The window's building blocks from the charter's screen: sections, grouped lists.
 import type { ReactNode } from "react";
+import { t } from "../i18n";
 import { cx } from "./cx";
 import { Button } from "./Button";
 import { Icon } from "./Icon";
@@ -68,7 +69,7 @@ export function DetectButton(props: { detecting: boolean; onClick: () => void })
   return (
     <Button size="sm" variant="secondary" disabled={props.detecting} onClick={props.onClick}>
       {props.detecting ? <Busy /> : <Icon name="refresh" size={12} w={1.8} />}
-      {props.detecting ? "Lecture…" : "Détecter les workspaces"}
+      {props.detecting ? t("Lecture…") : t("Détecter les workspaces")}
     </Button>
   );
 }

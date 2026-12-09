@@ -20,17 +20,17 @@ impl Column {
 
     pub fn title(self) -> &'static str {
         match self {
-            Self::ToLaunch => "À lancer",
-            Self::WithClaude => "Avec Claude",
-            Self::InReview => "En review",
+            Self::ToLaunch => tr!("À lancer"),
+            Self::WithClaude => tr!("Avec Claude"),
+            Self::InReview => tr!("En review"),
         }
     }
 
     pub fn empty_label(self) -> &'static str {
         match self {
-            Self::ToLaunch => "Aucune issue à lancer.",
-            Self::WithClaude => "Aucune issue avec Claude.",
-            Self::InReview => "Aucune issue en review.",
+            Self::ToLaunch => tr!("Aucune issue à lancer."),
+            Self::WithClaude => tr!("Aucune issue avec Claude."),
+            Self::InReview => tr!("Aucune issue en review."),
         }
     }
 }
@@ -74,9 +74,10 @@ pub struct Card {
     pub can_launch: bool,
 }
 
-pub const NO_WORKSPACE: &str = "Workspace à choisir";
-pub const SESSION_EXPECTED: &str = "Session attendue";
-pub const SESSION_LINKED: &str = "Session liée";
+// Translated where shown ([`crate::i18n::translate`]).
+pub const NO_WORKSPACE: &str = tr_key!("Workspace à choisir");
+pub const SESSION_EXPECTED: &str = tr_key!("Session attendue");
+pub const SESSION_LINKED: &str = tr_key!("Session liée");
 
 pub fn card(
     issue: &Issue,
@@ -106,8 +107,8 @@ pub fn card(
         Column::ToLaunch => None,
         Column::WithClaude => Some(match (session_state, link) {
             (Some(state), _) => state.label().to_string(),
-            (None, Some(l)) if l.session_id.is_some() => SESSION_LINKED.to_string(),
-            _ => SESSION_EXPECTED.to_string(),
+            (None, Some(l)) if l.session_id.is_some() => crate::i18n::translate(SESSION_LINKED),
+            _ => crate::i18n::translate(SESSION_EXPECTED),
         }),
         Column::InReview => Some(
             pull_request
@@ -127,7 +128,7 @@ pub fn card(
         route_label: routing
             .reason
             .map(|reason| routing::reason_label(reason, issue))
-            .unwrap_or_else(|| NO_WORKSPACE.to_string()),
+            .unwrap_or_else(|| crate::i18n::translate(NO_WORKSPACE)),
         candidates: routing.candidates,
         session_id: session
             .map(|s| s.session_id.clone())
@@ -171,8 +172,11 @@ pub struct Board {
     pub to_launch: usize,
 }
 
-pub const NO_KEY: &str = "Aucune clé Linear enregistrée.";
-pub const NO_KEY_HELP: &str = "La clé personnelle Linear s'enregistre dans Réglages › Clés API. Les issues au label « claude » s'affichent ensuite ici.";
+// Translated where shown ([`crate::i18n::translate`]).
+pub const NO_KEY: &str = tr_key!("Aucune clé Linear enregistrée.");
+pub const NO_KEY_HELP: &str = tr_key!(
+    "La clé personnelle Linear s'enregistre dans Réglages › Clés API. Les issues au label « claude » s'affichent ensuite ici."
+);
 
 /// Visible issues only (a workspace takes the issues carrying its label), in Linear's order
 /// (most recently updated first).
@@ -222,16 +226,16 @@ pub fn build(
 /// « Issues au label « claude », lues il y a 2 min. »; without a key, what the page will show
 /// (the empty state says what is missing).
 pub fn subtitle(labels: &[String], sync: &SyncInfo, now: i64) -> String {
-    let quoted: Vec<String> = labels.iter().map(|l| format!("« {l} »")).collect();
+    let quoted: Vec<String> = labels.iter().map(|l| tr!("« {0} »", l)).collect();
     let which = match quoted.as_slice() {
-        [one] => format!("Issues au label {one}"),
-        [rest @ .., last] => format!("Issues aux labels {} et {last}", rest.join(", ")),
-        [] => "Issues".to_string(),
+        [one] => tr!("Issues au label {0}", one),
+        [rest @ .., last] => tr!("Issues aux labels {0} et {1}", rest.join(", "), last),
+        [] => tr!("Issues").to_string(),
     };
     match (sync.fetched_at, sync.syncing) {
         _ if !sync.has_key => format!("{which}."),
-        (Some(at), _) => format!("{which}, lues {}.", present::ago(now, at)),
-        (None, true) => format!("{which} : lecture en cours…"),
+        (Some(at), _) => tr!("{0}, lues {1}.", which, present::ago(now, at)),
+        (None, true) => tr!("{0} : lecture en cours…", which),
         (None, false) => format!("{which}."),
     }
 }
@@ -428,5 +432,16 @@ mod tests {
             subtitle(&labels[..1], &sync(), NOW),
             "Issues au label « claude », lues il y a 2 min."
         );
+        crate::i18n::with_language(crate::i18n::Language::En, || {
+            assert_eq!(
+                subtitle(&labels, &reading, NOW),
+                "Issues labeled “claude”, “ia” and “ops”: reading…"
+            );
+            assert_eq!(
+                subtitle(&labels[..1], &sync(), NOW),
+                "Issues labeled “claude”, read 2 min ago."
+            );
+            assert_eq!(Column::InReview.empty_label(), "No issues in review.");
+        });
     }
 }

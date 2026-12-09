@@ -16,11 +16,11 @@ struct LinearConnectionRow: View {
         SettingsRow {
             SettingText(
                 title: "Linear",
-                subtitle: status?.label ?? "Aucune clé enregistrée.",
+                subtitle: status?.label ?? tr("Aucune clé enregistrée."),
                 error: hasKey ? status?.error : nil
             )
             Button(action: onOpenKey) {
-                Label(hasKey ? "Gérer la clé" : "Enregistrer une clé", systemImage: "key")
+                Label(hasKey ? tr("Gérer la clé") : tr("Enregistrer une clé"), systemImage: "key")
             }
             .buttonStyle(.window(.secondary, size: .sm))
             .fixedSize()
@@ -68,11 +68,11 @@ struct LinearWorkspaceFields: View {
         ControlSection(title: "Linear") {
             VStack(alignment: .leading, spacing: Theme.Space.s3) {
                 SettingsPanel {
-                    row("Équipe", text: $team, placeholder: settings.teamPlaceholder, field: .team)
-                    row("Projet", text: $project, placeholder: settings.projectPlaceholder, field: .project)
-                    row("Label", text: $label, placeholder: settings.labelPlaceholder, field: .label)
+                    row(tr("Équipe"), text: $team, placeholder: settings.teamPlaceholder, field: .team)
+                    row(tr("Projet"), text: $project, placeholder: settings.projectPlaceholder, field: .project)
+                    row(tr("Label"), text: $label, placeholder: settings.labelPlaceholder, field: .label)
                 }
-                HelpText("Les issues portant ce label, dans ce projet ou cette équipe, arrivent dans ce workspace. Sans réglage, Mirador s’appuie sur les mots-clés du titre.")
+                HelpText(tr("Les issues portant ce label, dans ce projet ou cette équipe, arrivent dans ce workspace. Sans réglage, Mirador s’appuie sur les mots-clés du titre."))
             }
         }
         .onAppear {

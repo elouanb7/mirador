@@ -3,6 +3,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useAppState, useTheme } from "./state";
 import { FloatWindow } from "./FloatWindow";
 import { MainWindow } from "./MainWindow";
+import { setLanguage } from "./i18n";
 
 const isFloat = getCurrentWindow().label === "float";
 document.documentElement.classList.toggle("is-float-window", isFloat);
@@ -13,5 +14,8 @@ export function App() {
   const state = useAppState();
   useTheme(state);
   if (!state) return null;
+  // Before the texts are drawn: every component computes them at render, so a new language shows
+  // at once, without reloading the window.
+  setLanguage(state.language);
   return isFloat ? <FloatWindow state={state} /> : <MainWindow state={state} />;
 }

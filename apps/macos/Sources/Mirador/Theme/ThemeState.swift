@@ -14,7 +14,8 @@ final class ThemeState {
     static let shared = ThemeState()
 
     /// The chosen signal color and the colors the core derives from it, light and dark.
-    /// nil: the charter's orange (`Palette` keeps its tokens).
+    /// nil: the charter's orange (`Palette` keeps its tokens). Following the Mac's accent, the
+    /// core's palettes from it (the charter's orange for Graphite).
     private(set) var signal: (light: SignalPalette, dark: SignalPalette)?
     /// « Style du bouton Autoriser : Encre »: Autoriser in ink instead of the signal color.
     private(set) var inkButtons = false
@@ -62,7 +63,8 @@ final class ThemeState {
         }
 
         let chosen: (light: SignalPalette, dark: SignalPalette)?
-        if settings.signalColor != nil, let light, let dark {
+        // A swatch, or the Mac's accent (`followSystemAccent`): the core's colors.
+        if settings.signalColor != nil || settings.followSystemAccent, let light, let dark {
             chosen = (light, dark)
         } else {
             chosen = nil

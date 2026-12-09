@@ -1,19 +1,35 @@
 #!/bin/sh
-# Builds Resources/AppIcon.icns from the charter's app icon,
-# docs/charte/logos/mirador-objectif-app-icon.svg (1024px on the macOS grid).
-# AppKit renders the SVG itself (NSImage reads SVG), at every size of an .iconset (16 to 1024,
-# with the @2x variants), then iconutil packs them. Run it again after any change to the SVG.
-# Usage: Tools/make-icon.sh [folder]  (the folder, optional, also receives the PNGs, to check them)
+# Builds Resources/AppIcon.icns, the flat fallback icon, from the layered icon
+# Resources/AppIcon.icon (Icon Composer). The app's real icon is AppIcon.icon, compiled by
+# actool into Assets.car by bundle.sh; the .icns only serves when Assets.car is missing.
+# ictool (shipped with Icon Composer, in Xcode 26 or later) renders the Default style at 1648px,
+# in the installed Xcode's design generation (26 or 27: no --design-generation, which older
+# ictool builds may not know); AppKit then draws it on the macOS grid (824px body in a 1024px
+# canvas) at every size of an .iconset (16 to 1024, with the @2x variants), and iconutil packs them.
+# Run it again after any change to AppIcon.icon.
+# Usage: Tools/make-icon.sh [folder]  (the folder, optional, also receives the .iconset PNGs and
+# one 1024px PNG per style: Default, Dark, ClearLight, ClearDark, TintedLight, TintedDark)
 set -eu
 APP_DIR=$(cd "$(dirname "$0")/.." && pwd)
-ROOT=$(cd "$APP_DIR/../.." && pwd)
-SVG="$ROOT/docs/charte/logos/mirador-objectif-app-icon.svg"
+ICON="$APP_DIR/Resources/AppIcon.icon"
 OUT="$APP_DIR/Resources/AppIcon.icns"
+ICTOOL="$(xcode-select -p)/../Applications/Icon Composer.app/Contents/Executables/ictool"
+if [ ! -x "$ICTOOL" ]; then
+    echo "make-icon.sh: ictool not found ($ICTOOL). Install Xcode 26 or later." >&2
+    exit 1
+fi
 
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 ICONSET="$WORK/AppIcon.iconset"
 mkdir -p "$ICONSET" "$APP_DIR/Resources"
+
+# Renders one style of the icon, full bleed (the canvas is the icon's body).
+render() { # style size output
+    "$ICTOOL" "$ICON" --export-image --output-file "$3" --platform macOS --rendition "$1" \
+        --width "$2" --height "$2" --scale 1 >/dev/null
+}
+render Default 1648 "$WORK/body.png"
 
 cat > "$WORK/render.swift" <<'SWIFT'
 import AppKit
@@ -21,9 +37,9 @@ import UniformTypeIdentifiers
 
 let arguments = CommandLine.arguments
 guard arguments.count == 3,
-    let svg = NSImage(contentsOf: URL(fileURLWithPath: arguments[1]))
+    let body = NSImage(contentsOf: URL(fileURLWithPath: arguments[1]))
 else {
-    FileHandle.standardError.write("cannot read the SVG\n".data(using: .utf8)!)
+    FileHandle.standardError.write("cannot read the rendered icon\n".data(using: .utf8)!)
     exit(1)
 }
 let iconset = URL(fileURLWithPath: arguments[2])
@@ -39,7 +55,9 @@ for points in [16, 32, 128, 256, 512] {
         context.interpolationQuality = .high
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
-        svg.draw(in: NSRect(x: 0, y: 0, width: pixels, height: pixels))
+        // macOS grid: an 824px body centred in a 1024px canvas.
+        let unit = CGFloat(pixels) / 1024
+        body.draw(in: NSRect(x: 100 * unit, y: 100 * unit, width: 824 * unit, height: 824 * unit))
         NSGraphicsContext.restoreGraphicsState()
 
         let name = "icon_\(points)x\(points)\(scale == 2 ? "@2x" : "").png"
@@ -52,10 +70,13 @@ for points in [16, 32, 128, 256, 512] {
 }
 SWIFT
 
-xcrun swift "$WORK/render.swift" "$SVG" "$ICONSET"
+xcrun swift "$WORK/render.swift" "$WORK/body.png" "$ICONSET"
 iconutil -c icns "$ICONSET" -o "$OUT"
 if [ $# -gt 0 ]; then
     mkdir -p "$1"
     cp "$ICONSET"/*.png "$1"/
+    for style in Default Dark ClearLight ClearDark TintedLight TintedDark; do
+        render "$style" 1024 "$1/AppIcon-$style.png"
+    done
 fi
 echo "$OUT"

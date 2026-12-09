@@ -12,8 +12,8 @@ use serde_json::{Value, json};
 use std::collections::HashSet;
 use std::time::Duration;
 
-/// As Réglages names the option.
-pub const TITLE: &str = "Relecture par Haiku";
+/// As Réglages names the option (translated where shown: [`crate::i18n::translate`]).
+pub const TITLE: &str = tr_key!("Relecture par Haiku");
 /// Past this, the transcript is left as it is (a long dictation reviewed would make the user
 /// wait).
 pub const MAX_CHARS: usize = 6000;

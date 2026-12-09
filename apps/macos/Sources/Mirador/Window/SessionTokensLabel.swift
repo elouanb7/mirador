@@ -23,8 +23,8 @@ struct SessionTokensLabel: View {
         }
         .buttonStyle(.plain)
         .pointerStyle(.link)
-        .help("Équivalent en coût d’API")
-        .accessibilityLabel("\(text). Équivalent en coût d’API")
+        .help(tr("Équivalent en coût d’API"))
+        .accessibilityLabel(tr("\(text). Équivalent en coût d’API"))
         .popover(isPresented: $isShowingCost, arrowEdge: .bottom) {
             TokenCostDetail(tokens: tokens)
         }
@@ -43,7 +43,7 @@ struct TokenCostDetail: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Space.s2) {
             VStack(alignment: .leading, spacing: 2) {
-                Text("Équivalent API")
+                Text(tr("Équivalent API"))
                     .font(.captionText)
                     .foregroundStyle(Palette.ink3)
                 Text(tokens.costLabel)

@@ -13,19 +13,23 @@ import type {
   RequestAction,
   RequestView,
   SessionTokensView,
+  TaskProgressView,
   UsageView,
 } from "../types";
 import { cx } from "../components/cx";
 import { Busy } from "../components/Layout";
 import { Mark } from "../components/Mark";
+import { SessionMarks, useSessionNaming, type SessionNaming } from "../components/SessionNaming";
 import { SessionTokens } from "../components/SessionTokens";
 import { StateGlyph } from "../components/StatusBadge";
+import { TaskProgressButton } from "../components/TaskProgress";
 import { CallsignChip, KeyCap } from "../components/Tower";
 import { ChatLinksPanel } from "./ChatLinksPanel";
 import { ConversationRequests } from "./ChatRequests";
 import { ChatThread } from "./ChatThread";
 import type { ChatSelection, LaunchedRequest } from "./model";
 import { sessionOf } from "./model";
+import { t } from "../i18n";
 
 /** What the bottom of the chat offers for the selection. */
 export type ComposerMode =
@@ -64,6 +68,8 @@ export function ChatPanel(props: {
   /** « Opus 5.5 · effort très élevé », for the selected conversation. */
   modelLabel: string | null;
   tokens: SessionTokensView | null;
+  /** « En cours » of the STATUS.md sections this session writes: the compact gauge, the steps on a click. */
+  tasks?: TaskProgressView[];
   /** The app the selected conversation runs in (« Cursor »). */
   opensIn: string;
   /** The editor a new request opens in: the chosen workspace's. */
@@ -95,20 +101,22 @@ export function ChatPanel(props: {
   // Messages above those read, from the count « Images et liens » keeps.
   const older =
     props.links?.complete === true ? Math.max(0, props.links.messageCount - props.messages.length) || null : null;
+  // « Renommer… » and « Épingler » from a row's right-click (core `session_names`, `pins`).
+  const naming = useSessionNaming(props.onError);
 
   return (
-    <div className="mi-chat-panel" role="dialog" aria-modal="true" aria-label="Conversations avec Claude">
-      <ConversationList {...props} />
+    <div className="mi-chat-panel" role="dialog" aria-modal="true" aria-label={t("Conversations avec Claude")}>
+      <ConversationList {...props} naming={naming} />
       <div className="mi-chat-main">
         <header className="mi-chat-head">
-          <div className="mi-chat-head-title">
+          <div className="mi-chat-head-title" key={sessionId ?? selection.kind}>
             {selection.kind === "session" ? (
               selected ? (
                 <>
                   {selected.callsign ? (
                     <CallsignChip text={selected.callsign} waiting={selected.state === "waiting"} />
                   ) : null}
-                  <h2 className="mi-chat-title">{selected.title}</h2>
+                  <h2 className="mi-chat-title">{naming.title(selected.sessionId, selected.title)}</h2>
                   <span className="mi-chat-state">
                     <StateGlyph state={selected.state} />
                     <span className="mi-chat-state-text">{selected.stateLabel}</span>
@@ -116,25 +124,26 @@ export function ChatPanel(props: {
                       <span className="mi-chat-state-text mi-chat-state-model">· {props.modelLabel}</span>
                     ) : null}
                   </span>
+                  {props.tasks && props.tasks.length > 0 ? <TaskProgressButton tasks={props.tasks} /> : null}
                 </>
               ) : (
-                <h2 className="mi-chat-title">Conversation</h2>
+                <h2 className="mi-chat-title">{t("Conversation")}</h2>
               )
             ) : selection.kind === "new" ? (
               <>
-                <h2 className="mi-chat-title">Nouvelle conversation</h2>
+                <h2 className="mi-chat-title">{t("Nouvelle conversation")}</h2>
                 <span className="mi-chat-subtitle">
                   {inMirador
-                    ? "Session Claude Code dans Mirador, sans éditeur"
-                    : `Session Claude Code dans ${props.launchEditor}, demande pré-remplie`}
+                    ? t("Session Claude Code dans Mirador, sans éditeur")
+                    : t("Session Claude Code dans {0}, demande pré-remplie", props.launchEditor)}
                 </span>
               </>
             ) : (
               <>
-                <h2 className="mi-chat-title">{props.launched?.text ?? "Nouvelle conversation"}</h2>
+                <h2 className="mi-chat-title">{props.launched?.text ?? t("Nouvelle conversation")}</h2>
                 {props.launched ? (
                   <span className="mi-chat-subtitle">
-                    {props.launched.workspaceName} · pré-remplie dans {props.launched.editorName}
+                    {t("{0} · pré-remplie dans {1}", props.launched.workspaceName, props.launched.editorName)}
                   </span>
                 ) : null}
               </>
@@ -151,11 +160,11 @@ export function ChatPanel(props: {
                 type="button"
                 className={cx("mi-chat-links-toggle", props.linksOpen && "is-on")}
                 aria-pressed={props.linksOpen}
-                aria-label="Images et liens"
+                aria-label={t("Images et liens")}
                 title={
                   props.linksOpen
-                    ? "Replier « Images et liens »"
-                    : "Afficher les images et les liens que Claude a montrés"
+                    ? t("Replier « Images et liens »")
+                    : t("Afficher les images et les liens que Claude a montrés")
                 }
                 onClick={props.onToggleLinks}
               >
@@ -172,7 +181,7 @@ export function ChatPanel(props: {
                   <path d="M6.8 9.2a2.6 2.6 0 0 0 3.7 0l2-2a2.6 2.6 0 0 0-3.7-3.7l-.6.6" />
                   <path d="M9.2 6.8a2.6 2.6 0 0 0-3.7 0l-2 2a2.6 2.6 0 0 0 3.7 3.7l.6-.6" />
                 </svg>
-                <span className="mi-chat-links-toggle-word">Images et liens</span>
+                <span className="mi-chat-links-toggle-word">{t("Images et liens")}</span>
                 {props.links ? <span className="mi-chat-links-count">{props.links.total}</span> : null}
               </button>
               {props.composer.kind === "hosted" && props.composer.headerAction ? (
@@ -183,7 +192,7 @@ export function ChatPanel(props: {
                   className="mi-chat-fill-btn"
                   onClick={() => props.onOpenInEditor(selected.sessionId)}
                 >
-                  Ouvrir dans {props.opensIn}
+                  {t("Ouvrir dans {0}", props.opensIn)}
                 </button>
               ) : null}
             </div>
@@ -191,8 +200,8 @@ export function ChatPanel(props: {
           <button
             type="button"
             className="mi-chat-icon-btn mi-chat-close"
-            title="Fermer (Échap)"
-            aria-label="Fermer (Échap)"
+            title={t("Fermer (Échap)")}
+            aria-label={t("Fermer (Échap)")}
             onClick={props.onClose}
           >
             <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
@@ -219,15 +228,18 @@ export function ChatPanel(props: {
               />
             </div>
           </div>
-          {showsLinks ? (
+          {/* Slides in from the right edge as the thread narrows, and out the same way: kept in
+              the page, folded to nothing and inert while closed. */}
+          <div className={cx("mi-chat-links-slot", showsLinks && "is-open")} inert={!showsLinks}>
             <ChatLinksPanel
               links={props.links}
               filter={props.linkFilter}
               onFilter={props.onFilterLinks}
               onClose={props.onToggleLinks}
               onError={props.onError}
+              open={showsLinks}
             />
-          ) : null}
+          </div>
         </div>
       </div>
     </div>
@@ -241,11 +253,16 @@ function Main(props: Parameters<typeof ChatPanel>[0] & { older: number | null })
   if (selection.kind === "new") {
     return (
       <EmptyState
-        title="Que doit faire Claude ?"
+        title={t("Que doit faire Claude ?")}
         message={
           props.composer.kind === "new" && props.composer.inMirador
-            ? "Claude Code démarre dans Mirador, dans le projet choisi, avec la demande pour premier message ; la conversation se suit ici. La session s’arrête quand Mirador quitte."
-            : `La demande s’ouvre dans ${props.launchEditor}, pré-remplie dans le projet choisi ; l’envoi se fait depuis ${props.launchEditor}.`
+            ? t(
+                "Claude Code démarre dans Mirador, dans le projet choisi, avec la demande pour premier message ; la conversation se suit ici. La session s’arrête quand Mirador quitte.",
+              )
+            : t(
+                "La demande s’ouvre dans {0}, pré-remplie dans le projet choisi ; l’envoi se fait depuis {0}.",
+                props.launchEditor,
+              )
         }
         mark
       />
@@ -285,22 +302,22 @@ function Main(props: Parameters<typeof ChatPanel>[0] & { older: number | null })
         canLoadOlder={props.canLoadOlder}
         onLoadOlder={props.onLoadOlder}
         olderCount={props.older}
-        runningLine={props.selected?.state === "running" ? "Claude travaille…" : null}
+        runningLine={props.selected?.state === "running" ? t("Claude travaille…") : null}
       />
     );
   }
   if (props.isLoadingMessages) {
     return (
-      <div className="mi-chat-empty">
+      <div className="mi-chat-empty is-reading">
         <Busy />
-        <p className="mi-chat-empty-text">Lecture de la conversation…</p>
+        <p className="mi-chat-empty-text">{t("Lecture de la conversation…")}</p>
       </div>
     );
   }
   return (
     <EmptyState
-      title="Aucun message pour l’instant"
-      message="Les messages s’affichent ici dès que Claude Code les écrit."
+      title={t("Aucun message pour l’instant")}
+      message={t("Les messages s’affichent ici dès que Claude Code les écrit.")}
     />
   );
 }
@@ -332,11 +349,13 @@ function ComposerArea(props: {
         <div className="mi-chat-info">
           <InfoIcon />
           <p>
-            L’envoi dans une session ouverte se fait depuis {props.opensIn} : sous Windows et Linux, Mirador ne colle
-            pas de message dans l’éditeur.
+            {t(
+              "L’envoi dans une session ouverte se fait depuis {0} : sous Windows et Linux, Mirador ne colle pas de message dans l’éditeur.",
+              props.opensIn,
+            )}
           </p>
           <button type="button" className="mi-chat-fill-btn" onClick={props.onOpenInEditor}>
-            Ouvrir dans {props.opensIn}
+            {t("Ouvrir dans {0}", props.opensIn)}
           </button>
         </div>
       );
@@ -357,7 +376,7 @@ function ComposerArea(props: {
             <path d="M4 3h8a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z" />
             <path d="M5 6.5l2 1.5-2 1.5M8.5 10H11" />
           </svg>
-          <p>Session lancée dans un terminal : lecture seule depuis Mirador.</p>
+          <p>{t("Session lancée dans un terminal : lecture seule depuis Mirador.")}</p>
         </div>
       );
     case "launched":
@@ -365,7 +384,10 @@ function ComposerArea(props: {
         <div className="mi-chat-info">
           <Busy />
           <p>
-            La conversation s’affiche ici dès l’envoi de la demande depuis {props.launched?.editorName ?? "l’éditeur"}.
+            {t(
+              "La conversation s’affiche ici dès l’envoi de la demande depuis {0}.",
+              props.launched?.editorName ?? t("l’éditeur"),
+            )}
           </p>
         </div>
       );
@@ -392,34 +414,63 @@ function InfoIcon() {
 
 // MARK: - Conversation list
 
-/** « Nouvelle conversation », those waiting for the user, the recent ones, and Claude's usage. */
-function ConversationList(props: Parameters<typeof ChatPanel>[0]) {
-  const { conversations, selection, launched } = props;
-  const waiting = conversations.filter((c) => c.state === "waiting");
-  const recent = conversations.filter((c) => c.state !== "waiting");
+/**
+ * « Nouvelle conversation », the pinned ones (whatever their state: a waiting one shows it by its
+ * shape), those waiting for the user, the recent ones, and Claude's usage. A row's right-click:
+ * « Renommer… », « Épingler ».
+ */
+function ConversationList(props: Parameters<typeof ChatPanel>[0] & { naming: SessionNaming }) {
+  const { conversations, selection, launched, naming } = props;
+  const pinned = conversations.filter((c) => c.pinned);
+  const waiting = conversations.filter((c) => c.state === "waiting" && !c.pinned);
+  const recent = conversations.filter((c) => c.state !== "waiting" && !c.pinned);
   const row = (conversation: ConversationView) => {
     const isSelected = selection.kind === "session" && selection.sessionId === conversation.sessionId;
+    const title = naming.title(conversation.sessionId, conversation.title);
+    if (naming.renaming === conversation.sessionId) {
+      // A field cannot sit in a button: the row is a plain box while it is renamed.
+      return (
+        <div key={conversation.sessionId} className={cx("mi-chat-row is-renaming", isSelected && "is-selected")}>
+          <span className="mi-chat-row-glyph">
+            <StateGlyph state={conversation.state} />
+          </span>
+          <span className="mi-chat-row-text">
+            {naming.field(conversation.sessionId, conversation.title)}
+            <span className="mi-chat-row-meta">
+              <span className="mi-chat-row-callsign">{conversation.callsign || conversation.workspaceName}</span>
+              {conversation.hosted ? <span className="mi-chat-row-host">Mirador</span> : null}
+              <span className="mi-chat-row-time">{conversation.timeLabel}</span>
+            </span>
+          </span>
+        </div>
+      );
+    }
     return (
       <button
         key={conversation.sessionId}
         type="button"
         className={cx("mi-chat-row", isSelected && "is-selected")}
         aria-current={isSelected || undefined}
-        title={conversation.lastMessage ?? conversation.title}
+        title={conversation.lastMessage ?? title}
         aria-label={[
-          conversation.title,
+          title,
+          ...(conversation.pinned ? [t("épinglée")] : []),
           conversation.workspaceName,
-          ...(conversation.hosted ? ["dans Mirador"] : []),
+          ...(conversation.hosted ? [t("dans Mirador")] : []),
           conversation.stateLabel,
           conversation.timeLabel,
         ].join(", ")}
         onClick={() => props.onSelect({ kind: "session", sessionId: conversation.sessionId })}
+        onContextMenu={(event) => naming.openMenu(event, conversation)}
       >
         <span className="mi-chat-row-glyph">
           <StateGlyph state={conversation.state} />
         </span>
         <span className="mi-chat-row-text">
-          <span className="mi-chat-row-title">{conversation.title}</span>
+          <span className="mi-chat-row-head">
+            <span className="mi-chat-row-title">{title}</span>
+            <SessionMarks pinned={conversation.pinned} bookmarked={conversation.bookmarked} />
+          </span>
           <span className="mi-chat-row-meta">
             <span className="mi-chat-row-callsign">{conversation.callsign || conversation.workspaceName}</span>
             {conversation.hosted ? (
@@ -434,7 +485,7 @@ function ConversationList(props: Parameters<typeof ChatPanel>[0]) {
   };
 
   return (
-    <nav className="mi-chat-list" aria-label="Conversations">
+    <nav className="mi-chat-list" aria-label={t("Conversations")}>
       <button
         type="button"
         className={cx("mi-chat-new", selection.kind === "new" && "is-selected")}
@@ -444,15 +495,15 @@ function ConversationList(props: Parameters<typeof ChatPanel>[0]) {
         <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
           <path d="M8 3v10M3 8h10" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
         </svg>
-        <span>Nouvelle conversation</span>
+        <span>{t("Nouvelle conversation")}</span>
         <KeyCap text={props.newShortcut} />
       </button>
       {conversations.length === 0 && !launched ? (
         <div className="mi-chat-list-empty">
           {props.hasLoadedConversations ? (
             <>
-              <p className="mi-chat-list-empty-title">Aucune conversation</p>
-              <p>Les sessions Claude Code des éditeurs et des terminaux s’affichent ici.</p>
+              <p className="mi-chat-list-empty-title">{t("Aucune conversation")}</p>
+              <p>{t("Les sessions Claude Code des éditeurs et des terminaux s’affichent ici.")}</p>
             </>
           ) : (
             <Busy />
@@ -460,13 +511,19 @@ function ConversationList(props: Parameters<typeof ChatPanel>[0]) {
         </div>
       ) : (
         <div className="mi-chat-list-scroll">
+          {pinned.length > 0 ? (
+            <>
+              <h3 className="mi-chat-section is-pinned">{t("Épinglées")}</h3>
+              {pinned.map(row)}
+            </>
+          ) : null}
           {waiting.length > 0 ? (
             <>
-              <h3 className="mi-chat-section is-signal">En attente</h3>
+              <h3 className="mi-chat-section is-signal">{t("En attente")}</h3>
               {waiting.map(row)}
             </>
           ) : null}
-          <h3 className="mi-chat-section">Récentes</h3>
+          <h3 className="mi-chat-section">{t("Récentes")}</h3>
           {launched ? (
             <button
               type="button"
@@ -487,19 +544,20 @@ function ConversationList(props: Parameters<typeof ChatPanel>[0]) {
               </span>
               <span className="mi-chat-row-text">
                 <span className="mi-chat-row-title">{launched.text}</span>
-                <span className="mi-chat-row-meta">pré-remplie dans {launched.editorName}</span>
+                <span className="mi-chat-row-meta">{t("pré-remplie dans {0}", launched.editorName)}</span>
               </span>
             </button>
           ) : null}
           {recent.map(row)}
         </div>
       )}
+      {naming.menu}
       {props.usage && props.usage.windows.length > 0 ? (
         <button
           type="button"
           className="mi-chat-usage"
-          aria-label="Usage de Claude, ouvrir l’usage sur claude.ai"
-          title="Ouvrir l’usage sur claude.ai"
+          aria-label={t("Usage de Claude, ouvrir l’usage sur claude.ai")}
+          title={t("Ouvrir l’usage sur claude.ai")}
           onClick={() => void api.openLink(props.usage!.pageUrl)}
         >
           {props.usage.windows.map((window) => (
@@ -507,13 +565,13 @@ function ConversationList(props: Parameters<typeof ChatPanel>[0]) {
               key={window.name}
               className="mi-chat-usage-item"
               title={window.detail}
-              aria-label={`${window.name} : ${window.detail}`}
+              aria-label={t("{0} : {1}", window.name, window.detail)}
             >
               <div className="mi-chat-usage-line">
                 <span>{window.name}</span>
                 <span className="mi-chat-usage-value">
                   {window.percentLabel ??
-                    (window.usedPercent !== null ? `${Math.round(window.usedPercent)}\u00a0%` : window.detail)}
+                    (window.usedPercent !== null ? t("{0}\u00a0%", Math.round(window.usedPercent)) : window.detail)}
                 </span>
               </div>
               {window.usedPercent !== null ? (
@@ -531,7 +589,7 @@ function ConversationList(props: Parameters<typeof ChatPanel>[0]) {
         <div className="mi-chat-usage is-missing">
           <p>{props.usageMissing}</p>
           <button type="button" className="mi-chat-usage-link" onClick={props.onOpenIntegrations}>
-            Réglages › Intégrations
+            {t("Réglages › Intégrations")}
           </button>
         </div>
       ) : null}

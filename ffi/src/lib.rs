@@ -10,6 +10,7 @@ mod conversation;
 mod dictation;
 mod editor_windows;
 mod hosted;
+mod i18n;
 mod keys;
 mod linear;
 mod one_off;
@@ -18,6 +19,10 @@ mod paging;
 mod reply_suggestion;
 mod request_context;
 mod review;
+mod session_names;
+mod status_rule;
+mod system_accent;
+mod task_progress;
 mod timeline;
 
 // The Tauri shell (apps/desktop) takes this crate as a Rust library: what it builds or matches.
@@ -28,20 +33,25 @@ pub use conversation::{ChatRole, DiffKind};
 pub use dictation::{
     DictationEngine, DictationEngineView, DictationReviewView, DictationSettingView,
 };
+// « Langue » : the Tauri shell hands the language to its windows, which carry the catalogs.
+pub use i18n::{LanguageOption, interface_catalog, interface_language, interface_languages};
 pub use keys::{ApiKeyKind, ApiKeyView};
 pub use reply_suggestion::ReplySuggestionSettingView;
 // « Sessions sans éditeur » : the Tauri shell answers a dialog by its kind.
 pub use hosted::{HostedSessionView, TerminalDialogKind, TerminalDialogView};
+// « En cours » of a STATUS.md: the Tauri shell words its own view from it.
+pub use status_rule::{StatusRuleState, StatusRuleView, status_rule_at};
+pub use task_progress::{FolderStatusView, TaskProgressView, TaskStepView, tasks_for_session};
 
 use mirador_core::answer::{self, Answer};
 use mirador_core::model::{self, Channel, Request, Session, Snapshot, Workspace};
 use mirador_core::present;
-use mirador_core::project_status::{self, ProjectStatus};
+use mirador_core::project_status::ProjectStatus;
 use mirador_core::server::{ChangeListener, Server, ServerConfig, ServerError, ServerHandle};
 use mirador_core::settings::{self, AppSettings};
 use mirador_core::transport::ListenError;
 use mirador_core::{allow_rules, claude_settings, integration, palette, paths, picker};
-use mirador_core::{editors, launcher};
+use mirador_core::{editors, launcher, tr};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -70,6 +80,9 @@ pub enum RequestKind {
     Permission,
     Question,
     Notice,
+    /// A session Mirador runs waits on a screen of Claude Code in its terminal (folder trust,
+    /// a permission asked there…): `RequestView.terminal` has its words and its buttons.
+    Terminal,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
@@ -104,6 +117,8 @@ pub struct QuestionOptionView {
 
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct RequestView {
+    /// The request's number; negative for a terminal's screen (`terminal`), which no answer of
+    /// a request settles: its buttons go through `answer_hosted_dialog`.
     pub id: i64,
     pub kind: RequestKind,
     /// « Projet · session ».
@@ -135,6 +150,21 @@ pub struct RequestView {
     /// The workspace's callsign (« COO·TOURNÉES »), or the folder's for « Non classé ».
     #[uniffi(default = "")]
     pub callsign: String,
+    /// Its session runs in Mirador now (« Sessions sans éditeur ») : `opens_in` says
+    /// « Mirador », and « Ouvrir » shows its conversation in the chat.
+    #[uniffi(default = false)]
+    pub hosted: bool,
+    /// Set on a notice for a permission Claude Code shows in the editor while its hook has left
+    /// (Claude Code took it back): « Autorisation à donner dans Cursor. » Mirador cannot give it. The card
+    /// shows these words, the command when known (`sentence`, `detail`, `tool` as for a
+    /// permission), and « Ouvrir dans Cursor » as its one filled button; no Autoriser nor
+    /// Refuser.
+    #[uniffi(default = None)]
+    pub editor_prompt: Option<String>,
+    /// For `RequestKind::Terminal`: the screen, its words and its buttons. `sentence` is its
+    /// title, `detail` the command a permission prompt shows.
+    #[uniffi(default = None)]
+    pub terminal: Option<TerminalDialogView>,
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
@@ -161,6 +191,10 @@ pub struct SessionView {
     /// Where « Ouvrir » takes it: its app, else its workspace's editor (« Ouvrir dans Kiro »).
     #[uniffi(default = "Cursor")]
     pub opens_in: String,
+    /// The macOS bundle identifier of that app, for its icon; `None` for Mirador itself (the
+    /// app knows its own) or an app without one.
+    #[uniffi(default = None)]
+    pub opens_in_bundle_identifier: Option<String>,
     /// Its workspace's callsign (« COO·TOURNÉES »), or its folder's for « Non classé ».
     #[uniffi(default = "")]
     pub callsign: String,
@@ -175,6 +209,17 @@ pub struct SessionView {
     /// « Mirador », and « Ouvrir » shows it in the chat.
     #[uniffi(default = false)]
     pub hosted: bool,
+    /// The session's own name, without its project: the one Claude Code shows (given by the
+    /// user, else Claude's), else the first prompt, else « Session sans titre ». What
+    /// « Renommer… » starts from.
+    #[uniffi(default = "")]
+    pub title: String,
+    /// Pinned in Mirador (« Épingler »).
+    #[uniffi(default = false)]
+    pub pinned: bool,
+    /// Claude Code holds at least one bookmarked answer of it.
+    #[uniffi(default = false)]
+    pub bookmarked: bool,
 }
 
 /// An editor or app Mirador knows (Réglages › Éditeurs, first setup).
@@ -247,10 +292,11 @@ pub struct TokenCostLineView {
 
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct CoreSnapshot {
-    /// Most recent first.
+    /// What waits for the user, most recent first: the requests and the screens the sessions
+    /// Mirador runs show in their terminal (`RequestKind::Terminal`), in one queue.
     pub pending: Vec<RequestView>,
     pub sessions: Vec<SessionView>,
-    /// « Aucune demande », « 1 demande », « 2 demandes ».
+    /// « Aucune demande », « 1 demande », « 2 demandes » (a terminal's screen counts as one).
     pub pending_label: String,
     pub running_count: u32,
 }
@@ -276,6 +322,10 @@ pub struct ProjectStatusView {
     pub blockers: Vec<String>,
     /// When the file was last written.
     pub updated_at: Option<i64>,
+    /// Each « En cours : <tâche> » section, in the file's order: the tasks under way, each
+    /// with its checklist and the session that writes it.
+    #[uniffi(default = [])]
+    pub tasks: Vec<TaskProgressView>,
 }
 
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
@@ -308,7 +358,7 @@ pub struct WorkspaceView {
     pub state: SessionState,
     /// « En attente », « Erreur », « En cours », « À relire », « Au repos ».
     pub state_label: String,
-    /// Pending requests from this workspace's sessions.
+    /// What waits from this workspace's sessions: requests and terminals' screens.
     pub waiting_count: u32,
     /// Open sessions in the running state.
     pub running_count: u32,
@@ -332,6 +382,20 @@ pub struct WorkspaceView {
     /// prompt there, else the default editor (« Lancer dans Cursor »).
     #[uniffi(default = "Cursor")]
     pub launch_editor_name: String,
+    /// The `STATUS.md` of each folder that has one, the most recently written first (a
+    /// `.code-workspace` may hold one repository per folder).
+    #[uniffi(default = [])]
+    pub folder_statuses: Vec<FolderStatusView>,
+    /// The task under way most recently written to, every folder's `STATUS.md` counted.
+    #[uniffi(default = None)]
+    pub task_progress: Option<TaskProgressView>,
+    /// « + 1 autre tâche en cours » when there are others (another session's, another
+    /// folder's).
+    #[uniffi(default = None)]
+    pub other_tasks_label: Option<String>,
+    /// How many tasks under way besides `task_progress` (« +2 »).
+    #[uniffi(default = 0)]
+    pub other_task_count: u32,
     /// Read from `STATUS.md` in the first folder; `None` when there is no such file.
     pub project_status: Option<ProjectStatusView>,
 }
@@ -354,21 +418,22 @@ impl MiradorCore {
         };
         let address = config.address.clone();
         let server = Server::bind(config).map_err(|error| match error {
-            ServerError::Listen(ListenError::AlreadyRunning(_)) => failed(format!(
-                "Mirador est déjà lancé ailleurs (socket {address}) : quitter l'autre instance, ou arrêter `mirador serve`."
+            ServerError::Listen(ListenError::AlreadyRunning(_)) => failed(tr!(
+                "Mirador est déjà lancé ailleurs (socket {0}) : quitter l'autre instance, ou arrêter `mirador serve`.",
+                address
             )),
-            other => failed(format!("Mirador n'a pas pu démarrer : {other}")),
+            other => failed(tr!("Mirador n'a pas pu démarrer : {0}", other)),
         })?;
         let handle = server.handle();
         std::thread::Builder::new()
             .name("mirador-server".into())
             .spawn(move || server.run())
-            .map_err(|e| failed(format!("Mirador n'a pas pu démarrer : {e}")))?;
+            .map_err(|e| failed(tr!("Mirador n'a pas pu démarrer : {0}", e)))?;
         let core = Arc::new(Self { handle, address });
         // `mirador pick`: the cascade of this app, with its keys.
         let weak = Arc::downgrade(&core);
         core.handle.set_pick_handler(Arc::new(move |text| {
-            let core = weak.upgrade().ok_or("Mirador s'arrête.")?;
+            let core = weak.upgrade().ok_or(tr!("Mirador s'arrête."))?;
             core.pick_report(text)
         }));
         Ok(core)
@@ -424,6 +489,20 @@ impl MiradorCore {
             .map_err(failed)
     }
 
+    /// « Ramener l'éditeur quand une autorisation l'attend » : the requests (permissions shown
+    /// in the editor) whose editor window should come to the front now, each given once. The
+    /// core decided; the app brings the window up (Accessibility on the Mac), else calls
+    /// `show_request_editor`. Never an answer.
+    pub fn take_editor_raises(&self) -> Vec<i64> {
+        self.handle.take_editor_raises()
+    }
+
+    /// The editor of the request's session in front, on its workspace, the way « Ouvrir » opens
+    /// it; the request stays as it is (nothing is answered nor handed back).
+    pub fn show_request_editor(&self, request_id: i64) -> Result<(), CoreError> {
+        self.handle.show_request_editor(request_id).map_err(failed)
+    }
+
     pub fn socket_address(&self) -> String {
         self.address.clone()
     }
@@ -432,7 +511,8 @@ impl MiradorCore {
     /// then the most recently active or opened.
     pub fn workspaces(&self) -> Result<Vec<WorkspaceView>, CoreError> {
         let snapshot = self.handle.snapshot().map_err(failed)?;
-        let mut views = workspace_views(&snapshot, project_status::read_project_status);
+        // Each STATUS.md as the core keeps it: read again when its date changed.
+        let mut views = workspace_views(&snapshot, |folder| self.handle.project_status(folder));
         self.fill_editors(&snapshot, &mut views);
         Ok(views)
     }
@@ -442,12 +522,13 @@ impl MiradorCore {
     pub fn all_workspaces(&self) -> Result<Vec<WorkspaceView>, CoreError> {
         let snapshot = self.handle.snapshot().map_err(failed)?;
         let all = self.handle.all_workspaces().map_err(failed)?;
-        let mut views = all_workspace_views(&snapshot, &all, project_status::read_project_status);
+        let mut views =
+            all_workspace_views(&snapshot, &all, |folder| self.handle.project_status(folder));
         self.fill_editors(&snapshot, &mut views);
         Ok(views)
     }
 
-    /// A workspace's pending requests, most recent first.
+    /// What waits in a workspace (its requests and its terminals' screens), most recent first.
     pub fn workspace_requests(&self, workspace_id: i64) -> Result<Vec<RequestView>, CoreError> {
         let snapshot = self.handle.snapshot().map_err(failed)?;
         let mut requests = workspace_request_views(&snapshot, workspace_id);
@@ -581,7 +662,7 @@ impl MiradorCore {
         let workspace = workspaces
             .iter()
             .find(|w| w.id == workspace_id)
-            .ok_or_else(|| failed(format!("Workspace n° {workspace_id} introuvable.")))?;
+            .ok_or_else(|| failed(tr!("Workspace n° {0} introuvable.", workspace_id)))?;
         let editor = self.launch_editor(workspace_id);
         self.open_prefilled(&editor, &workspace.open_target(), &text)?;
         if suggested_id != Some(workspace_id) {
@@ -594,12 +675,12 @@ impl MiradorCore {
     /// Mirador runs is shown in the chat instead (« Reprendre dans Cursor » moves it).
     pub fn open_session(&self, session_id: String) -> Result<(), CoreError> {
         if self.handle.hosted().is_running(&session_id) {
-            return Err(failed(hosted::RUNS_IN_MIRADOR));
+            return Err(failed(hosted::runs_in_mirador()));
         }
         let snapshot = self.handle.snapshot().map_err(failed)?;
         let session = snapshot
             .session(&session_id)
-            .ok_or_else(|| failed("Session introuvable."))?;
+            .ok_or_else(|| failed(tr!("Session introuvable.")))?;
         let target = snapshot
             .workspace(session.workspace_id)
             .map(Workspace::open_target)
@@ -612,6 +693,30 @@ impl MiradorCore {
         let link = launcher::extension_link(&editor, None, Some(&session_id))
             .map_err(|e| failed(e.to_string()))?;
         open_then_link(&editor, &target, &link)
+    }
+
+    /// The message de suivi, its window already in front: the extension's link alone brings the
+    /// conversation's tab (no folder to open, no wait).
+    pub fn open_session_link(&self, session_id: String) -> Result<(), CoreError> {
+        let editor = self.handle.editor_for_session(&session_id);
+        let link = launcher::extension_link(&editor, None, Some(&session_id))
+            .map_err(|e| failed(e.to_string()))?;
+        launcher::open_link(&link).map_err(|e| failed(e.to_string()))
+    }
+
+    /// The message de suivi, its window closed: the session's workspace opens in its editor;
+    /// the interface waits for the window, then brings the conversation.
+    pub fn open_session_workspace(&self, session_id: String) -> Result<(), CoreError> {
+        let snapshot = self.handle.snapshot().map_err(failed)?;
+        let session = snapshot
+            .session(&session_id)
+            .ok_or_else(|| failed(tr!("Session introuvable.")))?;
+        let target = snapshot
+            .workspace(session.workspace_id)
+            .map(Workspace::open_target)
+            .unwrap_or_else(|| session.cwd.clone());
+        let editor = self.handle.editor_for_session(&session_id);
+        launcher::open_workspace(&editor, &target).map_err(|e| failed(e.to_string()))
     }
 
     /// The editors of the VS Code family Mirador knows, installed first (Réglages › Éditeurs,
@@ -653,6 +758,15 @@ impl MiradorCore {
     /// The workspace of a request's session (pending or answered); `None` when the session is
     /// not attached to a workspace, or the request is unknown.
     pub fn request_workspace(&self, request_id: i64) -> Option<i64> {
+        if request_id < 0 {
+            // A terminal's screen: its session's workspace.
+            let snapshot = self.handle.snapshot().ok()?;
+            let dialog = snapshot
+                .terminal_dialogs
+                .iter()
+                .find(|d| hosted::terminal_request_id(d.id) == request_id)?;
+            return request_workspace_of(&snapshot, &dialog.session_id);
+        }
         self.handle.request_workspace(request_id).ok().flatten()
     }
 
@@ -675,17 +789,20 @@ impl MiradorCore {
             .map_err(failed)
     }
 
-    /// The signal colors for the chosen color and a theme, as `#rrggbb`.
+    /// The signal colors for the chosen color and a theme, as `#rrggbb`. Following the
+    /// system's accent: from the one `set_system_accent_color` handed over.
     pub fn signal_palette(&self, dark: bool) -> SignalPalette {
         let settings = self.handle.app_settings().unwrap_or_default();
-        signal_palette_view(settings.signal_palette(dark))
+        let system = system_accent::current();
+        signal_palette_view(settings.signal_palette_with(system.as_deref(), dark))
     }
 
     /// The accent colors for a theme (`signal`: the fill, `signal_soft`: the soft background,
     /// `on_signal`: text on the fill), from the same « Couleur » as the signal.
     pub fn accent_palette(&self, dark: bool) -> SignalPalette {
         let settings = self.handle.app_settings().unwrap_or_default();
-        signal_palette_view(settings.accent_palette(dark))
+        let system = system_accent::current();
+        signal_palette_view(settings.accent_palette_with(system.as_deref(), dark))
     }
 
     /// « Brancher Claude Code » : the state of `~/.claude/settings.json` for the app's
@@ -707,8 +824,8 @@ impl MiradorCore {
         remove_other_apps: bool,
     ) -> Result<(), CoreError> {
         if !Path::new(&hook_path).is_file() || !hook_path.contains(claude_settings::MARKER) {
-            return Err(failed(format!(
-                "mirador-hook introuvable : {}",
+            return Err(failed(tr!(
+                "mirador-hook introuvable : {0}",
                 present::tilde(&hook_path)
             )));
         }
@@ -747,15 +864,15 @@ impl MiradorCore {
     pub fn remove_allow_rule(&self, file: String, rule: String) -> Result<(), CoreError> {
         let file = PathBuf::from(file);
         if !self.allow_rule_list()?.iter().any(|r| r.file == file) {
-            return Err(failed(format!(
-                "{} n'est pas un fichier de règles de Claude Code.",
+            return Err(failed(tr!(
+                "{0} n'est pas un fichier de règles de Claude Code.",
                 present::tilde(&file.to_string_lossy())
             )));
         }
         let removed =
             allow_rules::remove(&file, &rule).map_err(|e| settings_file_error(&file, e))?;
         if !removed {
-            return Err(failed(format!("La règle {rule} n'y est plus.")));
+            return Err(failed(tr!("La règle {0} n'y est plus.", rule)));
         }
         self.handle.notify_change();
         Ok(())
@@ -916,23 +1033,34 @@ impl MiradorCore {
         }
     }
 
-    /// Where « Ouvrir » takes each request: its session's app.
+    /// Where « Ouvrir » takes each request: its session's app, or the chat for a session
+    /// Mirador runs.
     fn fill_request_hosts(&self, snapshot: &Snapshot, requests: &mut [RequestView]) {
         let map = self.handle.editor_map(snapshot);
         for view in requests {
+            if view.terminal.is_some() {
+                // A terminal's screen: its session runs in Mirador, the chat shows it.
+                view.opens_in = hosted::HOST_NAME.to_string();
+                view.hosted = true;
+                continue;
+            }
             let Some(request) = snapshot.pending.iter().find(|r| r.id == view.id) else {
                 view.opens_in = map.default.name.clone();
                 continue;
             };
-            if self.handle.hosted().is_running(&request.session_id) {
+            view.hosted = self.handle.hosted().is_running(&request.session_id);
+            if view.hosted {
                 // Answered in the chat: never handed to a terminal nobody sees.
                 view.opens_in = hosted::HOST_NAME.to_string();
-                continue;
+            } else {
+                let workspace = snapshot
+                    .session(&request.session_id)
+                    .and_then(|s| s.workspace_id);
+                view.opens_in = map.session(&request.session_id, workspace).name.clone();
             }
-            let workspace = snapshot
-                .session(&request.session_id)
-                .and_then(|s| s.workspace_id);
-            view.opens_in = map.session(&request.session_id, workspace).name.clone();
+            if view.editor_prompt.is_some() {
+                view.editor_prompt = Some(present::editor_prompt_label(&view.opens_in));
+            }
         }
     }
 
@@ -950,13 +1078,14 @@ impl MiradorCore {
             } else {
                 map.host(&session.session_id).map(|e| e.name.clone())
             };
-            session.opens_in = if session.hosted {
-                hosted::HOST_NAME.to_string()
+            if session.hosted {
+                session.opens_in = hosted::HOST_NAME.to_string();
+                session.opens_in_bundle_identifier = None;
             } else {
-                map.session(&session.session_id, session.workspace_id)
-                    .name
-                    .clone()
-            };
+                let editor = map.session(&session.session_id, session.workspace_id);
+                session.opens_in = editor.name.clone();
+                session.opens_in_bundle_identifier = editor.bundle_id().map(str::to_string);
+            }
         }
     }
 
@@ -1049,14 +1178,15 @@ pub fn state_count_label(state: SessionState, count: u32) -> String {
     present::state_count_label(core_state(state), count as usize)
 }
 
-/// The nine colors of « Couleur du signal ». The first is the charter's orange: choosing it
-/// stores no color (`SettingsView.signal_color` is then `None`).
+/// The nine colors of « Couleur du signal », named in the interface's language. The first is
+/// the charter's orange: choosing it stores no color (`SettingsView.signal_color` is then
+/// `None`).
 #[uniffi::export]
 pub fn signal_swatches() -> Vec<Swatch> {
     palette::SWATCHES
         .iter()
         .map(|s| Swatch {
-            name: s.name.to_string(),
+            name: mirador_core::i18n::translate(s.name),
             hex: s.hex.to_string(),
         })
         .collect()
@@ -1102,9 +1232,17 @@ pub enum FallbackPicker {
 /// « Réglages ».
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct SettingsView {
+    /// « Langue » : `fr`, `en` (`interface_languages`); `None` follows the system.
+    #[uniffi(default = None)]
+    pub language: Option<String>,
     pub appearance: Appearance,
     /// `#rrggbb`; `None` is the charter's orange (the first swatch).
     pub signal_color: Option<String>,
+    /// « Couleur d'accent du Mac » (« du système » on Windows and Linux) : « Couleur » follows
+    /// the system's accent (`set_system_accent_color`); `signal_color` waits aside. A gray
+    /// accent (Graphite) keeps the orange signal and grays the accent only.
+    #[uniffi(default = false)]
+    pub follow_system_accent: bool,
     pub allow_button_style: AllowButtonStyle,
     /// « Verre » : the glass also on the content's blocks.
     #[uniffi(default = true)]
@@ -1118,6 +1256,11 @@ pub struct SettingsView {
     pub notch_sound_name: String,
     /// Requests shown in the open notch (1 to 5).
     pub notch_cards: u32,
+    /// « Ramener l'éditeur quand une autorisation l'attend » : a permission Claude Code shows in
+    /// the editor brings that editor's window to the front (`take_editor_raises`). Only the
+    /// window: never an answer. Off by default.
+    #[uniffi(default = false)]
+    pub raise_editor_for_prompts: bool,
     /// Opens the command bar from any app, « ⌃⌥Space » by default; empty: none.
     pub global_shortcut: String,
     /// The editor new sessions open in (`EditorView.id`).
@@ -1246,12 +1389,14 @@ pub struct AllowRuleView {
 
 fn settings_view(s: AppSettings) -> SettingsView {
     SettingsView {
+        language: i18n::choice_code(s.language),
         appearance: match s.appearance {
             settings::Appearance::Auto => Appearance::Auto,
             settings::Appearance::Light => Appearance::Light,
             settings::Appearance::Dark => Appearance::Dark,
         },
         signal_color: s.signal_color,
+        follow_system_accent: s.follow_system_accent,
         allow_button_style: match s.allow_button {
             settings::AllowButtonStyle::Color => AllowButtonStyle::Color,
             settings::AllowButtonStyle::Ink => AllowButtonStyle::Ink,
@@ -1262,6 +1407,7 @@ fn settings_view(s: AppSettings) -> SettingsView {
         notch_sound: s.notch_sound,
         notch_sound_name: s.notch_sound_name,
         notch_cards: s.notch_cards,
+        raise_editor_for_prompts: s.raise_editor_for_prompts,
         global_shortcut: s.global_shortcut,
         editor: s.editor,
         editors: s.editors,
@@ -1293,12 +1439,14 @@ fn settings_view(s: AppSettings) -> SettingsView {
 
 fn app_settings(v: SettingsView) -> AppSettings {
     AppSettings {
+        language: i18n::choice(v.language.as_deref()),
         appearance: match v.appearance {
             Appearance::Auto => settings::Appearance::Auto,
             Appearance::Light => settings::Appearance::Light,
             Appearance::Dark => settings::Appearance::Dark,
         },
         signal_color: v.signal_color,
+        follow_system_accent: v.follow_system_accent,
         allow_button: match v.allow_button_style {
             AllowButtonStyle::Color => settings::AllowButtonStyle::Color,
             AllowButtonStyle::Ink => settings::AllowButtonStyle::Ink,
@@ -1309,6 +1457,7 @@ fn app_settings(v: SettingsView) -> AppSettings {
         notch_sound: v.notch_sound,
         notch_sound_name: v.notch_sound_name,
         notch_cards: v.notch_cards,
+        raise_editor_for_prompts: v.raise_editor_for_prompts,
         global_shortcut: v.global_shortcut,
         editor: v.editor,
         editors: v.editors,
@@ -1387,19 +1536,16 @@ fn allow_rule_view(rule: allow_rules::AllowRule) -> AllowRuleView {
 fn settings_file_error(path: &Path, error: std::io::Error) -> CoreError {
     let file = present::tilde(&path.to_string_lossy());
     match error.kind() {
-        std::io::ErrorKind::InvalidData => failed(format!(
-            "{file} n'est pas un JSON valide : Mirador n'y touche pas. À corriger avant de réessayer."
+        std::io::ErrorKind::InvalidData => failed(tr!(
+            "{0} n'est pas un JSON valide : Mirador n'y touche pas. À corriger avant de réessayer.",
+            file
         )),
-        _ => failed(format!("Impossible de modifier {file} : {error}")),
+        _ => failed(tr!("Impossible de modifier {0} : {1}", file, error)),
     }
 }
 
 fn view(snapshot: Snapshot) -> CoreSnapshot {
-    let pending = snapshot
-        .pending
-        .iter()
-        .map(|request| request_view(&snapshot, request))
-        .collect();
+    let pending = waiting_views(&snapshot, |_| true);
     let sessions: Vec<SessionView> = snapshot
         .sessions
         .iter()
@@ -1410,7 +1556,7 @@ fn view(snapshot: Snapshot) -> CoreSnapshot {
         .filter(|s| s.state == SessionState::Running)
         .count() as u32;
     CoreSnapshot {
-        pending_label: present::pending_count(snapshot.pending.len()),
+        pending_label: present::pending_count(snapshot.waiting_count()),
         pending,
         sessions,
         running_count,
@@ -1470,16 +1616,20 @@ fn session_view(snapshot: &Snapshot, session: &Session) -> SessionView {
         tokens: None,
         host_name: None,
         opens_in: String::new(),
+        opens_in_bundle_identifier: None,
         callsign: session_callsign(snapshot, Some(session)),
         started_at: session.started_at,
         one_off: snapshot.is_one_off(session),
         hosted: false,
+        title: session_names::shown_title(session),
+        pinned: snapshot.is_pinned(&session.session_id),
+        bookmarked: snapshot.is_bookmarked(&session.session_id),
     }
 }
 
 /// The callsign of a session's workspace (« COO·TOURNÉES »); for a session no workspace covers,
 /// its folder's name.
-fn session_callsign(snapshot: &Snapshot, session: Option<&Session>) -> String {
+pub(crate) fn session_callsign(snapshot: &Snapshot, session: Option<&Session>) -> String {
     if let Some(workspace) = session.and_then(|s| snapshot.workspace(s.workspace_id)) {
         return present::callsign(&workspace.name, workspace.client.as_deref());
     }
@@ -1490,11 +1640,28 @@ fn session_callsign(snapshot: &Snapshot, session: Option<&Session>) -> String {
     present::callsign(&folder, None)
 }
 
-/// The workspace a request comes from, through its session.
-fn request_workspace(snapshot: &Snapshot, request: &Request) -> Option<i64> {
-    snapshot
-        .session(&request.session_id)
-        .and_then(|s| s.workspace_id)
+/// The workspace of a session's requests and screens.
+fn request_workspace_of(snapshot: &Snapshot, session_id: &str) -> Option<i64> {
+    snapshot.session(session_id).and_then(|s| s.workspace_id)
+}
+
+/// What waits for the user, in one queue most recent first: the requests and the terminals'
+/// screens, of the sessions `keep` takes.
+fn waiting_views(snapshot: &Snapshot, keep: impl Fn(&str) -> bool) -> Vec<RequestView> {
+    let requests = snapshot
+        .pending
+        .iter()
+        .filter(|r| keep(&r.session_id))
+        .map(|r| (r.received_at, request_view(snapshot, r)));
+    let screens = snapshot
+        .terminal_dialogs
+        .iter()
+        .filter(|d| keep(&d.session_id))
+        .map(|d| (d.since, hosted::terminal_request_view(snapshot, d)));
+    let mut queue: Vec<(i64, RequestView)> = requests.chain(screens).collect();
+    // Stable: the requests keep the base's order among themselves.
+    queue.sort_by_key(|(at, _)| Reverse(*at));
+    queue.into_iter().map(|(_, view)| view).collect()
 }
 
 /// The cards of « Vue d'ensemble ». `read_status` reads a folder's `STATUS.md`; it is only
@@ -1581,15 +1748,24 @@ fn workspace_view(
     workspace_state: model::SessionState,
     read_status: impl Fn(&Path) -> Option<ProjectStatus>,
 ) -> WorkspaceView {
-    let waiting_count = snapshot
+    let in_workspace =
+        |session_id: &str| request_workspace_of(snapshot, session_id) == Some(workspace.id);
+    let waiting_count = (snapshot
         .pending
         .iter()
-        .filter(|r| request_workspace(snapshot, r) == Some(workspace.id))
-        .count() as u32;
+        .filter(|r| in_workspace(&r.session_id))
+        .count()
+        + snapshot
+            .terminal_dialogs
+            .iter()
+            .filter(|d| in_workspace(&d.session_id))
+            .count()) as u32;
     let running_count = sessions
         .iter()
         .filter(|s| s.ended_at.is_none() && s.state == model::SessionState::Running)
         .count() as u32;
+    // Each folder's STATUS.md, the newest first, each task with its session (task_progress.rs).
+    let statuses = task_progress::workspace_statuses(snapshot, &workspace.folders, &read_status);
     WorkspaceView {
         id: workspace.id,
         name: workspace.name.clone(),
@@ -1627,21 +1803,21 @@ fn workspace_view(
         editor_id: String::new(),
         editor_bundle_identifier: None,
         launch_editor_name: String::new(),
-        project_status: workspace
-            .folders
-            .first()
-            .and_then(|folder| read_status(folder))
-            .map(project_status_view),
+        folder_statuses: statuses.folders,
+        task_progress: statuses.task,
+        other_tasks_label: statuses.others_label,
+        other_task_count: statuses.other_count,
+        project_status: workspace.folders.first().and_then(|folder| {
+            read_status(folder)
+                .map(|status| task_progress::project_status_view(snapshot, folder, status, None))
+        }),
     }
 }
 
 fn workspace_request_views(snapshot: &Snapshot, workspace_id: i64) -> Vec<RequestView> {
-    snapshot
-        .pending
-        .iter()
-        .filter(|r| request_workspace(snapshot, r) == Some(workspace_id))
-        .map(|r| request_view(snapshot, r))
-        .collect()
+    waiting_views(snapshot, |session_id| {
+        request_workspace_of(snapshot, session_id) == Some(workspace_id)
+    })
 }
 
 fn workspace_session_views(snapshot: &Snapshot, workspace_id: i64) -> Vec<SessionView> {
@@ -1651,16 +1827,6 @@ fn workspace_session_views(snapshot: &Snapshot, workspace_id: i64) -> Vec<Sessio
         .filter(|s| s.workspace_id == Some(workspace_id))
         .map(|s| session_view(snapshot, s))
         .collect()
-}
-
-fn project_status_view(status: ProjectStatus) -> ProjectStatusView {
-    ProjectStatusView {
-        done: status.done,
-        to_validate: status.to_validate,
-        next: status.next,
-        blockers: status.blockers,
-        updated_at: status.updated_at,
-    }
 }
 
 fn request_view(snapshot: &Snapshot, request: &Request) -> RequestView {
@@ -1680,7 +1846,7 @@ fn request_view(snapshot: &Snapshot, request: &Request) -> RequestView {
         },
         label: present::session_label(project, title),
         workspace_id: workspace.map(|w| w.id),
-        project: project.unwrap_or(present::UNSORTED).to_string(),
+        project: project.unwrap_or(present::unsorted()).to_string(),
         session: title.map(str::to_string),
         sentence: words.sentence,
         detail: words.detail,
@@ -1713,6 +1879,10 @@ fn request_view(snapshot: &Snapshot, request: &Request) -> RequestView {
         session_id: request.session_id.clone(),
         tool: request.tool_name.clone().filter(|t| !t.is_empty()),
         callsign: session_callsign(snapshot, session),
+        hosted: false,
+        // The app is filled in with the hosts (`fill_request_hosts`).
+        editor_prompt: request.in_editor.then(|| present::editor_prompt_label("")),
+        terminal: None,
     }
 }
 
@@ -1807,6 +1977,7 @@ mod tests {
             answer: None,
             answered_at: None,
             channel: None,
+            in_editor: false,
         }
     }
 
@@ -1843,7 +2014,11 @@ mod tests {
                 session("u", None, model::SessionState::Waiting, 60),
             ],
             pending: vec![pending(1, "a"), pending(2, "a"), pending(3, "u")],
+            terminal_dialogs: Vec::new(),
             one_off: Default::default(),
+            pinned: Default::default(),
+            bookmarked: Default::default(),
+            task_owners: Vec::new(),
         }
     }
 
@@ -1886,6 +2061,7 @@ mod tests {
                 next: vec!["Étape 5".into()],
                 blockers: vec![],
                 updated_at: Some(7),
+                tasks: vec![],
             })
         );
 
@@ -1899,6 +2075,98 @@ mod tests {
         assert_eq!(views[4].status, WorkspaceStatus::Suggested);
         assert_eq!(views[4].status_label, "Suggéré");
         assert_eq!(views[4].folders, ["/code/neuf"]);
+    }
+
+    #[test]
+    fn a_workspace_reads_the_status_of_each_folder() {
+        let mut snapshot = sample();
+        snapshot.workspaces[2].folders = ["/code/studio", "/code/studio/api", "/code/docs"]
+            .into_iter()
+            .map(PathBuf::from)
+            .collect();
+        let read = |folder: &Path| {
+            let text = match folder.to_str()? {
+                "/code/studio" => {
+                    "## En cours : Export\n- [x] CSV\n- [ ] PDF\n## À valider\n- PR #3\n"
+                }
+                "/code/studio/api" => "## En cours : Scopes\n- [ ] OIDC\n",
+                _ => return None,
+            };
+            let updated_at = if folder.ends_with("api") { 20 } else { 10 };
+            Some(ProjectStatus {
+                updated_at: Some(updated_at),
+                ..mirador_core::project_status::parse_project_status(text)
+            })
+        };
+        let views = workspace_views(&snapshot, read);
+        let studio = views.iter().find(|v| v.name == "studio").unwrap();
+        let names: Vec<&str> = studio
+            .folder_statuses
+            .iter()
+            .map(|f| f.name.as_str())
+            .collect();
+        assert_eq!(names, ["api", "studio"]);
+        assert_eq!(studio.folder_statuses[1].counts_label, "1 à valider");
+        // The first folder's, as before.
+        assert_eq!(
+            studio.project_status.as_ref().map(|s| s.to_validate.len()),
+            Some(1)
+        );
+        let task = studio.task_progress.as_ref().unwrap();
+        assert_eq!(task.title, "Scopes");
+        assert_eq!(task.summary_label, "api · Scopes · 0 étape faite sur 1");
+        assert_eq!(
+            studio.other_tasks_label.as_deref(),
+            Some("+ 1 autre tâche en cours")
+        );
+
+        assert_eq!(studio.other_task_count, 1);
+
+        // The chat, no section known to be a session's: its folder's only one; elsewhere,
+        // two candidates, none.
+        let tasks_in = |cwd: &str| -> Vec<String> {
+            task_progress::tasks_for_session(studio.clone(), "x".into(), cwd.into())
+                .into_iter()
+                .map(|t| t.title)
+                .collect()
+        };
+        assert_eq!(tasks_in("/code/studio/web"), ["Export"]);
+        assert_eq!(tasks_in("/code/studio/api/src"), ["Scopes"]);
+        assert!(tasks_in("/code/docs").is_empty());
+        assert!(tasks_in("/elsewhere").is_empty());
+
+        // « Scopes » written by session « d »: its chat shows it, wherever it works; the
+        // others no longer can take it.
+        snapshot.task_owners = vec![mirador_core::task_owners::TaskOwner {
+            file: PathBuf::from("/code/studio/api/STATUS.md"),
+            title: "Scopes".into(),
+            session_id: "d".into(),
+            updated_at: 30,
+        }];
+        let views = workspace_views(&snapshot, read);
+        let studio = views.iter().find(|v| v.name == "studio").unwrap();
+        let api = &studio.folder_statuses[0].status.tasks[0];
+        assert_eq!(api.session_id.as_deref(), Some("d"));
+        assert_eq!(api.session_name.as_deref(), Some("Tâche d"));
+        let shown = |session: &str, cwd: &str| -> Vec<String> {
+            task_progress::tasks_for_session(studio.clone(), session.into(), cwd.into())
+                .into_iter()
+                .map(|t| t.title)
+                .collect()
+        };
+        assert_eq!(shown("d", "/code/docs"), ["Scopes"]);
+        // Another session never gets « Scopes », even in its folder: « Export », nobody's, is
+        // now the workspace's only one free.
+        assert_eq!(shown("x", "/code/studio/api"), ["Export"]);
+        assert_eq!(shown("x", "/code/docs"), ["Export"]);
+
+        // Without any STATUS.md, nothing.
+        let calme = views.iter().find(|v| v.name == "calme").unwrap();
+        assert!(calme.folder_statuses.is_empty());
+        assert!(
+            task_progress::tasks_for_session(calme.clone(), "x".into(), "/code/calme".into())
+                .is_empty()
+        );
     }
 
     #[test]
@@ -1959,8 +2227,10 @@ mod tests {
     #[test]
     fn settings_cross_the_bridge_unchanged() {
         let core = AppSettings {
+            language: Some(mirador_core::i18n::Language::En),
             appearance: settings::Appearance::Dark,
             signal_color: Some("#3f9a5c".into()),
+            follow_system_accent: true,
             allow_button: settings::AllowButtonStyle::Ink,
             editor: "vscode".into(),
             editors: vec!["vscode".into(), "kiro".into()],
@@ -1969,6 +2239,7 @@ mod tests {
             picker_haiku: false,
             picker_ollama: true,
             notch_cards: 5,
+            raise_editor_for_prompts: true,
             notch_sound_name: "Glass".into(),
             sidebar_hide_idle: true,
             suggest_replies: true,
@@ -1978,10 +2249,13 @@ mod tests {
         }
         .sanitized();
         let view = settings_view(core.clone());
+        assert_eq!(view.language.as_deref(), Some("en"));
         assert_eq!(view.notch_sound_name, "Glass");
+        assert!(view.raise_editor_for_prompts);
         assert!(view.sidebar_hide_idle);
         assert!(view.suggest_replies);
         assert_eq!(view.signal_color.as_deref(), Some("#3f9a5c"));
+        assert!(view.follow_system_accent);
         assert_eq!(view.editor, "vscode");
         assert_eq!(view.editors, ["vscode", "kiro"]);
         assert_eq!(view.fallback_picker, FallbackPicker::Ollama);
@@ -1994,6 +2268,8 @@ mod tests {
         assert!(!defaults.picker_ollama);
         assert_eq!(defaults.notch_sound_name, notch_sounds()[0]);
         assert!(!defaults.sidebar_hide_idle);
+        assert!(!defaults.raise_editor_for_prompts);
+        assert!(!defaults.follow_system_accent);
         assert!(!defaults.suggest_replies);
         assert_eq!(defaults.dictation_engine, DictationEngine::Apple);
         assert!(defaults.dictation_review);
@@ -2011,6 +2287,10 @@ mod tests {
         assert_eq!(swatches[0].name, "Orange (par défaut)");
         assert_eq!(swatches[0].hex, "#e8772e");
         assert_eq!(swatches[8].name, "Graphite");
+        let english = mirador_core::i18n::with_language(mirador_core::i18n::Language::En, || {
+            signal_swatches()
+        });
+        assert_eq!(english[0].name, "Orange (default)");
         let palette = signal_palette_view(AppSettings::default().signal_palette(false));
         assert_eq!(palette.signal_text, "#b5561a");
     }
@@ -2038,6 +2318,52 @@ mod tests {
     }
 
     #[test]
+    fn terminal_screens_wait_in_the_same_queue() {
+        use mirador_core::hosted::DialogKind;
+        use mirador_core::model::TerminalDialog;
+        let mut snapshot = sample();
+        let screen = |id: u64, session: &str, kind, since| TerminalDialog {
+            id,
+            session_id: session.into(),
+            kind,
+            since,
+            prompt: Vec::new(),
+        };
+        // Requests came at 99, 98 and 97; one screen before them all, one after them all.
+        snapshot.terminal_dialogs = vec![
+            screen(8, "c", DialogKind::FolderTrust, 150),
+            screen(9, "b", DialogKind::Continue, 50),
+        ];
+        let queue = view(snapshot.clone());
+        let ids: Vec<i64> = queue.pending.iter().map(|r| r.id).collect();
+        assert_eq!(
+            ids,
+            [-8, 1, 2, 3, -9],
+            "by time of arrival, most recent first"
+        );
+        assert_eq!(queue.pending_label, "5 demandes");
+        assert_eq!(queue.pending[0].kind, RequestKind::Terminal);
+        assert_eq!(queue.pending[0].label, "studio · Tâche c");
+        assert_eq!(queue.pending[0].workspace_id, Some(3));
+
+        // The workspace counts its screens with its requests.
+        let views = workspace_views(&snapshot, |_| None);
+        let waiting = |name: &str| {
+            views
+                .iter()
+                .find(|v| v.name == name)
+                .map(|v| v.waiting_count)
+        };
+        assert_eq!(waiting("portail"), Some(3), "two requests, one screen");
+        assert_eq!(waiting("studio"), Some(1));
+        let studio: Vec<i64> = workspace_request_views(&snapshot, 3)
+            .iter()
+            .map(|r| r.id)
+            .collect();
+        assert_eq!(studio, [-8]);
+    }
+
+    #[test]
     fn snapshot_view_is_unchanged() {
         let view = view(sample());
         assert_eq!(view.pending_label, "3 demandes");
@@ -2048,6 +2374,36 @@ mod tests {
         assert_eq!(view.sessions[5].workspace_id, None);
         assert_eq!(view.sessions.len(), 6);
         assert_eq!(view.running_count, 2);
+    }
+
+    #[test]
+    fn a_permission_waiting_in_the_editor_reads_like_one_without_its_buttons() {
+        let snapshot = sample();
+        let mut notice = Request {
+            kind: model::RequestKind::Notice,
+            tool_input: serde_json::json!({"command": "npm test"}),
+            in_editor: true,
+            agent_id: Some("agent-1".into()),
+            ..pending(7, "a")
+        };
+        let view = request_view(&snapshot, &notice);
+        assert_eq!(view.kind, RequestKind::Notice);
+        assert_eq!(view.sentence, "Claude veut lancer une commande.");
+        assert_eq!(view.detail.as_deref(), Some("npm test"));
+        assert_eq!(view.tool.as_deref(), Some("Bash"));
+        assert!(view.rules.is_empty() && view.from_subagent);
+        // The app's name comes with the hosts; until then, « l'éditeur ».
+        assert_eq!(
+            view.editor_prompt.as_deref(),
+            Some("Autorisation à donner dans l'éditeur.")
+        );
+        // Any other notice: Claude Code's words, no such line.
+        notice.in_editor = false;
+        notice.tool_name = None;
+        notice.text = "Le serveur MCP demande un jeton".into();
+        let view = request_view(&snapshot, &notice);
+        assert_eq!(view.sentence, "Le serveur MCP demande un jeton");
+        assert_eq!(view.editor_prompt, None);
     }
 
     #[test]

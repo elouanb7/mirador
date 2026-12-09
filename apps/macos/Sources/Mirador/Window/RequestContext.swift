@@ -42,14 +42,14 @@ struct RequestContextButton: View {
     var body: some View {
         styled(Button(action: action) {
             HStack(spacing: Theme.Space.s1) {
-                Text("Contexte")
+                Text(tr("Contexte"))
                 Image(systemName: isOpen ? "chevron.up" : "chevron.down")
                     .font(.system(size: 9, weight: .semibold))
             }
         })
         .fixedSize()
-        .help(isOpen ? "Masquer le contexte" : "Ce que Claude a écrit juste avant cette demande")
-        .accessibilityLabel(isOpen ? "Masquer le contexte" : "Afficher le contexte")
+        .help(isOpen ? tr("Masquer le contexte") : tr("Ce que Claude a écrit juste avant cette demande"))
+        .accessibilityLabel(isOpen ? tr("Masquer le contexte") : tr("Afficher le contexte"))
     }
 
     @ViewBuilder
@@ -84,11 +84,11 @@ struct RequestContextBox: View {
             case .hidden:
                 EmptyView()
             case .loading:
-                Text("Lecture de la conversation…")
+                Text(tr("Lecture de la conversation…"))
                     .font(.system(size: 12))
                     .foregroundStyle(quietInk)
             case .shown(nil):
-                Text("Claude n’a rien écrit avant cette demande.")
+                Text(tr("Claude n’a rien écrit avant cette demande."))
                     .font(.system(size: 12))
                     .foregroundStyle(quietInk)
             case .shown(let text?):

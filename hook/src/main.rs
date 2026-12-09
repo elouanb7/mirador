@@ -130,10 +130,11 @@ fn watch_for_editor_answer(stream: Arc<transport::LocalStream>, command: &str) {
         return;
     };
     let needle = editor_answer::needle(command);
+    let since = std::time::Instant::now();
     std::thread::spawn(move || {
         loop {
             std::thread::sleep(editor_answer::POLL);
-            if editor_answer::started(claude, &needle) {
+            if editor_answer::started(claude, &needle, since.elapsed().as_secs()) {
                 let _ = write_message(&*stream, &ClientMessage::AnsweredInEditor);
                 std::process::exit(0);
             }

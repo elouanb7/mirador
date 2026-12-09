@@ -1,0 +1,5 @@
+# The tests check Mirador's texts in French, the language it is written in: they run in French
+# whatever the machine's language (see core/src/i18n.rs). `cargo run` too; a language chosen in
+# Réglages › Général still wins, and `MIRADOR_LANGUAGE=en cargo run …` shows English.
+[env]
+MIRADOR_LANGUAGE = { value = "fr", force = false }

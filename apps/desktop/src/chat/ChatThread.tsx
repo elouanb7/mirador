@@ -4,10 +4,11 @@
 // output). Stays at the bottom as messages arrive, unless the user scrolled up to read; then a
 // round arrow at the bottom brings the end back. Reaching the top asks for the previous page and
 // keeps the message that was on top in place.
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import type { ChatMessageView, DiffLineView } from "../types";
 import { cx } from "../components/cx";
 import { Busy } from "../components/Layout";
+import { t, tn } from "../i18n";
 import { ChatWorkingLine, turnStart } from "./ChatWorkingLine";
 import { ImageChip } from "./ChatImages";
 import { Markdown } from "./markdown";
@@ -47,6 +48,7 @@ export function ChatThread(props: {
 }) {
   const { messages, canLoadOlder = false, onLoadOlder } = props;
   const items = useMemo(() => threadItems(messages), [messages]);
+  const frame = useRef<HTMLDivElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const nearBottom = useRef(true);
   /** The user scrolled away from the end: the arrow that brings it back shows. */
@@ -67,13 +69,26 @@ export function ChatThread(props: {
     box.scrollTo({ top: box.scrollHeight, behavior: smooth ? "smooth" : "auto" });
   }, []);
 
-  // A new conversation starts at its bottom.
+  // A new conversation starts at its bottom, and fades in rising a little (the thread stays in
+  // the page from one conversation to another: a CSS animation would only play the first time).
   useLayoutEffect(() => {
     anchor.current = null;
     setLoadingOlder(false);
     nearBottom.current = true;
     setAwayFromEnd(false);
     scrollToBottom(false);
+    if (!reducedMotion()) {
+      frame.current?.animate(
+        [
+          { opacity: 0, transform: "translateY(4px)" },
+          { opacity: 1, transform: "none" },
+        ],
+        {
+          duration: 180,
+          easing: "ease-out",
+        },
+      );
+    }
   }, [props.sessionId, scrollToBottom]);
 
   // The older page arrived: the message that was on top stays where it was.
@@ -95,6 +110,22 @@ export function ChatThread(props: {
   useLayoutEffect(() => {
     if (nearBottom.current) scrollToBottom(!reducedMotion());
   }, [lastId, props.runningLine]);
+
+  // The thread grows or shrinks under the user (a tool opens, « + N actions »): where it stands
+  // is measured again, without scrolling. A tool opened at the bottom leaves the end below; the
+  // next message is then not followed (it was, the scroll event never coming).
+  useEffect(() => {
+    const box = scroller.current;
+    const column = box?.firstElementChild;
+    if (!box || !column) return;
+    const observer = new ResizeObserver(() => {
+      const atEnd = box.scrollTop + box.clientHeight >= box.scrollHeight - 48;
+      nearBottom.current = atEnd || followingToEnd.current;
+      setAwayFromEnd(!nearBottom.current);
+    });
+    observer.observe(column);
+    return () => observer.disconnect();
+  }, []);
 
   useEffect(() => {
     if (!canLoadOlder) {
@@ -133,7 +164,7 @@ export function ChatThread(props: {
   };
 
   return (
-    <div className="mi-chat-thread-frame">
+    <div className="mi-chat-thread-frame" ref={frame}>
       <div
         className="mi-chat-thread"
         ref={scroller}
@@ -149,7 +180,7 @@ export function ChatThread(props: {
           {loadingOlder ? (
             <div className="mi-chat-older is-loading">
               <Busy />
-              Messages précédents…
+              {t("Messages précédents…")}
             </div>
           ) : canLoadOlder ? (
             <OlderDivider count={props.olderCount ?? null} />
@@ -172,8 +203,8 @@ export function ChatThread(props: {
         <button
           type="button"
           className="mi-chat-to-end"
-          title="Aller à la fin"
-          aria-label="Aller à la fin de la conversation"
+          title={t("Aller à la fin")}
+          aria-label={t("Aller à la fin de la conversation")}
           onClick={toEnd}
         >
           <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
@@ -198,7 +229,7 @@ export function ChatThread(props: {
 function UserMessage(props: { id: string; message: ChatMessageView }) {
   const { message } = props;
   const images = message.images ?? [];
-  const label = message.text !== "" ? `Demande : ${message.text}` : "Demande";
+  const label = message.text !== "" ? t("Demande : {0}", message.text) : t("Demande");
   if (images.length === 0) {
     return (
       <div data-item={props.id} className="mi-chat-user" aria-label={label}>
@@ -224,10 +255,12 @@ function UserMessage(props: { id: string; message: ChatMessageView }) {
 function OlderDivider(props: { count: number | null }) {
   const label =
     props.count === null || props.count <= 0
-      ? "Messages plus anciens, chargés en remontant"
-      : props.count === 1
-        ? "1 message plus ancien, chargé en remontant"
-        : `${props.count} messages plus anciens, chargés en remontant`;
+      ? t("Messages plus anciens, chargés en remontant")
+      : tn(
+          props.count,
+          "{0} message plus ancien, chargé en remontant",
+          "{0} messages plus anciens, chargés en remontant",
+        );
   return <div className="mi-chat-older">{label}</div>;
 }
 
@@ -240,9 +273,27 @@ function ToolRun(props: { id: string; tools: ChatMessageView[] }) {
   const { tools } = props;
   const [unfolded, setUnfolded] = useState(false);
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
-  const folded = !unfolded && tools.length > FOLD_ABOVE;
-  const shown = folded ? tools.slice(-SHOWN_WHEN_FOLDED) : tools;
+  const foldable = tools.length > FOLD_ABOVE;
+  const folded = !unfolded && foldable;
+  // The earlier tools, once unfolded, grow in above the last ones (which keep their place in the list).
+  const earlier = foldable ? tools.slice(0, -SHOWN_WHEN_FOLDED) : [];
+  const last = foldable ? tools.slice(-SHOWN_WHEN_FOLDED) : tools;
   const hidden = tools.length - SHOWN_WHEN_FOLDED;
+  const line = (tool: ChatMessageView) => (
+    <ToolLine
+      key={tool.id}
+      tool={tool}
+      expanded={expanded.has(tool.id)}
+      onToggle={() =>
+        setExpanded((current) => {
+          const next = new Set(current);
+          if (next.has(tool.id)) next.delete(tool.id);
+          else next.add(tool.id);
+          return next;
+        })
+      }
+    />
+  );
 
   return (
     <div className="mi-chat-tools" data-item={props.id}>
@@ -250,31 +301,22 @@ function ToolRun(props: { id: string; tools: ChatMessageView[] }) {
         <button
           type="button"
           className="mi-chat-folded"
-          title="Afficher toutes les actions"
-          aria-label="Afficher toutes les actions"
+          title={t("Afficher toutes les actions")}
+          aria-label={t("Afficher toutes les actions")}
           onClick={() => setUnfolded(true)}
         >
           <span className="mi-chat-tool-chevron" aria-hidden="true">
             ⋯
           </span>
-          {hidden === 1 ? "+ 1 action" : `+ ${hidden} actions`}
+          {tn(hidden, "+ {0} action", "+ {0} actions")}
         </button>
       ) : null}
-      {shown.map((tool) => (
-        <ToolLine
-          key={tool.id}
-          tool={tool}
-          expanded={expanded.has(tool.id)}
-          onToggle={() =>
-            setExpanded((current) => {
-              const next = new Set(current);
-              if (next.has(tool.id)) next.delete(tool.id);
-              else next.add(tool.id);
-              return next;
-            })
-          }
-        />
-      ))}
+      {foldable && unfolded ? (
+        <div className="mi-chat-tools-earlier">
+          <div className="mi-chat-tools-earlier-inner">{earlier.map(line)}</div>
+        </div>
+      ) : null}
+      {last.map(line)}
     </div>
   );
 }
@@ -292,46 +334,67 @@ function hasDetail(tool: ChatMessageView): boolean {
   return fullCommand(tool) !== null || (tool.output ?? "") !== "" || tool.diff.length > 0;
 }
 
-/** A tool: its row, or its card once opened (the row as header, the command, the diff or the output). */
+/**
+ * Opening a tool: its detail is put in folded (height 0), laid out, then opened, so the height grows
+ * from the row's to the card's; kept once opened, so that closing folds it back the same way.
+ */
+function useUnfold(open: boolean, body: RefObject<HTMLDivElement | null>) {
+  const [mounted, setMounted] = useState(open);
+  const [shown, setShown] = useState(open);
+  useLayoutEffect(() => {
+    if (!open) {
+      setShown(false);
+      return;
+    }
+    if (!mounted) {
+      setMounted(true);
+      return;
+    }
+    // The folded detail is laid out first: the opening starts from it.
+    body.current?.getBoundingClientRect();
+    setShown(true);
+  }, [open, mounted, body]);
+  return { mounted, shown };
+}
+
+/**
+ * A tool: its row, opened into a card (the row as header, the command, the diff or the output). One
+ * element for both: the row grows into the card, what is under it sliding down.
+ */
 function ToolLine(props: { tool: ChatMessageView; expanded: boolean; onToggle: () => void }) {
   const { tool } = props;
   const detail = hasDetail(tool);
   const command = fullCommand(tool);
-  if (props.expanded && detail) {
-    return (
-      <div className="mi-chat-tool-card">
-        <button
-          type="button"
-          className="mi-chat-tool-head"
-          aria-expanded={true}
-          aria-label={`Outil : ${tool.text}. Masquer le détail`}
-          onClick={props.onToggle}
-        >
-          <ToolHeader tool={tool} expanded={true} chevron={true} />
-        </button>
-        {command !== null ? (
-          <pre className="mi-chat-tool-command">{tool.toolName === "Bash" ? `$ ${command}` : command}</pre>
-        ) : null}
-        {tool.diff.length > 0 ? (
-          <DiffBlock lines={tool.diff} />
-        ) : tool.output ? (
-          <OutputBlock text={tool.output} error={tool.outputIsError} />
-        ) : null}
-      </div>
-    );
-  }
+  const body = useRef<HTMLDivElement>(null);
+  const { mounted, shown } = useUnfold(props.expanded && detail, body);
   return (
-    <button
-      type="button"
-      className="mi-chat-tool-row"
-      disabled={!detail}
-      title={tool.detail ?? tool.text}
-      aria-expanded={detail ? false : undefined}
-      aria-label={`Outil : ${tool.text}`}
-      onClick={props.onToggle}
-    >
-      <ToolHeader tool={tool} expanded={false} chevron={detail} />
-    </button>
+    <div className={cx("mi-chat-tool", shown && "is-open")}>
+      <button
+        type="button"
+        className="mi-chat-tool-head"
+        disabled={!detail}
+        title={tool.detail ?? tool.text}
+        aria-expanded={detail ? shown : undefined}
+        aria-label={shown ? t("Outil : {0}. Masquer le détail", tool.text) : t("Outil : {0}", tool.text)}
+        onClick={props.onToggle}
+      >
+        <ToolHeader tool={tool} expanded={shown} chevron={detail} />
+      </button>
+      {detail && mounted ? (
+        <div className="mi-chat-tool-body" ref={body} inert={!shown}>
+          <div className="mi-chat-tool-body-inner">
+            {command !== null ? (
+              <pre className="mi-chat-tool-command">{tool.toolName === "Bash" ? `$ ${command}` : command}</pre>
+            ) : null}
+            {tool.diff.length > 0 ? (
+              <DiffBlock lines={tool.diff} />
+            ) : tool.output ? (
+              <OutputBlock text={tool.output} error={tool.outputIsError} />
+            ) : null}
+          </div>
+        </div>
+      ) : null}
+    </div>
   );
 }
 
@@ -372,7 +435,10 @@ function ToolMeta(props: { tool: ChatMessageView }) {
   const { tool } = props;
   if (tool.added > 0 || tool.removed > 0) {
     return (
-      <span className="mi-chat-diff-counts" aria-label={`${tool.added} lignes ajoutées, ${tool.removed} supprimées`}>
+      <span
+        className="mi-chat-diff-counts"
+        aria-label={t("{0} lignes ajoutées, {1} supprimées", tool.added, tool.removed)}
+      >
         {tool.added > 0 ? <span className="is-added">+{tool.added}</span> : null}
         {tool.removed > 0 ? <span className="is-removed">−{tool.removed}</span> : null}
       </span>
@@ -381,7 +447,7 @@ function ToolMeta(props: { tool: ChatMessageView }) {
   // A command that succeeded: the green check alone, never « code 0 ». A failure: its code in red.
   if (tool.toolName === "Bash" && !tool.outputIsError && (tool.toolMeta !== null || tool.output !== null)) {
     return (
-      <span className="mi-chat-exit is-ok" aria-label="Réussie">
+      <span className="mi-chat-exit is-ok" aria-label={t("Réussie")}>
         ✓
       </span>
     );
@@ -394,7 +460,7 @@ function ToolMeta(props: { tool: ChatMessageView }) {
   }
   if (tool.outputIsError) {
     return (
-      <span className="mi-chat-exit is-error" aria-label="Erreur">
+      <span className="mi-chat-exit is-error" aria-label={t("Erreur")}>
         !
       </span>
     );
@@ -405,7 +471,7 @@ function ToolMeta(props: { tool: ChatMessageView }) {
 /** « 31 lignes de plus dans la modification », at the foot of a card: shows them. */
 function CardFooter(props: { text: string; onClick: () => void }) {
   return (
-    <button type="button" className="mi-chat-card-foot" title="Afficher les lignes" onClick={props.onClick}>
+    <button type="button" className="mi-chat-card-foot" title={t("Afficher les lignes")} onClick={props.onClick}>
       {props.text}
     </button>
   );
@@ -422,12 +488,12 @@ function OutputBlock(props: { text: string; error: boolean }) {
     <>
       <pre
         className={cx("mi-chat-output", props.error && "is-error")}
-        aria-label={props.error ? "Erreur de l’outil" : "Sortie de l’outil"}
+        aria-label={props.error ? t("Erreur de l’outil") : t("Sortie de l’outil")}
       >
         {all ? props.text : lines.slice(0, OUTPUT_LINES).join("\n")}
       </pre>
       {!all && more > 0 ? (
-        <CardFooter text={more === 1 ? "1 ligne de plus" : `${more} lignes de plus`} onClick={() => setAll(true)} />
+        <CardFooter text={tn(more, "{0} ligne de plus", "{0} lignes de plus")} onClick={() => setAll(true)} />
       ) : null}
     </>
   );
@@ -457,7 +523,7 @@ function DiffBlock(props: { lines: DiffLineView[] }) {
       </div>
       {!all && more > 0 ? (
         <CardFooter
-          text={more === 1 ? "1 ligne de plus dans la modification" : `${more} lignes de plus dans la modification`}
+          text={tn(more, "{0} ligne de plus dans la modification", "{0} lignes de plus dans la modification")}
           onClick={() => setAll(true)}
         />
       ) : null}

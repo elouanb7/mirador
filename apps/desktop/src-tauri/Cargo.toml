@@ -32,6 +32,13 @@ serde_json = "1"
 # which PulseAudio and PipeWire serve); the core turns it into what the engines take.
 cpal = "0.18"
 
+# « Couleur d'accent du système » (src/system_accent.rs): both already come with Tauri there.
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-registry = "0.6"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus = "5.9"
+
 [profile.release]
 lto = true
 codegen-units = 1

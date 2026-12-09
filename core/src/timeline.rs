@@ -230,8 +230,8 @@ impl Day {
     pub fn tokens_label(&self) -> Option<String> {
         let figures = self.figures();
         (figures.tokens > 0).then(|| {
-            format!(
-                "{} tokens · {} au tarif de l'API",
+            tr!(
+                "{0} tokens · {1} au tarif de l'API",
                 figures.tokens_short(),
                 figures.cost_short()
             )
@@ -280,7 +280,7 @@ impl Day {
             }
             ranks.push(Rank {
                 key: None,
-                label: format!("{} autres", rest.len()),
+                label: trn!(rest.len(), "{0} autre", "{0} autres"),
                 figures,
                 share: share(&figures),
             });
@@ -292,20 +292,21 @@ impl Day {
 /// « Actif 2 h 10 · 3 décisions attendues, 2 min en moyenne ».
 fn activity_words(active_ms: i64, waits: &[Span]) -> String {
     let active = if active_ms > 0 {
-        format!("Actif {}", present::duration(active_ms))
+        tr!("Actif {0}", present::duration(active_ms))
     } else {
-        "Pas d'activité".to_string()
+        tr!("Pas d'activité").to_string()
     };
     let decisions = match waits.len() {
-        0 => "aucune décision attendue".to_string(),
-        1 => format!(
-            "1 décision attendue, {}",
+        0 => tr!("aucune décision attendue").to_string(),
+        1 => tr!(
+            "1 décision attendue, {0}",
             present::duration(waits[0].length())
         ),
         count => {
             let average = waits.iter().map(Span::length).sum::<i64>() / count as i64;
-            format!(
-                "{count} décisions attendues, {} en moyenne",
+            tr!(
+                "{0} décisions attendues, {1} en moyenne",
+                count,
                 present::duration(average)
             )
         }
@@ -546,7 +547,7 @@ fn session_row(
         .map(str::trim)
         .filter(|t| !t.is_empty())
         .map(|t| crate::util::first_line(t, TITLE_CHARS))
-        .unwrap_or_else(|| crate::conversation::UNTITLED.to_string());
+        .unwrap_or_else(|| crate::conversation::untitled().to_string());
     Row {
         key: RowKey::Session(session.session_id.clone()),
         label: title,
@@ -618,12 +619,12 @@ fn workspace_row(snapshot: &Snapshot, owner: SessionGroup, members: Vec<Row>) ->
         SessionGroup::Workspace(id) => (
             RowKey::Workspace(id),
             snapshot.workspace(Some(id)).map_or_else(
-                || present::UNSORTED.to_string(),
+                || present::unsorted().to_string(),
                 |w| present::callsign(&w.name, w.client.as_deref()),
             ),
         ),
-        SessionGroup::Unsorted => (RowKey::Unsorted, present::UNSORTED.to_string()),
-        SessionGroup::OneOff => (RowKey::OneOff, present::ONE_OFF_ROW.to_string()),
+        SessionGroup::Unsorted => (RowKey::Unsorted, present::unsorted().to_string()),
+        SessionGroup::OneOff => (RowKey::OneOff, present::one_off_row().to_string()),
     };
     Row {
         key,
@@ -722,7 +723,10 @@ impl Axis {
             .filter_map(|hour| {
                 hour_at(date, hour, tz).map(|at| Tick {
                     at,
-                    label: format!("{hour}\u{a0}h"),
+                    label: match crate::i18n::current() {
+                        crate::i18n::Language::Fr => format!("{hour}\u{a0}h"),
+                        crate::i18n::Language::En => format!("{hour}:00"),
+                    },
                 })
             })
             .collect();
@@ -831,6 +835,7 @@ mod tests {
             answer: None,
             answered_at: answered,
             channel: None,
+            in_editor: false,
         }
     }
 
@@ -956,6 +961,20 @@ mod tests {
             activity_words(48 * MINUTE, &[]),
             "Actif 48 min · aucune décision attendue"
         );
+        crate::i18n::with_language(crate::i18n::Language::En, || {
+            assert_eq!(
+                activity_words(0, &row.waits),
+                "No activity · 3 decisions awaited, 2 min on average"
+            );
+            assert_eq!(
+                activity_words(85 * MINUTE, &row.waits[..1]),
+                "Active 1 h 25 min · 1 decision awaited, 3 min"
+            );
+            assert_eq!(
+                activity_words(48 * MINUTE, &[]),
+                "Active 48 min · no decision awaited"
+            );
+        });
     }
 
     fn snapshot() -> Snapshot {
@@ -973,7 +992,11 @@ mod tests {
                 session("e", Some(3), SessionState::Idle, at(17, 0)),
             ],
             pending: Vec::new(),
+            terminal_dialogs: Vec::new(),
             one_off: Default::default(),
+            pinned: Default::default(),
+            bookmarked: Default::default(),
+            task_owners: Vec::new(),
         }
     }
 

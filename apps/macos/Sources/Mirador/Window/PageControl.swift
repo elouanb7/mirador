@@ -23,16 +23,16 @@ struct PageControl: View {
                         .frame(width: 14)
                 }
                 .disabled(!slice.hasPrevious)
-                .help("Page précédente")
-                .accessibilityLabel("Page précédente")
+                .help(tr("Page précédente"))
+                .accessibilityLabel(tr("Page précédente"))
                 Button { onPage(Int(slice.page) + 1) } label: {
                     Image(systemName: "chevron.right")
                         .font(.system(size: 11, weight: .semibold))
                         .frame(width: 14)
                 }
                 .disabled(!slice.hasNext)
-                .help("Page suivante")
-                .accessibilityLabel("Page suivante")
+                .help(tr("Page suivante"))
+                .accessibilityLabel(tr("Page suivante"))
             }
             .buttonStyle(.window(.quiet, size: .sm))
             .fixedSize()

@@ -22,12 +22,12 @@ struct ChatLinksPanel: View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 8) {
-                    Text("Images et liens")
+                    Text(tr("Images et liens"))
                         .font(.system(size: 13, weight: .medium))
                         .foregroundStyle(Palette.ink)
                         .accessibilityAddTraits(.isHeader)
                     Spacer(minLength: 0)
-                    ToolbarIconButton(label: "Replier le panneau", size: 24, radius: 6, action: onClose) {
+                    ToolbarIconButton(label: tr("Replier le panneau"), size: 24, radius: 6, action: onClose) {
                         Image(systemName: "sidebar.right")
                             .font(.system(size: 13))
                             .foregroundStyle(Palette.ink2)
@@ -44,7 +44,7 @@ struct ChatLinksPanel: View {
         }
         .frame(width: Self.width)
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Images et liens")
+        .accessibilityLabel(tr("Images et liens"))
     }
 
     private var shown: [ChatLinkView] {
@@ -63,7 +63,7 @@ struct ChatLinksPanel: View {
         if links == nil {
             HStack(spacing: 8) {
                 BusyIndicator()
-                Text("Lecture de la conversation…")
+                Text(tr("Lecture de la conversation…"))
                     .font(.system(size: 12))
                     .foregroundStyle(Palette.ink3)
             }
@@ -102,9 +102,9 @@ struct ChatLinksPanel: View {
 
     private var emptyText: String {
         switch filter {
-        case .all: "Rien pour l’instant : les liens et les images que Claude montre s’affichent ici."
-        case .files: "Aucune image pour l’instant."
-        case .links: "Aucun lien pour l’instant."
+        case .all: tr("Rien pour l’instant : les liens et les images que Claude montre s’affichent ici.")
+        case .files: tr("Aucune image pour l’instant.")
+        case .links: tr("Aucun lien pour l’instant.")
         }
     }
 }
@@ -117,14 +117,14 @@ private struct LinkFilterControl: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            segment(.all, "Tout", links?.total)
-            segment(.files, "Images", links?.files)
-            segment(.links, "Liens", links?.links)
+            segment(.all, tr("Tout"), links?.total)
+            segment(.files, tr("Images"), links?.files)
+            segment(.links, tr("Liens"), links?.links)
         }
         .padding(2)
         .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Palette.controlFill))
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Filtre")
+        .accessibilityLabel(tr("Filtre"))
     }
 
     private func segment(_ value: ChatLinkFilter, _ label: String, _ count: UInt32?) -> some View {
@@ -212,21 +212,21 @@ private struct LinkRow: View {
             }
         }
         .contextMenu {
-            Button("Afficher dans la conversation", action: onSelect)
+            Button(tr("Afficher dans la conversation"), action: onSelect)
             if let target = openURL {
-                Button(link.kind == .link ? "Ouvrir le lien" : "Ouvrir") { NSWorkspace.shared.open(target) }
+                Button(link.kind == .link ? tr("Ouvrir le lien") : tr("Ouvrir")) { NSWorkspace.shared.open(target) }
                 if target.isFileURL {
-                    Button("Afficher dans le Finder") { NSWorkspace.shared.activateFileViewerSelecting([target]) }
+                    Button(tr("Afficher dans le Finder")) { NSWorkspace.shared.activateFileViewerSelecting([target]) }
                 }
             }
-            Button(link.kind == .link ? "Copier le lien" : "Copier le chemin") {
+            Button(link.kind == .link ? tr("Copier le lien") : tr("Copier le chemin")) {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(link.open ?? link.target, forType: .string)
             }
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(link.name), \(link.senderLabel), \(link.label), \(link.time)")
-        .accessibilityHint(imagePath != nil ? "Voir l’image" : openURL != nil ? "Ouvrir le lien" : "Afficher le message")
+        .accessibilityHint(imagePath != nil ? tr("Voir l’image") : openURL != nil ? tr("Ouvrir le lien") : tr("Afficher le message"))
         .accessibilityAddTraits(.isButton)
     }
 

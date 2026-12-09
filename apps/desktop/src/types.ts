@@ -1,7 +1,8 @@
 // The JSON the Tauri shell sends (src-tauri/src/views.rs): the core's ready-to-draw views.
 // Every word below comes from the core; the interface only lays them out.
 
-export type RequestKind = "permission" | "question" | "notice";
+/** « terminal »: a session Mirador runs waits on a screen of Claude Code in its terminal. */
+export type RequestKind = "permission" | "question" | "notice" | "terminal";
 export type SessionState = "running" | "waiting" | "review" | "idle" | "error";
 export type WorkspaceStatus = "suggested" | "validated" | "ignored";
 export type Appearance = "auto" | "light" | "dark";
@@ -56,6 +57,18 @@ export interface RequestView {
   tool: string | null;
   /** « COO·TOURNÉES », or the folder's for « Non classé ». */
   callsign: string;
+  /** Its session runs in Mirador (Sessions sans éditeur): « Ouvrir » shows it in the chat. */
+  hosted: boolean;
+  /**
+   * A permission Claude Code shows in the editor, which Mirador cannot give: « Autorisation à
+   * donner dans Cursor. » The card offers « Ouvrir dans Cursor » only, never Autoriser.
+   */
+  editorPrompt: string | null;
+  /**
+   * For « terminal »: the screen, its words and its buttons (`sentence` is its title, `detail`
+   * the command a permission prompt shows). Its id is negative.
+   */
+  terminal: TerminalDialogView | null;
 }
 
 export interface SessionView {
@@ -87,6 +100,12 @@ export interface SessionView {
   durationLabel: string | null;
   /** « 18:20 ». */
   lastActivityClock: string;
+  /** Its own name, without its project: the one Claude Code shows, else its first prompt. */
+  title: string;
+  /** Pinned in Mirador (« Épingler »). */
+  pinned: boolean;
+  /** Claude Code holds at least one bookmarked answer of it. */
+  bookmarked: boolean;
 }
 
 export interface SessionTokensView {
@@ -148,6 +167,45 @@ export interface ProjectStatusView {
   updatedAt: number | null;
   /** « il y a 2 h », from the core. */
   updatedLabel: string | null;
+  /** Each « En cours : <tâche> » section, in the file's order, with the session that writes it. */
+  tasks: TaskProgressView[];
+}
+
+/** « ## En cours : Renommer les sessions » of a STATUS.md and its checklist. */
+export interface TaskProgressView {
+  /** « Renommer les sessions »; empty when the heading names no task. */
+  title: string;
+  steps: TaskStepView[];
+  doneCount: number;
+  totalCount: number;
+  /** « 3/7 ». */
+  progressLabel: string;
+  /** « Renommer les sessions · 3 étapes faites sur 7 », the folder first when there are several. */
+  summaryLabel: string;
+  /** The session known to write this section; null when none is (by hand, `sed`, before Mirador). */
+  sessionId: string | null;
+  /** That session's name, as the lists show it; null without one. */
+  sessionName: string | null;
+}
+
+export interface TaskStepView {
+  text: string;
+  done: boolean;
+  /** The first step not ticked: the one under way. */
+  current: boolean;
+}
+
+/** The STATUS.md of one folder of a workspace. */
+export interface FolderStatusView {
+  /** « portail ». */
+  name: string;
+  /** `~/Code/atelier/portail`. */
+  folder: string;
+  status: ProjectStatusView;
+  /** « 2 à valider · 1 bloquant »; empty when nothing asks for the user. */
+  countsLabel: string;
+  /** « 2 tâches en cours » when the file has several « En cours » sections. */
+  tasksLabel: string | null;
 }
 
 export interface WorkspaceView {
@@ -187,6 +245,14 @@ export interface WorkspaceView {
   /** Where a new session starts (« Lancer dans Cursor »). */
   launchEditorName: string;
   projectStatus: ProjectStatusView | null;
+  /** The STATUS.md of each folder that has one, the most recently written first. */
+  folderStatuses: FolderStatusView[];
+  /** The task under way most recently written to, every folder counted. */
+  taskProgress: TaskProgressView | null;
+  /** « + 1 autre tâche en cours ». */
+  otherTasksLabel: string | null;
+  /** How many tasks under way besides `taskProgress` (« +2 »). */
+  otherTaskCount: number;
 }
 
 export interface CoreSnapshot {
@@ -202,8 +268,12 @@ export interface CoreSnapshot {
 }
 
 export interface SettingsView {
+  /** « Langue » : `fr`, `en`; null follows the system. */
+  language: string | null;
   appearance: Appearance;
   signalColor: string | null;
+  /** « Couleur d’accent du système » : « Couleur » follows the system's accent; `signalColor` waits aside. */
+  followSystemAccent: boolean;
   allowButtonStyle: AllowButtonStyle;
   /** « Verre » : « Aussi le contenu » (true) or « Barres seulement ». */
   glassContent: boolean;
@@ -211,6 +281,8 @@ export interface SettingsView {
   notchHoverDelayMs: number;
   notchSound: boolean;
   notchCards: number;
+  /** « Ramener l’éditeur quand une autorisation l’attend » : only the window, never an answer. */
+  raiseEditorForPrompts: boolean;
   globalShortcut: string;
   /** The editor new sessions open in (`EditorView.id`). */
   editor: string;
@@ -300,12 +372,20 @@ export interface SignalPalette {
   signalText: string;
 }
 
+/** A language of « Langue » : `fr`, and its name in itself (« Français »). */
+export interface LanguageOption {
+  code: string;
+  name: string;
+}
+
 export interface Swatch {
   name: string;
   hex: string;
 }
 
 export interface AppState {
+  /** The interface's language (`fr`, `en`): the setting's, or the system's. */
+  language: string;
   /** Why the core could not start (another Mirador owns the socket…); nothing else is set then. */
   startError: string | null;
   snapshot: CoreSnapshot;
@@ -363,6 +443,22 @@ export interface ProjectSuggestion {
   choices: WorkspaceChoice[];
 }
 
+/** « Suivi des tâches dans STATUS.md » : Mirador's rule in ~/.claude/CLAUDE.md, in the core's words. */
+export interface StatusRuleView {
+  state: "missing" | "upToDate" | "outdated" | "personal" | "unreadable";
+  /** « Pas encore ajoutée », « Déjà en place », « Règle personnelle détectée »… */
+  stateLabel: string;
+  detail: string;
+  /** `~/.claude/CLAUDE.md`. */
+  path: string;
+  /** The block Mirador writes, markers included. */
+  ruleText: string;
+  /** « Ajouter à CLAUDE.md », « Mettre à jour »; null when there is nothing to write. */
+  installLabel: string | null;
+  canRemove: boolean;
+  backupNote: string;
+}
+
 export interface IntegrationStatus {
   settingsPath: string;
   readable: boolean;
@@ -388,7 +484,9 @@ export type RequestAction =
   | { type: "always"; rule: number }
   | { type: "deny" }
   | { type: "answer"; answers: Record<string, string> }
-  | { type: "open" };
+  | { type: "open" }
+  /** A button of a terminal's screen, by its index: its key goes to the session's terminal. */
+  | { type: "terminal"; action: number };
 
 // MARK: - Chat (src-tauri/src/chat.rs)
 
@@ -417,6 +515,10 @@ export interface ConversationView {
   hosted: boolean;
   /** Mirador started it, running or stopped since: « Reprendre dans Cursor » continues it. */
   launchedInMirador: boolean;
+  /** Pinned in Mirador: listed under « Épinglées ». */
+  pinned: boolean;
+  /** Claude Code holds at least one bookmarked answer of it. */
+  bookmarked: boolean;
 }
 
 /** A request launched from the chat, as the chat noted it (the core follows it). */
@@ -544,6 +646,10 @@ export interface TerminalDialogView {
   detail: string;
   /** The buttons' words, the main one first; empty when it is answered elsewhere (« Arrêter » then). */
   actions: string[];
+  /** This screen's number, what `answerHostedDialog` answers (never the next screen). */
+  id: number;
+  /** A permission prompt's own lines (the tool, the command), shown as code. */
+  prompt: string[];
 }
 
 /** A session Mirador started in this run. */

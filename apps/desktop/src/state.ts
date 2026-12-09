@@ -9,6 +9,11 @@ export const STATE_EVENT = "state";
 export const ARRIVED_EVENT = "requests-arrived";
 /** The global shortcut: the main window focuses its command bar. */
 export const COMMAND_BAR_EVENT = "focus-command-bar";
+/**
+ * « Ouvrir » on a session Mirador runs, or on one of its requests (from the floating window too):
+ * sent to the main window with the session id; its chat opens on that conversation.
+ */
+export const OPEN_CONVERSATION_EVENT = "open-conversation";
 
 export function useAppState(): AppState | null {
   const [state, setState] = useState<AppState | null>(null);

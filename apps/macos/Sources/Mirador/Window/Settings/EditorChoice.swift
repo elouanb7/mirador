@@ -33,9 +33,9 @@ struct EditorChoice: View {
     /// « Non installé ».
     static func state(of editor: EditorView) -> String {
         switch (editor.installed, editor.claudeExtension) {
-        case (true, true): "Installé · extension Claude Code"
-        case (true, false): "Installé, sans l’extension Claude Code"
-        case (false, _): "Non installé"
+        case (true, true): tr("Installé · extension Claude Code")
+        case (true, false): tr("Installé, sans l’extension Claude Code")
+        case (false, _): tr("Non installé")
         }
     }
 
@@ -95,7 +95,7 @@ private struct EditorChecklistRows: View {
                 row(editor)
             }
         } else {
-            SettingsPanelNote(text: "Recherche des éditeurs…", isBusy: true)
+            SettingsPanelNote(text: tr("Recherche des éditeurs…"), isBusy: true)
         }
     }
 
@@ -131,7 +131,7 @@ private struct EditorChecklistRows: View {
         .opacity(editor.installed ? 1 : 0.6)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(editor.name), \(EditorChoice.state(of: editor))")
-        .accessibilityValue(isOn ? "Coché" : "Non coché")
+        .accessibilityValue(isOn ? tr("Coché") : tr("Non coché"))
         .accessibilityAddTraits(.isToggle)
     }
 
@@ -206,8 +206,16 @@ struct SetupSheet: View {
     let onDone: (SettingsView) -> Void
     /// « Terminer, puis connecter Claude Code »: Réglages › Intégrations.
     let onConnect: (SettingsView) -> Void
+    /// « Suivi des tâches dans STATUS.md » : the rule's state, read from `~/.claude/CLAUDE.md`.
+    var loadStatusRule: () -> StatusRuleView? = { nil }
+    /// « Ajouter à CLAUDE.md », on its click: the error to show, nil when written.
+    var installStatusRule: () -> String? = { nil }
 
     @State private var editors: [EditorView]?
+    @State private var statusRule: StatusRuleView?
+    @State private var statusRuleError: String?
+    /// Previews: the rule's text unfolded.
+    private var showsRuleText = false
     @State private var chosen: [String] = []
     @State private var defaultEditor = "cursor"
     @Environment(\.colorScheme) private var colorScheme
@@ -217,12 +225,20 @@ struct SetupSheet: View {
         loadEditors: @escaping () async -> [EditorView],
         onDone: @escaping (SettingsView) -> Void,
         onConnect: @escaping (SettingsView) -> Void,
-        previewEditors: [EditorView]? = nil
+        loadStatusRule: @escaping () -> StatusRuleView? = { nil },
+        installStatusRule: @escaping () -> String? = { nil },
+        previewEditors: [EditorView]? = nil,
+        previewStatusRule: StatusRuleView? = nil,
+        previewShowsRuleText: Bool = false
     ) {
         self.settings = settings
         self.loadEditors = loadEditors
         self.onDone = onDone
         self.onConnect = onConnect
+        self.loadStatusRule = loadStatusRule
+        self.installStatusRule = installStatusRule
+        _statusRule = State(initialValue: previewStatusRule)
+        showsRuleText = previewShowsRuleText
         // Previews: drawn without running the task.
         if let previewEditors {
             _editors = State(initialValue: previewEditors)
@@ -236,10 +252,10 @@ struct SetupSheet: View {
             VStack(alignment: .leading, spacing: Theme.Space.s2) {
                 Mark(size: 32, tone: colorScheme == .dark ? .brandReverse : .brand)
                     .padding(.bottom, Theme.Space.s2)
-                Text("Bienvenue dans Mirador")
+                Text(tr("Bienvenue dans Mirador"))
                     .font(.system(size: 22, weight: .medium))
                     .foregroundStyle(Palette.ink)
-                Text("Mirador suit les sessions Claude Code et ouvre chaque projet dans son éditeur. Éditeurs trouvés sur ce Mac :")
+                Text(tr("Mirador suit les sessions Claude Code et ouvre chaque projet dans son éditeur. Éditeurs trouvés sur ce Mac :"))
                     .font(.system(size: 13))
                     .lineSpacing(Theme.LineSpacing.body)
                     .foregroundStyle(Palette.ink2)
@@ -266,7 +282,22 @@ struct SetupSheet: View {
                 .padding(.top, 20)
                 .padding(.horizontal, 28)
 
-            Text("Les sessions lancées dans un terminal ou un IDE JetBrains sont reconnues aussi.")
+            // The rule in CLAUDE.md, written only on its own button (StatusRuleViews.swift).
+            if let statusRule {
+                StatusRuleSetupStep(
+                    rule: statusRule,
+                    error: statusRuleError,
+                    onInstall: {
+                        statusRuleError = installStatusRule()
+                        self.statusRule = loadStatusRule() ?? self.statusRule
+                    },
+                    showsText: showsRuleText
+                )
+                .padding(.top, Theme.Space.s3)
+                .padding(.horizontal, 28)
+            }
+
+            Text(tr("Les sessions lancées dans un terminal ou un IDE JetBrains sont reconnues aussi."))
                 .font(.system(size: 12))
                 .foregroundStyle(Palette.ink3)
                 .fixedSize(horizontal: false, vertical: true)
@@ -278,12 +309,12 @@ struct SetupSheet: View {
                 .frame(height: 1)
                 .padding(.top, Theme.Space.s6)
             HStack(spacing: Theme.Space.s2) {
-                Button("Passer") { onDone(skipped) }
+                Button(tr("Passer")) { onDone(skipped) }
                     .buttonStyle(.window(.quiet))
                 Spacer()
-                Button("Terminer") { onDone(chosenSettings) }
+                Button(tr("Terminer")) { onDone(chosenSettings) }
                     .buttonStyle(.window(.secondary))
-                Button("Terminer et connecter Claude Code") { onConnect(chosenSettings) }
+                Button(tr("Terminer et connecter Claude Code")) { onConnect(chosenSettings) }
                     .buttonStyle(.window(.ink))
                     .keyboardShortcut(.defaultAction)
             }
@@ -294,6 +325,7 @@ struct SetupSheet: View {
         .frame(width: 560)
         .background(Palette.paper)
         .task {
+            if statusRule == nil { statusRule = loadStatusRule() }
             guard editors == nil else { return }
             defaultEditor = settings.editor
             let found = await loadEditors()
@@ -309,14 +341,14 @@ struct SetupSheet: View {
     /// What « Connecter Claude Code » changes, before it is asked (a sunken note).
     private var connectionNote: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("Connecter Claude Code")
+            Text(tr("Connecter Claude Code"))
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(Palette.ink)
             VStack(alignment: .leading, spacing: 3) {
-                bullet(Text("Copie de ") + Text("~/.claude/settings.json").font(.system(size: 12, design: .monospaced))
-                    + Text(" en ") + Text("settings.json.bak").font(.system(size: 12, design: .monospaced)))
-                bullet(Text("Ajout des hooks qui envoient à Mirador les autorisations et les questions, et de la ligne d’état qui relève l’usage du forfait"))
-                bullet(Text("Rien d’autre ne change ; Réglages › Intégrations les retire"))
+                // The paths in `code`: Markdown keeps the sentence whole for its translation.
+                bullet(Text(LocalizedStringKey(tr("Copie de `~/.claude/settings.json` en `settings.json.bak`"))))
+                bullet(Text(tr("Ajout des hooks qui envoient à Mirador les autorisations et les questions, et de la ligne d’état qui relève l’usage du forfait")))
+                bullet(Text(tr("Rien d’autre ne change ; Réglages › Intégrations les retire")))
             }
         }
         .font(.system(size: 12))

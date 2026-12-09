@@ -34,7 +34,7 @@ struct ChatHostedState: Equatable {
     /// A session Mirador ran before it last quit: stopped, its conversation kept.
     init(stoppedIn editorName: String, isBusy: Bool = false) {
         running = false
-        statusLabel = "Lancée dans Mirador, arrêtée quand Mirador a quitté."
+        statusLabel = tr("Lancée dans Mirador, arrêtée quand Mirador a quitté.")
         self.editorName = editorName
         self.isBusy = isBusy
     }
@@ -45,8 +45,8 @@ struct ChatHostedActions {
     var interrupt: (String) -> Void = { _ in }
     var stop: (String) -> Void = { _ in }
     var resume: (String) -> Void = { _ in }
-    /// A dialog's button: the session, the dialog it answers, the button's index.
-    var answer: (String, TerminalDialogKind, Int) -> Void = { _, _, _ in }
+    /// A dialog's button: the session, the dialog it answers (its number), the button's index.
+    var answer: (String, UInt64, Int) -> Void = { _, _, _ in }
 }
 
 // MARK: - Where a new conversation starts
@@ -61,7 +61,7 @@ struct ChatLaunchPlaceRow: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: Theme.Space.s2) {
-            Text("Lancer dans")
+            Text(tr("Lancer dans"))
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(Palette.ink2)
                 .frame(minWidth: ChatLaunchPlaceRow.labelWidth, alignment: .leading)
@@ -70,23 +70,23 @@ struct ChatLaunchPlaceRow: View {
             HStack(spacing: 6) {
                 Button(editorName) { onChoose(.editor) }
                     .buttonStyle(ChipButtonStyle(isOn: place == .editor))
-                    .help("\(editorName) s’ouvre dans le projet, la demande pré-remplie ; l’envoi se fait depuis \(editorName)")
-                    .accessibilityHint(place == .editor ? "Lieu de la demande" : "Lancer dans \(editorName)")
+                    .help(tr("\(editorName) s’ouvre dans le projet, la demande pré-remplie ; l’envoi se fait depuis \(editorName)"))
+                    .accessibilityHint(place == .editor ? tr("Lieu de la demande") : tr("Lancer dans \(editorName)"))
                 Button("Mirador") { onChoose(.mirador) }
                     .buttonStyle(ChipButtonStyle(isOn: place == .mirador))
-                    .help("Claude Code tourne dans Mirador, sans fenêtre d’éditeur : la conversation se suit et se poursuit ici. La session s’arrête quand Mirador quitte ; « Reprendre dans \(editorName) » la continue dans l’éditeur.")
-                    .accessibilityHint(place == .mirador ? "Lieu de la demande" : "Lancer dans Mirador, sans éditeur")
+                    .help(tr("Claude Code tourne dans Mirador, sans fenêtre d’éditeur : la conversation se suit et se poursuit ici. La session s’arrête quand Mirador quitte ; « Reprendre dans \(editorName) » la continue dans l’éditeur."))
+                    .accessibilityHint(place == .mirador ? tr("Lieu de la demande") : tr("Lancer dans Mirador, sans éditeur"))
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
-            Text(place == .mirador ? "s’arrête quand Mirador quitte" : "envoi depuis \(editorName)")
+            Text(place == .mirador ? tr("s’arrête quand Mirador quitte") : tr("envoi depuis \(editorName)"))
                 .font(.calloutText)
                 .foregroundStyle(place == .mirador ? Palette.ink2 : Palette.ink3)
                 .lineLimit(1)
                 .fixedSize()
         }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Lieu de la session")
+        .accessibilityLabel(tr("Lieu de la session"))
     }
 
     /// « Lancer dans » and « Projet » share their column: the chips line up.
@@ -107,7 +107,7 @@ struct ChatTerminalDialogCard: View {
     let onStop: () -> Void
 
     var body: some View {
-        Strip(tab: StripTab(callsign: callsign, word: "Terminal", tone: .signal)) {
+        Strip(tab: StripTab(callsign: callsign, word: tr("Terminal"), tone: .signal)) {
             VStack(alignment: .leading, spacing: Theme.Space.s3) {
                 Text(dialog.title)
                     .font(.system(size: 14, weight: .medium))
@@ -118,6 +118,10 @@ struct ChatTerminalDialogCard: View {
                     .lineSpacing(Theme.LineSpacing.body)
                     .foregroundStyle(Palette.ink2)
                     .fixedSize(horizontal: false, vertical: true)
+                if !dialog.prompt.isEmpty {
+                    // The command a permission asks for, as the terminal shows it.
+                    RequestCodeBlock(text: dialog.prompt.joined(separator: "\n"), isExpanded: true)
+                }
                 HStack(spacing: Theme.Space.s2) {
                     FlowLayout(spacing: Theme.Space.s2) {
                         ForEach(Array(dialog.actions.enumerated()), id: \.offset) { index, title in
@@ -127,7 +131,7 @@ struct ChatTerminalDialogCard: View {
                     }
                     Spacer(minLength: Theme.Space.s2)
                     if dialog.actions.isEmpty {
-                        Button("Arrêter la session", action: onStop)
+                        Button(tr("Arrêter la session"), action: onStop)
                             .buttonStyle(.window(.secondary))
                     }
                     if isBusy {
@@ -138,7 +142,7 @@ struct ChatTerminalDialogCard: View {
             }
         }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Claude Code attend dans son terminal, \(dialog.title)")
+        .accessibilityLabel(tr("Claude Code attend dans son terminal, \(dialog.title)"))
     }
 }
 
@@ -165,13 +169,13 @@ struct ChatHostedControls: View {
             if state.isBusy {
                 BusyIndicator(size: 10)
             }
-            Button("Interrompre", action: onInterrupt)
+            Button(tr("Interrompre"), action: onInterrupt)
                 .buttonStyle(.window(.quiet, size: .sm))
                 .keyboardShortcut(".", modifiers: .command)
-                .help("Interrompre le tour de Claude, comme Échap dans son terminal (⌘.)")
-            Button("Arrêter", action: onStop)
+                .help(tr("Interrompre le tour de Claude, comme Échap dans son terminal (⌘.)"))
+            Button(tr("Arrêter"), action: onStop)
                 .buttonStyle(.window(.secondary, size: .sm))
-                .help("Arrêter la session : Claude Code se ferme comme à la fermeture de son terminal")
+                .help(tr("Arrêter la session : Claude Code se ferme comme à la fermeture de son terminal"))
         }
         .disabled(state.isBusy)
         .padding(.horizontal, 4)
@@ -201,7 +205,7 @@ struct ChatHostedStopped: View {
                 if state.isBusy {
                     BusyIndicator(size: 12)
                 }
-                Button("Reprendre dans \(state.editorName)", action: onResume)
+                Button(tr("Reprendre dans \(state.editorName)"), action: onResume)
                     .buttonStyle(.window(.secondary, size: .sm))
                     .fixedSize()
                     .disabled(state.isBusy)
@@ -231,6 +235,6 @@ private struct ScreenTail: View {
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .fill(Palette.sunken)
             )
-            .accessibilityLabel("Dernières lignes du terminal")
+            .accessibilityLabel(tr("Dernières lignes du terminal"))
     }
 }

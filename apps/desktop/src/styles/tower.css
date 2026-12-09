@@ -1439,6 +1439,24 @@ button.mi-strip-title:focus-visible {
     0 0 0 2px var(--paper),
     0 0 0 4px var(--swatch, var(--ink));
 }
+/* « Couleur d’accent du système » : a multicolor disc, as « Multicolore » in the Mac's settings
+   (the hues of the Mac app's disc, red at the top), ringed in its own colors once chosen. */
+.mi-root .mi-swatch-system {
+  position: relative;
+  background: conic-gradient(#ff3b30, #ff9500, #ffcc00, #34c759, #00c7be, #007aff, #af52de, #ff2d55, #ff3b30);
+}
+.mi-root .mi-swatch-system.is-on {
+  box-shadow: 0 0 0 2px var(--paper);
+}
+.mi-root .mi-swatch-system.is-on::after {
+  content: "";
+  position: absolute;
+  inset: -4px;
+  border-radius: 50%;
+  background: inherit;
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 2px), black calc(100% - 2px));
+  mask: radial-gradient(farthest-side, transparent calc(100% - 2px), black calc(100% - 2px));
+}
 .mi-swatch-pick {
   display: flex;
   flex-direction: column;

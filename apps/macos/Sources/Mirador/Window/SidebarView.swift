@@ -59,7 +59,7 @@ struct SidebarView: View {
                 let shared = Self.sharedNames(workspaces)
                 let pinned = Self.ordered(shown.filter(\.pinned))
                 if !pinned.isEmpty {
-                    Section("Épinglés") {
+                    Section(tr("Épinglés")) {
                         ForEach(pinned, id: \.id) { workspace in
                             row(workspace, showsClient: shared.contains(workspace.name))
                         }
@@ -96,14 +96,14 @@ struct SidebarView: View {
     @ViewBuilder
     private var workspacesHeader: some View {
         if tags.isEmpty && tagFilter.isEmpty {
-            Text("Workspaces")
+            Text(tr("Workspaces"))
         } else {
             HStack(spacing: 4) {
                 Menu {
                     TagFilterMenuItems(tags: tags, filter: $tagFilter)
                 } label: {
                     HStack(spacing: 3) {
-                        Text(tagFilter.isEmpty ? "Workspaces" : "Workspaces · \(WorkspaceTagFilter.label(tagFilter))")
+                        Text(tagFilter.isEmpty ? tr("Workspaces") : tr("Workspaces · \(WorkspaceTagFilter.label(tagFilter))"))
                         Image(systemName: "chevron.down")
                             .font(.system(size: 8, weight: .bold))
                     }
@@ -111,7 +111,7 @@ struct SidebarView: View {
                 .menuStyle(.button)
                 .buttonStyle(.plain)
                 .fixedSize()
-                .help("Filtrer par tag")
+                .help(tr("Filtrer par tag"))
                 if !tagFilter.isEmpty {
                     Button {
                         tagFilter = ""
@@ -119,8 +119,8 @@ struct SidebarView: View {
                         Image(systemName: "xmark.circle.fill")
                     }
                     .buttonStyle(.plain)
-                    .help("Tous les workspaces")
-                    .accessibilityLabel("Retirer le filtre")
+                    .help(tr("Tous les workspaces"))
+                    .accessibilityLabel(tr("Retirer le filtre"))
                 }
             }
         }
@@ -163,17 +163,17 @@ struct WorkspaceContextMenu: View {
     let actions: WorkspaceActions
 
     var body: some View {
-        Button(workspace.pinned ? "Désépingler" : "Épingler", systemImage: workspace.pinned ? "pin.slash" : "pin") {
+        Button(workspace.pinned ? tr("Désépingler") : tr("Épingler"), systemImage: workspace.pinned ? "pin.slash" : "pin") {
             actions.setPinned(workspace.id, !workspace.pinned)
         }
-        Menu("Tags", systemImage: "tag") {
+        Menu(tr("Tags"), systemImage: "tag") {
             WorkspaceTagItems(workspace: workspace, actions: actions)
         }
-        Button("Ouvrir dans \(workspace.editorName)", systemImage: "arrow.up.forward.app") {
+        Button(tr("Ouvrir dans \(workspace.editorName)"), systemImage: "arrow.up.forward.app") {
             actions.open(workspace.id)
         }
         Divider()
-        Button("Masquer", systemImage: "eye.slash") {
+        Button(tr("Masquer"), systemImage: "eye.slash") {
             actions.hide(workspace.id)
         }
     }
@@ -186,7 +186,7 @@ struct SidebarOverviewRow: View {
     var body: some View {
         HStack(spacing: Theme.Space.s2) {
             Label {
-                Text("Vue d’ensemble")
+                Text(tr("Vue d’ensemble"))
             } icon: {
                 // The charte's grid (`components/bundle.js`, « overview »).
                 Image(systemName: "square.grid.2x2")
@@ -250,18 +250,18 @@ struct SidebarAnchorRows: View {
 
     var body: some View {
         if pendingCount > 0 {
-            SidebarAnchorRow(title: "En attente", count: pendingCount, countInk: Self.signalInk, action: { onJump(.pending) }) {
+            SidebarAnchorRow(title: tr("En attente"), count: pendingCount, countInk: Self.signalInk, action: { onJump(.pending) }) {
                 Image(systemName: "tray")
                     .foregroundStyle(Palette.ink2)
             }
-            .accessibilityLabel(pendingCount == 1 ? "En attente, 1 demande" : "En attente, \(pendingCount) demandes")
+            .accessibilityLabel(tr(pendingCount, one: "En attente, \(pendingCount) demande", other: "En attente, \(pendingCount) demandes"))
         }
         if sessionCount > 0 {
-            SidebarAnchorRow(title: "Sessions", count: sessionCount, action: { onJump(.sessions) }) {
+            SidebarAnchorRow(title: tr("Sessions"), count: sessionCount, action: { onJump(.sessions) }) {
                 Image(systemName: "terminal")
                     .foregroundStyle(Palette.ink2)
             }
-            .accessibilityLabel(sessionCount == 1 ? "Sessions, 1 session" : "Sessions, \(sessionCount) sessions")
+            .accessibilityLabel(tr(sessionCount, one: "Sessions, \(sessionCount) session", other: "Sessions, \(sessionCount) sessions"))
         }
     }
 }
@@ -272,12 +272,12 @@ struct SidebarUnsortedRow: View {
     let action: () -> Void
 
     var body: some View {
-        SidebarAnchorRow(title: "Non classé", count: count, ink: Palette.ink2, action: action) {
+        SidebarAnchorRow(title: tr("Non classé"), count: count, ink: Palette.ink2, action: action) {
             StateGlyph(state: .idle, size: 11)
                 .frame(width: 16)
         }
-        .help("Les sessions qu’aucun workspace ne couvre")
-        .accessibilityLabel(count == 1 ? "Non classé, 1 session" : "Non classé, \(count) sessions")
+        .help(tr("Les sessions qu’aucun workspace ne couvre"))
+        .accessibilityLabel(tr(count, one: "Non classé, \(count) session", other: "Non classé, \(count) sessions"))
     }
 }
 
@@ -324,7 +324,7 @@ struct SidebarSettingsButton: View {
     var body: some View {
         Button(action: action) {
             Label {
-                Text("Réglages")
+                Text(tr("Réglages"))
                     .font(.system(size: 13, weight: isSelected ? .medium : .regular))
                     .foregroundStyle(Palette.ink)
             } icon: {
@@ -356,13 +356,13 @@ struct PlanUsageFooter: View {
         Button { UsagePage.open(usage) } label: { content }
             .buttonStyle(.plain)
             .onHover { isHovered = $0 }
-            .help("Ouvrir l’usage sur claude.ai")
-            .accessibilityHint("Ouvre l’usage sur claude.ai")
+            .help(tr("Ouvrir l’usage sur claude.ai"))
+            .accessibilityHint(tr("Ouvre l’usage sur claude.ai"))
     }
 
     private var content: some View {
         VStack(alignment: .leading, spacing: Theme.Space.s3) {
-            Text("Forfait Claude")
+            Text(tr("Forfait Claude"))
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(Palette.ink3)
             ForEach(usage.windows, id: \.name) { window in

@@ -15,6 +15,9 @@ struct RequestCard: View {
     /// Question text → chosen label (several labels joined with ", ").
     var onAnswer: ([String: String]) -> Void = { _ in }
     var onOpen: () -> Void = {}
+    /// A button of a terminal's screen (`request.terminal`): its index. The key goes to the
+    /// session's terminal on this click only.
+    var onTerminal: (Int) -> Void = { _ in }
     /// Previews: the context, already open.
     var previewContext: RequestContextState = .hidden
     /// Previews: questions already answered.
@@ -89,11 +92,30 @@ struct RequestCard: View {
                 CappedStack(maxHeight: contentMaxHeight, spacing: 10) {
                     head
                     CappedScroll(spacing: 10) { lead }
-                    HStack {
-                        Spacer(minLength: 0)
-                        openButton("Ouvrir dans \(request.opensIn)")
-                            .padding(.trailing, -6)
+                    if let prompt = request.editorPrompt {
+                        editorPromptActions(prompt)
+                    } else {
+                        HStack {
+                            Spacer(minLength: 0)
+                            openButton(tr("Ouvrir dans \(request.opensIn)"))
+                                .padding(.trailing, -6)
+                        }
                     }
+                }
+            case .terminal:
+                CappedStack(maxHeight: contentMaxHeight, spacing: 10) {
+                    head
+                    CappedScroll(spacing: 10) {
+                        if let detail = request.terminal?.detail, !detail.isEmpty {
+                            Text(detail)
+                                .font(.system(size: 12))
+                                .lineSpacing(2)
+                                .foregroundStyle(Palette.notchInk2)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        lead
+                    }
+                    terminalActions
                 }
             }
         }
@@ -154,7 +176,9 @@ struct RequestCard: View {
     private var currentContext: RequestContextState { context ?? previewContext }
 
     private var canShowContext: Bool {
-        !request.sessionId.isEmpty && (contextLoader != nil || previewContext != .hidden)
+        // A terminal's screen is no message of Claude's: nothing before it to read.
+        request.kind != .terminal && !request.sessionId.isEmpty
+            && (contextLoader != nil || previewContext != .hidden)
     }
 
     /// Opens (reading the transcript once more, it may have grown) or closes the context.
@@ -183,18 +207,20 @@ struct RequestCard: View {
     /// « sous-agent · il y a 4 min ».
     private var meta: String {
         var parts: [String] = []
-        if request.fromSubagent { parts.append("sous-agent") }
+        if request.fromSubagent { parts.append(tr("sous-agent")) }
         parts.append(timeAgo(nowMs: now, atMs: request.receivedAt))
         return parts.joined(separator: " · ")
     }
 
     private var kindWord: String { Self.kindWord(of: request) }
 
+    /// A permission Claude Code shows in the editor is one, though Mirador cannot give it.
     static func kindWord(of request: RequestView) -> String {
         switch request.kind {
-        case .permission: "Autorisation"
-        case .question: "Question"
-        case .notice: "Notification"
+        case .permission: tr("Autorisation")
+        case .question: tr("Question")
+        case .notice: request.editorPrompt == nil ? tr("Notification") : tr("Autorisation")
+        case .terminal: tr("Terminal")
         }
     }
 
@@ -209,13 +235,37 @@ struct RequestCard: View {
             HStack(spacing: Theme.Space.s2) {
                 decisionButtons
                 Spacer(minLength: 0)
-                openButton("Ouvrir dans \(request.opensIn)")
+                openButton(tr("Ouvrir dans \(request.opensIn)"))
                     .padding(.trailing, -6)
             }
             VStack(alignment: .leading, spacing: Theme.Space.s2) {
                 HStack(spacing: Theme.Space.s2) { decisionButtons }
-                openButton("Ouvrir dans \(request.opensIn)")
+                openButton(tr("Ouvrir dans \(request.opensIn)"))
                     .padding(.leading, -6)
+            }
+        }
+    }
+
+    /// A permission waiting in the editor: no Autoriser nor Refuser, Mirador cannot give it.
+    /// The core's words (« Autorisation à donner dans Cursor. ») where the decisions would be,
+    /// and the way to the editor as the card's one filled button; below them when too narrow.
+    private func editorPromptActions(_ prompt: String) -> some View {
+        let words = Text(prompt)
+            .font(.system(size: 12))
+            .foregroundStyle(Palette.notchInk2)
+            .fixedSize(horizontal: false, vertical: true)
+        let open = Button(tr("Ouvrir dans \(request.opensIn)"), action: onOpen)
+            .buttonStyle(.notch(.primary, size: .md))
+            .fixedSize()
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: Theme.Space.s3) {
+                words.lineLimit(1)
+                Spacer(minLength: 0)
+                open
+            }
+            VStack(alignment: .leading, spacing: Theme.Space.s2) {
+                words
+                open
             }
         }
     }
@@ -223,15 +273,45 @@ struct RequestCard: View {
     @ViewBuilder
     private var decisionButtons: some View {
         let rule = request.rules.first
-        Button("Autoriser", action: onAllow)
+        Button(tr("Autoriser"), action: onAllow)
             .buttonStyle(.notch(.primary, size: .md))
-        Button("Toujours") { onAlways(0) }
+        Button(tr("Toujours")) { onAlways(0) }
             .buttonStyle(.notch(.secondary, size: .md))
             .disabled(rule == nil)
             .help(rule ?? "")
             .accessibilityHint(rule ?? "")
-        Button("Refuser", action: onDeny)
+        Button(tr("Refuser"), action: onDeny)
             .buttonStyle(.notch(.deny, size: .md))
+    }
+
+    /// A terminal's screen: its buttons (the first one filled), and the way to the chat at the
+    /// right; the link goes below them when the card is too
+    /// narrow. A screen answered in a terminal only has the link.
+    private var terminalActions: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: Theme.Space.s2) {
+                terminalButtons
+                Spacer(minLength: 0)
+                openButton(tr("Ouvrir dans \(request.opensIn)"))
+                    .padding(.trailing, -6)
+            }
+            VStack(alignment: .leading, spacing: Theme.Space.s2) {
+                HStack(spacing: Theme.Space.s2) { terminalButtons }
+                openButton(tr("Ouvrir dans \(request.opensIn)"))
+                    .padding(.leading, -6)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var terminalButtons: some View {
+        let actions = request.terminal?.actions ?? []
+        ForEach(Array(actions.enumerated()), id: \.offset) { index, title in
+            // The first is the main one, the others say no (« Refuser »), as in the chat.
+            Button(title) { onTerminal(index) }
+                .buttonStyle(.notch(index == 0 ? .primary : .deny, size: .md))
+                .fixedSize()
+        }
     }
 
     private func openButton(_ title: String) -> some View {
@@ -340,7 +420,7 @@ private struct QuestionFlow<Head: View, Lead: View>: View {
                 head
                 if flow.hasTabs, flow.current != nil {
                     SegmentedControl(
-                        label: "Questions",
+                        label: tr("Questions"),
                         options: flow.questions.indices.map { ($0, flow.title(of: $0)) },
                         selection: flow.index,
                         checked: Set(flow.questions.indices.filter(flow.isAnswered)),
@@ -455,22 +535,22 @@ private struct QuestionFlow<Head: View, Lead: View>: View {
                 .disabled(flow.shown.text(in: question) == nil)
         }
         if flow.hasTabs {
-            Button("Envoyer les réponses") { sendAll() }
+            Button(tr("Envoyer les réponses")) { sendAll() }
                 .buttonStyle(.notch(.primary, size: .md))
                 .disabled(!flow.isComplete)
         }
     }
 
     private var openButton: some View {
-        Button("Répondre dans \(opensIn)", action: onOpen)
+        Button(tr("Répondre dans \(opensIn)"), action: onOpen)
             .buttonStyle(.notch(.quiet))
             .fixedSize()
     }
 
     /// One question: « Envoyer ». Several: « Suivant » while another waits, else « Valider ».
     private var confirmTitle: String {
-        if !flow.hasTabs { return "Envoyer" }
-        return flow.othersWait ? "Suivant" : "Valider"
+        if !flow.hasTabs { return tr("Envoyer") }
+        return flow.othersWait ? tr("Suivant") : tr("Valider")
     }
 
     /// The last row: a free answer. A click turns it into a field; ↩ records it (one choice) or
@@ -497,7 +577,7 @@ private struct QuestionFlow<Head: View, Lead: View>: View {
                         .fixedSize()
                 }
             } else {
-                Text("Autre réponse")
+                Text(tr("Autre réponse"))
                     .font(.system(size: 13))
                     .foregroundStyle(Palette.notchInk2)
                 Spacer(minLength: 0)
@@ -514,20 +594,20 @@ private struct QuestionFlow<Head: View, Lead: View>: View {
             isOtherFocused = true
         }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Autre réponse")
+        .accessibilityLabel(tr("Autre réponse"))
     }
 
     @ViewBuilder
     private func otherField(of question: QuestionView) -> some View {
         let text = flow.shown.other
         if drawsFieldsAsText {
-            Text(text.isEmpty ? "Réponse libre" : text)
+            Text(text.isEmpty ? tr("Réponse libre") : text)
                 .font(.system(size: 13))
                 .foregroundStyle(text.isEmpty ? Palette.notchInk2 : Palette.notchInk)
                 .frame(maxWidth: .infinity, alignment: .leading)
         } else {
-            TextField("Réponse libre", text: Binding(get: { flow.shown.other }, set: { flow.setOther($0) }),
-                      prompt: Text("Réponse libre").foregroundStyle(Palette.notchInk2), axis: .vertical)
+            TextField(tr("Réponse libre"), text: Binding(get: { flow.shown.other }, set: { flow.setOther($0) }),
+                      prompt: Text(tr("Réponse libre")).foregroundStyle(Palette.notchInk2), axis: .vertical)
                 .textFieldStyle(.plain)
                 .font(.system(size: 13))
                 .foregroundStyle(Palette.notchInk)
@@ -648,7 +728,7 @@ private struct NotchPreviewBox: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(option.map { "Aperçu · \($0.label)" } ?? "Aperçu")
+            Text(option.map { tr("Aperçu · \($0.label)") } ?? tr("Aperçu"))
                 .font(.system(size: 11))
                 .foregroundStyle(Palette.notchInk2)
                 .lineLimit(1)
@@ -665,7 +745,7 @@ private struct NotchPreviewBox: View {
                     }
                 }
             } else {
-                Text("Pas d’aperçu pour cette réponse.")
+                Text(tr("Pas d’aperçu pour cette réponse."))
                     .font(.system(size: 12))
                     .foregroundStyle(Palette.notchInk2)
             }

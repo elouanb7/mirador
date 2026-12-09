@@ -5,6 +5,7 @@
 // workspaces.
 import { useEffect, useMemo, useState } from "react";
 import { api } from "../api";
+import { compareNames, currentLanguage, t, tk, tn } from "../i18n";
 import type { AppState, RequestAction, RequestView, SessionState, SessionView, WorkspaceView } from "../types";
 import { Button } from "../components/Button";
 import { cx } from "../components/cx";
@@ -13,9 +14,11 @@ import { DetectButton, Help } from "../components/Layout";
 import { MenuButton } from "../components/Menu";
 import { Pager, usePaged } from "../components/Pager";
 import { RequestCard } from "../components/RequestCard";
+import { SessionMarks, useSessionNaming } from "../components/SessionNaming";
 import { Select } from "../components/Select";
 import type { TodaySection } from "../components/Sidebar";
 import { StateGlyph, StateLabel } from "../components/StatusBadge";
+import { compactTask, otherTaskCount, TaskProgressBadge } from "../components/TaskProgress";
 import { Callsign, ControlSection, Panel, rowAction, stopRow, Strip } from "../components/Tower";
 
 export function Overview(props: {
@@ -36,6 +39,8 @@ export function Overview(props: {
   onSetOneOff: (sessionId: string, oneOff: boolean) => void;
   /** « Toujours ponctuel dans ce dossier ». */
   onKeepFolderOneOff: (sessionId: string) => void;
+  /** « Renommer… » or « Épingler » failed: the core's sentence. */
+  onError: (message: string) => void;
 }) {
   const { snapshot, workspaces } = props.state;
   const pending = snapshot.pending;
@@ -61,7 +66,7 @@ export function Overview(props: {
         // The sidebar's « En attente » lands here when nothing waits.
         <div id="en-attente" className="mi-calm">
           <StateGlyph state="idle" />
-          Aucune demande en attente.
+          {t("Aucune demande en attente.")}
         </div>
       )}
 
@@ -77,6 +82,7 @@ export function Overview(props: {
           onOpenWorkspace={props.onOpenWorkspace}
           onOpenConversation={props.onOpenConversation}
           onSetOneOff={props.onSetOneOff}
+          onError={props.onError}
         />
       ) : (
         <span id="sessions" />
@@ -129,10 +135,10 @@ export function PendingSection(props: {
   return (
     <ControlSection
       id="en-attente"
-      title="En attente"
+      title={t("En attente")}
       count={props.requests.length}
       trailing={oldestLabel(props.requests)}
-      pager={<Pager paged={paged} label="Pages des demandes" />}
+      pager={<Pager paged={paged} label={t("Pages des demandes")} />}
     >
       <div className="mi-stack">
         {paged.items.map((request) => {
@@ -158,7 +164,7 @@ export function PendingSection(props: {
 function oldestLabel(requests: RequestView[]): string | null {
   if (requests.length < 2) return null;
   const oldest = requests.reduce((a, b) => (b.receivedAt < a.receivedAt ? b : a));
-  return `La plus ancienne ${oldest.receivedLabel}`;
+  return t("La plus ancienne {0}", oldest.receivedLabel);
 }
 
 // MARK: - Sessions
@@ -167,7 +173,8 @@ function oldestLabel(requests: RequestView[]): string | null {
  * A row per session: callsign, title, latest action, state, tokens, API cost, duration, editor.
  * What waits first, then what runs, then the rest, most recent first. The latest action, the
  * cost, the duration and the editor go when the table is narrow (the stylesheet's container
- * queries). A row opens the conversation in the chat; its callsign, the workspace's page.
+ * queries). A row opens the conversation in the chat; its callsign, the workspace's page; its
+ * right-click, « Renommer… » and « Épingler ».
  */
 function SessionsSection(props: {
   sessions: SessionView[];
@@ -176,45 +183,52 @@ function SessionsSection(props: {
   onOpenConversation: (sessionId: string) => void;
   /** The « × » of a session's « Ponctuelle » mark: back to « Non classé ». */
   onSetOneOff: (sessionId: string, oneOff: boolean) => void;
+  onError: (message: string) => void;
 }) {
   // The core's order: what waits first, then by the user's last message (Claude's activity
   // does not move a row).
   const sorted = props.sessions;
   const paged = usePaged("today.sessions", sorted, SESSIONS_PER_PAGE);
+  const naming = useSessionNaming(props.onError);
   return (
     <ControlSection
       id="sessions"
-      title="Sessions"
+      title={t("Sessions")}
       count={props.sessions.length}
-      pager={<Pager paged={paged} label="Pages des sessions" />}
+      pager={<Pager paged={paged} label={t("Pages des sessions")} />}
     >
       <Panel className="mi-table mi-table--sessions">
         <div className="mi-table-row mi-table-head" aria-hidden="true">
-          <span className="mi-cell">Workspace</span>
-          <span className="mi-cell is-title">Session</span>
-          <span className="mi-cell is-wide">Dernière action</span>
-          <span className="mi-cell">État</span>
-          <span className="mi-cell is-num">Tokens</span>
-          <span className="mi-cell is-num is-medium">Coût API</span>
-          <span className="mi-cell is-num is-medium">Durée</span>
-          <span className="mi-cell is-wide">Éditeur</span>
+          <span className="mi-cell">{t("Workspace")}</span>
+          <span className="mi-cell is-title">{t("Session")}</span>
+          <span className="mi-cell is-wide">{t("Dernière action")}</span>
+          <span className="mi-cell">{t("État")}</span>
+          <span className="mi-cell is-num">{t("Tokens")}</span>
+          <span className="mi-cell is-num is-medium">{t("Coût API")}</span>
+          <span className="mi-cell is-num is-medium">{t("Durée")}</span>
+          <span className="mi-cell is-wide">{t("Éditeur")}</span>
         </div>
         {paged.items.map((session) => {
           const waiting = session.state === "waiting";
           const workspaceId = session.workspaceId;
+          const listed = sessionTitle(session, props.workspaces);
+          const isRenaming = naming.renaming === session.sessionId;
           return (
             <div
               key={session.sessionId}
               className="mi-table-row is-button"
-              title="Ouvrir la conversation"
-              {...rowAction(() => props.onOpenConversation(session.sessionId))}
+              title={isRenaming ? undefined : t("Ouvrir la conversation")}
+              {...rowAction(() => {
+                if (!isRenaming) props.onOpenConversation(session.sessionId);
+              })}
+              onContextMenu={(event) => naming.openMenu(event, session)}
             >
               <span className={cx("mi-cell is-call", waiting && "is-waiting")}>
                 {workspaceId !== null ? (
                   <button
                     type="button"
                     className="mi-call-link"
-                    title="Ouvrir la page du workspace"
+                    title={t("Ouvrir la page du workspace")}
                     onClick={(event) => {
                       stopRow(event);
                       props.onOpenWorkspace(workspaceId);
@@ -227,7 +241,14 @@ function SessionsSection(props: {
                 )}
               </span>
               <span className="mi-cell is-title">
-                <span className="mi-ellipsis">{sessionTitle(session, props.workspaces)}</span>
+                {isRenaming ? (
+                  naming.field(session.sessionId, listed)
+                ) : (
+                  <>
+                    <span className="mi-ellipsis">{naming.title(session.sessionId, listed)}</span>
+                    <SessionMarks pinned={session.pinned} bookmarked={session.bookmarked} />
+                  </>
+                )}
                 {session.oneOff ? <OneOffMark onRemove={() => props.onSetOneOff(session.sessionId, false)} /> : null}
               </span>
               <span className="mi-cell is-wide is-quiet">
@@ -246,6 +267,7 @@ function SessionsSection(props: {
           );
         })}
       </Panel>
+      {naming.menu}
     </ControlSection>
   );
 }
@@ -255,11 +277,11 @@ function SessionsSection(props: {
 type StateFilter = "all" | "running" | "review" | "idle" | "error";
 
 const STATE_FILTERS: Array<{ value: StateFilter; word: string; matches: (state: SessionState) => boolean }> = [
-  { value: "all", word: "Tous", matches: () => true },
-  { value: "running", word: "En cours", matches: (s) => s === "running" },
-  { value: "review", word: "À relire", matches: (s) => s === "review" },
-  { value: "idle", word: "Au repos", matches: (s) => s === "idle" },
-  { value: "error", word: "Erreur", matches: (s) => s === "error" },
+  { value: "all", word: tk("Tous"), matches: () => true },
+  { value: "running", word: tk("En cours"), matches: (s) => s === "running" },
+  { value: "review", word: tk("À relire"), matches: (s) => s === "review" },
+  { value: "idle", word: tk("Au repos"), matches: (s) => s === "idle" },
+  { value: "error", word: tk("Erreur"), matches: (s) => s === "error" },
 ];
 
 /** A client's name; "" for every client, NO_CLIENT for those without one. */
@@ -296,9 +318,14 @@ function WorkspacesSection(props: {
   // The core's order: what waits, then what runs, then what has an editor window open (not
   // detected on Windows and Linux), then the rest.
   const ordered = useOverviewOrder(props.workspaces);
+  // Sorted the way the interface's language sorts: again when it changes.
+  const language = currentLanguage();
   const clients = useMemo(
-    () => [...new Set(props.workspaces.map(clientName).filter((c): c is string => c !== null))].sort(frenchOrder),
-    [props.workspaces],
+    () =>
+      [...new Set(props.workspaces.map(clientName).filter((c): c is string => c !== null))].sort((a, b) =>
+        compareNames(a, b),
+      ),
+    [props.workspaces, language],
   );
   const matchesClient = (w: WorkspaceView) =>
     clientFilter === "" || (clientFilter === NO_CLIENT ? clientName(w) === null : clientName(w) === clientFilter);
@@ -334,16 +361,16 @@ function WorkspacesSection(props: {
   return (
     <ControlSection
       id="workspaces"
-      title="Workspaces"
+      title={t("Workspaces")}
       count={props.workspaces.length > 0 ? props.workspaces.length : null}
-      pager={<Pager paged={paged} label="Pages des workspaces" />}
+      pager={<Pager paged={paged} label={t("Pages des workspaces")} />}
     >
       {props.workspaces.length === 0 ? (
         <Panel className="mi-panel-row">
           <div className="mi-panel-text">
-            <div className="mi-panel-title">Aucun workspace pour l’instant</div>
+            <div className="mi-panel-title">{t("Aucun workspace pour l’instant")}</div>
             <div className="mi-panel-sub">
-              Mirador les trouve dans les dossiers récents des éditeurs et de Claude Code.
+              {t("Mirador les trouve dans les dossiers récents des éditeurs et de Claude Code.")}
             </div>
           </div>
           <DetectButton detecting={props.detecting} onClick={props.onDetect} />
@@ -352,7 +379,7 @@ function WorkspacesSection(props: {
         <div className="mi-stack">
           {props.workspaces.length > 4 ? (
             <div className="mi-filters">
-              <div className="mi-seg" role="radiogroup" aria-label="État">
+              <div className="mi-seg" role="radiogroup" aria-label={t("État")}>
                 {STATE_FILTERS.filter((f) => f.value === "all" || f.value === stateFilter || countOf(f) > 0).map(
                   (f) => (
                     <button
@@ -363,20 +390,20 @@ function WorkspacesSection(props: {
                       className={cx("mi-seg-item", f.value === stateFilter && "is-on")}
                       onClick={() => pickState(f.value)}
                     >
-                      {f.value === "all" ? f.word : `${f.word} ${countOf(f)}`}
+                      {f.value === "all" ? t(f.word) : `${t(f.word)} ${countOf(f)}`}
                     </button>
                   ),
                 )}
               </div>
               {clients.length > 0 ? (
                 <Select
-                  label="Client"
+                  label={t("Client")}
                   value={clientFilter}
                   options={[
-                    { value: "", label: "Tous les clients" },
+                    { value: "", label: t("Tous les clients") },
                     ...clients.map((c) => ({ value: c, label: c })),
                     ...(props.workspaces.some((w) => clientName(w) === null)
-                      ? [{ value: NO_CLIENT, label: "Sans client" }]
+                      ? [{ value: NO_CLIENT, label: t("Sans client") }]
                       : []),
                   ]}
                   onChange={pickClient}
@@ -386,8 +413,8 @@ function WorkspacesSection(props: {
                 <Icon name="search" size={14} w={1.5} />
                 <input
                   value={text}
-                  placeholder="Filtrer"
-                  aria-label="Filtrer les workspaces"
+                  placeholder={t("Filtrer")}
+                  aria-label={t("Filtrer les workspaces")}
                   spellCheck={false}
                   onChange={(event) => type(event.target.value)}
                   onKeyDown={(event) => {
@@ -400,10 +427,10 @@ function WorkspacesSection(props: {
           {shown.length === 0 ? (
             <Panel className="mi-panel-row">
               <div className="mi-panel-text">
-                <div className="mi-panel-sub">Les filtres cachent tous les workspaces.</div>
+                <div className="mi-panel-sub">{t("Les filtres cachent tous les workspaces.")}</div>
               </div>
               <Button size="sm" variant="secondary" onClick={clear}>
-                Effacer les filtres
+                {t("Effacer les filtres")}
               </Button>
             </Panel>
           ) : (
@@ -457,6 +484,7 @@ function WorkspaceRow(props: {
 }) {
   const { workspace } = props;
   const waiting = workspace.state === "waiting";
+  const task = compactTask(workspace);
   return (
     // A row of cells that opens the page, with its own button at the end: a div, not a button.
     <div
@@ -482,8 +510,13 @@ function WorkspaceRow(props: {
       <span className="mi-cell is-medium is-mono is-faint">
         <span className="mi-ellipsis">{workspace.foldersLabel || workspace.reposLabel}</span>
       </span>
-      <span className="mi-cell">
+      <span className="mi-cell is-stacked">
         <StateLabel state={workspace.state} label={workspace.badgeLabel} />
+        {/* « En cours » of its newest STATUS.md under its state: the gauge and « 3/7 », the task
+            on hover (components/TaskProgress.tsx). */}
+        {task ? (
+          <TaskProgressBadge task={task} note={workspace.otherTasksLabel} others={otherTaskCount(workspace)} />
+        ) : null}
       </span>
       <span className="mi-cell is-wide is-quiet">{sessionCount(props.sessions.length)}</span>
       <span className="mi-cell is-wide is-faint mi-ellipsis">{workspace.activityLabel}</span>
@@ -494,8 +527,8 @@ function WorkspaceRow(props: {
           size="sm"
           variant="secondary"
           className="mi-btn--icon"
-          title={`Ouvrir dans ${workspace.editorName}`}
-          ariaLabel={`Ouvrir dans ${workspace.editorName}`}
+          title={t("Ouvrir dans {0}", workspace.editorName)}
+          ariaLabel={t("Ouvrir dans {0}", workspace.editorName)}
           onClick={(event) => {
             event.stopPropagation();
             props.onOpenInEditor();
@@ -510,8 +543,8 @@ function WorkspaceRow(props: {
 
 /** « 2 sessions », « Aucune session ». */
 function sessionCount(count: number): string {
-  if (count === 0) return "Aucune session";
-  return count === 1 ? "1 session" : `${count} sessions`;
+  if (count === 0) return t("Aucune session");
+  return tn(count, "{0} session", "{0} sessions");
 }
 
 function clientName(workspace: WorkspaceView): string | null {
@@ -522,10 +555,6 @@ function clientName(workspace: WorkspaceView): string | null {
 /** Case and accents ignored. */
 function fold(text: string): string {
   return text.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
-}
-
-function frenchOrder(a: string, b: string): number {
-  return a.localeCompare(b, "fr");
 }
 
 // MARK: - Non classé
@@ -542,9 +571,9 @@ function UnsortedSection(props: {
   return (
     <ControlSection
       id="non-classe"
-      title="Non classé"
+      title={t("Non classé")}
       count={props.sessions.length}
-      pager={<Pager paged={paged} label="Pages des sessions non classées" />}
+      pager={<Pager paged={paged} label={t("Pages des sessions non classées")} />}
     >
       <div className="mi-stack">
         {paged.items.map((session) => (
@@ -557,9 +586,9 @@ function UnsortedSection(props: {
               <MenuButton
                 align="end"
                 items={[
-                  { label: "Cette session seulement", onSelect: () => props.onSetOneOff(session.sessionId, true) },
+                  { label: t("Cette session seulement"), onSelect: () => props.onSetOneOff(session.sessionId, true) },
                   {
-                    label: "Toujours ponctuel dans ce dossier",
+                    label: t("Toujours ponctuel dans ce dossier"),
                     onSelect: () => props.onKeepFolderOneOff(session.sessionId),
                   },
                 ]}
@@ -568,10 +597,10 @@ function UnsortedSection(props: {
                     size="sm"
                     variant="secondary"
                     selected={open}
-                    title="Sortir cette session de « Non classé » sans créer de workspace"
+                    title={t("Sortir cette session de « Non classé » sans créer de workspace")}
                     onClick={toggle}
                   >
-                    Ponctuelle
+                    {t("Ponctuelle")}
                     <Icon name="chevron" size={10} w={2} className="mi-one-off-chevron" />
                   </Button>
                 )}
@@ -579,31 +608,36 @@ function UnsortedSection(props: {
               <Button
                 size="sm"
                 variant="secondary"
-                title="Créer un workspace pour ce dossier"
+                title={t("Créer un workspace pour ce dossier")}
                 onClick={() => props.onCreateWorkspace(session.sessionId)}
               >
-                Créer un workspace
+                {t("Créer un workspace")}
               </Button>
             </div>
           </Strip>
         ))}
         <Help>
-          Ces sessions tournent dans un dossier qu’aucun workspace ne couvre. Le nouveau workspace prend le dépôt git du
-          dossier. Une session ponctuelle quitte cette liste sans workspace ; ses demandes arrivent toujours dans la
-          fenêtre flottante.
+          {t(
+            "Ces sessions tournent dans un dossier qu’aucun workspace ne couvre. Le nouveau workspace prend le dépôt git du dossier. Une session ponctuelle quitte cette liste sans workspace ; ses demandes arrivent toujours dans la fenêtre flottante.",
+          )}
         </Help>
       </div>
     </ControlSection>
   );
 }
 
-/** The session part of « Projet · session », else the whole label. */
+/**
+ * The session's own name (Claude Code's, else its first prompt), else the session part of
+ * « Projet · session », else the whole label.
+ */
 export function sessionTitle(session: SessionView, workspaces: WorkspaceView[]): string {
+  if (session.title) return session.title;
   for (const workspace of workspaces) {
     const prefix = `${workspace.name} · `;
     if (session.label.startsWith(prefix)) return session.label.slice(prefix.length);
   }
-  for (const prefix of ["Non classé · ", "Ponctuelle · "]) {
+  // The core's labels, in the interface's language.
+  for (const prefix of [`${t("Non classé")} · `, `${t("Ponctuelle")} · `]) {
     if (session.label.startsWith(prefix)) return session.label.slice(prefix.length);
   }
   return session.label;
@@ -613,12 +647,12 @@ export function sessionTitle(session: SessionView, workspaces: WorkspaceView[]):
 function OneOffMark(props: { onRemove: () => void }) {
   return (
     <span className="mi-one-off-mark">
-      Ponctuelle
+      {t("Ponctuelle")}
       <button
         type="button"
         className="mi-one-off-remove"
-        title="Remettre dans Non classé"
-        aria-label="Remettre dans Non classé"
+        title={t("Remettre dans Non classé")}
+        aria-label={t("Remettre dans Non classé")}
         onClick={(event) => {
           stopRow(event);
           props.onRemove();

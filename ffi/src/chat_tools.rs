@@ -3,7 +3,7 @@
 
 use super::{CoreError, MiradorCore, failed};
 use mirador_core::chat_tools::{self, Route, commands, compose, files, links};
-use mirador_core::conversation;
+use mirador_core::{conversation, tr};
 use std::path::{Path, PathBuf};
 
 /// Where a chat message goes.
@@ -294,7 +294,7 @@ impl MiradorCore {
             ChatTarget::Scratch => self.handle.ready_scratch_folder().map_err(failed)?,
             _ => self
                 .chat_folder(&target)
-                .ok_or_else(|| failed("Dossier du projet introuvable."))?,
+                .ok_or_else(|| failed(tr!("Dossier du projet introuvable.")))?,
         };
         let attachments: Vec<PathBuf> = attachments.into_iter().map(PathBuf::from).collect();
         compose::compose(&folder, &text, &mentions, &attachments).map_err(|e| failed(e.to_string()))

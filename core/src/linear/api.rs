@@ -56,15 +56,21 @@ impl Transport for HttpTransport {
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ApiError {
-    #[error("Clé Linear refusée : une autre clé s'enregistre dans Réglages › Clés API.")]
+    #[error(
+        "{}",
+        tr!("Clé Linear refusée : une autre clé s'enregistre dans Réglages › Clés API.")
+    )]
     Unauthorized,
-    #[error("Linear limite les requêtes : nouvel essai à la prochaine lecture.")]
+    #[error(
+        "{}",
+        tr!("Linear limite les requêtes : nouvel essai à la prochaine lecture.")
+    )]
     RateLimited,
-    #[error("Linear injoignable : vérifier la connexion.")]
+    #[error("{}", tr!("Linear injoignable : vérifier la connexion."))]
     Network(String),
-    #[error("Linear a renvoyé une erreur : {0}")]
+    #[error("{}", tr!("Linear a renvoyé une erreur : {0}", .0))]
     Graphql(String),
-    #[error("Réponse de Linear illisible.")]
+    #[error("{}", tr!("Réponse de Linear illisible."))]
     Invalid(String),
 }
 
@@ -380,8 +386,8 @@ impl Client<'_> {
         }
         let states = parse_states(&self.call(&team_states_request(&issue.team.id))?);
         let Some(target) = in_progress_state(&states) else {
-            return Err(ApiError::Graphql(format!(
-                "l'équipe {} n'a pas d'état « In Progress »",
+            return Err(ApiError::Graphql(tr!(
+                "l'équipe {0} n'a pas d'état « In Progress »",
                 issue.team.key
             )));
         };
@@ -391,7 +397,7 @@ impl Client<'_> {
             .and_then(Value::as_bool)
             != Some(true)
         {
-            return Err(ApiError::Graphql("issueUpdate refusé".into()));
+            return Err(ApiError::Graphql(tr!("issueUpdate refusé").into()));
         }
         Ok(Some(
             data.pointer("/issueUpdate/issue/state/name")

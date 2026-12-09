@@ -69,6 +69,8 @@ import {
   type TokenRange,
 } from "./model";
 import { useProjectSuggestion } from "./useProjectSuggestion";
+import { useSessionTasks } from "../components/TaskProgress";
+import { t } from "../i18n";
 
 /** Between two reads while the chat is open. */
 const READ_INTERVAL = 2000;
@@ -618,7 +620,7 @@ export function ChatLayer(props: {
     const next: LaunchedRequest = {
       text: request,
       workspaceId,
-      workspaceName: workspace?.name ?? (noWorkspace ? "Sans workspace" : ""),
+      workspaceName: workspace?.name ?? (noWorkspace ? t("Sans workspace") : ""),
       folder: folder ?? null,
       editorName,
       at: Date.now(),
@@ -634,7 +636,7 @@ export function ChatLayer(props: {
     try {
       if (workspaceId === null) await api.launchWithoutWorkspace(request);
       else await api.launch(workspaceId, request, suggestedId);
-      onToast(`${editorName} s’ouvre avec la demande pré-remplie, prête à être envoyée.`);
+      onToast(t("{0} s’ouvre avec la demande pré-remplie, prête à être envoyée.", editorName));
     } catch (error) {
       // The editor did not open (the toast says why): the request goes back to the composer.
       setLaunched(null);
@@ -757,7 +759,7 @@ export function ChatLayer(props: {
   const interruptHosted = (id: string) => hostedAction(id, () => api.interruptHosted(id));
   const stopHosted = (id: string) => hostedAction(id, () => api.stopHosted(id));
   const answerHosted = (id: string, dialog: TerminalDialogView, index: number) =>
-    hostedAction(id, () => api.answerHostedDialog(id, dialog.kind, index));
+    hostedAction(id, () => api.answerHostedDialog(id, dialog.id, index));
 
   /**
    * ↩ or the send button. While dictating, the words heard are not in the draft yet: it stops the
@@ -792,10 +794,18 @@ export function ChatLayer(props: {
   };
 
   const session = sessionId === null ? undefined : state.snapshot.sessions.find((s) => s.sessionId === sessionId);
-  const opensIn = session?.opensIn ?? "l’éditeur";
+  const opensIn = session?.opensIn ?? t("l’éditeur");
+  // « En cours » of the STATUS.md sections this session writes (the core chooses).
+  const taskWorkspace =
+    selected?.workspaceId == null ? null : (state.workspaces.find((w) => w.id === selected.workspaceId) ?? null);
+  const tasks = useSessionTasks(taskWorkspace, selected?.sessionId ?? null, selected?.folder ?? null);
   /** What the conversation on screen waits for: answered in the chat, as in Claude Code. */
   const requests = useMemo(
-    () => (sessionId === null ? [] : state.snapshot.pending.filter((r) => r.sessionId === sessionId)),
+    // Its terminal's screen shows on its own card, read with the session (`hosted`), at once.
+    () =>
+      sessionId === null
+        ? []
+        : state.snapshot.pending.filter((r) => r.sessionId === sessionId && r.kind !== "terminal"),
     [state.snapshot.pending, sessionId],
   );
   const onRequest = (request: RequestView, action: RequestAction) => {
@@ -849,7 +859,7 @@ export function ChatLayer(props: {
     hostedAction(
       id,
       () => api.resumeHostedInEditor(id),
-      `${hosted[id]?.editorName ?? session?.opensIn ?? "L’éditeur"} s’ouvre sur la conversation.`,
+      t("{0} s’ouvre sur la conversation.", hosted[id]?.editorName ?? session?.opensIn ?? t("L’éditeur")),
     );
 
   /** The dictation, for the composer of `key`: the caret only for its own draft. */
@@ -890,8 +900,8 @@ export function ChatLayer(props: {
             onText={(value) => typeDraft(id, value)}
             placeholder={
               dialog
-                ? "Claude Code attend d’abord un choix, ci-dessus"
-                : "Message à Claude, @ pour un fichier, / pour une commande"
+                ? t("Claude Code attend d’abord un choix, ci-dessus")
+                : t("Message à Claude, @ pour un fichier, / pour une commande")
             }
             suggestion={dialog ? null : replySuggestion}
             focusRequest={focusRequest}
@@ -903,7 +913,7 @@ export function ChatLayer(props: {
             dictation={dictationFor(id)}
             send={
               <ChatSendButton
-                help="Écrire dans la session lancée dans Mirador (↩)"
+                help={t("Écrire dans la session lancée dans Mirador (↩)")}
                 enabled={hasContent && !dialog}
                 sending={now.sending}
                 onClick={submit}
@@ -943,7 +953,7 @@ export function ChatLayer(props: {
               <ChatComposerCard
                 text={newDraft}
                 onText={(text) => typeDraft(NEW_DRAFT, text)}
-                placeholder="Que doit faire Claude ? @ pour un fichier, / pour une commande"
+                placeholder={t("Que doit faire Claude ? @ pour un fichier, / pour une commande")}
                 focusRequest={focusRequest}
                 editable={!launching}
                 tools={tools}
@@ -954,17 +964,24 @@ export function ChatLayer(props: {
                 send={
                   inMirador ? (
                     <ChatSendButton
-                      title="Lancer dans Mirador"
+                      title={t("Lancer dans Mirador")}
                       opensElsewhere={false}
-                      help={`Claude Code démarre dans ${noWorkspace ? (scratch?.scratchFolder ?? "le dossier libre") : "ce projet"}, sans éditeur, la demande pour premier message (↩)`}
+                      help={t(
+                        "Claude Code démarre dans {0}, sans éditeur, la demande pour premier message (↩)",
+                        noWorkspace ? (scratch?.scratchFolder ?? t("le dossier libre")) : t("ce projet"),
+                      )}
                       enabled={canLaunch}
                       sending={launching}
                       onClick={submit}
                     />
                   ) : (
                     <ChatSendButton
-                      title={`Lancer dans ${launchEditor}`}
-                      help={`${launchEditor} s’ouvre dans ${noWorkspace ? (scratch?.scratchFolder ?? "le dossier libre") : "ce projet"}, avec la demande pré-remplie (↩)`}
+                      title={t("Lancer dans {0}", launchEditor)}
+                      help={t(
+                        "{0} s’ouvre dans {1}, avec la demande pré-remplie (↩)",
+                        launchEditor,
+                        noWorkspace ? (scratch?.scratchFolder ?? t("le dossier libre")) : t("ce projet"),
+                      )}
                       enabled={canLaunch}
                       sending={launching}
                       onClick={submit}
@@ -1013,8 +1030,7 @@ export function ChatLayer(props: {
   // The core gave as many messages as asked: older ones may be left. Judged on the list read, so
   // it holds while the next page is being read.
   const canLoadOlder = messages !== null && shownMessages.length > 0 && shownMessages.length >= messages.limit;
-  const linksShown = linksOpen && sessionId !== null;
-  const size = panelSize(viewport.width, viewport.height, linksShown);
+  const size = panelSize(viewport.width, viewport.height);
 
   if (!open) return null;
 
@@ -1034,6 +1050,7 @@ export function ChatLayer(props: {
           usageMissing={usageMissing}
           modelLabel={sessionId === null ? null : (models[sessionId] ?? null)}
           tokens={session?.tokens ?? null}
+          tasks={tasks}
           opensIn={opensIn}
           launchEditor={launchEditor}
           canLoadOlder={canLoadOlder}

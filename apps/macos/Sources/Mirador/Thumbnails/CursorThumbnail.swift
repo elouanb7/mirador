@@ -38,9 +38,9 @@ struct CursorThumbnail: View {
     /// workspace opened alone.
     private func caption(_ thumbnail: ThumbnailService.Thumbnail) -> String {
         if let folder = thumbnail.folderAloneName {
-            return "Fenêtre \(thumbnail.editorName) de \(folder), ouvert seul, en direct, rafraîchie toutes les 2 s."
+            return tr("Fenêtre \(thumbnail.editorName) de \(folder), ouvert seul, en direct, rafraîchie toutes les 2 s.")
         }
-        return "Fenêtre \(thumbnail.editorName) en direct, rafraîchie toutes les 2 s."
+        return tr("Fenêtre \(thumbnail.editorName) en direct, rafraîchie toutes les 2 s.")
     }
 
     /// Every card's picture has this shape, whatever its window's: the tiles of a row keep
@@ -105,7 +105,7 @@ private struct ThumbnailButton: View {
             }
             .overlay(alignment: .bottomTrailing) {
                 if showsLabel || isHovered {
-                    Label("Ouvrir dans \(editorName)", systemImage: "arrow.up.forward.app")
+                    Label(tr("Ouvrir dans \(editorName)"), systemImage: "arrow.up.forward.app")
                         .font(.captionText)
                         .foregroundStyle(Palette.ink)
                         .padding(.horizontal, 9)
@@ -123,10 +123,10 @@ private struct ThumbnailButton: View {
             // card's click, which opens the workspace's page.
             .onTapGesture(perform: action)
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel(folderAlone.map { "Fenêtre \(editorName) de \($0)" } ?? "Fenêtre \(editorName)")
-            .accessibilityHint("Ouvrir dans \(editorName)")
+            .accessibilityLabel(folderAlone.map { tr("Fenêtre \(editorName) de \($0)") } ?? tr("Fenêtre \(editorName)"))
+            .accessibilityHint(tr("Ouvrir dans \(editorName)"))
             .accessibilityAddTraits(.isButton)
             .accessibilityAction(.default, action)
-            .help("Ouvrir dans \(editorName)")
+            .help(tr("Ouvrir dans \(editorName)"))
     }
 }

@@ -322,6 +322,8 @@ button.mi-chat-usage:focus-visible {
   align-items: center;
   gap: 12px;
   overflow: hidden;
+  /* Another conversation: its title comes in with its thread. */
+  animation: mi-chat-fade 0.18s ease-out;
 }
 /* The callsign, in a small chip: `signal-soft` when it waits, sunken otherwise. */
 .mi-callsign-chip {
@@ -501,6 +503,15 @@ button.mi-chat-usage:focus-visible {
   min-height: 0;
   display: flex;
   flex-direction: column;
+}
+/* « Lecture… » only when the reading lasts: no flash between two conversations. */
+.mi-chat-empty.is-reading {
+  animation: mi-chat-fade 0.15s ease-out 0.3s both;
+}
+@media (prefers-reduced-motion: reduce) {
+  .mi-chat-head-title {
+    animation: none;
+  }
 }
 .mi-chat-thread {
   flex: 1;
@@ -760,28 +771,61 @@ button.mi-chat-usage:focus-visible {
 .mi-chat-folded:hover {
   color: var(--ink-2);
 }
-.mi-chat-tool-row {
-  all: unset;
-  box-sizing: border-box;
-  cursor: pointer;
-  position: relative;
-  height: 28px;
+/* The earlier tools of a run, unfolded: they grow in from the height of « + N actions ». */
+.mi-chat-tools-earlier {
+  display: grid;
+  grid-template-rows: 1fr;
+  animation: mi-chat-tools-unfold 0.2s ease-out;
+}
+.mi-chat-tools-earlier-inner {
+  min-height: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  /* Room for the rows' hover, 6 px past the column. */
   margin: 0 -6px;
   padding: 0 6px;
-  display: flex;
-  align-items: center;
-  gap: 8px;
+}
+@keyframes mi-chat-tools-unfold {
+  from {
+    grid-template-rows: 0fr;
+    min-height: 24px;
+    opacity: 0;
+  }
+}
+/* A tool: a 28 px row (its hover 6 px past the column) that grows into a card. */
+.mi-chat-tool {
+  position: relative;
+  margin: 0 -6px;
   border-radius: 6px;
-  font-size: 12px;
+  overflow: hidden;
+  transition:
+    margin 0.2s ease-out,
+    border-radius 0.2s ease-out;
 }
-.mi-chat-tool-row:disabled {
-  cursor: default;
+/* The card's panel, coming in as the row opens. */
+.mi-chat-tool::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: var(--surface);
+  box-shadow:
+    var(--surface-shadow),
+    inset 0 0 0 1px var(--surface-edge);
+  opacity: 0;
+  transition: opacity 0.2s ease-out;
 }
-.mi-chat-tool-row:hover:not(:disabled) {
-  background: var(--hover);
+.mi-chat-tool.is-open {
+  margin: 0;
+  border-radius: 10px;
 }
-.mi-chat-tool-row > *,
-.mi-chat-tool-head > * {
+.mi-chat-tool.is-open::before {
+  opacity: 1;
+}
+.mi-chat-tool-head > *,
+.mi-chat-tool-body {
   position: relative;
 }
 .mi-chat-tool-chevron {
@@ -790,6 +834,9 @@ button.mi-chat-usage:focus-visible {
   display: grid;
   place-items: center;
   color: var(--ink-2);
+}
+.mi-chat-tool-chevron svg {
+  transition: transform 0.2s ease-out;
 }
 .mi-chat-tool-chevron.is-open svg {
   transform: rotate(90deg);
@@ -834,26 +881,57 @@ button.mi-chat-usage:focus-visible {
 .mi-chat-diff-counts .is-removed {
   color: var(--danger);
 }
-.mi-chat-tool-card {
-  overflow: hidden;
-  border-radius: 10px;
-  background: var(--surface);
-  box-shadow:
-    var(--surface-shadow),
-    inset 0 0 0 1px var(--surface-edge);
-}
 .mi-chat-tool-head {
   all: unset;
   box-sizing: border-box;
   cursor: pointer;
   width: 100%;
-  height: 36px;
-  padding: 0 12px;
+  height: 28px;
+  padding: 0 6px;
   display: flex;
   align-items: center;
   gap: 8px;
+  border-radius: 6px;
   font-size: 12px;
-  border-bottom: 1px solid var(--line);
+  transition:
+    height 0.2s ease-out,
+    padding 0.2s ease-out;
+}
+.mi-chat-tool-head:disabled {
+  cursor: default;
+}
+.mi-chat-tool:not(.is-open) .mi-chat-tool-head:hover:not(:disabled) {
+  background: var(--hover);
+}
+.mi-chat-tool.is-open .mi-chat-tool-head {
+  height: 36px;
+  padding: 0 12px;
+}
+/* The detail: from no height to its own, under the header's line. */
+.mi-chat-tool-body {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows 0.2s ease-out;
+}
+.mi-chat-tool.is-open .mi-chat-tool-body {
+  grid-template-rows: 1fr;
+}
+.mi-chat-tool-body-inner {
+  min-height: 0;
+  overflow: hidden;
+  border-top: 1px solid var(--line);
+}
+@media (prefers-reduced-motion: reduce) {
+  .mi-chat-tool,
+  .mi-chat-tool::before,
+  .mi-chat-tool-head,
+  .mi-chat-tool-body,
+  .mi-chat-tool-chevron svg {
+    transition: none;
+  }
+  .mi-chat-tools-earlier {
+    animation: none;
+  }
 }
 .mi-chat-tool-command {
   margin: 0;
@@ -1468,6 +1546,23 @@ button.mi-chat-usage:focus-visible {
   display: flex;
   flex-direction: column;
   border-left: 1px solid var(--line);
+}
+/* Its place beside the thread: from nothing to its width (300 and its rule) as the thread narrows,
+   the panel hanging from the place's left edge, so it slides in from the right edge. */
+.mi-chat-links-slot {
+  flex: 0 0 0px;
+  min-height: 0;
+  display: flex;
+  overflow: hidden;
+  transition: flex-basis 0.2s ease-out;
+}
+.mi-chat-links-slot.is-open {
+  flex-basis: 301px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .mi-chat-links-slot {
+    transition: none;
+  }
 }
 .mi-chat-links-head {
   flex: none;

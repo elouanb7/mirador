@@ -29,13 +29,22 @@ struct GeneralTab: View {
     @FocusState private var isShortcutFocused: Bool
 
     var body: some View {
-        ControlSection(title: "Apparence") {
+        ControlSection(title: tr("Langue")) {
+            SettingsPanel {
+                SettingsRow {
+                    SettingText(SettingsIndex.language)
+                    LanguagePicker(selection: settings.language) { code in edit { $0.language = code } }
+                }
+                .settingsAnchor(.language)
+            }
+        }
+        ControlSection(title: tr("Apparence")) {
             SettingsPanel {
                 SettingsRow {
                     SettingText(SettingsIndex.appearance)
                     SegmentedControl(
                         label: SettingsIndex.appearance.title,
-                        options: [(.auto, "Auto"), (.light, "Clair"), (.dark, "Sombre")],
+                        options: [(.auto, tr("Auto")), (.light, tr("Clair")), (.dark, tr("Sombre"))],
                         selection: settings.appearance
                     ) { value in edit { $0.appearance = value } }
                 }
@@ -44,16 +53,23 @@ struct GeneralTab: View {
                     SettingText(SettingsIndex.glass)
                     SegmentedControl(
                         label: SettingsIndex.glass.title,
-                        options: [(false, "Barres seulement"), (true, "Aussi le contenu")],
+                        options: [(false, tr("Barres seulement")), (true, tr("Aussi le contenu"))],
                         selection: settings.glassContent
                     ) { value in edit { $0.glassContent = value } }
                 }
                 .settingsAnchor(.glass)
                 SettingsRow {
                     SettingText(SettingsIndex.signalColor)
-                    SwatchPicker(swatches: swatches, selectedHex: selectedSwatchHex) { swatch in
+                    SwatchPicker(
+                        swatches: swatches,
+                        selectedHex: selectedSwatchHex,
+                        onSelectSystem: { edit { $0.followSystemAccent = true } }
+                    ) { swatch in
                         // The first swatch is the charter's orange: choosing it stores no color.
-                        edit { $0.signalColor = swatch == swatches.first ? nil : swatch.hex }
+                        edit {
+                            $0.signalColor = swatch == swatches.first ? nil : swatch.hex
+                            $0.followSystemAccent = false
+                        }
                     }
                 }
                 .settingsAnchor(.signalColor)
@@ -61,25 +77,26 @@ struct GeneralTab: View {
                     SettingText(SettingsIndex.allowButtonStyle)
                     SegmentedControl(
                         label: SettingsIndex.allowButtonStyle.title,
-                        options: [(.color, "Couleur"), (.ink, "Encre")],
+                        options: [(.color, tr("Couleur")), (.ink, tr("Encre"))],
                         selection: settings.allowButtonStyle
                     ) { value in edit { $0.allowButtonStyle = value } }
                 }
                 .settingsAnchor(.allowButtonStyle)
                 VStack(alignment: .leading, spacing: 10) {
-                    Text("Aperçu")
+                    Text(tr("Aperçu"))
                         .font(.system(size: 12))
                         .foregroundStyle(Palette.ink3)
                     ColorIllustration()
-                        // Redrawn with the chosen color and button style.
-                        .id("\(settings.signalColor ?? "")-\(settings.allowButtonStyle)")
+                        // Redrawn with the chosen color and button style, and with the Mac's
+                        // accent when « Couleur » follows it (the accent the core derived).
+                        .id("\(settings.signalColor ?? "")-\(settings.followSystemAccent)-\(settings.allowButtonStyle)-\(ThemeState.shared.accent?.light.signal ?? "")")
                 }
                 .padding(.top, 14)
                 .padding(.horizontal, Theme.Space.s4)
                 .padding(.bottom, Theme.Space.s4)
             }
         }
-        ControlSection(title: "Fenêtre") {
+        ControlSection(title: tr("Fenêtre")) {
             SettingsPanel {
                 SettingsRow {
                     SettingText(SettingsIndex.sidebarHideIdle)
@@ -90,7 +107,7 @@ struct GeneralTab: View {
                 .settingsAnchor(.sidebarHideIdle)
             }
         }
-        ControlSection(title: "Sur le Mac") {
+        ControlSection(title: tr("Sur le Mac")) {
             SettingsPanel {
                 SettingsRow {
                     SettingText(SettingsIndex.dockIcon)
@@ -118,8 +135,10 @@ struct GeneralTab: View {
         }
     }
 
+    /// nil: the Mac's accent (« Couleur d’accent du Mac »).
     private var selectedSwatchHex: String? {
-        (settings.signalColor ?? swatches.first?.hex)?.lowercased()
+        if settings.followSystemAccent { return nil }
+        return (settings.signalColor ?? swatches.first?.hex)?.lowercased()
     }
 
     // MARK: Login
@@ -128,11 +147,11 @@ struct GeneralTab: View {
         SettingsRow {
             SettingText(
                 SettingsIndex.launchAtLogin,
-                subtitle: loginNeedsApproval ? "macOS attend une autorisation dans Réglages Système" : nil,
+                subtitle: loginNeedsApproval ? tr("macOS attend une autorisation dans Réglages Système") : nil,
                 error: loginError
             )
             if loginNeedsApproval {
-                Button("Autoriser dans Réglages Système") { LaunchAtLogin.openSettings() }
+                Button(tr("Autoriser dans Réglages Système")) { LaunchAtLogin.openSettings() }
                     .buttonStyle(.window(.secondary, size: .sm))
                     .fixedSize()
             }
@@ -164,7 +183,7 @@ struct GeneralTab: View {
             SettingText(SettingsIndex.globalShortcut, error: shortcutError)
             if isEditingShortcut {
                 HStack(spacing: Theme.Space.s2) {
-                    TextField("Raccourci global", text: $shortcutText, prompt: Text("⌃⌥Espace"))
+                    TextField(tr("Raccourci global"), text: $shortcutText, prompt: Text(tr("⌃⌥Espace")))
                         .textFieldStyle(.plain)
                         .font(.system(size: 12, design: .monospaced))
                         .focused($isShortcutFocused)
@@ -178,9 +197,9 @@ struct GeneralTab: View {
                             RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous)
                                 .strokeBorder(Palette.fieldBorder, lineWidth: 0.5)
                         )
-                    Button("Annuler", action: cancelShortcut)
+                    Button(tr("Annuler"), action: cancelShortcut)
                         .buttonStyle(.window(.quiet, size: .sm))
-                    Button("Enregistrer", action: saveShortcut)
+                    Button(tr("Enregistrer"), action: saveShortcut)
                         .buttonStyle(.window(.secondary, size: .sm))
                 }
                 .fixedSize()
@@ -190,8 +209,8 @@ struct GeneralTab: View {
                         ShortcutKeyCaps(shortcut: settings.globalShortcut)
                     }
                     .buttonStyle(.plain)
-                    .help("Modifier le raccourci")
-                    Button("Modifier", action: editShortcut)
+                    .help(tr("Modifier le raccourci"))
+                    Button(tr("Modifier"), action: editShortcut)
                         .buttonStyle(.window(.quiet, size: .sm))
                 }
                 .fixedSize()
@@ -214,7 +233,7 @@ struct GeneralTab: View {
         let text = shortcutText.trimmingCharacters(in: .whitespaces)
         // macOS refuses hot keys whose only modifiers are ⌥ or ⌥⇧ (see `GlobalShortcut`).
         guard let keys = GlobalShortcut.parse(text), keys.modifiers & UInt32(controlKey | cmdKey) != 0 else {
-            shortcutError = "Raccourci non reconnu. Exemples : ⌃⌥Espace, ⌘⇧K."
+            shortcutError = tr("Raccourci non reconnu. Exemples : ⌃⌥Espace, ⌘⇧K.")
             isShortcutFocused = true
             return
         }
@@ -225,14 +244,43 @@ struct GeneralTab: View {
 
     /// « ⌃⌥Space » as « ⌃⌥ Espace », the way the charter shows it.
     static func displayed(_ shortcut: String) -> String {
-        if shortcut.isEmpty { return "Aucun" }
+        if shortcut.isEmpty { return tr("Aucun") }
         let key = shortcut.drop { "⌃⌥⇧⌘".contains($0) }
         guard key.trimmingCharacters(in: .whitespaces).lowercased() == "space" else { return shortcut }
-        return shortcut.dropLast(key.count) + " Espace"
+        return shortcut.dropLast(key.count) + " " + tr("Espace")
     }
 
     private func edit(_ body: (inout SettingsView) -> Void) {
         change(settings, onChange, body)
+    }
+}
+
+/// « Langue » : « Système » (`language` nil: the Mac's language, English when Mirador does not
+/// speak it), then the languages Mirador speaks, each in its own name. A menu past four.
+private struct LanguagePicker: View {
+    let selection: String?
+    let onSelect: (String?) -> Void
+
+    @Environment(\.drawsFieldsAsText) private var drawsFieldsAsText
+
+    /// The core's list, the names as they are (« Français », « English »).
+    private static let languages = interfaceLanguages()
+
+    var body: some View {
+        let options: [(value: String?, title: String)] =
+            [(nil, tr("Système"))] + Self.languages.map { (value: $0.code as String?, title: $0.name) }
+        if options.count <= 4 || drawsFieldsAsText {
+            SegmentedControl(label: SettingsIndex.language.title, options: options, selection: selection, onSelect: onSelect)
+        } else {
+            Picker(SettingsIndex.language.title, selection: Binding(get: { selection }, set: { onSelect($0) })) {
+                ForEach(options.indices, id: \.self) { index in
+                    Text(options[index].title).tag(options[index].value)
+                }
+            }
+            .labelsHidden()
+            .pickerStyle(.menu)
+            .fixedSize()
+        }
     }
 }
 
@@ -254,7 +302,7 @@ struct NotchTab: View {
     private static let sounds = notchSounds()
 
     var body: some View {
-        ControlSection(title: "Encoche") {
+        ControlSection(title: tr("Encoche")) {
             SettingsPanel {
                 SettingsRow {
                     SettingText(SettingsIndex.notchHover)
@@ -280,7 +328,7 @@ struct NotchTab: View {
                     SettingText(SettingsIndex.notchSound)
                     SegmentedControl(
                         label: SettingsIndex.notchSound.title,
-                        options: [("", "Aucun")] + Self.sounds.map { ($0, $0) },
+                        options: [("", tr("Aucun"))] + Self.sounds.map { ($0, $0) },
                         selection: settings.notchSound ? settings.notchSoundName : ""
                     ) { name in
                         if !name.isEmpty, !isPreview { playSound(name) }
@@ -302,12 +350,26 @@ struct NotchTab: View {
                 .settingsAnchor(.notchCards)
                 NotchIllustration(
                     cards: cards,
-                    opening: settings.notchOpenOnHover ? "S’ouvre après \(Self.seconds(delay)) de survol" : "S’ouvre d’un clic",
-                    sound: settings.notchSound ? "son \(settings.notchSoundName)" : "sans son"
+                    opening: settings.notchOpenOnHover ? tr("S’ouvre après \(Self.seconds(delay)) de survol") : tr("S’ouvre d’un clic"),
+                    sound: settings.notchSound ? tr("son \(settings.notchSoundName)") : tr("sans son")
                 )
                 .padding(.top, 14)
                 .padding(.horizontal, Theme.Space.s4)
                 .padding(.bottom, 20)
+            }
+        }
+        ControlSection(title: tr("Autorisations dans l’éditeur")) {
+            VStack(alignment: .leading, spacing: Theme.Space.s3) {
+                SettingsPanel {
+                    SettingsRow {
+                        SettingText(SettingsIndex.notchRaiseEditor)
+                        SettingsSwitch(label: SettingsIndex.notchRaiseEditor.title, isOn: settings.raiseEditorForPrompts) { isOn in
+                            edit { $0.raiseEditorForPrompts = isOn }
+                        }
+                    }
+                    .settingsAnchor(.notchRaiseEditor)
+                }
+                HelpText(tr("En mode auto, Claude Code reprend parfois une autorisation et l’affiche dans l’éditeur : Mirador ne peut plus la donner. Sa carte montre alors la commande et « Ouvrir dans Cursor », sans Autoriser ni Refuser. Activé, ce réglage fait aussi passer devant la fenêtre de l’éditeur de la session dès que la carte arrive ; il ne répond jamais à sa place."))
             }
         }
     }
@@ -315,10 +377,11 @@ struct NotchTab: View {
     private var delay: Int { Int(settings.notchHoverDelayMs).clamped(to: Self.delayRange) }
     private var cards: Int { Int(settings.notchCards).clamped(to: Self.cardRange) }
 
-    /// 400 → « 0,4 s ».
+    /// 400 → « 0,4 s » (« 0.4 s » in English).
     static func seconds(_ milliseconds: Int) -> String {
         let tenths = (milliseconds + 50) / 100
-        return "\(tenths / 10),\(tenths % 10) s"
+        let value = (Double(tenths) / 10).formatted(.number.precision(.fractionLength(1)).locale(Localizer.shared.locale))
+        return "\(value) s"
     }
 
     private func edit(_ body: (inout SettingsView) -> Void) {
@@ -340,12 +403,9 @@ struct CursorTab: View {
     @State private var screenRecordingAllowed = ScreenRecording.isAllowed
     @State private var accessibilityAllowed = WindowRaiser.isTrusted
 
-    private static let accessibilityMissing =
-        "Accessibilité non autorisée. À autoriser dans Réglages Système › Confidentialité et sécurité › Accessibilité."
-
     var body: some View {
-        ControlSection(title: "Éditeurs") {
-            Button("Relancer la configuration") {
+        ControlSection(title: tr("Éditeurs")) {
+            Button(tr("Relancer la configuration")) {
                 change(settings, onChange) { $0.setupDone = false }
             }
             .buttonStyle(.window(.quiet, size: .sm))
@@ -363,10 +423,10 @@ struct CursorTab: View {
                         $0.editor = main
                     }
                 }
-                HelpText("Les fenêtres des éditeurs cochés ont leur vignette et passent devant sur « Ouvrir ». Un workspace s’ouvre dans l’éditeur de sa dernière session.")
+                HelpText(tr("Les fenêtres des éditeurs cochés ont leur vignette et passent devant sur « Ouvrir ». Un workspace s’ouvre dans l’éditeur de sa dernière session."))
             }
         }
-        ControlSection(title: "Fenêtres") {
+        ControlSection(title: tr("Fenêtres")) {
             VStack(alignment: .leading, spacing: Theme.Space.s3) {
                 SettingsPanel {
                     SettingsRow {
@@ -384,12 +444,12 @@ struct CursorTab: View {
                     PermissionWarning(text: thumbnailsError, action: ScreenRecording.openSystemSettings)
                 }
                 if let followUpError {
-                    PermissionWarning(text: followUpError, action: Self.openAccessibilitySettings)
+                    PermissionWarning(text: followUpError, action: WindowRaiser.openSystemSettings)
                 }
-                HelpText("Les vignettes se rafraîchissent toutes les 2 s tant que Mirador est à l’écran, jamais sinon ; elles demandent l’autorisation d’enregistrer l’écran. Le message de suivi ajoute un champ « Message à Claude » sous chaque session lancée dans un éditeur de la famille VS Code : le texte est collé dans la conversation, puis envoyé, seulement sur un clic sur « Envoyer ». Il demande l’autorisation d’Accessibilité.")
+                HelpText(tr("Les vignettes se rafraîchissent toutes les 2 s tant que Mirador est à l’écran, jamais sinon ; elles demandent l’autorisation d’enregistrer l’écran. Le message de suivi ajoute un champ « Message à Claude » sous chaque session lancée dans un éditeur de la famille VS Code : le texte est collé dans la conversation, puis envoyé, seulement sur un clic sur « Envoyer ». Il demande l’autorisation « \(WindowRaiser.permissionName) »."))
             }
         }
-        ControlSection(title: "Sans éditeur") {
+        ControlSection(title: tr("Sans éditeur")) {
             VStack(alignment: .leading, spacing: Theme.Space.s3) {
                 SettingsPanel {
                     SettingsRow {
@@ -400,7 +460,7 @@ struct CursorTab: View {
                     }
                     .settingsAnchor(.hostedSessions)
                 }
-                HelpText("Le chat propose « Lancer dans Mirador » à côté de l’éditeur : Claude Code, celui installé sur ce Mac, démarre dans le projet, dans un terminal que Mirador garde pour lui ; la conversation se suit et se poursuit dans le chat. Mirador n’écrit dans ce terminal que les messages envoyés depuis le chat, et les touches des boutons cliqués. Ces sessions s’arrêtent quand Mirador quitte ; « Reprendre dans Cursor » arrête la session puis rouvre sa conversation dans l’éditeur.")
+                HelpText(tr("Le chat propose « Lancer dans Mirador » à côté de l’éditeur : Claude Code, celui installé sur ce Mac, démarre dans le projet, dans un terminal que Mirador garde pour lui ; la conversation se suit et se poursuit dans le chat. Mirador n’écrit dans ce terminal que les messages envoyés depuis le chat, et les touches des boutons cliqués. Ces sessions s’arrêtent quand Mirador quitte ; « Reprendre dans Cursor » arrête la session puis rouvre sa conversation dans l’éditeur."))
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
@@ -414,7 +474,7 @@ struct CursorTab: View {
     }
 
     private var followUpError: String? {
-        settings.followUpMessages && !accessibilityAllowed ? Self.accessibilityMissing : nil
+        settings.followUpMessages && !accessibilityAllowed ? WindowRaiser.missingMessage : nil
     }
 
     /// Turning it on asks for the screen recording permission, on this click only.
@@ -428,12 +488,6 @@ struct CursorTab: View {
         if isOn, !WindowRaiser.isTrusted { WindowRaiser.requestTrust() }
         accessibilityAllowed = WindowRaiser.isTrusted
         change(settings, onChange) { $0.followUpMessages = isOn }
-    }
-
-    private static func openAccessibilitySettings() {
-        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
-            NSWorkspace.shared.open(url)
-        }
     }
 }
 
@@ -456,13 +510,13 @@ struct WorkspacesTab: View {
     var oneOffActions = OneOffSettingsActions()
 
     var body: some View {
-        ControlSection(title: "Affichés", count: workspaces.isEmpty ? nil : workspaces.count) {
+        ControlSection(title: tr("Affichés"), count: workspaces.isEmpty ? nil : workspaces.count) {
             SettingsDetectButton(isDetecting: isDetecting, action: onDetect)
         } content: {
             VStack(alignment: .leading, spacing: Theme.Space.s3) {
                 SettingsPanel {
                     if workspaces.isEmpty {
-                        SettingsPanelNote(text: "Aucun workspace détecté. Une nouvelle détection peut en trouver.")
+                        SettingsPanelNote(text: tr("Aucun workspace détecté. Une nouvelle détection peut en trouver."))
                     } else {
                         ForEach(sortedWorkspaces, id: \.id) { workspace in
                             workspaceRow(workspace)
@@ -471,18 +525,18 @@ struct WorkspacesTab: View {
                     }
                 }
                 .settingsAnchor(.workspacesShown, isList: true)
-                HelpText("Mirador lit les dossiers récents de Cursor et de Claude Code, et les fichiers .code-workspace. Un workspace épinglé reste en tête de la barre latérale ; un workspace masqué disparaît des listes et ses sessions vont au workspace qui le contient.")
+                HelpText(tr("Mirador lit les dossiers récents de Cursor et de Claude Code, et les fichiers .code-workspace. Un workspace épinglé reste en tête de la barre latérale ; un workspace masqué disparaît des listes et ses sessions vont au workspace qui le contient."))
             }
         }
-        ControlSection(title: "Masqués", count: setAside.isEmpty ? nil : setAside.count) {
+        ControlSection(title: tr("Masqués"), count: setAside.isEmpty ? nil : setAside.count) {
             VStack(alignment: .leading, spacing: Theme.Space.s3) {
                 SettingsPanel {
                     if setAside.isEmpty {
-                        SettingsPanelNote(text: "Aucun workspace masqué.")
+                        SettingsPanelNote(text: tr("Aucun workspace masqué."))
                     } else {
                         ForEach(setAside, id: \.id) { workspace in
                             WorkspaceSettingsRow(workspace: workspace) {
-                                Button("Afficher") { onRestore(workspace.id) }
+                                Button(tr("Afficher")) { onRestore(workspace.id) }
                                     .buttonStyle(.window(.secondary, size: .sm))
                                     .fixedSize()
                             }
@@ -503,7 +557,7 @@ struct WorkspacesTab: View {
     private var sortedWorkspaces: [WorkspaceView] {
         workspaces.sorted { lhs, rhs in
             if lhs.pinned != rhs.pinned { return lhs.pinned }
-            return lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending
+            return lhs.name.compare(rhs.name, options: [.caseInsensitive, .numeric], locale: Localizer.shared.locale) == .orderedAscending
         }
     }
 
@@ -513,13 +567,13 @@ struct WorkspacesTab: View {
                 Button {
                     onSetPinned(workspace.id, !workspace.pinned)
                 } label: {
-                    Label(workspace.pinned ? "Désépingler" : "Épingler", systemImage: workspace.pinned ? "pin.fill" : "pin")
+                    Label(workspace.pinned ? tr("Désépingler") : tr("Épingler"), systemImage: workspace.pinned ? "pin.fill" : "pin")
                         .labelStyle(.iconOnly)
                 }
                 .buttonStyle(.window(.secondary, size: .sm))
-                .help(workspace.pinned ? "Désépingler" : "Épingler en tête de la barre latérale")
-                .accessibilityLabel(workspace.pinned ? "Désépingler" : "Épingler")
-                Button("Masquer") { onIgnore(workspace.id) }
+                .help(workspace.pinned ? tr("Désépingler") : tr("Épingler en tête de la barre latérale"))
+                .accessibilityLabel(workspace.pinned ? tr("Désépingler") : tr("Épingler"))
+                Button(tr("Masquer")) { onIgnore(workspace.id) }
                     .buttonStyle(.window(.secondary, size: .sm))
             }
             .fixedSize()
@@ -564,13 +618,13 @@ private struct OneOffFoldersSection: View {
     let actions: OneOffSettingsActions
 
     var body: some View {
-        ControlSection(title: "Dossiers ponctuels", count: settings.folders.isEmpty ? nil : settings.folders.count) {
+        ControlSection(title: tr("Dossiers ponctuels"), count: settings.folders.isEmpty ? nil : settings.folders.count) {
             VStack(alignment: .leading, spacing: Theme.Space.s3) {
                 SettingsPanel {
                     scratchRow
                         .settingsAnchor(.scratchFolder)
                     if settings.folders.isEmpty {
-                        SettingsPanelNote(text: "Aucun dossier. « Toujours ponctuel dans ce dossier », sur une session de « Non classé », en ajoute un.")
+                        SettingsPanelNote(text: tr("Aucun dossier. « Toujours ponctuel dans ce dossier », sur une session de « Non classé », en ajoute un."))
                     } else {
                         ForEach(settings.folders, id: \.path) { folder in
                             folderRow(folder)
@@ -585,7 +639,7 @@ private struct OneOffFoldersSection: View {
                         .foregroundStyle(Palette.danger)
                         .padding(.horizontal, 4)
                 }
-                HelpText("Une session lancée dans un de ces dossiers, pas dans ses sous-dossiers, est ponctuelle : elle quitte « Non classé » sans workspace, et ses demandes arrivent toujours dans l’encoche. Un workspace qui couvre le dossier l’emporte.")
+                HelpText(tr("Une session lancée dans un de ces dossiers, pas dans ses sous-dossiers, est ponctuelle : elle quitte « Non classé » sans workspace, et ses demandes arrivent toujours dans l’encoche. Un workspace qui couvre le dossier l’emporte."))
             }
         }
     }
@@ -594,17 +648,17 @@ private struct OneOffFoldersSection: View {
         SettingsRow {
             SettingsRowText(
                 title: SettingsIndex.scratchFolder.title,
-                subtitle: settings.scratchIsDefault ? "\(settings.scratchFolder) · par défaut" : settings.scratchFolder,
+                subtitle: settings.scratchIsDefault ? tr("\(settings.scratchFolder) · par défaut") : settings.scratchFolder,
                 subtitleLines: 1)
             HStack(spacing: Theme.Space.s2) {
                 if !settings.scratchIsDefault {
-                    Button("Par défaut") { actions.setScratch(nil) }
+                    Button(tr("Par défaut")) { actions.setScratch(nil) }
                         .buttonStyle(.window(.quiet, size: .sm))
-                        .help("Revenir à \(settings.defaultScratchFolder)")
+                        .help(tr("Revenir à \(settings.defaultScratchFolder)"))
                 }
-                Button("Choisir…", action: chooseScratch)
+                Button(tr("Choisir…"), action: chooseScratch)
                     .buttonStyle(.window(.secondary, size: .sm))
-                    .help("Le dossier où « Sans workspace » lance une conversation")
+                    .help(tr("Le dossier où « Sans workspace » lance une conversation"))
             }
             .fixedSize()
         }
@@ -622,11 +676,11 @@ private struct OneOffFoldersSection: View {
                 .lineLimit(1)
                 .truncationMode(.middle)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            Button("Retirer") { actions.remove(folder.path) }
+            Button(tr("Retirer")) { actions.remove(folder.path) }
                 .buttonStyle(.window(.secondary, size: .sm))
                 .fixedSize()
-                .help("Ses sessions reviennent dans « Non classé »")
-                .accessibilityLabel("Retirer \(folder.label)")
+                .help(tr("Ses sessions reviennent dans « Non classé »"))
+                .accessibilityLabel(tr("Retirer \(folder.label)"))
         }
     }
 
@@ -637,8 +691,8 @@ private struct OneOffFoldersSection: View {
         panel.canChooseDirectories = true
         panel.canCreateDirectories = true
         panel.allowsMultipleSelection = false
-        panel.prompt = "Choisir"
-        panel.message = "Le dossier où « Sans workspace » lance une conversation"
+        panel.prompt = tr("Choisir")
+        panel.message = tr("Le dossier où « Sans workspace » lance une conversation")
         let choose = actions.setScratch
         let handle: (NSApplication.ModalResponse) -> Void = { response in
             if response == .OK, let url = panel.url { choose(url.path) }
@@ -661,10 +715,10 @@ private struct SettingsDetectButton: View {
             if isDetecting {
                 HStack(spacing: 6) {
                     BusyIndicator()
-                    Text("Lecture…")
+                    Text(tr("Lecture…"))
                 }
             } else {
-                Label("Détecter les workspaces", systemImage: "arrow.clockwise")
+                Label(tr("Détecter les workspaces"), systemImage: "arrow.clockwise")
             }
         }
         .buttonStyle(.window(.secondary, size: .sm))
@@ -690,6 +744,11 @@ struct IntegrationsTab: View {
     /// For « Quotas demandés à Claude Code ».
     var settings: SettingsView?
     var onChange: (SettingsView) -> Void = { _ in }
+    /// « Suivi des tâches dans STATUS.md » (StatusRuleViews.swift).
+    var statusRule: StatusRuleView?
+    var statusRuleError: String?
+    var showsRuleText = false
+    var onStatusRule: (SettingsConfirmation) -> Void = { _ in }
 
     var body: some View {
         ControlSection(title: "Claude Code") {
@@ -700,15 +759,15 @@ struct IntegrationsTab: View {
                             .settingsAnchor(.claudeCode)
                         if canConnect(status), !status.otherApps.isEmpty {
                             CheckboxRow(
-                                title: "Retirer les hooks de : \(status.otherApps.joined(separator: ", "))",
-                                subtitle: "Ces apps reçoivent aussi les demandes de Claude Code",
+                                title: tr("Retirer les hooks de : \(status.otherApps.joined(separator: ", "))"),
+                                subtitle: tr("Ces apps reçoivent aussi les demandes de Claude Code"),
                                 isOn: $removeOtherApps
                             )
                         }
                         if canConnect(status), !status.foreignNotifications.isEmpty {
                             CheckboxRow(
-                                title: "Remplacer le hook de notification actuel",
-                                subtitle: "Mirador prévient déjà quand Claude attend une réponse",
+                                title: tr("Remplacer le hook de notification actuel"),
+                                subtitle: tr("Mirador prévient déjà quand Claude attend une réponse"),
                                 commands: status.foreignNotifications,
                                 isOn: $replaceNotifications
                             )
@@ -725,14 +784,15 @@ struct IntegrationsTab: View {
                         }
                     } else {
                         SettingsRow {
-                            SettingText(title: "Claude Code", subtitle: "Mirador ne peut pas lire les réglages de Claude Code pour l’instant")
+                            SettingText(title: "Claude Code", subtitle: tr("Mirador ne peut pas lire les réglages de Claude Code pour l’instant"))
                         }
                         .settingsAnchor(.claudeCode)
                     }
                 }
-                HelpText("Mirador ne modifie les réglages de Claude Code qu’après un clic, et toujours après une copie settings.json.bak. Pour les quotas, Mirador lance Claude Code sans message, sans hook ni serveur MCP, et lit sa réponse à « get_usage » : toutes les 2 min pendant le travail, toutes les 20 min sinon. Aucun identifiant du compte n’est lu.")
+                HelpText(tr("Mirador ne modifie les réglages de Claude Code qu’après un clic, et toujours après une copie settings.json.bak. Pour les quotas, Mirador lance Claude Code sans message, sans hook ni serveur MCP, et lit sa réponse à « get_usage » : toutes les 2 min pendant le travail, toutes les 20 min sinon. Aucun identifiant du compte n’est lu."))
             }
         }
+        StatusRuleSection(rule: statusRule, error: statusRuleError, showsText: showsRuleText, onAction: onStatusRule)
         ControlSection(title: "Linear") {
             SettingsPanel {
                 LinearConnectionRow(status: linear, onOpenKey: onOpenLinearKey)
@@ -777,12 +837,12 @@ struct IntegrationsTab: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             HStack(spacing: Theme.Space.s2) {
                 if status.installed {
-                    Button("Déconnecter") { onDisconnect(.disconnect(settingsPath: status.settingsPath)) }
+                    Button(tr("Déconnecter")) { onDisconnect(.disconnect(settingsPath: status.settingsPath)) }
                         .buttonStyle(.window(.secondary, size: .sm))
                         .disabled(!status.readable)
                 }
                 if canConnect(status) {
-                    Button(status.installed ? "Mettre à jour" : "Connecter Claude Code") {
+                    Button(status.installed ? tr("Mettre à jour") : tr("Connecter Claude Code")) {
                         onConnect(.connect(options(status)))
                     }
                     .buttonStyle(.window(.ink, size: .sm))
@@ -841,20 +901,22 @@ struct AllowRulesTab: View {
     /// Group title → rows shown, for « Afficher les … autres ».
     @State private var shown: [String: Int] = [:]
     @Environment(\.drawsFieldsAsText) private var drawsFieldsAsText
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private static let pageSize = 60
 
     var body: some View {
         ControlSection(title: SettingsIndex.allowRules.title, count: rules.flatMap { $0.isEmpty ? nil : $0.count }) {
             if let rules, !rules.isEmpty {
-                Text(Set(rules.map(\.file)).count == 1 ? "1 fichier" : "\(Set(rules.map(\.file)).count) fichiers")
+                let files = Set(rules.map(\.file)).count
+                Text(tr(files, one: "\(files) fichier", other: "\(files) fichiers"))
             }
         } content: {
             VStack(alignment: .leading, spacing: Theme.Space.s3) {
                 if let rules {
                     if rules.isEmpty {
                         SettingsPanel {
-                            SettingsPanelNote(text: "Aucune règle.")
+                            SettingsPanelNote(text: tr("Aucune règle."))
                         }
                         .settingsAnchor(.allowRules, isList: true)
                     } else {
@@ -862,7 +924,7 @@ struct AllowRulesTab: View {
                         let groups = Self.groups(of: rules, filter: filter)
                         if groups.isEmpty {
                             SettingsPanel {
-                                SettingsPanelNote(text: "Aucune règle ne correspond.")
+                                SettingsPanelNote(text: tr("Aucune règle ne correspond."))
                             }
                         } else {
                             ForEach(Array(groups.enumerated()), id: \.element.title) { index, group in
@@ -873,17 +935,17 @@ struct AllowRulesTab: View {
                     }
                 } else {
                     SettingsPanel {
-                        SettingsPanelNote(text: "Lecture des règles…", isBusy: true)
+                        SettingsPanelNote(text: tr("Lecture des règles…"), isBusy: true)
                     }
                 }
-                HelpText("Claude Code ne demande plus d’autorisation pour ces commandes.\nTous les projets : ~/.claude/settings.json ; un projet : son .claude/settings.local.json.")
+                HelpText(tr("Claude Code ne demande plus d’autorisation pour ces commandes.\nTous les projets : ~/.claude/settings.json ; un projet : son .claude/settings.local.json."))
             }
         }
     }
 
     // MARK: Filter
 
-    private static let filterPrompt = "Filtrer les règles"
+    private static var filterPrompt: String { tr("Filtrer les règles") }
 
     private var filterField: some View {
         HStack(spacing: 6) {
@@ -901,7 +963,7 @@ struct AllowRulesTab: View {
                     .font(.bodyText)
                     .foregroundStyle(Palette.ink)
                     .onExitCommand { filter = "" }
-                    .accessibilityLabel("Filtrer les règles")
+                    .accessibilityLabel(tr("Filtrer les règles"))
             }
             if !filter.isEmpty {
                 Button {
@@ -912,8 +974,8 @@ struct AllowRulesTab: View {
                         .foregroundStyle(Palette.ink3)
                 }
                 .buttonStyle(.plain)
-                .help("Effacer")
-                .accessibilityLabel("Effacer le filtre")
+                .help(tr("Effacer"))
+                .accessibilityLabel(tr("Effacer le filtre"))
             }
         }
         .padding(.horizontal, 10)
@@ -938,10 +1000,14 @@ struct AllowRulesTab: View {
         let visible = group.rules.prefix(limit)
         return VStack(alignment: .leading, spacing: 0) {
             Button {
-                if expanded.contains(group.title) {
-                    expanded.remove(group.title)
-                } else {
-                    expanded.insert(group.title)
+                // The card grows with its rows, the chevron turns: short, at once with « Réduire
+                // les animations ».
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) {
+                    if expanded.contains(group.title) {
+                        expanded.remove(group.title)
+                    } else {
+                        expanded.insert(group.title)
+                    }
                 }
             } label: {
                 HStack(spacing: Theme.Space.s3) {
@@ -962,8 +1028,8 @@ struct AllowRulesTab: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("\(group.title), \(group.total) règles")
-            .accessibilityHint(isOpen ? "Replie la liste" : "Déplie la liste")
+            .accessibilityLabel(tr(group.total, one: "\(group.title), \(group.total) règle", other: "\(group.title), \(group.total) règles"))
+            .accessibilityHint(isOpen ? tr("Replie la liste") : tr("Déplie la liste"))
 
             if isOpen {
                 LazyVStack(alignment: .leading, spacing: 0) {
@@ -981,7 +1047,7 @@ struct AllowRulesTab: View {
                         Button {
                             shown[group.title] = limit + Self.pageSize * 4
                         } label: {
-                            Text(rest == 1 ? "Afficher la dernière règle" : "Afficher les \(rest) autres règles")
+                            Text(tr(rest, one: "Afficher la dernière règle", other: "Afficher les \(rest) autres règles"))
                                 .font(.system(size: 12))
                                 .foregroundStyle(Palette.ink2)
                                 .frame(maxWidth: .infinity, minHeight: 36)
@@ -1028,7 +1094,7 @@ struct AllowRulesTab: View {
             let left = lhs.rules.first?.project == nil ? 0 : 1
             let right = rhs.rules.first?.project == nil ? 0 : 1
             if left != right { return left < right }
-            return lhs.title.localizedStandardCompare(rhs.title) == .orderedAscending
+            return lhs.title.compare(rhs.title, options: [.caseInsensitive, .numeric], locale: Localizer.shared.locale) == .orderedAscending
         }
     }
 
@@ -1042,7 +1108,7 @@ struct AllowRulesTab: View {
             let home = NSHomeDirectory()
             return file.hasPrefix(home) ? "~" + file.dropFirst(home.count) : file
         }
-        return "\(files.count) fichiers"
+        return tr(files.count, one: "\(files.count) fichier", other: "\(files.count) fichiers")
     }
 
     /// « tous les projets » → « Tous les projets ».
@@ -1066,19 +1132,19 @@ struct AllowRulesTab: View {
                 Image(systemName: "trash")
             }
             .buttonStyle(.window(.quiet, size: .sm))
-            .help("Retirer la règle")
-            .accessibilityLabel("Retirer \(rule.rule)")
+            .help(tr("Retirer la règle"))
+            .accessibilityLabel(tr("Retirer \(rule.rule)"))
         }
         .padding(.vertical, 4)
         .padding(.leading, 44)
         .padding(.trailing, 10)
         .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
         .contextMenu {
-            Button("Copier la règle") {
+            Button(tr("Copier la règle")) {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(rule.rule, forType: .string)
             }
-            Button("Retirer la règle…", role: .destructive) { onRemove(rule) }
+            Button(tr("Retirer la règle…"), role: .destructive) { onRemove(rule) }
         }
     }
 }

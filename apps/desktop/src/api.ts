@@ -13,12 +13,13 @@ import type {
   ComposerToken,
   ConversationLinksView,
   ConversationList,
-  DictationSettingView,
   DictationReviewView,
+  DictationSettingView,
   DictationSetupView,
   EditorView,
   HostedSessionView,
   IntegrationStatus,
+  LanguageOption,
   LaunchArg,
   OneOffSettingsView,
   PageSlice,
@@ -31,10 +32,11 @@ import type {
   SlashCommandView,
   SplicedView,
   Swatch,
-  TerminalDialogKind,
+  TaskProgressView,
   TranscriptView,
   WorkspaceFileView,
   WorkspaceView,
+  StatusRuleView,
 } from "./types";
 
 export const api = {
@@ -45,6 +47,7 @@ export const api = {
   allowAlways: (id: number, ruleIndex: number) => invoke<void>("allow_always", { id, ruleIndex }),
   deny: (id: number) => invoke<void>("deny", { id }),
   answerQuestions: (id: number, answers: Record<string, string>) => invoke<void>("answer_questions", { id, answers }),
+  /** « Ouvrir » on a request: its editor, or the chat when Mirador runs its session (decided in Rust). */
   openInEditor: (id: number) => invoke<void>("open_in_editor", { id }),
 
   // Workspaces
@@ -55,6 +58,9 @@ export const api = {
   ignoreWorkspace: (id: number) => invoke<void>("ignore_workspace", { id }),
   restoreWorkspace: (id: number) => invoke<void>("restore_workspace", { id }),
   createWorkspaceForSession: (sessionId: string) => invoke<number>("create_workspace_for_session", { sessionId }),
+  /** The STATUS.md sections a session writes, else the only one nobody is known to write. */
+  sessionTasks: (workspaceId: number, sessionId: string, folder: string) =>
+    invoke<TaskProgressView[]>("session_tasks", { workspaceId, sessionId, folder }),
   // « Ponctuelle » (core `one_off`)
   setSessionOneOff: (sessionId: string, oneOff: boolean) => invoke<void>("set_session_one_off", { sessionId, oneOff }),
   keepFolderOneOff: (sessionId: string) => invoke<string>("keep_folder_one_off", { sessionId }),
@@ -67,6 +73,10 @@ export const api = {
   openWorkspace: (workspaceId: number) => invoke<void>("open_workspace", { workspaceId }),
   detectWorkspaces: () => invoke<void>("detect_workspaces"),
   revealFolder: (folder: string) => invoke<void>("reveal_folder", { folder }),
+  // « Renommer… » and « Épingler » (src-tauri/src/session_naming.rs): each after a click or ↩.
+  /** The name goes into the transcript as Claude Code writes it; the name as written, or the refusal's sentence. */
+  renameSession: (sessionId: string, name: string) => invoke<string>("rename_session", { sessionId, name }),
+  setSessionPinned: (sessionId: string, pinned: boolean) => invoke<void>("set_session_pinned", { sessionId, pinned }),
 
   // Command bar
   suggestProject: (text: string) => invoke<ProjectSuggestion>("suggest_project", { text }),
@@ -77,16 +87,24 @@ export const api = {
   launch: (workspaceId: number, text: string, suggestedId: number | null) =>
     invoke<void>("launch", { workspaceId, text, suggestedId }),
   launchWithoutWorkspace: (text: string) => invoke<void>("launch_without_workspace", { text }),
+  /** « Ouvrir » on a session: its editor, or the chat when Mirador runs it (decided in Rust). */
   openSession: (sessionId: string) => invoke<void>("open_session", { sessionId }),
 
   // Réglages
   updateSettings: (settings: SettingsView) => invoke<void>("update_settings", { settings }),
   swatches: () => invoke<Swatch[]>("signal_swatches"),
+  /** « Langue » : the languages after « Système » (`SettingsView.language` null). */
+  languages: () => invoke<LanguageOption[]>("interface_languages"),
   editors: () => invoke<EditorView[]>("editors"),
   claudeIntegration: () => invoke<IntegrationStatus>("claude_integration"),
   connectClaudeCode: (replaceNotifications: boolean, removeOtherApps: boolean) =>
     invoke<void>("connect_claude_code", { replaceNotifications, removeOtherApps }),
   disconnectClaudeCode: () => invoke<void>("disconnect_claude_code"),
+  /** « Suivi des tâches dans STATUS.md » : reads ~/.claude/CLAUDE.md. */
+  statusRule: () => invoke<StatusRuleView>("status_rule"),
+  /** Writes Mirador's rule (a dated copy first): only after a click and its confirmation. */
+  installStatusRule: () => invoke<StatusRuleView>("install_status_rule"),
+  removeStatusRule: () => invoke<StatusRuleView>("remove_status_rule"),
   allowRules: () => invoke<AllowRuleView[]>("allow_rules"),
   removeAllowRule: (file: string, rule: string) => invoke<void>("remove_allow_rule", { file, rule }),
   replySuggestionSetting: () => invoke<ReplySuggestionSettingView>("reply_suggestion_setting"),
@@ -148,8 +166,9 @@ export const api = {
   hostedSession: (sessionId: string) => invoke<HostedSessionView | null>("hosted_session", { sessionId }),
   sendToHosted: (sessionId: string, text: string) => invoke<void>("send_to_hosted", { sessionId, text }),
   interruptHosted: (sessionId: string) => invoke<void>("interrupt_hosted", { sessionId }),
-  answerHostedDialog: (sessionId: string, kind: TerminalDialogKind, action: number) =>
-    invoke<void>("answer_hosted_dialog", { sessionId, kind, action }),
+  /** A button of a terminal's screen: its key, if the screen `dialogId` still waits, once. */
+  answerHostedDialog: (sessionId: string, dialogId: number, action: number) =>
+    invoke<void>("answer_hosted_dialog", { sessionId, dialogId, action }),
   stopHosted: (sessionId: string) => invoke<void>("stop_hosted", { sessionId }),
   resumeHostedInEditor: (sessionId: string) => invoke<void>("resume_hosted_in_editor", { sessionId }),
 
@@ -186,6 +205,10 @@ export function performRequest(request: RequestView, action: RequestAction): Pro
       return api.answerQuestions(request.id, action.answers);
     case "open":
       return api.openInEditor(request.id);
+    case "terminal":
+      return request.terminal
+        ? api.answerHostedDialog(request.sessionId, request.terminal.id, action.action)
+        : Promise.resolve();
   }
 }
 

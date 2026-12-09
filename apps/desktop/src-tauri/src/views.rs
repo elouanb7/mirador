@@ -13,6 +13,9 @@ pub enum RequestKind {
     Permission,
     Question,
     Notice,
+    /// A session Mirador runs waits on a screen of Claude Code in its terminal: `terminal` has
+    /// its words and its buttons.
+    Terminal,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -112,6 +115,14 @@ pub struct RequestView {
     pub tool: Option<String>,
     /// The workspace's callsign (« COO·TOURNÉES »), or the folder's for « Non classé ».
     pub callsign: String,
+    /// Its session runs in Mirador now (Sessions sans éditeur): « Ouvrir » shows it in the chat.
+    pub hosted: bool,
+    /// A permission Claude Code shows in the editor, which Mirador cannot give: « Autorisation à
+    /// donner dans Cursor. » The card offers « Ouvrir dans Cursor » only.
+    pub editor_prompt: Option<String>,
+    /// For `RequestKind::Terminal`: the screen, its words and its buttons (`sentence` is its
+    /// title, `detail` the command a permission prompt shows). Its id is negative.
+    pub terminal: Option<crate::hosted::TerminalDialogView>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -145,6 +156,13 @@ pub struct SessionView {
     pub duration_label: Option<String>,
     /// « 18:20 »: the local time of its last activity.
     pub last_activity_clock: String,
+    /// Its own name, without its project: the one Claude Code shows, else its first prompt.
+    /// What « Renommer… » starts from.
+    pub title: String,
+    /// Pinned in Mirador (« Épingler »).
+    pub pinned: bool,
+    /// Claude Code holds at least one bookmarked answer of it.
+    pub bookmarked: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -214,6 +232,9 @@ pub struct ProjectStatusView {
     pub updated_at: Option<i64>,
     /// « il y a 2 h ».
     pub updated_label: Option<String>,
+    /// Each « En cours : <tâche> » section, in the file's order, with the session that writes
+    /// it (task_progress.rs).
+    pub tasks: Vec<crate::task_progress::TaskProgressView>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -257,6 +278,14 @@ pub struct WorkspaceView {
     /// else the default editor.
     pub launch_editor_name: String,
     pub project_status: Option<ProjectStatusView>,
+    /// The `STATUS.md` of each folder that has one, the most recently written first.
+    pub folder_statuses: Vec<crate::task_progress::FolderStatusView>,
+    /// The task under way most recently written to, every folder counted.
+    pub task_progress: Option<crate::task_progress::TaskProgressView>,
+    /// « + 1 autre tâche en cours ».
+    pub other_tasks_label: Option<String>,
+    /// How many tasks under way besides `task_progress` (« +2 »).
+    pub other_task_count: u32,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -276,8 +305,15 @@ pub struct CoreSnapshot {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SettingsView {
+    /// « Langue » : `fr`, `en`; `None` follows the system.
+    #[serde(default)]
+    pub language: Option<String>,
     pub appearance: Appearance,
     pub signal_color: Option<String>,
+    /// « Couleur d'accent du système » : « Couleur » follows the system's accent (read by
+    /// `system_accent`); `signal_color` waits aside.
+    #[serde(default)]
+    pub follow_system_accent: bool,
     pub allow_button_style: AllowButtonStyle,
     /// « Verre » : the glass also on the content's panels (« Aussi le contenu »).
     pub glass_content: bool,
@@ -285,6 +321,10 @@ pub struct SettingsView {
     pub notch_hover_delay_ms: u32,
     pub notch_sound: bool,
     pub notch_cards: u32,
+    /// « Ramener l'éditeur quand une autorisation l'attend » (the core decides, the shell shows
+    /// the window).
+    #[serde(default)]
+    pub raise_editor_for_prompts: bool,
     pub global_shortcut: String,
     /// The editor new sessions open in (`EditorView.id`).
     pub editor: String,
@@ -333,6 +373,13 @@ pub struct Palettes {
     /// The accent from the same « Couleur » as the signal (`signal`: the fill, `signal_soft`,
     /// `on_signal`), light then dark; `None` keeps the charter's `run`.
     pub accent: Option<(SignalPalette, SignalPalette)>,
+}
+
+/// A language of « Langue » : `fr`, and its name in itself (« Français »).
+#[derive(Debug, Clone, Serialize)]
+pub struct LanguageOption {
+    pub code: String,
+    pub name: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -403,6 +450,9 @@ impl Platform {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppState {
+    /// The interface's language (`fr`, `en`): the setting's, or the system's. The windows
+    /// translate their texts with its catalog (`src/i18n.ts`).
+    pub language: String,
     /// Why the core could not start; the rest is empty then.
     pub start_error: Option<String>,
     pub snapshot: CoreSnapshot,
@@ -456,6 +506,7 @@ pub fn request_kind(kind: ffi::RequestKind) -> RequestKind {
         ffi::RequestKind::Permission => RequestKind::Permission,
         ffi::RequestKind::Question => RequestKind::Question,
         ffi::RequestKind::Notice => RequestKind::Notice,
+        ffi::RequestKind::Terminal => RequestKind::Terminal,
     }
 }
 
@@ -514,6 +565,9 @@ pub fn request(view: ffi::RequestView, now: i64) -> RequestView {
         session_id: view.session_id,
         tool: view.tool,
         callsign: view.callsign,
+        hosted: view.hosted,
+        editor_prompt: view.editor_prompt,
+        terminal: view.terminal.map(crate::hosted::dialog_view),
     }
 }
 
@@ -560,6 +614,9 @@ pub fn session(view: ffi::SessionView, now: i64) -> SessionView {
         callsign: view.callsign,
         one_off: view.one_off,
         started_at: view.started_at,
+        title: view.title,
+        pinned: view.pinned,
+        bookmarked: view.bookmarked,
     }
 }
 
@@ -659,14 +716,17 @@ pub fn workspace(view: ffi::WorkspaceView, now: i64) -> WorkspaceView {
         editor_id: view.editor_id,
         editor_bundle_identifier: view.editor_bundle_identifier,
         launch_editor_name: view.launch_editor_name,
-        project_status: view.project_status.map(|status| ProjectStatusView {
-            updated_label: status.updated_at.map(|at| ffi::time_ago(now, at)),
-            done: status.done,
-            to_validate: status.to_validate,
-            next: status.next,
-            blockers: status.blockers,
-            updated_at: status.updated_at,
-        }),
+        project_status: view
+            .project_status
+            .map(|status| crate::task_progress::project_status(status, now)),
+        folder_statuses: view
+            .folder_statuses
+            .into_iter()
+            .map(|folder| crate::task_progress::folder_status(folder, now))
+            .collect(),
+        task_progress: view.task_progress.map(crate::task_progress::task),
+        other_tasks_label: view.other_tasks_label,
+        other_task_count: view.other_task_count,
     }
 }
 
@@ -705,12 +765,14 @@ pub fn empty_snapshot() -> CoreSnapshot {
 
 pub fn settings(view: ffi::SettingsView) -> SettingsView {
     SettingsView {
+        language: view.language,
         appearance: match view.appearance {
             ffi::Appearance::Auto => Appearance::Auto,
             ffi::Appearance::Light => Appearance::Light,
             ffi::Appearance::Dark => Appearance::Dark,
         },
         signal_color: view.signal_color,
+        follow_system_accent: view.follow_system_accent,
         allow_button_style: match view.allow_button_style {
             ffi::AllowButtonStyle::Color => AllowButtonStyle::Color,
             ffi::AllowButtonStyle::Ink => AllowButtonStyle::Ink,
@@ -720,6 +782,7 @@ pub fn settings(view: ffi::SettingsView) -> SettingsView {
         notch_hover_delay_ms: view.notch_hover_delay_ms,
         notch_sound: view.notch_sound,
         notch_cards: view.notch_cards,
+        raise_editor_for_prompts: view.raise_editor_for_prompts,
         global_shortcut: view.global_shortcut,
         editor: view.editor,
         editors: view.editors,
@@ -746,12 +809,14 @@ pub fn settings(view: ffi::SettingsView) -> SettingsView {
 /// Writes the interface's settings over the core's current ones: the fields the core may have
 /// added since (and this interface does not know) keep their value.
 pub fn apply_settings(target: &mut ffi::SettingsView, from: SettingsView) {
+    target.language = from.language;
     target.appearance = match from.appearance {
         Appearance::Auto => ffi::Appearance::Auto,
         Appearance::Light => ffi::Appearance::Light,
         Appearance::Dark => ffi::Appearance::Dark,
     };
     target.signal_color = from.signal_color;
+    target.follow_system_accent = from.follow_system_accent;
     target.allow_button_style = match from.allow_button_style {
         AllowButtonStyle::Color => ffi::AllowButtonStyle::Color,
         AllowButtonStyle::Ink => ffi::AllowButtonStyle::Ink,
@@ -761,6 +826,7 @@ pub fn apply_settings(target: &mut ffi::SettingsView, from: SettingsView) {
     target.notch_hover_delay_ms = from.notch_hover_delay_ms;
     target.notch_sound = from.notch_sound;
     target.notch_cards = from.notch_cards;
+    target.raise_editor_for_prompts = from.raise_editor_for_prompts;
     target.global_shortcut = from.global_shortcut;
     target.editor = from.editor;
     target.editors = from.editors;

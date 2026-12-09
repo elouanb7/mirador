@@ -38,8 +38,8 @@ pub fn open_workspace(editor: &Editor, path: &Path) -> io::Result<()> {
     if status.success() {
         Ok(())
     } else {
-        Err(io::Error::other(format!(
-            "{} n'a pas pu ouvrir {}",
+        Err(io::Error::other(tr!(
+            "{0} n'a pas pu ouvrir {1}",
             editor.name,
             path.display()
         )))
@@ -51,13 +51,22 @@ pub const MAX_PROMPT_CHARS: usize = 5000;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum LinkError {
-    #[error("La demande dépasse {MAX_PROMPT_CHARS} caractères : l'extension la refuserait.")]
+    #[error(
+        "{}",
+        tr!("La demande dépasse {0} caractères : l'extension la refuserait.", MAX_PROMPT_CHARS)
+    )]
     TooLong,
-    #[error("La demande contient des caractères de contrôle : l'extension la refuserait.")]
+    #[error(
+        "{}",
+        tr!("La demande contient des caractères de contrôle : l'extension la refuserait.")
+    )]
     ControlCharacters,
-    #[error("La demande est vide.")]
+    #[error("{}", tr!("La demande est vide."))]
     Empty,
-    #[error("{0} n'a pas l'extension Claude Code : la demande ne peut pas y être pré-remplie.")]
+    #[error(
+        "{}",
+        tr!("{0} n'a pas l'extension Claude Code : la demande ne peut pas y être pré-remplie.", .0)
+    )]
     NoExtension(String),
 }
 
@@ -115,8 +124,9 @@ pub fn open_link(link: &str) -> io::Result<()> {
     if status.success() {
         Ok(())
     } else {
-        Err(io::Error::other(format!(
-            "le lien n'a pas pu être ouvert : {link}"
+        Err(io::Error::other(tr!(
+            "le lien n'a pas pu être ouvert : {0}",
+            link
         )))
     }
 }

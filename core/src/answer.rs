@@ -33,17 +33,20 @@ pub enum Answer {
 
 #[derive(Debug, Clone, thiserror::Error, PartialEq, Eq)]
 pub enum AnswerError {
-    #[error("Cette demande est une question : elle attend un choix.")]
+    #[error("{}", tr!("Cette demande est une question : elle attend un choix."))]
     NeedsAnswers,
-    #[error("Cette demande n'est pas une question.")]
+    #[error("{}", tr!("Cette demande n'est pas une question."))]
     NotAQuestion,
-    #[error("Claude Code ne propose pas de règle n° {0} pour cette demande.")]
+    #[error("{}", tr!("Claude Code ne propose pas de règle n° {0} pour cette demande.", .0))]
     NoSuchSuggestion(usize),
-    #[error("Question inconnue : « {0} ».")]
+    #[error("{}", tr!("Question inconnue : « {0} ».", .0))]
     UnknownQuestion(String),
-    #[error("Il manque la réponse à « {0} ».")]
+    #[error("{}", tr!("Il manque la réponse à « {0} ».", .0))]
     MissingAnswer(String),
-    #[error("Mirador ne peut pas répondre à cette demande : elle se traite dans l'éditeur.")]
+    #[error(
+        "{}",
+        tr!("Mirador ne peut pas répondre à cette demande : elle se traite dans l'éditeur.")
+    )]
     NotAnswerable,
 }
 
@@ -238,6 +241,7 @@ mod tests {
             answer: None,
             answered_at: None,
             channel: None,
+            in_editor: false,
         }
     }
 

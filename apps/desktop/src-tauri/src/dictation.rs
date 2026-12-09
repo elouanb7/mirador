@@ -16,6 +16,8 @@ use crate::desktop::Mirador;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{ErrorKind, FromSample, SampleFormat, SizedSample};
 use mirador_core::dictation::{DictationError, Engine, audio, splice};
+use mirador_core::i18n::translate;
+use mirador_core::{tr, tr_key};
 use mirador_ffi as ffi;
 use serde::Serialize;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -25,11 +27,14 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 use tauri::State;
 
-/// Apple's engine is the Mac's: here, a cloud engine is chosen in Réglages › Dictée.
-const APPLE_ELSEWHERE: &str = "Sur ce système, la dictée passe par ElevenLabs ou Wispr Flow : moteur à choisir dans Réglages › Dictée.";
-const NO_MICROPHONE: &str = "Aucun micro trouvé.";
-const UNREADABLE: &str = "Le son du micro n’est pas lisible.";
-const NOT_RECORDING: &str = "Aucune dictée en cours.";
+/// Apple's engine is the Mac's: here, a cloud engine is chosen in Réglages › Dictée. These
+/// texts are French keys, translated when shown.
+const APPLE_ELSEWHERE: &str = tr_key!(
+    "Sur ce système, la dictée passe par ElevenLabs ou Wispr Flow : moteur à choisir dans Réglages › Dictée."
+);
+const NO_MICROPHONE: &str = tr_key!("Aucun micro trouvé.");
+const UNREADABLE: &str = tr_key!("Le son du micro n’est pas lisible.");
+const NOT_RECORDING: &str = tr_key!("Aucune dictée en cours.");
 /// How long the microphone may take to open.
 const OPEN_TIMEOUT: Duration = Duration::from_secs(10);
 /// The keychain is read once, in the background: how long the first dictation waits for it.
@@ -86,7 +91,7 @@ fn setup_view(
     let core_engine = engine(chosen);
     let (unavailable, fix) = match (core_engine.provider(), choice) {
         (None, _) => (
-            Some(APPLE_ELSEWHERE.to_string()),
+            Some(translate(APPLE_ELSEWHERE)),
             Some(DictationFix::Dictation),
         ),
         (Some(_), Some(choice)) if choice.available => (None, None),
@@ -197,9 +202,9 @@ impl Recording {
             }
             Err(RecvTimeoutError::Timeout) => {
                 drop(stop);
-                Err("Le micro ne répond pas.".to_string())
+                Err(tr!("Le micro ne répond pas.").to_string())
             }
-            Err(RecvTimeoutError::Disconnected) => Err(UNREADABLE.to_string()),
+            Err(RecvTimeoutError::Disconnected) => Err(translate(UNREADABLE)),
         }
     }
 
@@ -233,11 +238,11 @@ impl Recording {
 fn stream(shared: &Arc<Shared>) -> Result<cpal::Stream, String> {
     let device = cpal::default_host()
         .default_input_device()
-        .ok_or_else(|| NO_MICROPHONE.to_string())?;
+        .ok_or_else(|| translate(NO_MICROPHONE))?;
     let supported = device.default_input_config().map_err(|e| describe(&e))?;
     let config = supported.config();
     let converter = audio::Converter::new(config.sample_rate, config.channels)
-        .ok_or_else(|| UNREADABLE.to_string())?;
+        .ok_or_else(|| translate(UNREADABLE))?;
     *lock(&shared.converter) = Some(converter);
     let shared = Arc::clone(shared);
     match supported.sample_format() {
@@ -248,7 +253,7 @@ fn stream(shared: &Arc<Shared>) -> Result<cpal::Stream, String> {
         SampleFormat::I8 => build::<i8>(&device, config, shared),
         SampleFormat::U8 => build::<u8>(&device, config, shared),
         SampleFormat::F64 => build::<f64>(&device, config, shared),
-        _ => Err(UNREADABLE.to_string()),
+        _ => Err(translate(UNREADABLE)),
     }
 }
 
@@ -294,12 +299,12 @@ where
 fn describe(error: &cpal::Error) -> String {
     eprintln!("mirador: microphone: {error}");
     match error.kind() {
-        ErrorKind::PermissionDenied => "Micro refusé à Mirador : l’accès se donne dans les réglages de confidentialité du système.".to_string(),
-        ErrorKind::DeviceNotAvailable => "Micro débranché ou indisponible.".to_string(),
-        ErrorKind::DeviceBusy => "Micro occupé par une autre application.".to_string(),
-        ErrorKind::HostUnavailable => "Aucun service audio ne répond sur ce système.".to_string(),
-        ErrorKind::UnsupportedConfig => UNREADABLE.to_string(),
-        _ => "Micro indisponible.".to_string(),
+        ErrorKind::PermissionDenied => tr!("Micro refusé à Mirador : l’accès se donne dans les réglages de confidentialité du système.").to_string(),
+        ErrorKind::DeviceNotAvailable => tr!("Micro débranché ou indisponible.").to_string(),
+        ErrorKind::DeviceBusy => tr!("Micro occupé par une autre application.").to_string(),
+        ErrorKind::HostUnavailable => tr!("Aucun service audio ne répond sur ce système.").to_string(),
+        ErrorKind::UnsupportedConfig => translate(UNREADABLE),
+        _ => tr!("Micro indisponible.").to_string(),
     }
 }
 
@@ -340,9 +345,9 @@ pub enum TranscriptView {
 }
 
 fn issue(message: String) -> TranscriptView {
-    // The core's sentences name the tab where a key is fixed.
+    // The core's sentences name the tab where a key is fixed, in the interface's language.
     let fix = message
-        .contains("Clés API")
+        .contains(tr!("Clés API"))
         .then_some(DictationFix::ApiKeys);
     TranscriptView::Issue { message, fix }
 }
@@ -355,7 +360,7 @@ pub async fn dictation_stop(
     microphone: State<'_, Microphone>,
     language: String,
 ) -> CommandResult<TranscriptView> {
-    let recording = microphone.take().ok_or_else(|| NOT_RECORDING.to_string())?;
+    let recording = microphone.take().ok_or_else(|| translate(NOT_RECORDING))?;
     let core = core(&mirador);
     tauri::async_runtime::spawn_blocking(move || {
         let pcm = match recording.finish() {

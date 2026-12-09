@@ -10,12 +10,18 @@ use crate::util::{first_line, truncate};
 use serde_json::Value;
 
 /// A session whose folder no workspace covers.
-pub const UNSORTED: &str = "Non classé";
+pub fn unsorted() -> &'static str {
+    tr!("Non classé")
+}
 /// A session no workspace covers, set apart by the user (`one_off`): « Ponctuelle » where
 /// « Non classé » was shown.
-pub const ONE_OFF: &str = "Ponctuelle";
+pub fn one_off() -> &'static str {
+    tr!("Ponctuelle")
+}
 /// The row of « Journée » that gathers the one-off sessions, last.
-pub const ONE_OFF_ROW: &str = "Ponctuel";
+pub fn one_off_row() -> &'static str {
+    tr!("Ponctuel")
+}
 
 /// Letters kept from the client in a callsign.
 const CALLSIGN_CLIENT_LETTERS: usize = 3;
@@ -66,7 +72,7 @@ pub fn callsign(name: &str, client: Option<&str>) -> String {
         }
     }
     if body.is_empty() {
-        body = "SANS-NOM".to_string();
+        body = tr!("SANS-NOM").to_string();
     }
     let prefix: String = words(client.unwrap_or_default())
         .concat()
@@ -83,7 +89,7 @@ pub fn callsign(name: &str, client: Option<&str>) -> String {
 /// The notch's words: « Aucune demande », « 1 demande », « 2 demandes ».
 pub fn pending_count(count: usize) -> String {
     match count {
-        0 => "Aucune demande".to_string(),
+        0 => tr!("Aucune demande").to_string(),
         n => state_count_label(SessionState::Waiting, n),
     }
 }
@@ -91,16 +97,12 @@ pub fn pending_count(count: usize) -> String {
 /// A counter of one state, for the window's badges and subtitles: « 2 demandes » (what waits
 /// is counted in requests), « 1 erreur », « 3 en cours », « 1 à relire », « 2 au repos ».
 pub fn state_count_label(state: SessionState, count: usize) -> String {
-    // French keeps 0 and 1 singular.
-    let plural = count > 1;
     match state {
-        SessionState::Waiting if plural => format!("{count} demandes"),
-        SessionState::Waiting => format!("{count} demande"),
-        SessionState::Error if plural => format!("{count} erreurs"),
-        SessionState::Error => format!("{count} erreur"),
-        SessionState::Running => format!("{count} en cours"),
-        SessionState::Review => format!("{count} à relire"),
-        SessionState::Idle => format!("{count} au repos"),
+        SessionState::Waiting => trn!(count, "{0} demande", "{0} demandes"),
+        SessionState::Error => trn!(count, "{0} erreur", "{0} erreurs"),
+        SessionState::Running => tr!("{0} en cours", count),
+        SessionState::Review => tr!("{0} à relire", count),
+        SessionState::Idle => tr!("{0} au repos", count),
     }
 }
 
@@ -108,9 +110,9 @@ pub fn state_count_label(state: SessionState, count: usize) -> String {
 /// « Écarté ».
 pub fn workspace_status_label(status: WorkspaceStatus) -> &'static str {
     match status {
-        WorkspaceStatus::Suggested => "Suggéré",
-        WorkspaceStatus::Validated => "Validé",
-        WorkspaceStatus::Ignored => "Masqué",
+        WorkspaceStatus::Suggested => tr!("Suggéré"),
+        WorkspaceStatus::Validated => tr!("Validé"),
+        WorkspaceStatus::Ignored => tr!("Masqué"),
     }
 }
 
@@ -118,10 +120,10 @@ pub fn workspace_status_label(status: WorkspaceStatus) -> &'static str {
 pub fn ago(now: i64, at: i64) -> String {
     let secs = (now - at).max(0) / 1000;
     match secs {
-        0..=59 => "à l'instant".to_string(),
-        60..=3599 => format!("il y a {} min", secs / 60),
-        3600..=86_399 => format!("il y a {} h", secs / 3600),
-        _ => format!("il y a {} j", secs / 86_400),
+        0..=59 => tr!("à l'instant").to_string(),
+        60..=3599 => tr!("il y a {0} min", secs / 60),
+        3600..=86_399 => tr!("il y a {0} h", secs / 3600),
+        _ => tr!("il y a {0} j", secs / 86_400),
     }
 }
 
@@ -134,12 +136,12 @@ pub fn duration(ms: i64) -> String {
         0 => "< 1 min".to_string(),
         1..=59 => format!("{minutes} min"),
         _ if minutes < DAY && minutes % 60 == 0 => format!("{} h", minutes / 60),
-        _ if minutes < DAY => format!("{} h {:02}", minutes / 60, minutes % 60),
+        _ if minutes < DAY => tr!("{0} h {1}", minutes / 60, format!("{:02}", minutes % 60)),
         _ if minutes < 30 * DAY => match (minutes / DAY, minutes % DAY / 60) {
-            (days, 0) => format!("{days} j"),
-            (days, hours) => format!("{days} j {hours} h"),
+            (days, 0) => tr!("{0} j", days),
+            (days, hours) => tr!("{0} j {1} h", days, hours),
         },
-        _ => format!("{} mois", minutes / (30 * DAY)),
+        _ => tr!("{0} mois", minutes / (30 * DAY)),
     }
 }
 
@@ -172,50 +174,59 @@ pub(crate) fn day_or_clock_in<Tz: chrono::TimeZone>(now_ms: i64, at_ms: i64, tz:
     let days = (now.date_naive() - at.date_naive()).num_days();
     match days {
         ..=0 => clock_in(at_ms, tz),
-        1 => "hier".to_string(),
-        2 => "avant-hier".to_string(),
-        3..=6 => format!("il y a {days} jours"),
-        7..=13 => "il y a 1 semaine".to_string(),
-        14..=29 => format!("il y a {} semaines", days / 7),
-        30..=364 => format!("il y a {} mois", (days / 30).max(1)),
-        _ => "il y a plus d'un an".to_string(),
+        1 => tr!("hier").to_string(),
+        2 => tr!("avant-hier").to_string(),
+        3..=6 => tr!("il y a {0} jours", days),
+        7..=13 => tr!("il y a 1 semaine").to_string(),
+        14..=29 => tr!("il y a {0} semaines", days / 7),
+        30..=59 => tr!("il y a 1 mois").to_string(),
+        60..=364 => tr!("il y a {0} mois", days / 30),
+        _ => tr!("il y a plus d'un an").to_string(),
     }
 }
 
-/// The day of a moment, in local time: « lundi 7 décembre ».
+/// The day of a moment, in local time: « lundi 7 décembre » (English: "Monday, December 7").
 pub fn day(at_ms: i64) -> String {
     day_in(at_ms, &chrono::Local)
 }
 
 fn day_in<Tz: chrono::TimeZone>(at_ms: i64, tz: &Tz) -> String {
+    use crate::i18n::Language;
     use chrono::Datelike;
-    const DAYS: [&str; 7] = [
-        "lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche",
+    let days = [
+        tr!("lundi"),
+        tr!("mardi"),
+        tr!("mercredi"),
+        tr!("jeudi"),
+        tr!("vendredi"),
+        tr!("samedi"),
+        tr!("dimanche"),
     ];
-    const MONTHS: [&str; 12] = [
-        "janvier",
-        "février",
-        "mars",
-        "avril",
-        "mai",
-        "juin",
-        "juillet",
-        "août",
-        "septembre",
-        "octobre",
-        "novembre",
-        "décembre",
+    let months = [
+        tr!("janvier"),
+        tr!("février"),
+        tr!("mars"),
+        tr!("avril"),
+        tr!("mai"),
+        tr!("juin"),
+        tr!("juillet"),
+        tr!("août"),
+        tr!("septembre"),
+        tr!("octobre"),
+        tr!("novembre"),
+        tr!("décembre"),
     ];
     tz.timestamp_millis_opt(at_ms)
         .single()
         .map(|at| {
-            let day = DAYS[at.weekday().num_days_from_monday() as usize];
-            let month = MONTHS[at.month0() as usize];
+            let day = days[at.weekday().num_days_from_monday() as usize];
+            let month = months[at.month0() as usize];
             let number = at.day();
-            if number == 1 {
-                format!("{day} 1er {month}")
-            } else {
-                format!("{day} {number} {month}")
+            // The words' order is each language's.
+            match crate::i18n::current() {
+                Language::Fr if number == 1 => format!("{day} 1er {month}"),
+                Language::Fr => format!("{day} {number} {month}"),
+                Language::En => format!("{day}, {month} {number}"),
             }
         })
         .unwrap_or_default()
@@ -226,15 +237,15 @@ pub fn project_name<'a>(snapshot: &'a Snapshot, session: &Session) -> &'a str {
     match snapshot.group(session) {
         SessionGroup::Workspace(_) => snapshot
             .workspace(session.workspace_id)
-            .map_or(UNSORTED, |w| w.name.as_str()),
-        SessionGroup::OneOff => ONE_OFF,
-        SessionGroup::Unsorted => UNSORTED,
+            .map_or(unsorted(), |w| w.name.as_str()),
+        SessionGroup::OneOff => one_off(),
+        SessionGroup::Unsorted => unsorted(),
     }
 }
 
 /// « Projet · session », the charter's way of naming a session.
 pub fn session_label(project: Option<&str>, title: Option<&str>) -> String {
-    let project = project.unwrap_or(UNSORTED);
+    let project = project.unwrap_or(unsorted());
     match title {
         Some(title) if !title.is_empty() => format!("{project} · {title}"),
         _ => project.to_string(),
@@ -250,15 +261,17 @@ pub struct RequestWords {
 
 pub fn request_words(request: &Request) -> RequestWords {
     match request.kind {
+        // A permission waiting in the editor, its call known: worded like the permission.
+        RequestKind::Notice if request.is_editor_prompt_of_a_call() => permission_words(request),
         RequestKind::Notice => RequestWords {
-            sentence: request.text.clone(),
+            sentence: notice_sentence(&request.text),
             detail: None,
         },
         RequestKind::Question => {
             let asked = questions(&request.tool_input);
             let sentence = match asked.len() {
-                0 | 1 => "Claude pose une question.".to_string(),
-                n => format!("Claude pose {n} questions."),
+                0 | 1 => tr!("Claude pose une question.").to_string(),
+                n => tr!("Claude pose {0} questions.", n),
             };
             RequestWords {
                 sentence,
@@ -269,22 +282,46 @@ pub fn request_words(request: &Request) -> RequestWords {
     }
 }
 
+/// Claude Code's words on a notice, in French when they are known: « Claude needs your
+/// permission to use Bash » → « Claude demande à utiliser Bash. ». Any other message as is.
+fn notice_sentence(text: &str) -> String {
+    if let Some(tool) = crate::engine::prompt_tool(text) {
+        return tr!("Claude demande à utiliser {0}.", tool);
+    }
+    match text.trim().trim_end_matches('.') {
+        // Claude Code's words, or Mirador's when Claude Code gave none (stored in French).
+        "Claude is waiting for your input" | "Claude attend une réponse" => {
+            tr!("Claude attend une réponse.").to_string()
+        }
+        _ => text.to_string(),
+    }
+}
+
+/// A permission Claude Code shows in the editor, which Mirador cannot give: « Autorisation à
+/// donner dans Cursor. », with the app its session runs in (« l'éditeur » when unknown).
+pub fn editor_prompt_label(opens_in: &str) -> String {
+    match opens_in.trim() {
+        "" => tr!("Autorisation à donner dans l'éditeur.").to_string(),
+        app => tr!("Autorisation à donner dans {0}.", app),
+    }
+}
+
 fn permission_words(request: &Request) -> RequestWords {
     let tool = request.tool_name.as_deref().unwrap_or_default();
     let detail = (!request.text.is_empty()).then(|| request.text.clone());
     let sentence = match tool {
-        "Bash" => "Claude veut lancer une commande.".to_string(),
-        "Write" => "Claude veut écrire un fichier.".to_string(),
-        "Edit" | "MultiEdit" => "Claude veut modifier un fichier.".to_string(),
-        "NotebookEdit" => "Claude veut modifier un notebook.".to_string(),
-        "Read" => "Claude veut lire un fichier.".to_string(),
-        "WebFetch" => "Claude veut ouvrir une page web.".to_string(),
-        "WebSearch" => "Claude veut faire une recherche sur le web.".to_string(),
-        "Glob" | "Grep" => "Claude veut chercher dans les fichiers.".to_string(),
-        "Task" | "Agent" => "Claude veut lancer un sous-agent.".to_string(),
+        "Bash" => tr!("Claude veut lancer une commande.").to_string(),
+        "Write" => tr!("Claude veut écrire un fichier.").to_string(),
+        "Edit" | "MultiEdit" => tr!("Claude veut modifier un fichier.").to_string(),
+        "NotebookEdit" => tr!("Claude veut modifier un notebook.").to_string(),
+        "Read" => tr!("Claude veut lire un fichier.").to_string(),
+        "WebFetch" => tr!("Claude veut ouvrir une page web.").to_string(),
+        "WebSearch" => tr!("Claude veut faire une recherche sur le web.").to_string(),
+        "Glob" | "Grep" => tr!("Claude veut chercher dans les fichiers.").to_string(),
+        "Task" | "Agent" => tr!("Claude veut lancer un sous-agent.").to_string(),
         EXIT_PLAN_MODE => {
             return RequestWords {
-                sentence: "Claude a fini son plan et veut commencer.".to_string(),
+                sentence: tr!("Claude a fini son plan et veut commencer.").to_string(),
                 detail: request
                     .tool_input
                     .get("plan")
@@ -292,11 +329,11 @@ fn permission_words(request: &Request) -> RequestWords {
                     .map(|p| first_line(p, 200)),
             };
         }
-        ASK_USER_QUESTION => "Claude pose une question.".to_string(),
+        ASK_USER_QUESTION => tr!("Claude pose une question.").to_string(),
         other => match other.strip_prefix("mcp__").and_then(|r| r.split_once("__")) {
-            Some((server, name)) => format!("Claude veut utiliser {name} ({server})."),
-            None if other.is_empty() => "Claude veut utiliser un outil.".to_string(),
-            None => format!("Claude veut utiliser {other}."),
+            Some((server, name)) => tr!("Claude veut utiliser {0} ({1}).", name, server),
+            None if other.is_empty() => tr!("Claude veut utiliser un outil.").to_string(),
+            None => tr!("Claude veut utiliser {0}.", other),
         },
     };
     RequestWords { sentence, detail }
@@ -305,10 +342,10 @@ fn permission_words(request: &Request) -> RequestWords {
 /// A rule Claude Code suggests for « Toujours » : « Bash(npm test) · ce projet ».
 pub fn rule_label(rule: &Value) -> String {
     let scope = match rule.get("destination").and_then(Value::as_str) {
-        Some("session") => "cette session",
-        Some("localSettings") => "ce projet",
-        Some("projectSettings") => "ce projet, partagé",
-        Some("userSettings") => "tous les projets",
+        Some("session") => tr!("cette session"),
+        Some("localSettings") => tr!("ce projet"),
+        Some("projectSettings") => tr!("ce projet, partagé"),
+        Some("userSettings") => tr!("tous les projets"),
         _ => "",
     };
     let what = match rule.get("type").and_then(Value::as_str) {
@@ -330,9 +367,9 @@ pub fn rule_label(rule: &Value) -> String {
             })
             .unwrap_or_default(),
         Some("setMode") => match rule.get("mode").and_then(Value::as_str) {
-            Some("acceptEdits") => "accepter les modifications".to_string(),
-            Some(mode) => format!("mode {mode}"),
-            None => "changer de mode".to_string(),
+            Some("acceptEdits") => tr!("accepter les modifications").to_string(),
+            Some(mode) => tr!("mode {0}", mode),
+            None => tr!("changer de mode").to_string(),
         },
         Some("addDirectories") => {
             let dirs: Vec<String> = rule
@@ -340,7 +377,7 @@ pub fn rule_label(rule: &Value) -> String {
                 .and_then(Value::as_array)
                 .map(|d| d.iter().filter_map(Value::as_str).map(tilde).collect())
                 .unwrap_or_default();
-            format!("accès à {}", dirs.join(", "))
+            tr!("accès à {0}", dirs.join(", "))
         }
         Some(other) => other.to_string(),
         None => rule.to_string(),
@@ -363,10 +400,6 @@ pub fn tilde(path: &str) -> String {
     }
 }
 
-/// The last line of a workspace card when none of its sessions is open.
-pub const NO_OPEN_SESSION: &str = "Aucune session ouverte.";
-/// The last line of a workspace card when its open session has neither title nor summary yet.
-pub const UNTITLED_SESSION: &str = "Session ouverte.";
 /// Maximum length of a workspace card's last line.
 const LAST_LINE_CHARS: usize = 200;
 
@@ -491,7 +524,8 @@ pub fn workspace_last_line(sessions: &[&Session]) -> String {
         .filter(|s| s.ended_at.is_none())
         .max_by_key(|s| s.last_activity_at)
     else {
-        return NO_OPEN_SESSION.to_string();
+        // None of its sessions is open.
+        return tr!("Aucune session ouverte.").to_string();
     };
     let title = latest
         .title
@@ -507,7 +541,8 @@ pub fn workspace_last_line(sessions: &[&Session]) -> String {
         (Some(title), Some(summary)) => format!("{title} — {summary}"),
         (Some(title), None) => title.to_string(),
         (None, Some(summary)) => summary,
-        (None, None) => UNTITLED_SESSION.to_string(),
+        // The open session has neither title nor summary yet.
+        (None, None) => tr!("Session ouverte.").to_string(),
     };
     truncate(&line, LAST_LINE_CHARS)
 }
@@ -596,6 +631,7 @@ mod tests {
             answer: None,
             answered_at: None,
             channel: None,
+            in_editor: false,
         }
     }
 
@@ -666,6 +702,53 @@ mod tests {
         assert_eq!(
             request_words(&question).sentence,
             "Claude pose 2 questions."
+        );
+    }
+
+    #[test]
+    fn words_for_a_permission_waiting_in_the_editor() {
+        // Its call known: read like the permission, the command as is.
+        let mut notice = request(
+            RequestKind::Notice,
+            "Bash",
+            json!({"command": "npm run migrate"}),
+            "npm run migrate",
+        );
+        notice.in_editor = true;
+        assert_eq!(
+            request_words(&notice),
+            RequestWords {
+                sentence: "Claude veut lancer une commande.".into(),
+                detail: Some("npm run migrate".into())
+            }
+        );
+        // Unknown: Claude Code's words, in French when they are known.
+        notice.tool_name = None;
+        notice.text = "Claude needs your permission to use Bash".into();
+        assert_eq!(
+            request_words(&notice),
+            RequestWords {
+                sentence: "Claude demande à utiliser Bash.".into(),
+                detail: None
+            }
+        );
+        notice.text = "Claude is waiting for your input".into();
+        assert_eq!(
+            request_words(&notice).sentence,
+            "Claude attend une réponse."
+        );
+        notice.text = "Le serveur MCP demande un jeton".into();
+        assert_eq!(
+            request_words(&notice).sentence,
+            "Le serveur MCP demande un jeton"
+        );
+        assert_eq!(
+            editor_prompt_label("Cursor"),
+            "Autorisation à donner dans Cursor."
+        );
+        assert_eq!(
+            editor_prompt_label(" "),
+            "Autorisation à donner dans l'éditeur."
         );
     }
 
@@ -890,5 +973,73 @@ mod tests {
         );
         // Later today (a clock set back): the time.
         assert_eq!(label(at(7, 10, 0)), "10:00");
+    }
+
+    #[test]
+    fn reads_in_english() {
+        use crate::i18n::{Language, with_language};
+        use chrono::TimeZone;
+        with_language(Language::En, || {
+            assert_eq!(pending_count(0), "No requests");
+            assert_eq!(pending_count(1), "1 request");
+            assert_eq!(state_count_label(SessionState::Waiting, 0), "0 requests");
+            assert_eq!(state_count_label(SessionState::Error, 1), "1 error");
+            assert_eq!(state_count_label(SessionState::Running, 3), "3 running");
+            assert_eq!(state_count_label(SessionState::Review, 1), "1 to review");
+            assert_eq!(state_count_label(SessionState::Idle, 2), "2 idle");
+            assert_eq!(
+                workspace_status_label(WorkspaceStatus::Validated),
+                "Confirmed"
+            );
+            assert_eq!(session_label(None, None), "Unsorted");
+            assert_eq!(ago(120_000, 100_000), "just now");
+            assert_eq!(ago(5 * 60_000, 0), "5 min ago");
+            assert_eq!(ago(3 * 3_600_000, 0), "3h ago");
+            assert_eq!(duration(85 * 60_000), "1 h 25 min");
+            assert_eq!(duration((188 * 60 + 36) * 60_000), "7 d 20 h");
+            assert_eq!(duration(65 * 24 * 3_600_000), "2 mo");
+            // 7 December 2026, 18:20 UTC.
+            let at = 1_796_667_600_000;
+            assert_eq!(day_in(at, &chrono::Utc), "Monday, December 7");
+            assert_eq!(
+                day_in(at - 6 * 86_400_000, &chrono::Utc),
+                "Tuesday, December 1"
+            );
+            let tz = chrono::FixedOffset::east_opt(3600).unwrap();
+            let now = tz
+                .with_ymd_and_hms(2026, 12, 7, 9, 30, 0)
+                .unwrap()
+                .timestamp_millis();
+            let label = |days: i64| day_or_clock_in(now, now - days * 86_400_000, &tz);
+            assert_eq!(label(1), "yesterday");
+            assert_eq!(label(4), "4 days ago");
+            assert_eq!(label(8), "1 week ago");
+            assert_eq!(label(40), "1 month ago");
+            assert_eq!(label(70), "2 months ago");
+            assert_eq!(label(400), "over a year ago");
+            let bash = request(RequestKind::Permission, "Bash", json!({}), "ls");
+            assert_eq!(
+                request_words(&bash).sentence,
+                "Claude wants to run a command."
+            );
+            let mcp = request(
+                RequestKind::Permission,
+                "mcp__linear__get_issue",
+                json!({}),
+                "",
+            );
+            assert_eq!(
+                request_words(&mcp).sentence,
+                "Claude wants to use get_issue (linear)."
+            );
+            assert_eq!(editor_prompt_label(""), "Permission to give in the editor.");
+            assert_eq!(
+                rule_label(
+                    &json!({"type": "setMode", "mode": "acceptEdits", "destination": "session"})
+                ),
+                "accept edits · this session"
+            );
+            assert_eq!(callsign("  ", None), "UNNAMED");
+        });
     }
 }

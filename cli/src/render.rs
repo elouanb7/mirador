@@ -1,10 +1,11 @@
 //! Terminal output. The words come from the core (`present`), shared with the apps.
 
 use mirador_core::answer::questions;
-use mirador_core::model::{Request, RequestKind, Session, Snapshot, Workspace};
+use mirador_core::model::{Request, RequestKind, Session, Snapshot, TerminalDialog, Workspace};
 use mirador_core::picker::cascade::Step;
 use mirador_core::present::{self, ago, pending_count, request_words, rule_label, tilde};
 use mirador_core::settings::{AllowButtonStyle, AppSettings, Appearance};
+use mirador_core::tr;
 use mirador_core::util::truncate;
 use std::fmt::Write;
 
@@ -17,23 +18,30 @@ pub fn status(
 ) -> String {
     let mut out = String::new();
     if live {
-        let _ = writeln!(out, "Mirador · {}\n", pending_count(snapshot.pending.len()));
+        let _ = writeln!(
+            out,
+            "Mirador · {}\n",
+            pending_count(snapshot.waiting_count())
+        );
     }
-    if !snapshot.pending.is_empty() {
-        let _ = writeln!(out, "En attente");
+    if snapshot.waiting_count() > 0 {
+        let _ = writeln!(out, "{}", tr!("En attente"));
         for request in &snapshot.pending {
             out.push_str(&pending(snapshot, request, now));
+        }
+        for dialog in &snapshot.terminal_dialogs {
+            out.push_str(&terminal_dialog(snapshot, dialog, now));
         }
         out.push('\n');
     }
     if snapshot.sessions.is_empty() {
-        let _ = writeln!(out, "Aucune session cette semaine.");
+        let _ = writeln!(out, "{}", tr!("Aucune session cette semaine."));
         return out;
     }
     let _ = writeln!(out, "Sessions");
     for session in &snapshot.sessions {
         let place = match session.entrypoint.as_deref() {
-            Some("claude-vscode") => "éditeur",
+            Some("claude-vscode") => tr!("éditeur"),
             Some("cli") => "terminal",
             _ => "",
         };
@@ -69,11 +77,11 @@ fn pending(snapshot: &Snapshot, request: &Request, now: i64) -> String {
     let session = snapshot
         .session(&request.session_id)
         .map(|s| label(snapshot, s))
-        .unwrap_or_else(|| present::UNSORTED.to_string());
+        .unwrap_or_else(|| present::unsorted().to_string());
     let agent = if request.agent_id.is_some() {
-        " · sous-agent"
+        format!(" · {}", tr!("sous-agent"))
     } else {
-        ""
+        String::new()
     };
     let id = request.id;
     let _ = writeln!(
@@ -89,7 +97,11 @@ fn pending(snapshot: &Snapshot, request: &Request, now: i64) -> String {
     match request.kind {
         RequestKind::Permission => {
             for (n, rule) in request.suggestions.iter().enumerate() {
-                let _ = writeln!(out, "        règle {} : {}", n + 1, rule_label(rule));
+                let _ = writeln!(
+                    out,
+                    "        {}",
+                    tr!("règle {0} : {1}", n + 1, rule_label(rule))
+                );
             }
             let always = if request.suggestions.is_empty() {
                 String::new()
@@ -111,30 +123,60 @@ fn pending(snapshot: &Snapshot, request: &Request, now: i64) -> String {
                     .map(|(n, option)| format!("[{}] {}", n + 1, option.label))
                     .collect();
                 let several = if question.multi_select {
-                    " (plusieurs choix)"
+                    format!(" {}", tr!("(plusieurs choix)"))
                 } else {
-                    ""
+                    String::new()
                 };
                 let _ = writeln!(out, "           {}{several}", options.join("   "));
             }
-            let _ = writeln!(out, "        → mirador answer {id} <choix> · release {id}");
+            let _ = writeln!(
+                out,
+                "        {}",
+                tr!("→ mirador answer {0} <choix> · release {0}", id)
+            );
+        }
+        RequestKind::Notice if request.in_editor => {
+            let _ = writeln!(
+                out,
+                "        → {}",
+                present::editor_prompt_label("").to_lowercase()
+            );
         }
         RequestKind::Notice => {
-            let _ = writeln!(out, "        → à voir dans l'éditeur");
+            let _ = writeln!(out, "        {}", tr!("→ à voir dans l'éditeur"));
         }
     }
     out
 }
 
+/// A session Mirador runs, stopped on a screen of Claude Code: answered from the app only.
+fn terminal_dialog(snapshot: &Snapshot, dialog: &TerminalDialog, now: i64) -> String {
+    let mut out = String::new();
+    let session = snapshot
+        .session(&dialog.session_id)
+        .map(|s| label(snapshot, s))
+        .unwrap_or_else(|| present::unsorted().to_string());
+    let _ = writeln!(out, "  terminal {session} · {}", ago(now, dialog.since));
+    let _ = writeln!(out, "        {}", dialog.kind.title());
+    for line in &dialog.prompt {
+        let _ = writeln!(out, "        {}", truncate(line, 300));
+    }
+    let _ = writeln!(out, "        {}", tr!("→ à régler dans Mirador"));
+    out
+}
+
 pub fn workspaces(list: &[Workspace], now: i64) -> String {
     if list.is_empty() {
-        return "Aucun workspace. Pour en détecter : mirador workspaces detect\n".to_string();
+        return format!(
+            "{}\n",
+            tr!("Aucun workspace. Pour en détecter : mirador workspaces detect")
+        );
     }
     let mut out = String::new();
     for w in list {
         let mut status = present::workspace_status_label(w.status).to_lowercase();
         if w.pinned {
-            status = format!("{status}, épinglé");
+            status = tr!("{0}, épinglé", status);
         }
         let when = w.last_opened_at.map(|t| ago(now, t)).unwrap_or_default();
         let _ = writeln!(
@@ -152,10 +194,10 @@ pub fn workspaces(list: &[Workspace], now: i64) -> String {
         }
         if w.folders.len() > 1 {
             let names = mirador_core::present::folder_names(w);
-            let _ = writeln!(out, "        dossiers : {}", names.join(", "));
+            let _ = writeln!(out, "        {}", tr!("dossiers : {0}", names.join(", ")));
         }
         if !w.tags.is_empty() {
-            let _ = writeln!(out, "        tags : {}", w.tags.join(", "));
+            let _ = writeln!(out, "        {}", tr!("tags : {0}", w.tags.join(", ")));
         }
         if let Some(description) = &w.description {
             let _ = writeln!(out, "        {}", truncate(description, 90));
@@ -163,7 +205,10 @@ pub fn workspaces(list: &[Workspace], now: i64) -> String {
     }
     let _ = writeln!(
         out,
-        "\nÉpingler : mirador workspaces pin <n°>… · masquer : mirador workspaces hide <n°>… · afficher : mirador workspaces show <n°>… · tags : mirador workspaces tag <n°> <tag>…"
+        "\n{}",
+        tr!(
+            "Épingler : mirador workspaces pin <n°>… · masquer : mirador workspaces hide <n°>… · afficher : mirador workspaces show <n°>… · tags : mirador workspaces tag <n°> <tag>…"
+        )
     );
     out
 }
@@ -179,22 +224,26 @@ fn pad(text: &str, width: usize) -> String {
 
 /// `mirador settings`.
 pub fn settings(s: &AppSettings) -> String {
-    let yes_no = |on: bool| if on { "oui" } else { "non" };
+    let yes_no = |on: bool| if on { tr!("oui") } else { tr!("non") };
     let appearance = match s.appearance {
-        Appearance::Auto => "Auto",
-        Appearance::Light => "Clair",
-        Appearance::Dark => "Sombre",
+        Appearance::Auto => tr!("Auto"),
+        Appearance::Light => tr!("Clair"),
+        Appearance::Dark => tr!("Sombre"),
     };
     let signal = match &s.signal_color {
-        None => "Orange (par défaut)".to_string(),
+        _ if s.follow_system_accent => tr!("Couleur d'accent du système").to_string(),
+        None => tr!("Orange (par défaut)").to_string(),
         Some(hex) => mirador_core::palette::SWATCHES
             .iter()
             .find(|swatch| swatch.hex == hex)
-            .map_or_else(|| hex.clone(), |swatch| format!("{} ({hex})", swatch.name)),
+            .map_or_else(
+                || hex.clone(),
+                |swatch| format!("{} ({hex})", mirador_core::i18n::translate(swatch.name)),
+            ),
     };
     let button = match s.allow_button {
-        AllowButtonStyle::Color => "Couleur",
-        AllowButtonStyle::Ink => "Encre",
+        AllowButtonStyle::Color => tr!("Couleur"),
+        AllowButtonStyle::Ink => tr!("Encre"),
     };
     // The cascade's steps switched on, in order (Jev and the Haiku API also need a key,
     // read from the keychain by the app only).
@@ -212,56 +261,58 @@ pub fn settings(s: &AppSettings) -> String {
     })
     .collect();
     let picker = if steps.is_empty() {
-        "mots-clés seuls".to_string()
+        tr!("mots-clés seuls").to_string()
     } else {
-        format!("mots-clés, puis {}", steps.join(", "))
+        tr!("mots-clés, puis {0}", steps.join(", "))
     };
     let shortcut = if s.global_shortcut.is_empty() {
-        "aucun"
+        tr!("aucun")
     } else {
         &s.global_shortcut
     };
     let rows = [
-        ("Apparence", appearance.to_string()),
-        ("Couleur du signal", signal),
-        ("Bouton Autoriser", button.to_string()),
+        (tr!("Apparence"), appearance.to_string()),
+        (tr!("Couleur du signal"), signal),
+        (tr!("Bouton Autoriser"), button.to_string()),
         (
-            "Ouvrir l'encoche au survol",
-            format!(
-                "{} (après {} ms)",
+            tr!("Ouvrir l'encoche au survol"),
+            tr!(
+                "{0} (après {1} ms)",
                 yes_no(s.notch_open_on_hover),
                 s.notch_hover_delay_ms
             ),
         ),
-        ("Son à l'arrivée", yes_no(s.notch_sound).to_string()),
-        ("Demandes affichées", s.notch_cards.to_string()),
-        ("Raccourci global", shortcut.to_string()),
+        (tr!("Son à l'arrivée"), yes_no(s.notch_sound).to_string()),
+        (tr!("Demandes affichées"), s.notch_cards.to_string()),
+        (tr!("Raccourci global"), shortcut.to_string()),
         (
-            "Éditeur",
+            tr!("Éditeur"),
             mirador_core::editors::known(&s.editor).map_or_else(|| s.editor.clone(), |e| e.name),
         ),
-        ("Historique", format!("{} jours", s.history_days)),
+        (tr!("Historique"), tr!("{0} jours", s.history_days)),
         (
-            "Ouvrir à la connexion",
+            tr!("Ouvrir à la connexion"),
             yes_no(s.launch_at_login).to_string(),
         ),
-        ("Icône dans le Dock", yes_no(s.show_in_dock).to_string()),
         (
-            "Icône dans la barre des menus",
+            tr!("Icône dans le Dock"),
+            yes_no(s.show_in_dock).to_string(),
+        ),
+        (
+            tr!("Icône dans la barre des menus"),
             yes_no(s.show_in_menu_bar).to_string(),
         ),
-        ("Choix du projet", picker),
+        (tr!("Choix du projet"), picker),
         (
-            "Dictée",
-            format!(
-                "{}{}",
-                s.dictation_engine.name(),
-                if s.dictation_review {
-                    ", relecture par Haiku (avec une clé Anthropic)"
-                } else {
-                    ""
-                }
-            ),
+            tr!("Dictée"),
+            if s.dictation_review {
+                tr!(
+                    "{0}, relecture par Haiku (avec une clé Anthropic)",
+                    s.dictation_engine.name()
+                )
+            } else {
+                s.dictation_engine.name().to_string()
+            },
         ),
     ];
     let mut out = String::new();

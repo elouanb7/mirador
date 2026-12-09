@@ -125,6 +125,35 @@ CREATE TABLE session_one_off (
     one_off INTEGER NOT NULL
 );
 "#,
+    // 10: the names Claude Code gives a session (`session_names`), the sessions pinned in
+    // Mirador (`pins`), and the titles kept raw from a block Claude Code adds
+    // (`<task-notification>`, `<pasted_content …>`): read again from the transcript, cleaned.
+    r#"
+CREATE TABLE session_names (
+    session_id TEXT PRIMARY KEY REFERENCES sessions(session_id) ON DELETE CASCADE,
+    custom_title TEXT,
+    ai_title TEXT
+);
+CREATE TABLE session_pins (
+    session_id TEXT PRIMARY KEY REFERENCES sessions(session_id) ON DELETE CASCADE,
+    pinned_at INTEGER NOT NULL
+);
+UPDATE sessions SET title = NULL WHERE title LIKE '<%';
+"#,
+    // 11: a notice for a permission Claude Code shows in the editor (`permission_prompt`), to
+    // give there; it may carry the call it is about (`engine`).
+    "ALTER TABLE requests ADD COLUMN in_editor INTEGER NOT NULL DEFAULT 0;",
+    // 12: the session that writes each « En cours » section of a STATUS.md (`task_owners`), by
+    // file and section title.
+    r#"
+CREATE TABLE task_owners (
+    file TEXT NOT NULL,
+    title TEXT NOT NULL,
+    session_id TEXT NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (file, title)
+);
+"#,
 ];
 
 pub struct Store {
@@ -444,10 +473,13 @@ impl Store {
         Ok(())
     }
 
-    /// Sessions active since `since` (milliseconds), most recent first.
+    /// Sessions active since `since` (milliseconds), and the pinned ones, most recent first.
     pub fn sessions(&self, since: i64) -> Result<Vec<Session>> {
+        // A pinned session stays, whatever its age (`pins`).
         let mut statement = self.conn.prepare(&format!(
-            "{SESSION_SELECT} WHERE last_activity_at >= ?1 ORDER BY last_activity_at DESC"
+            "{SESSION_SELECT} WHERE last_activity_at >= ?1
+                OR session_id IN (SELECT session_id FROM session_pins)
+             ORDER BY last_activity_at DESC"
         ))?;
         let rows = statement.query_map([since], session_from_row)?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -494,14 +526,157 @@ impl Store {
         Ok(rows.collect::<std::result::Result<_, _>>()?)
     }
 
+    // Names and pins (`session_names`, `pins`)
+
+    /// The names Claude Code gives each session, by session id.
+    pub fn session_names(
+        &self,
+    ) -> Result<std::collections::HashMap<String, crate::session_names::Names>> {
+        let mut statement = self
+            .conn
+            .prepare("SELECT session_id, custom_title, ai_title FROM session_names")?;
+        let rows = statement.query_map([], |row| {
+            Ok((
+                row.get(0)?,
+                crate::session_names::Names {
+                    custom_title: row.get(1)?,
+                    ai_title: row.get(2)?,
+                },
+            ))
+        })?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
+    pub fn session_names_of(
+        &self,
+        session_id: &str,
+    ) -> Result<Option<crate::session_names::Names>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT custom_title, ai_title FROM session_names WHERE session_id = ?1",
+                [session_id],
+                |row| {
+                    Ok(crate::session_names::Names {
+                        custom_title: row.get(0)?,
+                        ai_title: row.get(1)?,
+                    })
+                },
+            )
+            .optional()?)
+    }
+
+    /// Replaces a session's names; nothing for a session the base does not hold. Returns
+    /// whether a row was written.
+    pub fn set_session_names(
+        &self,
+        session_id: &str,
+        names: &crate::session_names::Names,
+    ) -> Result<bool> {
+        let written = self.conn.execute(
+            "INSERT INTO session_names (session_id, custom_title, ai_title)
+             SELECT ?1, ?2, ?3 WHERE EXISTS (SELECT 1 FROM sessions WHERE session_id = ?1)
+             ON CONFLICT(session_id) DO UPDATE SET custom_title = ?2, ai_title = ?3",
+            params![session_id, names.custom_title, names.ai_title],
+        )?;
+        Ok(written > 0)
+    }
+
+    /// Pins a session at `now` (a pin already there keeps its date), or takes the pin off.
+    /// Returns whether it changed.
+    pub fn set_session_pinned(&self, session_id: &str, pinned: bool, now: i64) -> Result<bool> {
+        let changed = if pinned {
+            self.conn.execute(
+                "INSERT OR IGNORE INTO session_pins (session_id, pinned_at) VALUES (?1, ?2)",
+                params![session_id, now],
+            )?
+        } else {
+            self.conn.execute(
+                "DELETE FROM session_pins WHERE session_id = ?1",
+                [session_id],
+            )?
+        };
+        Ok(changed > 0)
+    }
+
+    /// The pinned sessions, by id.
+    pub fn pinned_sessions(&self) -> Result<std::collections::HashSet<String>> {
+        let mut statement = self.conn.prepare("SELECT session_id FROM session_pins")?;
+        let rows = statement.query_map([], |row| row.get(0))?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
+    // « En cours » sections (`task_owners`)
+
+    /// Every section known to be written by a session, by file then title.
+    pub fn task_owners(&self) -> Result<Vec<crate::task_owners::TaskOwner>> {
+        let mut statement = self.conn.prepare(
+            "SELECT file, title, session_id, updated_at FROM task_owners ORDER BY file, title",
+        )?;
+        let rows = statement.query_map([], |row| {
+            Ok(crate::task_owners::TaskOwner {
+                file: PathBuf::from(row.get::<_, String>(0)?),
+                title: row.get(1)?,
+                session_id: row.get(2)?,
+                updated_at: row.get(3)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// The section `title` of `file` is written by `session_id`. True when its session changed
+    /// (or it had none).
+    pub fn set_task_owner(
+        &self,
+        file: &Path,
+        title: &str,
+        session_id: &str,
+        now: i64,
+    ) -> Result<bool> {
+        let file = file.to_string_lossy();
+        let before: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT session_id FROM task_owners WHERE file = ?1 AND title = ?2",
+                params![file, title],
+                |row| row.get(0),
+            )
+            .optional()?;
+        self.conn.execute(
+            "INSERT INTO task_owners (file, title, session_id, updated_at) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT (file, title) DO UPDATE SET session_id = ?3, updated_at = ?4",
+            params![file, title, session_id, now],
+        )?;
+        Ok(before.as_deref() != Some(session_id))
+    }
+
+    /// Forgets the sections of `file` other than `keep`; returns how many.
+    pub fn forget_task_owners(&self, file: &Path, keep: &[&str]) -> Result<usize> {
+        let file = file.to_string_lossy();
+        let mut statement = self
+            .conn
+            .prepare("SELECT title FROM task_owners WHERE file = ?1")?;
+        let titles: Vec<String> = statement
+            .query_map([&file], |row| row.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        let mut forgotten = 0;
+        for title in titles.iter().filter(|t| !keep.contains(&t.as_str())) {
+            forgotten += self.conn.execute(
+                "DELETE FROM task_owners WHERE file = ?1 AND title = ?2",
+                params![file, title],
+            )?;
+        }
+        Ok(forgotten)
+    }
+
     // Requests
 
     /// Inserts a request (its `id` is ignored) and returns the new id.
     pub fn insert_request(&self, r: &Request) -> Result<i64> {
         self.conn.execute(
             "INSERT INTO requests (session_id, agent_id, kind, tool_name, tool_input, suggestions,
-                text, received_at, status)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                text, received_at, status, in_editor)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
             params![
                 r.session_id,
                 r.agent_id,
@@ -511,7 +686,8 @@ impl Store {
                 Value::Array(r.suggestions.clone()).to_string(),
                 r.text,
                 r.received_at,
-                r.status.as_str()
+                r.status.as_str(),
+                r.in_editor
             ],
         )?;
         Ok(self.conn.last_insert_rowid())
@@ -552,6 +728,17 @@ impl Store {
              ORDER BY received_at"
         ))?;
         let rows = statement.query_map([since], request_from_row)?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// A session's requests received or closed from `since` (milliseconds) on, most recently
+    /// received first.
+    pub fn session_requests_since(&self, session_id: &str, since: i64) -> Result<Vec<Request>> {
+        let mut statement = self.conn.prepare(&format!(
+            "{REQUEST_SELECT} WHERE session_id = ?1 AND (received_at >= ?2 OR answered_at >= ?2)
+             ORDER BY received_at DESC, id DESC"
+        ))?;
+        let rows = statement.query_map(params![session_id, since], request_from_row)?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
@@ -632,7 +819,11 @@ impl Store {
                 .collect(),
             sessions: self.sessions(sessions_since)?,
             pending: self.pending_requests()?,
+            terminal_dialogs: Vec::new(),
             one_off: Default::default(),
+            pinned: Default::default(),
+            bookmarked: Default::default(),
+            task_owners: Vec::new(),
         })
     }
 }
@@ -686,7 +877,7 @@ fn session_from_row(row: &Row) -> rusqlite::Result<Session> {
 }
 
 const REQUEST_SELECT: &str = "SELECT id, session_id, agent_id, kind, tool_name, tool_input,
-    suggestions, text, received_at, status, answer, answered_at, channel FROM requests";
+    suggestions, text, received_at, status, answer, answered_at, channel, in_editor FROM requests";
 
 fn request_from_row(row: &Row) -> rusqlite::Result<Request> {
     let json = |text: String| serde_json::from_str::<Value>(&text).unwrap_or(Value::Null);
@@ -709,6 +900,7 @@ fn request_from_row(row: &Row) -> rusqlite::Result<Request> {
         channel: row
             .get::<_, Option<String>>(12)?
             .and_then(|c| Channel::parse(&c)),
+        in_editor: row.get(13)?,
     })
 }
 
@@ -1235,6 +1427,7 @@ mod tests {
             answer: None,
             answered_at: None,
             channel: None,
+            in_editor: false,
         };
         let id = store.insert_request(&request).unwrap();
         assert_eq!(store.pending_for_session("s1").unwrap().len(), 1);
@@ -1262,6 +1455,21 @@ mod tests {
         assert_eq!(stored.channel, Some(Channel::Cli));
         assert_eq!(stored.suggestions, vec![json!({"type": "addRules"})]);
         assert_eq!(store.purge_closed_requests(10).unwrap(), 1);
+
+        // A permission waiting in the editor keeps its mark (migration 11).
+        let notice = Request {
+            kind: RequestKind::Notice,
+            suggestions: Vec::new(),
+            received_at: 20,
+            in_editor: true,
+            ..request
+        };
+        let id = store.insert_request(&notice).unwrap();
+        assert!(store.request(id).unwrap().unwrap().in_editor);
+        let recent = store.session_requests_since("s1", 15).unwrap();
+        assert_eq!(recent.len(), 1);
+        assert!(recent[0].in_editor && recent[0].tool_name.is_some());
+        assert!(store.session_requests_since("s2", 15).unwrap().is_empty());
     }
 
     #[test]

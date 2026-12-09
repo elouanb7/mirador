@@ -65,7 +65,7 @@ impl SecretStore for Keychain {
 }
 
 fn keychain_error(error: keyring::Error) -> String {
-    format!("Le trousseau ne répond pas : {error}")
+    tr!("Le trousseau ne répond pas : {0}", error)
 }
 
 /// A key held in memory, for tests and previews.
@@ -99,10 +99,10 @@ impl SecretStore for MemorySecret {
 pub fn normalize_key(pasted: &str) -> Result<String, String> {
     let key = pasted.trim();
     if key.is_empty() {
-        return Err("La clé est vide.".into());
+        return Err(tr!("La clé est vide.").into());
     }
     if key.chars().any(char::is_whitespace) {
-        return Err("La clé ne doit pas contenir d'espace.".into());
+        return Err(tr!("La clé ne doit pas contenir d'espace.").into());
     }
     Ok(key.to_string())
 }

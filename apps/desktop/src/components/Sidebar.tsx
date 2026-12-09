@@ -5,6 +5,7 @@
 // With « Masquer les workspaces au repos », those at rest go, unless pinned or open.
 import type { ReactNode } from "react";
 import { api } from "../api";
+import { t } from "../i18n";
 import type { AppState, UsageView, WorkspaceView } from "../types";
 import { cx } from "./cx";
 import { Icon, type IconName } from "./Icon";
@@ -62,7 +63,7 @@ export function Sidebar(props: {
   };
 
   return (
-    <nav className="mi-side" aria-label="Navigation">
+    <nav className="mi-side" aria-label={t("Navigation")}>
       <div className="mi-side-brand">
         <Mark size={18} tone="mono" />
         <span>Mirador</span>
@@ -71,19 +72,19 @@ export function Sidebar(props: {
         <div className="mi-nav-group">
           <NavItem
             icon="grid"
-            label="Vue d’ensemble"
+            label={t("Vue d’ensemble")}
             active={destination.page === "today"}
             onClick={() => props.onNavigate({ page: "today" })}
           />
           <NavItem
             icon="inbox"
-            label="En attente"
+            label={t("En attente")}
             trailing={pendingCount > 0 ? <SignalCount count={pendingCount} label={snapshot.pendingLabel} /> : null}
             onClick={() => props.onShowSection("en-attente")}
           />
           <NavItem
             icon="terminal"
-            label="Sessions"
+            label={t("Sessions")}
             trailing={
               snapshot.sessions.length > 0 ? <span className="mi-nav-count">{snapshot.sessions.length}</span> : null
             }
@@ -92,20 +93,20 @@ export function Sidebar(props: {
         </div>
         {pinned.length > 0 ? (
           <div className="mi-nav-group">
-            <span className="mi-nav-title">Épinglés</span>
+            <span className="mi-nav-title">{t("Épinglés")}</span>
             {pinned.map(item)}
           </div>
         ) : null}
         {others.length > 0 || unsorted > 0 ? (
           <div className="mi-nav-group">
-            <span className="mi-nav-title">Workspaces</span>
+            <span className="mi-nav-title">{t("Workspaces")}</span>
             {others.map(item)}
             {unsorted > 0 ? (
               <button type="button" className="mi-nav is-quiet" onClick={() => props.onShowSection("non-classe")}>
                 <span className="mi-nav-lead">
                   <StateGlyph state="idle" />
                 </span>
-                <span className="mi-nav-label">Non classé</span>
+                <span className="mi-nav-label">{t("Non classé")}</span>
                 <span className="mi-nav-count">{unsorted}</span>
               </button>
             ) : null}
@@ -116,7 +117,7 @@ export function Sidebar(props: {
         {state.usage ? <PlanUsage usage={state.usage} /> : null}
         <NavItem
           icon="sliders"
-          label="Réglages"
+          label={t("Réglages")}
           quiet
           active={destination.page === "settings"}
           onClick={() => props.onNavigate({ page: "settings" })}
@@ -159,11 +160,11 @@ function PlanUsage(props: { usage: UsageView }) {
     <button
       type="button"
       className="mi-plan"
-      aria-label="Forfait Claude, ouvrir l’usage sur claude.ai"
-      title="Ouvrir l’usage sur claude.ai"
+      aria-label={t("Forfait Claude, ouvrir l’usage sur claude.ai")}
+      title={t("Ouvrir l’usage sur claude.ai")}
       onClick={() => void api.openLink(props.usage.pageUrl)}
     >
-      <div className="mi-plan-title">Forfait Claude</div>
+      <div className="mi-plan-title">{t("Forfait Claude")}</div>
       {props.usage.windows.map((window) => (
         <div key={window.name} className="mi-plan-window">
           <div className="mi-plan-line">

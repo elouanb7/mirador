@@ -21,7 +21,7 @@ extension AppModel {
     }
 
     func saveApiKey(_ kind: ApiKeyKind, key: String) async -> String? {
-        guard let core else { return "Le cœur de Mirador n’a pas démarré." }
+        guard let core else { return tr("Le cœur de Mirador n’a pas démarré.") }
         let result = await Task.detached { Result { try core.saveApiKey(kind: kind, key: key) } }.value
         refresh()
         switch result {

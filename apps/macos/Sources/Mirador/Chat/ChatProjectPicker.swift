@@ -14,7 +14,7 @@ struct ChatOtherProjectButton: View {
     var body: some View {
         Button { isOpen.toggle() } label: {
             HStack(spacing: 4) {
-                Text("Autre projet")
+                Text(tr("Autre projet"))
                 Image(systemName: "chevron.down")
                     .font(.system(size: 8, weight: .bold))
                     .accessibilityHidden(true)
@@ -37,8 +37,8 @@ struct ChatOtherProjectButton: View {
                 onPick(id)
             }
         }
-        .accessibilityLabel("Autre projet")
-        .accessibilityHint("Choisir un autre projet dans la liste")
+        .accessibilityLabel(tr("Autre projet"))
+        .accessibilityHint(tr("Choisir un autre projet dans la liste"))
     }
 }
 
@@ -78,7 +78,7 @@ struct ChatProjectList: View {
             filterField(rows)
             Rectangle().fill(Palette.line).frame(height: 1)
             if rows.isEmpty {
-                Text("Aucun projet pour « \(query) »")
+                Text(tr("Aucun projet pour « \(query) »"))
                     .font(.system(size: 12))
                     .foregroundStyle(Palette.ink3)
                     .lineLimit(1)
@@ -93,7 +93,7 @@ struct ChatProjectList: View {
         .onAppear { isFocused = true }
         .onChange(of: query) { selected = 0 }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Projets")
+        .accessibilityLabel(tr("Projets"))
     }
 
     // MARK: Filter
@@ -106,7 +106,7 @@ struct ChatProjectList: View {
                 .accessibilityHidden(true)
             if drawsFieldsAsText {
                 // The renderer cannot draw a text field.
-                Text(query.isEmpty ? "Filtrer" : query)
+                Text(query.isEmpty ? tr("Filtrer") : query)
                     .font(.system(size: 13))
                     .foregroundStyle(query.isEmpty ? Palette.ink3 : Palette.ink)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -119,7 +119,7 @@ struct ChatProjectList: View {
     }
 
     private func field(_ rows: [WorkspaceChoice]) -> some View {
-        TextField("Filtrer", text: $query)
+        TextField(tr("Filtrer"), text: $query)
             .textFieldStyle(.plain)
             .font(.system(size: 13))
             .focused($isFocused)
@@ -132,7 +132,7 @@ struct ChatProjectList: View {
                 move(by: -1, count: rows.count)
                 return .handled
             }
-            .accessibilityLabel("Filtrer les projets")
+            .accessibilityLabel(tr("Filtrer les projets"))
     }
 
     // MARK: List

@@ -59,7 +59,7 @@ fn read<T>(access: &dyn StoreAccess, f: impl FnOnce(&Store) -> T) -> T {
 
 fn internal(error: StoreError) -> String {
     eprintln!("mirador: linear: {error}");
-    format!("Erreur interne de Mirador : {error}")
+    tr!("Erreur interne de Mirador : {0}", error)
 }
 
 /// Whether a key is saved, as far as the core knows.
@@ -331,12 +331,16 @@ impl LinearService {
     pub fn key_status(&self) -> KeyStatus {
         let state = self.lock();
         let (key_state, label) = match (&state.key, &state.viewer) {
-            (CachedKey::Unknown, _) => (KeyState::Unknown, "Lecture du trousseau…".to_string()),
-            (CachedKey::Absent, _) => (KeyState::Absent, "Aucune clé enregistrée.".to_string()),
-            (CachedKey::Present(_), Some(name)) if !name.is_empty() => {
-                (KeyState::Present, format!("Clé enregistrée pour {name}."))
+            (CachedKey::Unknown, _) => {
+                (KeyState::Unknown, tr!("Lecture du trousseau…").to_string())
             }
-            (CachedKey::Present(_), _) => (KeyState::Present, "Clé enregistrée.".to_string()),
+            (CachedKey::Absent, _) => {
+                (KeyState::Absent, tr!("Aucune clé enregistrée.").to_string())
+            }
+            (CachedKey::Present(_), Some(name)) if !name.is_empty() => {
+                (KeyState::Present, tr!("Clé enregistrée pour {0}.", name))
+            }
+            (CachedKey::Present(_), _) => (KeyState::Present, tr!("Clé enregistrée.").to_string()),
         };
         KeyStatus {
             state: key_state,
@@ -444,9 +448,9 @@ impl LinearService {
             key: &key,
         };
         let viewer = client.viewer().map_err(|error| match error {
-            ApiError::Unauthorized => "Clé refusée par Linear.".to_string(),
+            ApiError::Unauthorized => tr!("Clé refusée par Linear.").to_string(),
             ApiError::Network(_) => {
-                "Linear injoignable : la clé n'est pas enregistrée.".to_string()
+                tr!("Linear injoignable : la clé n'est pas enregistrée.").to_string()
             }
             other => other.to_string(),
         })?;
@@ -500,12 +504,12 @@ impl LinearService {
         open: impl FnOnce(&Workspace, &str) -> Result<(), String>,
     ) -> Result<String, String> {
         let issue = self.known_issue(issue_id).ok_or_else(|| {
-            "Issue introuvable : une nouvelle lecture de Linear peut la ramener.".to_string()
+            tr!("Issue introuvable : une nouvelle lecture de Linear peut la ramener.").to_string()
         })?;
         let workspace = read(self.store.as_ref(), |store| store.workspace(workspace_id))
             .map_err(internal)?
             .filter(|w| w.status != WorkspaceStatus::Ignored)
-            .ok_or_else(|| format!("Workspace n° {workspace_id} introuvable."))?;
+            .ok_or_else(|| tr!("Workspace n° {0} introuvable.", workspace_id))?;
         let prompt = launch_prompt(&issue.identifier);
         read(self.store.as_ref(), |store| {
             store.record_linear_launch(&issue.id, &issue.identifier, workspace_id, now)
@@ -522,7 +526,6 @@ impl LinearService {
             return Err(error);
         }
 
-        let opened = format!("{editor_label} s'ouvre avec la demande pré-remplie");
         let moved = match self.key() {
             Ok(Some(key)) => Client {
                 transport: self.transport.as_ref(),
@@ -536,12 +539,24 @@ impl LinearService {
         let message = match moved {
             Ok(Some(state)) => {
                 self.set_cached_state(&issue.id, &state);
-                format!("{opened}. {} passe en {state}.", issue.identifier)
+                tr!(
+                    "{0} s'ouvre avec la demande pré-remplie. {1} passe en {2}.",
+                    editor_label,
+                    issue.identifier,
+                    state
+                )
             }
-            Ok(None) => format!("{opened} pour {}.", issue.identifier),
-            Err(error) => format!(
-                "{opened}. {} reste en {} : {error}",
-                issue.identifier, issue.state.name
+            Ok(None) => tr!(
+                "{0} s'ouvre avec la demande pré-remplie pour {1}.",
+                editor_label,
+                issue.identifier
+            ),
+            Err(error) => tr!(
+                "{0} s'ouvre avec la demande pré-remplie. {1} reste en {2} : {3}",
+                editor_label,
+                issue.identifier,
+                issue.state.name,
+                error
             ),
         };
         self.store.notify();

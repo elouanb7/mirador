@@ -163,7 +163,7 @@ extension WindowPreviews {
             let width: CGFloat = withLinks ? 1440 : 1180
             let height: CGFloat = 860
             try write("window-chat-\(name)-\(suffix).png", scheme: scheme, to: directory) {
-                ChatPreviewWindow(data: data, width: width, height: height, panel: chat, withLinks: withLinks)
+                ChatPreviewWindow(data: data, width: width, height: height, panel: chat)
             }
         }
 
@@ -196,14 +196,13 @@ struct ChatPreviewWindow: View {
     let height: CGFloat
     var draft = ""
     let panel: ChatPanel
-    var withLinks = false
 
     var body: some View {
         WindowReplica(
             data: data, selection: .overview, title: "Vue d’ensemble", width: width, height: height,
             commandText: draft, commandFocused: true,
             overlay: AnyView(ChatPreviewOverlay(
-                panel: panel, contentSize: CGSize(width: width, height: height - 52), withLinks: withLinks))
+                panel: panel, contentSize: CGSize(width: width, height: height - 52)))
         ) {
             OverviewView(
                 pending: data.snapshot.pending,

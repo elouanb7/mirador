@@ -267,16 +267,18 @@ pub enum StepError {
 impl std::fmt::Display for StepError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            StepError::NoKey => f.write_str("aucune clé enregistrée"),
-            StepError::KeyRefused => f.write_str("clé refusée"),
-            StepError::Busy => f.write_str("service saturé"),
-            StepError::Timeout => f.write_str("pas de réponse à temps"),
-            StepError::Unreachable => f.write_str("injoignable"),
-            StepError::Rejected(status) => write!(f, "requête refusée (erreur {status})"),
-            StepError::Unreadable => f.write_str("réponse illisible"),
-            StepError::Declined => f.write_str("réponse refusée par le modèle"),
-            StepError::ClaudeCodeMissing => f.write_str("Claude Code introuvable"),
-            StepError::ClaudeCodeFailed => f.write_str("échec de claude -p"),
+            StepError::NoKey => f.write_str(tr!("aucune clé enregistrée")),
+            StepError::KeyRefused => f.write_str(tr!("clé refusée")),
+            StepError::Busy => f.write_str(tr!("service saturé")),
+            StepError::Timeout => f.write_str(tr!("pas de réponse à temps")),
+            StepError::Unreachable => f.write_str(tr!("injoignable")),
+            StepError::Rejected(status) => {
+                f.write_str(&tr!("requête refusée (erreur {0})", status))
+            }
+            StepError::Unreadable => f.write_str(tr!("réponse illisible")),
+            StepError::Declined => f.write_str(tr!("réponse refusée par le modèle")),
+            StepError::ClaudeCodeMissing => f.write_str(tr!("Claude Code introuvable")),
+            StepError::ClaudeCodeFailed => f.write_str(tr!("échec de claude -p")),
         }
     }
 }

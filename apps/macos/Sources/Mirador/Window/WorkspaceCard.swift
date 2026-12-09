@@ -30,7 +30,7 @@ struct WorkspaceTile: View {
             }
             .buttonStyle(.plain)
             .onHover { isHovered = $0 }
-            .help("Voir le workspace \(workspace.name)")
+            .help(tr("Voir le workspace \(workspace.name)"))
         }
         .contextMenu { WorkspaceContextMenu(workspace: workspace, actions: actions) }
         .accessibilityElement(children: .contain)

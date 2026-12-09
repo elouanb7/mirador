@@ -11,7 +11,11 @@ mod dictation_settings;
 mod hook;
 mod hosted;
 mod keys;
+mod session_naming;
 mod shortcut;
+mod status_rule;
+mod system_accent;
+mod task_progress;
 mod tray_icon;
 mod views;
 
@@ -48,6 +52,9 @@ pub fn run() {
             let handle = app.handle().clone();
             desktop::build_tray(&handle)?;
             desktop::spawn_refresher(handle.clone(), changes);
+            // « Couleur d'accent du système »: read now, then as it changes.
+            system_accent::refresh(&handle);
+            system_accent::watch(&handle);
             handle.state::<Mirador>().request_refresh();
             if !started_in_background {
                 desktop::show_main(&handle);
@@ -62,6 +69,10 @@ pub fn run() {
                 } else {
                     let _ = window.hide();
                 }
+            }
+            // Back to the front: the system's accent may have changed meanwhile.
+            if let WindowEvent::Focused(true) = event {
+                system_accent::refresh(window.app_handle());
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -97,6 +108,7 @@ pub fn run() {
             commands::update_settings,
             commands::normalize_shortcut,
             commands::signal_swatches,
+            commands::interface_languages,
             commands::editors,
             commands::claude_integration,
             commands::connect_claude_code,
@@ -149,6 +161,12 @@ pub fn run() {
             dictation::dictation_insert,
             dictation::dictation_append,
             dictation::dictation_replace,
+            session_naming::rename_session,
+            session_naming::set_session_pinned,
+            task_progress::session_tasks,
+            status_rule::status_rule,
+            status_rule::install_status_rule,
+            status_rule::remove_status_rule,
         ])
         .build(tauri::generate_context!())
         .expect("Mirador could not run")

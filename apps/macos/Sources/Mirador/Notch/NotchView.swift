@@ -22,6 +22,9 @@ enum NotchAction: Equatable, Sendable {
     /// Question text → chosen label (several labels joined with ", ").
     case answer(Int64, [String: String])
     case open(Int64)
+    /// A button of a terminal's screen (`RequestKind.terminal`): the request card's id and the
+    /// button's index. Its key goes to the session's terminal.
+    case terminal(Int64, action: Int)
     /// « Ouvrir Mirador »: the window, in front.
     case openWindow
 }
@@ -168,7 +171,7 @@ struct NotchView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("Ouvrir l’encoche Mirador, \(pendingLabel)")
+        .accessibilityLabel(tr("Ouvrir l’encoche Mirador, \(pendingLabel)"))
     }
 
     /// At rest, nothing beside the hardware notch. While something waits: the waiting square
@@ -271,7 +274,7 @@ struct NotchView: View {
                 .monospacedDigit()
                 .lineLimit(1)
             Spacer(minLength: 0)
-            Button("Réduire") { onAction(.collapse) }
+            Button(tr("Réduire")) { onAction(.collapse) }
                 .buttonStyle(.notchLink)
         }
         .frame(height: 24)
@@ -281,7 +284,7 @@ struct NotchView: View {
     private var footer: some View {
         HStack(spacing: Theme.Space.s3) {
             if requests.count > cardLimit {
-                Text("+ \(requests.count - cardLimit) dans Mirador")
+                Text(tr("+ \(requests.count - cardLimit) dans Mirador"))
                     .foregroundStyle(Palette.notchInk)
                     .fixedSize()
             }
@@ -295,7 +298,7 @@ struct NotchView: View {
                 .accessibilityElement(children: .combine)
             }
             Spacer(minLength: 0)
-            Button("Ouvrir Mirador") { onAction(.openWindow) }
+            Button(tr("Ouvrir Mirador")) { onAction(.openWindow) }
                 .buttonStyle(.notchLink)
                 .fixedSize()
                 .padding(.trailing, -8)
@@ -393,6 +396,7 @@ struct NotchView: View {
             onDeny: { onAction(.deny(id)) },
             onAnswer: { answers in onAction(.answer(id, answers)) },
             onOpen: { onAction(.open(id)) },
+            onTerminal: { index in onAction(.terminal(id, action: index)) },
             maxHeight: maxHeight
         )
         .transition(.opacity)
@@ -446,7 +450,7 @@ private struct QueueRow: View {
         }
         .buttonStyle(QueueRowStyle())
         .accessibilityLabel("\(RequestCard.kindWord(of: request)), \(request.label), \(timeAgo(nowMs: now, atMs: request.receivedAt))")
-        .accessibilityHint("Afficher cette demande")
+        .accessibilityHint(tr("Afficher cette demande"))
     }
 
     /// « Question · il y a 4 min ».

@@ -7,8 +7,20 @@ use crate::detect::attach;
 use crate::model::{Session, SessionSource, Workspace};
 use crate::store::{Store, StoreError};
 
-/// Saves one update. Returns whether something the apps show changed.
+/// Saves one update, and the names Claude Code gives the session (`session_names`). Returns
+/// whether something the apps show changed.
 pub fn apply(store: &Store, workspaces: &[Workspace], update: &Update) -> Result<bool, StoreError> {
+    let changed = apply_session(store, workspaces, update)?;
+    let t = &update.transcript;
+    let named = crate::session_names::save(store, &t.session_id, &t.names)?;
+    Ok(changed || named)
+}
+
+fn apply_session(
+    store: &Store,
+    workspaces: &[Workspace],
+    update: &Update,
+) -> Result<bool, StoreError> {
     let t = &update.transcript;
     let Some(cwd) = t.cwd.clone() else {
         return Ok(false);

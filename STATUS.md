@@ -1,19 +1,28 @@
-# État du projet — 8 décembre : retours fusionnés, partie Tauri portée (réglages, dictée, sessions sans éditeur)
+# État du projet — 9 décembre : chat fluide et « En cours » par session fusionnés
+## En cours : plusieurs langues (anglais d'abord)
+- [x] Cœur : réglage « Langue », module i18n (catalogue partagé, pluriels, dates), FFI et commande Tauri
+- [ ] Cœur : textes produits par le cœur traduits (agent `i18n-core`)
+- [x] Mac : `tr()`, changement de langue en direct, textes de l'app (3 agents fusionnés dans la copie)
+- [x] Tauri : `t()`, textes de l'app (2 agents fusionnés dans la copie)
+- [x] Test qui refuse un texte sans traduction anglaise (`core/tests/i18n_catalog.rs`)
+- [ ] Vérifications complètes, aperçus en anglais
+- [ ] Fusion dans main (copie `mirador-agents-wip/i18n`)
 ## Fait récemment
-- Mac et Tauri : logo de Mirador pour « En attente », animation « Claude travaille · 1 min 12 s », barre de défilement à part dans la liste du chat.
-- Mac : Vue d'ensemble qui ne défile plus toute seule, « Autre projet » en liste courte avec filtre ; ombre de l'encoche (la fenêtre ne rétrécit plus tant que l'encoche est ouverte) ; dossier seul, cache du chat, jauges d'usage, « Vue d'ensemble », onglets des questions, file de l'encoche, dictée, essai « Sans éditeur ».
-- Tauri : onglets Clés API et Dictée (ElevenLabs, Wispr Flow ; capture par cpal), « Sans éditeur », sessions lancées dans Mirador (suivi, Interrompre, Arrêter, Reprendre, écrans bloquants), micro dans le champ.
-- Vérifié après fusion : typecheck, vite, prettier, clippy, 30 tests Tauri, 371 du cœur, 19 de la FFI, build de l'app Mac.
+- Envoi depuis le chat : texte indicatif de Claude Code ignoré, lien seul et titre de la fenêtre au lieu de 2,4 s d'attente fixe, Mirador repasse devant, fenêtre réduite remise dans le Dock, fenêtre fermée rouverte (temps de chaque étape dans le journal).
+- Chat : les messages tapés pendant que Claude travaille (file d'attente) s'affichent ; accessibilité : nom du volet de macOS 27 et bouton « Ouvrir Réglages Système ».
+- Chat : plus de saut au dépliage d'un outil (0 pt), fondu au changement de conversation, « Images et liens » qui glisse depuis le bord (Mac et Tauri).
+- « En cours » par session : chaque section de STATUS.md est attribuée à la session qui l'écrit (migration 12) ; règle STATUS.md à ajouter dans ~/.claude/CLAUDE.md depuis le premier lancement ou Réglages › Intégrations (Mac et Tauri).
+- Carte « Autorisation à donner dans Cursor » (commande, Ouvrir dans Cursor, option « Ramener l'éditeur ») ; écrans bloquants des sessions sans éditeur dans l'encoche ; Tauri : « Ouvrir » vers le chat.
+- Sessions : noms de Claude Code, épingles, « En cours » d'un STATUS.md, accent du Mac, icône en couches ; barre du haut macOS 27.
+- Vérifié : 527 tests Rust, clippy, i18n, build Mac debug et release, Tauri `cargo check` ; Mirador relancé.
 ## À valider par Elouan
-- Encoche : accepter une demande quand il en reste d'autres, puis la dernière ; l'ombre doit rester nette.
-- Vue d'ensemble : plus de défilement tout seul vers « Sessions » ; chat › « Autre projet » : liste courte qui défile, avec filtre.
-- Mac : dictée (⇧⌘D) et essai sans éditeur (Réglages › Éditeurs › « Sans éditeur »).
-- Tauri : pas de clé Linear ; aucun moteur de dictée choisi d'office (l'audio partirait chez un tiers).
+- Envoi depuis le chat : durée, focus rendu à Mirador, fenêtre réduite puis fermée ; un mot laissé dans la zone de Claude doit bloquer ; un message en file apparaît dans le chat.
+- Une autorisation pendant que des sous-agents travaillent : elle doit rester réglable depuis Mirador.
+- Deux sessions qui écrivent le même STATUS.md : chaque « En cours » affiche sa session ; Réglages › Intégrations doit reconnaître ta règle actuelle.
+- Barre du haut quand la page défile dessous, et en plein écran ; renommer une session (clic droit).
+- Chat : animations à l'œil (avec et sans « Réduire les animations ») ; la carte garde la largeur « avec liens » même liens fermés.
+- Réglages › Encoche › « Ramener l'éditeur » ; Réglages › Général › couleur d'accent du Mac.
 ## Prochaine étape
-- En pause (mise à jour de macOS) : 5 agents à relancer, travail gardé hors du dépôt (`mirador-agents-wip`, voir son RESUME.md) : noms et épingles des sessions, chat plus fluide, checklist « En cours » (un STATUS.md par dossier), « Couleur d'accent du Mac », icône en couches.
-- Ensuite : quand Claude Code reprend une autorisation (mode auto), montrer la commande dans la carte « Notification » et ramener la fenêtre Cursor.
-- Essai réel de l'app Tauri sous Windows et Linux (micro, trousseau, `claude`) : rien n'y a encore tourné.
-- Tauri : « Ouvrir » depuis la fenêtre flottante doit ouvrir le chat sur une session lancée dans Mirador.
-- Faire remonter dans l'encoche les écrans bloquants des sessions sans éditeur.
+- Essai réel d'une session sans éditeur (écrans bloquants) ; Tauri sous Windows et Linux.
 ## Bloquants
 - Pas de machine Windows ni Linux pour l'essai réel.

@@ -315,9 +315,9 @@ impl CachedFile {
                         sender: Sender::User,
                         action: LinkAction::Attached,
                         name: if images == 1 {
-                            "Image collée".to_string()
+                            tr!("Image collée").to_string()
                         } else {
-                            format!("Image collée {n}")
+                            tr!("Image collée {0}", n)
                         },
                         target: String::new(),
                         open: None,
@@ -550,7 +550,7 @@ fn merged<'a>(events: impl Iterator<Item = &'a Event>, messages: u64) -> Vec<Cha
                 open: event.open.clone(),
                 label: label(event.kind, event.action, 1, event.added, event.removed),
                 sender_label: match event.sender {
-                    Sender::User => "Moi",
+                    Sender::User => tr!("Moi"),
                     Sender::Claude => "Claude",
                 }
                 .to_string(),
@@ -574,23 +574,23 @@ fn merged<'a>(events: impl Iterator<Item = &'a Event>, messages: u64) -> Vec<Cha
 /// « Lu », « Lu 3 fois », « Modifié · +42 −9 », « Créé », « Image », « Vue », « Lien ».
 pub fn label(kind: LinkKind, action: LinkAction, count: u32, added: u32, removed: u32) -> String {
     let word = match action {
-        LinkAction::Read if kind == LinkKind::Image => "Vue",
-        LinkAction::Read => "Lu",
-        LinkAction::Edited => "Modifié",
-        LinkAction::Created => "Créé",
-        LinkAction::Written => "Écrit",
-        LinkAction::Mentioned => "Mentionné",
-        LinkAction::Attached if kind == LinkKind::Image => "Image",
-        LinkAction::Attached => "Fichier joint",
-        LinkAction::Opened => "Ouvert dans l'éditeur",
-        LinkAction::Fetched => "Page lue",
-        LinkAction::Searched => "Recherche web",
-        LinkAction::Linked if kind == LinkKind::Image => "Image",
-        LinkAction::Linked => "Lien",
+        LinkAction::Read if kind == LinkKind::Image => tr!("Vue"),
+        LinkAction::Read => tr!("Lu"),
+        LinkAction::Edited => tr!("Modifié"),
+        LinkAction::Created => tr!("Créé"),
+        LinkAction::Written => tr!("Écrit"),
+        LinkAction::Mentioned => tr!("Mentionné"),
+        LinkAction::Attached if kind == LinkKind::Image => tr!("Image"),
+        LinkAction::Attached => tr!("Fichier joint"),
+        LinkAction::Opened => tr!("Ouvert dans l'éditeur"),
+        LinkAction::Fetched => tr!("Page lue"),
+        LinkAction::Searched => tr!("Recherche web"),
+        LinkAction::Linked if kind == LinkKind::Image => tr!("Image"),
+        LinkAction::Linked => tr!("Lien"),
     };
     let mut text = word.to_string();
     if count > 1 {
-        text.push_str(&format!(" {count} fois"));
+        text = tr!("{0} {1} fois", word, count);
     }
     if action == LinkAction::Edited && added + removed > 0 {
         let mut parts = Vec::new();
@@ -1085,6 +1085,16 @@ mod tests {
             "Image"
         );
         assert_eq!(label(LinkKind::File, LinkAction::Created, 1, 0, 0), "Créé");
+        crate::i18n::with_language(crate::i18n::Language::En, || {
+            assert_eq!(
+                label(LinkKind::File, LinkAction::Edited, 1, 42, 9),
+                "Edited · +42 −9"
+            );
+            assert_eq!(
+                label(LinkKind::File, LinkAction::Read, 3, 0, 0),
+                "Read 3 times"
+            );
+        });
     }
 }
 

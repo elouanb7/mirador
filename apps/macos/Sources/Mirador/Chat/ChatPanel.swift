@@ -56,6 +56,9 @@ struct ChatPanel: View {
     let selected: ConversationView?
     let launched: LaunchedRequest?
     let messages: [ChatMessageView]
+    /// The conversation `messages` are of: the one shown before, while the selected one is
+    /// read for the first time.
+    var messagesSession: String? = nil
     let isLoadingMessages: Bool
     let usage: UsageView?
     /// Why there is no usage, in the core's words.
@@ -64,10 +67,13 @@ struct ChatPanel: View {
     var modelLabel: String? = nil
     /// The selected conversation's tokens, read live by the core.
     var tokens: SessionTokensView? = nil
+    /// « En cours » of the STATUS.md sections this session writes: the compact gauge, the
+    /// steps on a click.
+    var tasks: [TaskProgressView] = []
     /// The app the selected conversation runs in (« Cursor »).
-    var opensIn: String = "l’éditeur"
+    var opensIn: String = tr("l’éditeur")
     /// The editor a new request opens in: the chosen workspace's.
-    var launchEditor: String = "l’éditeur"
+    var launchEditor: String = tr("l’éditeur")
     /// Older messages of the selected conversation may be left (scroll to the top for them).
     var canLoadOlder = false
     var onLoadOlder: () -> Void = {}
@@ -93,9 +99,33 @@ struct ChatPanel: View {
     var replySuggestion: String? = nil
     /// « Dictée » in the composer (the microphone, ⇧⌘D).
     var dictation: DictationController? = nil
+    /// A conversation whose title shows as a field (« Renommer… »), for the previews.
+    var renamingSessionId: String? = nil
 
     static let listWidth: CGFloat = 288
     static let headerHeight: CGFloat = 56
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// From one conversation to another: the threads cross-fade, short, the new one rising a
+    /// little, and the header's title fades in; at once with « Réduire les animations ».
+    private var switchMotion: Animation? {
+        reduceMotion ? nil : .easeOut(duration: 0.18)
+    }
+
+    /// The header's title and state: in with the thread, out at once.
+    private var titleTransition: AnyTransition {
+        guard let switchMotion else { return .identity }
+        return .asymmetric(insertion: .opacity.animation(switchMotion), removal: .identity)
+    }
+
+    /// The thread's alone, its own animation with it: what happens inside the thread as it comes
+    /// in (its scroll to the bottom) is not animated. Under the switch's animation, a thread read
+    /// on the click was seen scrolling down to its bottom.
+    private var threadTransition: AnyTransition {
+        guard let switchMotion else { return .identity }
+        return .asymmetric(insertion: .opacity.combined(with: .offset(y: 4)), removal: .opacity).animation(switchMotion)
+    }
 
     /// The requests of the conversation, below its last message: the window's strip, without
     /// the session's figures (the header has them).
@@ -112,7 +142,7 @@ struct ChatPanel: View {
                     dialog: dialog,
                     callsign: selected.map { $0.callsign.isEmpty ? $0.workspaceName.uppercased() : $0.callsign } ?? "MIRADOR",
                     isBusy: hosted.isBusy,
-                    onAnswer: { index in actions.hosted.answer(id, dialog.kind, index) },
+                    onAnswer: { index in actions.hosted.answer(id, dialog.id, index) },
                     onStop: { actions.hosted.stop(id) }
                 )
                 .transition(.opacity)
@@ -135,7 +165,8 @@ struct ChatPanel: View {
                 usageMissing: usageMissing,
                 now: now,
                 onSelect: actions.select,
-                onOpenIntegrations: actions.openIntegrations
+                onOpenIntegrations: actions.openIntegrations,
+                previewRenaming: renamingSessionId
             )
             .frame(width: Self.listWidth)
             .background(Palette.sidebar)
@@ -149,8 +180,10 @@ struct ChatPanel: View {
                 Rectangle().fill(Palette.line).frame(height: 1)
                 HStack(spacing: 0) {
                     VStack(spacing: 0) {
-                        main
+                        // The conversation before and the new one overlap while they cross-fade.
+                        ZStack { main }
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .chatProbeFrame("thread")
                         if selection.sessionId != nil, !requests.isEmpty || hosted?.dialog != nil {
                             requestArea
                         }
@@ -165,16 +198,24 @@ struct ChatPanel: View {
                             .zIndex(1)
                     }
                     if showsLinks {
-                        Rectangle().fill(Palette.line).frame(width: 1)
-                        ChatLinksPanel(
-                            links: links,
-                            filter: linkFilter,
-                            onFilter: actions.filterLinks,
-                            onSelect: actions.jump,
-                            onClose: actions.toggleLinks
-                        )
+                        // From the right edge as the thread narrows, in one move; out the same way.
+                        HStack(spacing: 0) {
+                            Rectangle().fill(Palette.line).frame(width: 1)
+                            ChatLinksPanel(
+                                links: links,
+                                filter: linkFilter,
+                                onFilter: actions.filterLinks,
+                                onSelect: actions.jump,
+                                onClose: actions.toggleLinks
+                            )
+                        }
+                        .chatProbeFrame("links")
+                        .transition(.move(edge: .trailing))
                     }
                 }
+                // On its button only: from a new request to a conversation, the panel comes with
+                // the conversation, the thread coming in not carried by this move.
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: isLinksPanelOpen)
             }
             .frame(maxWidth: .infinity)
             .background(Palette.paper)
@@ -182,7 +223,7 @@ struct ChatPanel: View {
         .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.xl, style: .continuous))
         .windowOverlay(radius: Theme.Radius.xl)
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Conversations avec Claude")
+        .accessibilityLabel(tr("Conversations avec Claude"))
         .accessibilityAddTraits(.isModal)
         .onExitCommand(perform: actions.close)
     }
@@ -208,34 +249,12 @@ struct ChatPanel: View {
 
     private var header: some View {
         HStack(alignment: .center, spacing: Theme.Space.s3) {
-            switch selection {
-            case .session:
-                if let selected {
-                    if !selected.callsign.isEmpty {
-                        CallsignChip(text: selected.callsign, isWaiting: selected.state == .waiting)
-                    }
-                    title(selected.title)
-                    // The model when there is room and the composer does not show it.
-                    ViewThatFits(in: .horizontal) {
-                        stateLine(selected, model: composer.showsModel ? nil : modelLabel)
-                        stateLine(selected, model: nil)
-                    }
-                } else {
-                    title("Conversation")
-                }
-            case .new:
-                title("Nouvelle conversation")
-                if launchesInMirador {
-                    subtitle("Session Claude Code dans Mirador, sans éditeur")
-                } else {
-                    subtitle("Session Claude Code dans \(launchEditor), demande pré-remplie")
-                }
-            case .launched:
-                title(launched?.text ?? "Nouvelle conversation")
-                if let launched {
-                    subtitle("\(launched.workspaceName) · pré-remplie dans \(launched.editorName)")
-                }
-            }
+            // Another conversation: its title and state come in with the thread, fading in where
+            // they stand; the ones before leave at once (side by side, the two would push each
+            // other; stacked, they would share the room as one and the title gave way first).
+            Group { headerTitle }
+                .id(selection)
+                .transition(titleTransition)
 
             Spacer(minLength: Theme.Space.s2)
 
@@ -248,7 +267,7 @@ struct ChatPanel: View {
                 }
             }
 
-            ToolbarIconButton(label: "Fermer (Échap)", radius: 8, action: actions.close) {
+            ToolbarIconButton(label: tr("Fermer (Échap)"), radius: 8, action: actions.close) {
                 Image(systemName: "xmark")
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(Palette.ink2)
@@ -257,6 +276,43 @@ struct ChatPanel: View {
         .padding(.leading, 20)
         .padding(.trailing, Theme.Space.s4)
         .frame(height: Self.headerHeight)
+        .chatProbeFrame("header")
+    }
+
+    /// The selection's title, its state and its task.
+    @ViewBuilder
+    private var headerTitle: some View {
+        switch selection {
+        case .session:
+            if let selected {
+                if !selected.callsign.isEmpty {
+                    CallsignChip(text: selected.callsign, isWaiting: selected.state == .waiting)
+                }
+                title(selected.title)
+                // The model when there is room and the composer does not show it.
+                ViewThatFits(in: .horizontal) {
+                    stateLine(selected, model: composer.showsModel ? nil : modelLabel)
+                    stateLine(selected, model: nil)
+                }
+                if !tasks.isEmpty {
+                    TaskProgressButton(tasks: tasks)
+                }
+            } else {
+                title(tr("Conversation"))
+            }
+        case .new:
+            title(tr("Nouvelle conversation"))
+            if launchesInMirador {
+                subtitle(tr("Session Claude Code dans Mirador, sans éditeur"))
+            } else {
+                subtitle(tr("Session Claude Code dans \(launchEditor), demande pré-remplie"))
+            }
+        case .launched:
+            title(launched?.text ?? tr("Nouvelle conversation"))
+            if let launched {
+                subtitle(tr("\(launched.workspaceName) · pré-remplie dans \(launched.editorName)"))
+            }
+        }
     }
 
     private func stateLine(_ selected: ConversationView, model: String?) -> some View {
@@ -285,12 +341,12 @@ struct ChatPanel: View {
                 // The session leaves Mirador for the editor: stopped here first. Once stopped,
                 // the button is in place of the composer.
                 if hosted.running {
-                    HeaderFillButton(title: "Reprendre dans \(hosted.editorName)") { actions.hosted.resume(selected.sessionId) }
+                    HeaderFillButton(title: tr("Reprendre dans \(hosted.editorName)")) { actions.hosted.resume(selected.sessionId) }
                         .disabled(hosted.isBusy)
-                        .help("Arrêter la session dans Mirador, puis rouvrir la conversation dans \(hosted.editorName)")
+                        .help(tr("Arrêter la session dans Mirador, puis rouvrir la conversation dans \(hosted.editorName)"))
                 }
             } else if selected.inEditor {
-                HeaderFillButton(title: "Ouvrir dans \(opensIn)") { actions.openInCursor(selected.sessionId) }
+                HeaderFillButton(title: tr("Ouvrir dans \(opensIn)")) { actions.openInCursor(selected.sessionId) }
             }
         }
         .fixedSize()
@@ -322,10 +378,10 @@ struct ChatPanel: View {
         switch selection {
         case .new:
             ChatEmptyState(
-                title: "Que doit faire Claude ?",
+                title: tr("Que doit faire Claude ?"),
                 message: launchesInMirador
-                    ? "Claude Code démarre dans Mirador, dans le projet choisi, avec la demande pour premier message ; la conversation se suit ici. La session s’arrête quand Mirador quitte."
-                    : "La demande s’ouvre dans \(launchEditor), pré-remplie dans le projet choisi ; l’envoi se fait depuis \(launchEditor).",
+                    ? tr("Claude Code démarre dans Mirador, dans le projet choisi, avec la demande pour premier message ; la conversation se suit ici. La session s’arrête quand Mirador quitte.")
+                    : tr("La demande s’ouvre dans \(launchEditor), pré-remplie dans le projet choisi ; l’envoi se fait depuis \(launchEditor)."),
                 showsMark: true
             )
         case .launched:
@@ -337,22 +393,33 @@ struct ChatPanel: View {
             }
         case .session(let id):
             if !messages.isEmpty {
+                // The previous conversation stays until the selected one is read: no blank
+                // frame between the two; « Lecture… » covers it if the reading lasts.
+                let shown = messagesSession ?? id
                 ChatThread(
-                    sessionId: id, messages: messages,
+                    sessionId: shown, messages: messages,
                     canLoadOlder: canLoadOlder, onLoadOlder: onLoadOlder,
                     olderCount: olderCount,
-                    runningLine: selected?.state == .running ? "Claude travaille…" : nil,
+                    runningLine: shown == id && selected?.state == .running ? tr("Claude travaille…") : nil,
                     scrollRequest: scrollRequest
                 )
-                // One thread per conversation: each opens at its bottom, without scrolling there.
-                .id(id)
+                // One thread per conversation: each opens at its bottom, without scrolling there
+                // (one scroll view for all of them left some away from their end).
+                .id(shown)
+                .transition(threadTransition)
+                .overlay {
+                    if isLoadingMessages {
+                        ChatLoadingState(coversThread: true)
+                            .id(id)
+                    }
+                }
             } else if isLoadingMessages {
                 ChatLoadingState()
                     .id(id)
             } else {
                 ChatEmptyState(
-                    title: "Aucun message pour l’instant",
-                    message: "Les messages s’affichent ici dès que Claude Code les écrit.",
+                    title: tr("Aucun message pour l’instant"),
+                    message: tr("Les messages s’affichent ici dès que Claude Code les écrit."),
                     showsMark: false
                 )
             }
@@ -375,7 +442,7 @@ struct ChatPanel: View {
             VStack(alignment: .leading, spacing: 10) {
                 ChatComposerCard(
                     text: $draft,
-                    placeholder: "Que doit faire Claude ? @ pour un fichier, / pour une commande",
+                    placeholder: tr("Que doit faire Claude ? @ pour un fichier, / pour une commande"),
                     focusRequest: focusRequest,
                     isEditable: !pick.isLaunching,
                     tools: tools,
@@ -386,17 +453,17 @@ struct ChatPanel: View {
                 ) {
                     if pick.launchesInMirador {
                         ChatSendButton(
-                            title: "Lancer dans Mirador",
+                            title: tr("Lancer dans Mirador"),
                             opensElsewhere: false,
-                            help: "Claude Code démarre dans \(pick.isNoWorkspace ? pick.noWorkspaceFolder ?? "le dossier libre" : "ce projet"), sans éditeur, la demande pour premier message (↩)",
+                            help: tr("Claude Code démarre dans \(pick.isNoWorkspace ? pick.noWorkspaceFolder ?? tr("le dossier libre") : tr("ce projet")), sans éditeur, la demande pour premier message (↩)"),
                             isEnabled: canLaunch(pick),
                             isSending: pick.isLaunching,
                             action: actions.submit
                         )
                     } else {
                         ChatSendButton(
-                            title: "Lancer dans \(launchEditor)",
-                            help: "\(launchEditor) s’ouvre dans \(pick.isNoWorkspace ? pick.noWorkspaceFolder ?? "le dossier libre" : "ce projet"), avec la demande pré-remplie (↩)",
+                            title: tr("Lancer dans \(launchEditor)"),
+                            help: tr("\(launchEditor) s’ouvre dans \(pick.isNoWorkspace ? pick.noWorkspaceFolder ?? tr("le dossier libre") : tr("ce projet")), avec la demande pré-remplie (↩)"),
                             isEnabled: canLaunch(pick),
                             isSending: pick.isLaunching,
                             action: actions.submit
@@ -424,7 +491,7 @@ struct ChatPanel: View {
             VStack(alignment: .leading, spacing: 8) {
                 ChatComposerCard(
                     text: $draft,
-                    placeholder: "Message de suivi, @ pour un fichier, / pour une commande",
+                    placeholder: tr("Message de suivi, @ pour un fichier, / pour une commande"),
                     suggestion: replySuggestion,
                     focusRequest: focusRequest,
                     isEditable: !isSending,
@@ -435,7 +502,7 @@ struct ChatPanel: View {
                     onEscape: actions.close
                 ) {
                     ChatSendButton(
-                        help: "Envoyer dans la conversation ouverte dans \(opensIn) (↩)",
+                        help: tr("Envoyer dans la conversation ouverte dans \(opensIn) (↩)"),
                         isEnabled: hasContent,
                         isSending: isSending,
                         action: actions.submit
@@ -458,13 +525,13 @@ struct ChatPanel: View {
                     .symbolRenderingMode(.hierarchical)
                     .foregroundStyle(Palette.ink3)
                     .accessibilityHidden(true)
-                Text("L’envoi dans une session ouverte passe par Réglages › Éditeurs › Message de suivi depuis Mirador.")
+                Text(tr("L’envoi dans une session ouverte passe par Réglages › Éditeurs › Message de suivi depuis Mirador."))
                     .font(.calloutText)
                     .lineSpacing(Theme.LineSpacing.small)
                     .foregroundStyle(Palette.ink2)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                Button("Réglages", action: actions.openSettings)
+                Button(tr("Réglages"), action: actions.openSettings)
                     .buttonStyle(.window(.secondary, size: .sm))
                     .fixedSize()
             }
@@ -473,7 +540,7 @@ struct ChatPanel: View {
         case .terminal:
             ChatInfoLine(
                 systemImage: "terminal",
-                text: "Session lancée dans un terminal : lecture seule depuis Mirador."
+                text: tr("Session lancée dans un terminal : lecture seule depuis Mirador.")
             )
 
         case .hosted(let hosted):
@@ -482,8 +549,8 @@ struct ChatPanel: View {
                     ChatComposerCard(
                         text: $draft,
                         placeholder: hosted.dialog == nil
-                            ? "Message à Claude, @ pour un fichier, / pour une commande"
-                            : "Claude Code attend d’abord un choix, ci-dessus",
+                            ? tr("Message à Claude, @ pour un fichier, / pour une commande")
+                            : tr("Claude Code attend d’abord un choix, ci-dessus"),
                         suggestion: hosted.dialog == nil ? replySuggestion : nil,
                         focusRequest: focusRequest,
                         isEditable: !hosted.isSending,
@@ -493,7 +560,7 @@ struct ChatPanel: View {
                         onEscape: actions.close
                     ) {
                         ChatSendButton(
-                            help: "Écrire dans la session lancée dans Mirador (↩)",
+                            help: tr("Écrire dans la session lancée dans Mirador (↩)"),
                             isEnabled: hasContent && hosted.dialog == nil,
                             isSending: hosted.isSending,
                             action: actions.submit
@@ -515,7 +582,7 @@ struct ChatPanel: View {
         case .launched:
             HStack(spacing: Theme.Space.s2) {
                 BusyIndicator()
-                Text("La conversation s’affiche ici dès l’envoi de la demande depuis \(launched?.editorName ?? "l’éditeur").")
+                Text(tr("La conversation s’affiche ici dès l’envoi de la demande depuis \(launched?.editorName ?? tr("l’éditeur"))."))
                     .font(.calloutText)
                     .foregroundStyle(Palette.ink2)
                     .fixedSize(horizontal: false, vertical: true)
@@ -583,8 +650,8 @@ private struct ChatTokensButton: View {
     private var text: String { tokens.totalLabel }
 
     private var help: String {
-        tokens.contextLabel.map { "\($0.prefix(1).uppercased())\($0.dropFirst()) · équivalent en coût d’API" }
-            ?? "Équivalent en coût d’API"
+        tokens.contextLabel.map { tr("\($0.prefix(1).uppercased() + $0.dropFirst()) · équivalent en coût d’API") }
+            ?? tr("Équivalent en coût d’API")
     }
 }
 
@@ -604,7 +671,7 @@ private struct LinksToggle: View {
                 Image(systemName: "link")
                     .font(.system(size: 12))
                 if !isCompact {
-                    Text("Images et liens")
+                    Text(tr("Images et liens"))
                 }
                 if let count {
                     Text("\(count)")
@@ -625,8 +692,8 @@ private struct LinksToggle: View {
         }
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }
-        .help(isOn ? "Replier « Images et liens »" : "Afficher les images et les liens que Claude a montrés")
-        .accessibilityLabel("Images et liens")
+        .help(isOn ? tr("Replier « Images et liens »") : tr("Afficher les images et les liens que Claude a montrés"))
+        .accessibilityLabel(tr("Images et liens"))
         .accessibilityValue(count.map { "\($0)" } ?? "")
         .accessibilityAddTraits(isOn ? .isSelected : [])
     }
@@ -673,9 +740,14 @@ private struct ChatConversationList: View {
     let now: Int64
     let onSelect: (ChatSelection) -> Void
     let onOpenIntegrations: () -> Void
+    /// The previews' conversation in « Renommer… ».
+    var previewRenaming: String? = nil
 
     @Environment(\.chatStaticRendering) private var isStatic
     @State private var isNewHovered = false
+    /// « Renommer… » and « Épingler » (core `session_names`, `pins`).
+    @Environment(\.sessionNaming) private var naming
+    @State private var renaming = SessionRenaming()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -686,7 +758,7 @@ private struct ChatConversationList: View {
                     Image(systemName: "plus")
                         .font(.system(size: 13))
                         .foregroundStyle(Palette.ink)
-                    Text("Nouvelle conversation")
+                    Text(tr("Nouvelle conversation"))
                         .font(.system(size: 13))
                         .foregroundStyle(Palette.ink)
                     Spacer(minLength: 0)
@@ -717,14 +789,22 @@ private struct ChatConversationList: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 16)
+        .onChange(of: conversations.map(\.title)) {
+            renaming.received(Dictionary(conversations.map { ($0.sessionId, $0.title) }) { first, _ in first })
+        }
+    }
+
+    /// « Épinglées », first whatever their state (a waiting one shows it by its shape).
+    private var pinned: [ConversationView] {
+        conversations.filter(\.pinned)
     }
 
     private var waiting: [ConversationView] {
-        conversations.filter { $0.state == .waiting }
+        conversations.filter { $0.state == .waiting && !$0.pinned }
     }
 
     private var recent: [ConversationView] {
-        conversations.filter { $0.state != .waiting }
+        conversations.filter { $0.state != .waiting && !$0.pinned }
     }
 
     @ViewBuilder
@@ -732,10 +812,10 @@ private struct ChatConversationList: View {
         if conversations.isEmpty && launched == nil {
             VStack(alignment: .leading, spacing: 4) {
                 if hasLoaded {
-                    Text("Aucune conversation")
+                    Text(tr("Aucune conversation"))
                         .font(.system(size: 13, weight: .medium))
                         .foregroundStyle(Palette.ink2)
-                    Text("Les sessions Claude Code des éditeurs et des terminaux s’affichent ici.")
+                    Text(tr("Les sessions Claude Code des éditeurs et des terminaux s’affichent ici."))
                         .font(.calloutText)
                         .lineSpacing(Theme.LineSpacing.small)
                         .foregroundStyle(Palette.ink3)
@@ -762,11 +842,15 @@ private struct ChatConversationList: View {
 
     private var sections: some View {
         LazyVStack(alignment: .leading, spacing: 2) {
+            if !pinned.isEmpty {
+                SectionLabel(text: tr("Épinglées"), color: Palette.ink3)
+                ForEach(pinned, id: \.sessionId) { row($0) }
+            }
             if !waiting.isEmpty {
-                SectionLabel(text: "En attente", color: Palette.signalText)
+                SectionLabel(text: tr("En attente"), color: Palette.signalText)
                 ForEach(waiting, id: \.sessionId) { row($0) }
             }
-            SectionLabel(text: "Récentes", color: Palette.ink3)
+            SectionLabel(text: tr("Récentes"), color: Palette.ink3)
             if let launched {
                 LaunchedRow(launched: launched, isSelected: selection == .launched) { onSelect(.launched) }
             }
@@ -781,11 +865,37 @@ private struct ChatConversationList: View {
             isSelected: selection == .session(conversation.sessionId),
             // The time of the user's last message: the one the list is ordered by (Claude's
             // activity does not move a row, so showing it read as out of order).
-            timeLabel: timeAgo(nowMs: now, atMs: conversation.lastPromptAt > 0 ? conversation.lastPromptAt : conversation.lastActivityAt)
+            timeLabel: timeAgo(nowMs: now, atMs: conversation.lastPromptAt > 0 ? conversation.lastPromptAt : conversation.lastActivityAt),
+            naming: rowNaming(conversation)
         ) {
             onSelect(.session(conversation.sessionId))
         }
     }
+
+    /// « Renommer… » in the row, « Épingler » from its menu.
+    private func rowNaming(_ conversation: ConversationView) -> ConversationRowNaming {
+        let id = conversation.sessionId
+        let title = conversation.title
+        return ConversationRowNaming(
+            title: renaming.title(id, title),
+            isRenaming: (renaming.sessionId ?? previewRenaming) == id,
+            begin: { renaming.sessionId = id },
+            commit: { name in renaming.end(id, written: naming.rename(id, name), was: title) },
+            cancel: { renaming.end(id, written: nil, was: title) },
+            setPinned: { naming.setPinned(id, $0) }
+        )
+    }
+}
+
+/// What a conversation's row needs for « Renommer… » and « Épingler ».
+private struct ConversationRowNaming {
+    /// The title shown: the name just typed until the list carries it.
+    var title: String
+    var isRenaming = false
+    var begin: () -> Void = {}
+    var commit: (String) -> Void = { _ in }
+    var cancel: () -> Void = {}
+    var setPinned: (Bool) -> Void = { _ in }
 }
 
 /// « En attente », « Récentes »: 12 medium, 24 pt above, 8 below.
@@ -809,9 +919,12 @@ private struct ConversationRow: View {
     let conversation: ConversationView
     let isSelected: Bool
     let timeLabel: String
+    var naming: ConversationRowNaming? = nil
     let onSelect: () -> Void
 
     @State private var isHovered = false
+
+    private var title: String { naming?.title ?? conversation.title }
 
     var body: some View {
         Button(action: onSelect) {
@@ -819,11 +932,17 @@ private struct ConversationRow: View {
                 StateGlyph(state: conversation.state, size: 11)
                     .frame(width: 12, height: 18)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(conversation.title)
-                        .font(.system(size: 13))
-                        .foregroundStyle(Palette.ink)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
+                    HStack(spacing: 6) {
+                        Text(title)
+                            .font(.system(size: 13))
+                            .foregroundStyle(Palette.ink)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                        Spacer(minLength: 0)
+                        SessionMarks(pinned: conversation.pinned, bookmarked: conversation.bookmarked)
+                    }
+                    // The field takes the title's place (over it, out of the button).
+                    .opacity(naming?.isRenaming == true ? 0 : 1)
                     HStack(spacing: 8) {
                         Text(conversation.callsign.isEmpty ? conversation.workspaceName : conversation.callsign)
                             .font(.system(size: 11, design: .monospaced))
@@ -852,14 +971,40 @@ private struct ConversationRow: View {
         }
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }
-        .help(conversation.lastMessage ?? conversation.title)
+        .help(conversation.lastMessage ?? title)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(
-            ([conversation.title, conversation.workspaceName] + (conversation.hosted ? ["dans Mirador"] : [])
-                + [conversation.stateLabel, timeLabel]).joined(separator: ", ")
-        )
+        .accessibilityLabel(spokenLabel)
         .accessibilityValue(conversation.lastMessage ?? "")
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+        .overlay(alignment: .topLeading) { renameField }
+        .contextMenu { namingMenu }
+    }
+
+    /// Title, workspace, pin, place, state and time, for VoiceOver.
+    private var spokenLabel: String {
+        var parts = [title, conversation.workspaceName]
+        if conversation.pinned { parts.append(tr("épinglée")) }
+        if conversation.hosted { parts.append(tr("dans Mirador")) }
+        parts += [conversation.stateLabel, timeLabel]
+        return parts.joined(separator: ", ")
+    }
+
+    @ViewBuilder
+    private var renameField: some View {
+        if let naming, naming.isRenaming {
+            // Over the title: 8 of padding, the shape's 12 and 10 between.
+            SessionRenameField(title: naming.title, onCommit: naming.commit, onCancel: naming.cancel)
+                .padding(.leading, 26)
+                .padding(.trailing, 4)
+                .padding(.top, 5)
+        }
+    }
+
+    @ViewBuilder
+    private var namingMenu: some View {
+        if let naming {
+            SessionNamingMenu(isPinned: conversation.pinned, onRename: naming.begin, onSetPinned: naming.setPinned)
+        }
     }
 }
 
@@ -883,7 +1028,7 @@ private struct LaunchedRow: View {
                         .font(.system(size: 13))
                         .foregroundStyle(Palette.ink)
                         .lineLimit(1)
-                    Text("pré-remplie dans \(launched.editorName)")
+                    Text(tr("pré-remplie dans \(launched.editorName)"))
                         .font(.system(size: 11))
                         .foregroundStyle(Palette.ink3)
                         .lineLimit(1)
@@ -938,7 +1083,7 @@ struct ChatUsage: View {
                         Text(window.name)
                             .foregroundStyle(isHovered ? Palette.ink : Palette.ink2)
                         Spacer(minLength: 0)
-                        Text(window.percentLabel ?? window.usedPercent.map { "\(Int($0.rounded()))\u{a0}%" } ?? window.detail)
+                        Text(window.percentLabel ?? window.usedPercent.map { tr("\(Int($0.rounded()))\u{a0}%") } ?? window.detail)
                             .font(.system(size: 12, design: .monospaced))
                             .foregroundStyle(Palette.ink)
                     }
@@ -950,7 +1095,7 @@ struct ChatUsage: View {
                 }
                 .contentShape(Rectangle())
                 // When it resets, and where the click goes.
-                .help("\(window.detail). Un clic ouvre l’usage sur claude.ai.")
+                .help(tr("\(window.detail). Un clic ouvre l’usage sur claude.ai."))
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(window.name)
                 .accessibilityValue(window.detail)
@@ -961,7 +1106,7 @@ struct ChatUsage: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .overlay(alignment: .top) { Rectangle().fill(Palette.line).frame(height: 1) }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Usage de Claude")
+        .accessibilityLabel(tr("Usage de Claude"))
     }
 }
 
@@ -979,7 +1124,7 @@ private struct ChatUsageMissing: View {
                 .fixedSize(horizontal: false, vertical: true)
             // A link, aligned with the text above it.
             Button(action: onOpenIntegrations) {
-                Text("Réglages › Intégrations")
+                Text(tr("Réglages › Intégrations"))
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(Palette.run)
                     .contentShape(Rectangle())
@@ -1083,18 +1228,26 @@ private struct ChatInfoLine: View {
 }
 
 /// « Lecture de la conversation… », only when the reading lasts: a quick one shows nothing
-/// rather than a flash.
+/// rather than a flash (nor runs its indicator). Over the previous conversation's thread, on
+/// `paper` to hide it.
 private struct ChatLoadingState: View {
+    var coversThread = false
     @State private var isShown = false
 
     var body: some View {
-        VStack(spacing: Theme.Space.s2) {
-            BusyIndicator(size: 14)
-            Text("Lecture de la conversation…")
-                .font(.calloutText)
-                .foregroundStyle(Palette.ink3)
+        ZStack {
+            if isShown {
+                VStack(spacing: Theme.Space.s2) {
+                    BusyIndicator(size: 14)
+                    Text(tr("Lecture de la conversation…"))
+                        .font(.calloutText)
+                        .foregroundStyle(Palette.ink3)
+                }
+                .frame(maxWidth: coversThread ? .infinity : nil, maxHeight: coversThread ? .infinity : nil)
+                .background { if coversThread { Palette.paper } }
+                .transition(.opacity)
+            }
         }
-        .opacity(isShown ? 1 : 0)
         .animation(.easeOut(duration: 0.15), value: isShown)
         .task {
             try? await Task.sleep(for: .milliseconds(300))

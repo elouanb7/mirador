@@ -16,7 +16,28 @@ mkdir -p "$BUNDLE/Contents/MacOS" "$BUNDLE/Contents/Helpers" "$BUNDLE/Contents/R
 cp "$BIN/Mirador" "$BUNDLE/Contents/MacOS/Mirador"
 cp "$APP_DIR/.core/mirador-hook" "$BUNDLE/Contents/Helpers/mirador-hook"
 cp "$APP_DIR/Resources/AppIcon.icns" "$BUNDLE/Contents/Resources/AppIcon.icns"
+# The languages macOS knows the app in (its own menus, panels, the texts of Info.plist). The
+# app's texts are translated by the core's catalogs (core/locales), not by these folders.
+cp -R "$APP_DIR"/Resources/*.lproj "$BUNDLE/Contents/Resources/"
 sed "s/@VERSION@/$VERSION/g" "$APP_DIR/Info.plist" > "$BUNDLE/Contents/Info.plist"
+# App icon: the layered Icon Composer icon, compiled by actool into Assets.car (named by
+# CFBundleIconName), so macOS draws the Default, Dark, Clear and Tinted styles from its layers.
+# AppIcon.icns (CFBundleIconFile) stays as the fallback. Without actool (Command Line Tools only,
+# or an Xcode older than 26), the bundle keeps the .icns alone and loses the styles.
+ICON_WORK=$(mktemp -d)
+if xcrun --find actool >/dev/null 2>&1 \
+    && xcrun actool "$APP_DIR/Resources/AppIcon.icon" --compile "$ICON_WORK" \
+        --platform macosx --target-device mac --minimum-deployment-target 26.0 \
+        --app-icon AppIcon --output-partial-info-plist "$ICON_WORK/AppIcon-Info.plist" \
+        --errors --warnings --output-format human-readable-text >"$ICON_WORK/actool.log" 2>&1 \
+    && [ -f "$ICON_WORK/Assets.car" ]; then
+    cp "$ICON_WORK/Assets.car" "$BUNDLE/Contents/Resources/Assets.car"
+else
+    [ -f "$ICON_WORK/actool.log" ] && cat "$ICON_WORK/actool.log" >&2
+    echo "bundle.sh: actool missing or failed (needs Xcode 26 or later), AppIcon.icns only: no Dark, Clear or Tinted icon." >&2
+    /usr/libexec/PlistBuddy -c "Delete :CFBundleIconName" "$BUNDLE/Contents/Info.plist"
+fi
+rm -rf "$ICON_WORK"
 # Signing identity: MIRADOR_SIGN_IDENTITY, else the first « Apple Development » certificate
 # (free with an Apple ID in Xcode › Settings › Accounts), else ad hoc.
 IDENTITY="${MIRADOR_SIGN_IDENTITY:-$(security find-identity -v -p codesigning 2>/dev/null \

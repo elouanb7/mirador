@@ -23,16 +23,16 @@ struct FollowUpField: View {
                         if isSending {
                             HStack(spacing: 6) {
                                 BusyIndicator()
-                                Text("Envoi…")
+                                Text(tr("Envoi…"))
                             }
                         } else {
-                            Text("Envoyer")
+                            Text(tr("Envoyer"))
                         }
                     }
                     .buttonStyle(.window(.secondary, size: .sm))
                     .disabled(trimmed.isEmpty || sender.sendingSession != nil)
                     .fixedSize()
-                    .help("Colle le message dans la conversation, dans \(session.opensIn), puis l’envoie.")
+                    .help(tr("Colle le message dans la conversation, dans \(session.opensIn), puis l’envoie."))
                 }
                 if let outcome {
                     OutcomeLine(outcome: outcome)
@@ -46,12 +46,12 @@ struct FollowUpField: View {
         Group {
             if sender.previewEnabled {
                 // ImageRenderer cannot draw an AppKit text field: the previews show its text.
-                Text(text.isEmpty ? "Message à Claude" : text)
+                Text(text.isEmpty ? tr("Message à Claude") : text)
                     .foregroundStyle(text.isEmpty ? Palette.ink3 : Palette.ink)
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
             } else {
-                TextField("Message à Claude", text: $text, prompt: Text("Message à Claude"))
+                TextField(tr("Message à Claude"), text: $text, prompt: Text(tr("Message à Claude")))
                     .textFieldStyle(.plain)
                     .focused($isFocused)
                     .onSubmit(send)
@@ -64,6 +64,10 @@ struct FollowUpField: View {
             .background(Capsule().fill(Palette.card))
             .overlay(Capsule().strokeBorder(isFocused ? Palette.focusRing : Palette.fieldBorder, lineWidth: isFocused ? 1 : 0.5))
             .onChange(of: text) { if outcome != nil { outcome = nil } }
+            // Back from System Settings with the permission: the warning goes.
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+                if outcome == .accessibilityMissing, WindowRaiser.isTrusted { outcome = nil }
+            }
     }
 
     private var trimmed: String {
@@ -86,23 +90,31 @@ struct FollowUpField: View {
     }
 }
 
-/// The result under the field: a check when sent, a triangle (`danger`) otherwise.
+/// The result under the field: a check when sent, a triangle (`danger`) otherwise; without the
+/// Accessibility permission, a button to its list in System Settings.
 /// Also under the ⌘K chat's composer (Chat/).
 struct OutcomeLine: View {
     let outcome: FollowUpSender.Outcome
 
     var body: some View {
-        Label {
-            Text(outcome.message)
-                .fixedSize(horizontal: false, vertical: true)
-        } icon: {
-            Image(systemName: outcome == .sent ? "checkmark.circle" : "exclamationmark.triangle")
-                .symbolRenderingMode(.hierarchical)
+        VStack(alignment: .leading, spacing: Theme.Space.s2) {
+            Label {
+                Text(outcome.message)
+                    .fixedSize(horizontal: false, vertical: true)
+            } icon: {
+                Image(systemName: outcome == .sent ? "checkmark.circle" : "exclamationmark.triangle")
+                    .symbolRenderingMode(.hierarchical)
+            }
+            .font(.calloutText)
+            .foregroundStyle(outcome == .sent ? Palette.ink2 : Palette.danger)
+            .labelStyle(OutcomeLabelStyle())
+            .accessibilityElement(children: .combine)
+            if outcome == .accessibilityMissing {
+                Button(tr("Ouvrir Réglages Système"), action: WindowRaiser.openSystemSettings)
+                    .buttonStyle(.window(.secondary, size: .sm))
+                    .fixedSize()
+            }
         }
-        .font(.calloutText)
-        .foregroundStyle(outcome == .sent ? Palette.ink2 : Palette.danger)
-        .labelStyle(OutcomeLabelStyle())
-        .accessibilityElement(children: .combine)
     }
 }
 

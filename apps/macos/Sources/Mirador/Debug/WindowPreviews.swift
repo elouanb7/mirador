@@ -227,6 +227,7 @@ enum WindowPreviews {
             }
 
             try renderEditorWindows(data: data, scheme: scheme, suffix: suffix, to: directory)
+            try renderTaskProgressPreviews(data: data, scheme: scheme, suffix: suffix, to: directory)
             try renderLinear(data: data, scheme: scheme, suffix: suffix, to: directory)
             try renderChat(data: data, scheme: scheme, suffix: suffix, to: directory)
             try renderTimelinePreviews(data: data, scheme: scheme, suffix: suffix, to: directory)
@@ -235,6 +236,10 @@ enum WindowPreviews {
             try renderSurfacesPreviews(data: data, scheme: scheme, suffix: suffix, to: directory)
             try renderQuestionPreviews(data: data, scheme: scheme, suffix: suffix, to: directory)
             try renderStatePreviews(data: data, scheme: scheme, suffix: suffix, to: directory)
+            try renderSessionNamingPreviews(data: data, scheme: scheme, suffix: suffix, to: directory)
+            try renderAccentPreviews(data: data, scheme: scheme, suffix: suffix, to: directory)
+            try renderEditorPromptPreviews(data: data, scheme: scheme, suffix: suffix, to: directory)
+            try renderTerminalDialogPreviews(data: data, scheme: scheme, suffix: suffix, to: directory)
         }
     }
 
@@ -319,6 +324,12 @@ enum WindowPreviews {
         to directory: URL,
         @ViewBuilder content: () -> Content
     ) throws {
+        // `MIRADOR_PREVIEWS_ONLY=task-,setup-` : only the files whose names start so (fewer
+        // renders while checking one screen).
+        if let only = ProcessInfo.processInfo.environment["MIRADOR_PREVIEWS_ONLY"], !only.isEmpty,
+           !only.split(separator: ",").contains(where: { name.hasPrefix($0.trimmingCharacters(in: .whitespaces)) }) {
+            return
+        }
         let view = content()
             .environment(\.colorScheme, scheme)
             // The renderer cannot draw text fields: plain text instead.
@@ -662,6 +673,7 @@ private final class SampleModel: WindowModel {
     func deny(_ id: Int64) {}
     func answer(_ id: Int64, _ answers: [String: String]) {}
     func openInEditor(_ id: Int64) {}
+    func answerTerminal(_ id: Int64, action: Int) {}
     func validateWorkspace(_ id: Int64) {}
     func ignoreWorkspace(_ id: Int64) {}
     func detectWorkspaces() async {}
@@ -698,6 +710,8 @@ private final class SampleSettingsModel: SettingsModel {
 
     func updateSettings(_ settings: SettingsView) { self.settings = settings }
     func claudeIntegration() -> IntegrationStatus? { integration }
+    /// « Suivi des tâches dans STATUS.md », read by the core from a sample file.
+    func statusRule() -> StatusRuleView? { StatusRuleSamples.missing }
     func connectClaudeCode(replaceNotifications: Bool, removeOtherApps: Bool) {}
     func disconnectClaudeCode() {}
     func allowRules() -> [AllowRuleView] { rules }
@@ -1191,6 +1205,7 @@ private struct FollowUpSheet: View {
                 session: session, previewText: "/clear",
                 previewOutcome: .notSent("Une commande « / » se saisit directement dans Cursor : Mirador ne l’envoie pas."))
             FollowUpField(session: session, previewText: "Relance la migration.", previewOutcome: .unconfirmed)
+            FollowUpField(session: session, previewText: "Relance la migration.", previewOutcome: .accessibilityMissing)
         }
         .padding(28)
         .frame(width: 560, alignment: .leading)
@@ -1440,9 +1455,11 @@ extension WindowPreviews {
             // The core's words (core/src/hosted/screen.rs).
             kind: .folderTrust, title: "Claude Code demande s’il peut faire confiance à ce dossier",
             detail: "Première session de Claude Code dans ce dossier : il demande si son contenu est sûr avant d’en lire les réglages. « Faire confiance au dossier » répond oui, comme dans un terminal ; sinon, arrêter la session.",
-            actions: ["Faire confiance au dossier"])
-        // The session's state stays « En cours »: no hook tells of a terminal's screen.
-        let trustList = hostedList
+            actions: ["Faire confiance au dossier"], id: 1, prompt: [])
+        // The session waits on its terminal's screen: « En attente », as for a request.
+        var trustList = hostedList
+        trustList[0].state = .waiting
+        trustList[0].stateLabel = "En attente"
         // Ended on its own: how, and the terminal's last lines.
         var stoppedList = conversations
         stoppedList[0].launchedInMirador = true
@@ -1503,8 +1520,8 @@ extension WindowPreviews {
         data: WindowSample, scheme: ColorScheme, suffix: String, to directory: URL
     ) throws {
         let heights: [SettingsTab: CGFloat] = [
-            .general: 1000, .notch: 900, .workspaces: 1320, .cursor: 1120,
-            .integrations: 760, .apiKeys: 1100, .picker: 760, .dictation: 820, .rules: 640,
+            .general: 1220, .notch: 1120, .workspaces: 1320, .cursor: 1120,
+            .integrations: 1080, .apiKeys: 1100, .picker: 760, .dictation: 820, .rules: 640,
         ]
         for tab in SettingsTab.allCases {
             var state = SettingsSamples.state
@@ -1518,11 +1535,22 @@ extension WindowPreviews {
                 keys: SettingsSamples.keys, steps: SettingsSamples.steps, dictation: DictationSamples.setting,
                 workspaces: data.workspaces, rules: SampleSettingsModel.plain.rules,
                 oneOffFolders: SettingsSamples.oneOff.folders)
-            for query in ["raccourci", "clé", "dock", "son", "haiku", "jev", "linear", "apple", "règle", "ecran", "imprimante", "bornes", "atelier", "pnpm", "ponctuel", "sans workspace", "sauvegarde", "dictée", "micro", "wispr", "superwhisper"] {
+            for query in ["claude.md", "status", "jauge", "raccourci", "clé", "dock", "son", "haiku", "jev", "linear", "apple", "règle", "ecran", "imprimante", "bornes", "atelier", "pnpm", "ponctuel", "sans workspace", "sauvegarde", "dictée", "micro", "wispr", "superwhisper"] {
                 let titles = SettingsIndex.search(query, in: entries).map { "\($0.tab.title) › \($0.title)" }
                 print("Search « \(query) » → \(titles.isEmpty ? "nothing" : titles.joined(separator: ", "))")
             }
         }
+
+        // « Suivi des tâches dans STATUS.md » : its text unfolded; a rule of the user's own.
+        var rule = SettingsSamples.state
+        rule.tab = .integrations
+        rule.showsRuleText = true
+        rule.highlight = .statusRule
+        try writeSettings("window-settings-status-rule-\(suffix).png", state: rule, height: 1340, data: data, scheme: scheme, to: directory)
+        rule.statusRule = StatusRuleSamples.personal
+        rule.showsRuleText = false
+        rule.highlight = nil
+        try writeSettings("window-settings-status-rule-personal-\(suffix).png", state: rule, height: 1080, data: data, scheme: scheme, to: directory)
 
         var search = SettingsSamples.state
         search.query = "clé"

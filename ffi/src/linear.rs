@@ -305,8 +305,8 @@ fn board_view(board: Board, workspaces: &[Workspace]) -> LinearBoardView {
                     .collect(),
             })
             .collect(),
-        empty_title: board::NO_KEY.to_string(),
-        empty_message: board::NO_KEY_HELP.to_string(),
+        empty_title: mirador_core::i18n::translate(board::NO_KEY),
+        empty_message: mirador_core::i18n::translate(board::NO_KEY_HELP),
     }
 }
 
@@ -335,8 +335,8 @@ fn workspace_settings_view(route: Route, workspace: Option<&Workspace>) -> Linea
         project: route.project.unwrap_or_default(),
         label: route.label.unwrap_or_default(),
         team_placeholder: manifest(workspace.and_then(|w| w.linear_team.as_ref()))
-            .unwrap_or_else(|| "Clé de l'équipe, ELO par exemple".to_string()),
-        project_placeholder: "Nom du projet Linear".to_string(),
+            .unwrap_or_else(|| mirador_core::tr!("Clé de l'équipe, ELO par exemple").to_string()),
+        project_placeholder: mirador_core::tr!("Nom du projet Linear").to_string(),
         label_placeholder: manifest(workspace.and_then(|w| w.linear_label.as_ref()))
             .unwrap_or_else(|| linear::DEFAULT_LABEL.to_string()),
     }

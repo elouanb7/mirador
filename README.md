@@ -8,6 +8,8 @@ Mirador ne fait pas travailler Claude à ta place : il écoute les hooks de Clau
 
 **État :** en construction. macOS d'abord, Windows et Linux ensuite.
 
+**Langues :** français et anglais (Réglages › Général › Langue ; par défaut celle du système). Pour en ajouter une : `core/locales/README.md`.
+
 ## Ce qu'il y a dans le dépôt
 
 | Dossier | Rôle |
@@ -16,6 +18,7 @@ Mirador ne fait pas travailler Claude à ta place : il écoute les hooks de Clau
 | `hook/` | `mirador-hook`, appelé par Claude Code à chaque événement. Mirador fermé, il sort aussitôt sans rien décider. |
 | `cli/` | `mirador`, pour faire tourner le cœur et le tester sans l'app. |
 | `apps/desktop/` | L'app Windows et Linux (Tauri 2) : icône dans la zone de notification, fenêtre flottante des demandes, fenêtre principale, sur le même cœur. |
+| `core/locales/` | Les traductions de l'interface, partagées par le cœur et les deux apps. |
 | `docs/` | Vérifications de l'étape 1 et charte graphique. |
 
 ## Essayer le cœur

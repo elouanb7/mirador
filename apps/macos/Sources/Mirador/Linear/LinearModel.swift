@@ -12,8 +12,8 @@ enum LinearLayout: Hashable, CaseIterable {
 
     var title: String {
         switch self {
-        case .board: "Tableau"
-        case .list: "Liste"
+        case .board: tr("Tableau")
+        case .list: tr("Liste")
         case .web: "Linear"
         }
     }
@@ -143,7 +143,7 @@ extension AppModel: LinearModel {
     }
 
     func saveLinearKey(_ key: String) async -> String? {
-        guard let core else { return "Le cœur de Mirador n’a pas démarré." }
+        guard let core else { return tr("Le cœur de Mirador n’a pas démarré.") }
         let result = await Task.detached { Result { try core.saveLinearKey(key: key) } }.value
         reloadLinear()
         switch result {

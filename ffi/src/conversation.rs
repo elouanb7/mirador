@@ -3,7 +3,7 @@
 //! only crosses the bridge.
 
 use super::{CoreError, MiradorCore, SessionState, failed, state};
-use mirador_core::{conversation, integration, paths, usage};
+use mirador_core::{conversation, integration, paths, tr, usage};
 
 /// A conversation in the chat's list.
 #[derive(Debug, Clone, uniffi::Record)]
@@ -16,7 +16,8 @@ pub struct ConversationView {
     /// No workspace covers it and the user set it apart from « Non classé » (« Ponctuelle »).
     #[uniffi(default = false)]
     pub one_off: bool,
-    /// The first prompt, shortened, or « Session sans titre ».
+    /// The name Claude Code shows (given by the user, else Claude's), else the first prompt,
+    /// shortened, or « Session sans titre ».
     pub title: String,
     pub state: SessionState,
     /// « En cours », « En attente », « À relire », « Au repos », « Erreur ».
@@ -42,6 +43,12 @@ pub struct ConversationView {
     /// dans Cursor » continues it in the editor.
     #[uniffi(default = false)]
     pub launched_in_mirador: bool,
+    /// Pinned in Mirador: listed first, under « Épinglées ».
+    #[uniffi(default = false)]
+    pub pinned: bool,
+    /// Claude Code holds at least one bookmarked answer of it.
+    #[uniffi(default = false)]
+    pub bookmarked: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
@@ -200,8 +207,8 @@ impl MiradorCore {
             .is_ok_and(|settings| settings.usage_from_claude_code);
         if asks_claude_code {
             return match self.handle.usage_probe_error() {
-                Some(error) => format!("Quotas non relevés. {error}"),
-                None => "Quotas en cours de relevé auprès de Claude Code…".to_string(),
+                Some(error) => tr!("Quotas non relevés. {0}", error),
+                None => tr!("Quotas en cours de relevé auprès de Claude Code…").to_string(),
             };
         }
         let path = paths::claude_user_settings();
@@ -209,7 +216,7 @@ impl MiradorCore {
         match integration::read_status(&path, &command) {
             Ok(status) => status.usage_missing_label().to_string(),
             Err(_) => {
-                "Quotas non relevés : les réglages de Claude Code sont illisibles.".to_string()
+                tr!("Quotas non relevés : les réglages de Claude Code sont illisibles.").to_string()
             }
         }
     }
@@ -235,9 +242,11 @@ impl MiradorCore {
             .app_settings()
             .is_ok_and(|settings| settings.usage_from_claude_code);
         if asks_claude_code {
-            let source = "Usage du forfait : demandé à Claude Code toutes les 2 min pendant le travail, toutes les 20 min sinon.";
+            let source = tr!(
+                "Usage du forfait : demandé à Claude Code toutes les 2 min pendant le travail, toutes les 20 min sinon."
+            );
             return match self.handle.usage_probe_error() {
-                Some(error) => format!("{source} Dernière demande sans réponse : {error}"),
+                Some(error) => tr!("{0} Dernière demande sans réponse : {1}", source, error),
                 None => source.to_string(),
             };
         }
@@ -245,7 +254,7 @@ impl MiradorCore {
         let command = self.hook_command(&hook_path);
         match integration::read_status(&path, &command) {
             Ok(status) => status.usage_label().to_string(),
-            Err(_) => "Usage du forfait : non relevé.".to_string(),
+            Err(_) => tr!("Usage du forfait : non relevé.").to_string(),
         }
     }
 }
@@ -267,6 +276,8 @@ fn conversation_view(c: conversation::Conversation) -> ConversationView {
         callsign: c.callsign,
         hosted: false,
         launched_in_mirador: false,
+        pinned: c.pinned,
+        bookmarked: c.bookmarked,
     }
 }
 

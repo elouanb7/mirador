@@ -35,8 +35,8 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
 
-/// As Réglages names the setting.
-pub const SETTING_TITLE: &str = "Réponse proposée";
+/// As Réglages names the setting (translated where shown: [`crate::i18n::translate`]).
+pub const SETTING_TITLE: &str = tr_key!("Réponse proposée");
 /// Messages read back from the end of the transcript: the closing lines and a few prompts.
 pub const MESSAGES_READ: usize = 80;
 /// Each closing line sent is cut to this.
@@ -613,24 +613,37 @@ pub fn suggest(
 
 /// « Réglages › Choix du projet › Réponse proposée » : what is sent where, with the keys saved.
 pub fn setting_detail(typesafe: KeyState, anthropic: KeyState) -> String {
-    let lines = "les lignes « Fait », « À valider » et « Suite » de Claude";
-    let prompts = format!(
-        "les {STYLE_PROMPTS} derniers messages envoyés à Claude dans la session (coupés à {MAX_PROMPT_CHARS} caractères)"
+    let lines = tr!("les lignes « Fait », « À valider » et « Suite » de Claude");
+    let prompts = tr!(
+        "les {0} derniers messages envoyés à Claude dans la session (coupés à {1} caractères)",
+        STYLE_PROMPTS,
+        MAX_PROMPT_CHARS
     );
-    let gist = "À la fin d'un tour de Claude, une réponse courte en italique dans le champ ; Tab l'écrit, rien ne part sans ↩.";
+    let gist = tr!(
+        "À la fin d'un tour de Claude, une réponse courte en italique dans le champ ; Tab l'écrit, rien ne part sans ↩."
+    );
     let sent = match (typesafe, anthropic) {
-        (KeyState::Present, KeyState::Present) => format!(
-            "Partent : {lines} chez TypeSafe (Jev, qui juge si une réponse est attendue), puis ces lignes et {prompts} chez Anthropic (Claude Haiku, qui l'écrit)."
+        (KeyState::Present, KeyState::Present) => tr!(
+            "Partent : {0} chez TypeSafe (Jev, qui juge si une réponse est attendue), puis ces lignes et {1} chez Anthropic (Claude Haiku, qui l'écrit).",
+            lines,
+            prompts
         ),
-        (KeyState::Present, _) => format!(
-            "Partent : {lines} chez TypeSafe (Jev) ; sans clé Anthropic, la réponse est une formule courte (« Vas-y »)."
+        (KeyState::Present, _) => tr!(
+            "Partent : {0} chez TypeSafe (Jev) ; sans clé Anthropic, la réponse est une formule courte (« Vas-y »).",
+            lines
         ),
         (_, KeyState::Present) => {
-            format!("Partent : {lines} et {prompts} chez Anthropic (Claude Haiku).")
+            tr!(
+                "Partent : {0} et {1} chez Anthropic (Claude Haiku).",
+                lines,
+                prompts
+            )
         }
-        (KeyState::Unknown, _) | (_, KeyState::Unknown) => "Lecture du trousseau…".to_string(),
-        _ => "Clé TypeSafe ou Anthropic à enregistrer dans Clés API. Sans clé, rien n'est envoyé."
-            .to_string(),
+        (KeyState::Unknown, _) | (_, KeyState::Unknown) => tr!("Lecture du trousseau…").to_string(),
+        _ => tr!(
+            "Clé TypeSafe ou Anthropic à enregistrer dans Clés API. Sans clé, rien n'est envoyé."
+        )
+        .to_string(),
     };
     format!("{gist} {sent}")
 }
@@ -1252,6 +1265,20 @@ mod tests {
             None
         );
         assert!(http.sent().is_empty());
+    }
+
+    #[test]
+    fn the_setting_reads_in_english() {
+        use crate::i18n::{Language, with_language};
+        let both = with_language(Language::En, || {
+            setting_detail(KeyState::Present, KeyState::Present)
+        });
+        assert!(
+            both.starts_with("At the end of Claude’s turn")
+                && both.contains("the last 3 messages sent to Claude")
+                && both.contains("to Anthropic (Claude Haiku, which writes it)."),
+            "{both}"
+        );
     }
 
     #[test]

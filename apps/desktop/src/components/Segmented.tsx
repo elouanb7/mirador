@@ -1,5 +1,6 @@
 // The segmented control (bundle.js `Segmented`), controlled. Also the tabs of a request's
 // questions: a small check follows the ones answered.
+import { t } from "../i18n";
 import { cx } from "./cx";
 import { Icon } from "./Icon";
 
@@ -23,7 +24,7 @@ export function Segmented<T extends string>(props: {
             type="button"
             role="radio"
             aria-checked={on}
-            aria-description={checked ? "répondue" : undefined}
+            aria-description={checked ? t("répondue") : undefined}
             className={cx("mi-seg-item", on && "is-on")}
             onClick={() => props.onChange(option.value)}
           >

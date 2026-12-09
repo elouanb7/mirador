@@ -46,34 +46,38 @@ impl IntegrationStatus {
     /// One sentence for Réglages › Intégrations.
     pub fn label(&self) -> String {
         match (self.installed, self.up_to_date) {
-            (true, true) => "Claude Code est connecté à Mirador.".to_string(),
+            (true, true) => tr!("Claude Code est connecté à Mirador.").to_string(),
             (true, false) if self.hooks_up_to_date => {
-                "La ligne d'état de Mirador manque ou vise un autre mirador-hook : Claude Code est à reconnecter pour relever l'usage du forfait."
+                tr!("La ligne d'état de Mirador manque ou vise un autre mirador-hook : Claude Code est à reconnecter pour relever l'usage du forfait.")
                     .to_string()
             }
             (true, false) => {
-                "Les hooks de Mirador sont anciens ou visent un autre mirador-hook : Claude Code est à reconnecter."
+                tr!("Les hooks de Mirador sont anciens ou visent un autre mirador-hook : Claude Code est à reconnecter.")
                     .to_string()
             }
-            _ => "Claude Code n'est pas connecté : Mirador lit les sessions dans leurs transcripts, sans les demandes ni l'usage du forfait.".to_string(),
+            _ => tr!("Claude Code n'est pas connecté : Mirador lit les sessions dans leurs transcripts, sans les demandes ni l'usage du forfait.").to_string(),
         }
     }
 
     /// Where the plan's usage comes from, one sentence.
     pub fn usage_label(&self) -> &'static str {
         if self.status_line {
-            "Usage du forfait : relevé par la ligne d'état."
+            tr!("Usage du forfait : relevé par la ligne d'état.")
         } else {
-            "Usage du forfait : non relevé, la ligne d'état de Mirador n'est pas installée."
+            tr!("Usage du forfait : non relevé, la ligne d'état de Mirador n'est pas installée.")
         }
     }
 
     /// For the chat, while no usage has arrived: why, and what to do.
     pub fn usage_missing_label(&self) -> &'static str {
         if self.status_line {
-            "Quotas en attente : Claude Code les donne à la ligne d'état dans les sessions du terminal. L'extension de Cursor ne semble pas la lancer."
+            tr!(
+                "Quotas en attente : Claude Code les donne à la ligne d'état dans les sessions du terminal. L'extension de Cursor ne semble pas la lancer."
+            )
         } else {
-            "Quotas non relevés : « Connecter Claude Code » (Réglages › Intégrations) installe la ligne d'état qui les lit."
+            tr!(
+                "Quotas non relevés : « Connecter Claude Code » (Réglages › Intégrations) installe la ligne d'état qui les lit."
+            )
         }
     }
 }

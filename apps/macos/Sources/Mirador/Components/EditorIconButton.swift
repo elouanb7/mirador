@@ -43,7 +43,7 @@ struct EditorIconButton: View {
     }
 
     private var help: String {
-        isOpen ? "Ouvert dans \(editorName) · afficher la fenêtre" : "Ouvrir dans \(editorName)"
+        isOpen ? tr("Ouvert dans \(editorName) · afficher la fenêtre") : tr("Ouvrir dans \(editorName)")
     }
 }
 
@@ -77,6 +77,8 @@ enum EditorIcons {
     static func icon(for bundleIdentifier: String?) -> NSImage? {
         guard let id = bundleIdentifier, !id.isEmpty else { return nil }
         if let cached = cache[id] { return cached }
+        // Mirador itself (a session it runs): the running app's icon, wherever it was launched from.
+        if id == Bundle.main.bundleIdentifier { return NSApp.applicationIconImage }
         let image = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id)
             .map { NSWorkspace.shared.icon(forFile: $0.path) }
         cache[id] = image

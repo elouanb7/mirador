@@ -13,6 +13,8 @@
 //! - [`claude_settings`] merges Mirador's hooks into a Claude Code settings file;
 //!   [`integration`] (« Brancher Claude Code ») and [`allow_rules`] (« Toujours autorisé »)
 //!   build the settings screen on it.
+//! - [`i18n`] translates the interface (« Langue »): French texts are the keys of the shared
+//!   catalogs in `core/locales/`.
 //! - [`settings`] holds the app's settings; [`palette`] derives the signal colors from them.
 //! - [`picker`] chooses the workspace of a new request (keywords, then the models switched on:
 //!   Apple's, Jev, Claude Haiku, Ollama).
@@ -28,11 +30,20 @@
 //!   (« Sessions sans éditeur (essai) », off by default).
 //! - [`dictation`] turns a recording into the composer's text with a cloud engine (ElevenLabs
 //!   Scribe, Wispr Flow; Apple's runs in the Mac app), then has Claude Haiku review it.
+//! - [`session_names`] reads the names Claude Code gives a session and renames it as Claude
+//!   Code does; [`pins`] keeps the sessions pinned in Mirador; [`bookmarks`] tells which
+//!   sessions hold an answer bookmarked in Claude Code.
+
+// First: `tr!`, `trn!` and `tr_key!` are then known to every module below.
+#[macro_use]
+pub mod i18n;
 
 pub mod allow_rules;
 pub mod answer;
 pub mod api_keys;
+pub mod bookmarks;
 pub mod chat_tools;
+pub mod claude_rules;
 pub mod claude_settings;
 pub mod client;
 pub mod conversation;
@@ -54,6 +65,7 @@ pub mod paging;
 pub mod palette;
 pub mod paths;
 pub mod picker;
+pub mod pins;
 pub mod present;
 pub mod pricing;
 pub mod project_status;
@@ -63,10 +75,12 @@ pub mod request_context;
 pub mod review;
 pub mod secrets;
 pub mod server;
+pub mod session_names;
 pub mod settings;
 pub mod store;
 pub mod summary;
 pub mod tags;
+pub mod task_owners;
 pub mod timeline;
 pub mod transcript;
 pub mod transport;

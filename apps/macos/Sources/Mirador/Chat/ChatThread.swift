@@ -12,6 +12,56 @@ extension EnvironmentValues {
         get { self[ChatStaticRenderingKey.self] }
         set { self[ChatStaticRenderingKey.self] = newValue }
     }
+
+    /// The switch bench (`--bench-chat-switch`) hears where the thread's scroll stands. Nil in
+    /// the app.
+    @Entry var chatThreadProbe: ChatThreadProbe? = nil
+
+    /// The thread's, for its tools: they keep it in place as they open.
+    @Entry var chatThreadHold: ChatThreadHold? = nil
+}
+
+/// Keeps the thread where it stands as a tool opens or closes, what is under the row moving
+/// alone, as in an editor. Left at its bottom (as it opens, as a new message brings it back),
+/// the scroll view stayed there as it grew: the clicked row went up by its card, to the top of
+/// the view or out of it. Where the user scrolled to, it holds already.
+@MainActor
+final class ChatThreadHold {
+    /// Followed as the thread scrolls, without redrawing anything.
+    fileprivate var offset: CGFloat = 0
+    /// Sets the thread at this point when it is not where the user scrolled; true then.
+    fileprivate var keep: (CGFloat) -> Bool = { _ in false }
+
+    /// Makes the change with the thread held where it stands: at once where the user scrolled,
+    /// after the scroll view let its bottom go otherwise (in the same update, it still went
+    /// there).
+    func keepPlace(then change: @escaping () -> Void) {
+        guard keep(offset) else { return change() }
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(1))
+            change()
+        }
+    }
+}
+
+/// What the switch bench hears from the thread, at each change: the conversation shown and the
+/// points between the end of its content and the bottom of the view (0 at the bottom, more when
+/// scrolled up, less when the view goes past the end).
+@MainActor
+final class ChatThreadProbe {
+    let report: (_ sessionId: String, _ gapToBottom: CGFloat) -> Void
+    /// The unfold bench: each tool row that opens (and « + N actions »), its frame in the window
+    /// as it moves (`.null` once it leaves the lazy stack); the thread's view and its offset.
+    /// Only heard with `watchesRows` (the switch bench times the thread without them).
+    var watchesRows = false
+    var row: (_ id: String, _ opens: Bool, _ frame: CGRect) -> Void = { _, _, _ in }
+    var viewport: (_ frame: CGRect, _ offset: CGFloat) -> Void = { _, _ in }
+    /// The motion bench: the frames of the chat's parts (`chatProbeFrame`).
+    var frame: ((_ name: String, _ frame: CGRect) -> Void)?
+
+    init(report: @escaping (_ sessionId: String, _ gapToBottom: CGFloat) -> Void) {
+        self.report = report
+    }
 }
 
 // MARK: - Thread
@@ -43,6 +93,7 @@ struct ChatThread: View {
     @State private var pendingScroll: String?
     /// The message scrolled to, tinted a moment.
     @State private var highlighted: String?
+    @State private var hold = ChatThreadHold()
 
     static let maxWidth: CGFloat = 720
 
@@ -57,9 +108,22 @@ struct ChatThread: View {
         } else {
             ScrollView {
                 content
+                    .environment(\.chatThreadHold, hold)
             }
             .scrollPosition($position)
             .defaultScrollAnchor(.bottom, for: .initialOffset)
+            .modifier(ThreadProbe(sessionId: sessionId))
+            .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y } action: { _, offset in
+                hold.offset = offset
+            }
+            .onAppear {
+                hold.keep = { [position = $position] offset in
+                    // At an edge or a message (set here): at the point it stands, which stays.
+                    guard !position.wrappedValue.isPositionedByUser else { return false }
+                    position.wrappedValue.scrollTo(y: offset)
+                    return true
+                }
+            }
             .onScrollGeometryChange(for: Bool.self) { geometry in
                 geometry.contentOffset.y + geometry.containerSize.height >= geometry.contentSize.height - 48
             } action: { _, near in
@@ -99,13 +163,16 @@ struct ChatThread: View {
                 scrollToBottom(animated: false)
             }
             .overlay(alignment: .bottom) {
-                if !isNearBottom {
-                    ScrollToBottomButton { scrollToBottom(animated: !reduceMotion) }
-                        .padding(.bottom, Theme.Space.s3)
-                        .transition(.opacity.combined(with: .scale(scale: 0.9)))
+                // Only the button fades: the thread itself never animates with it.
+                ZStack {
+                    if !isNearBottom {
+                        ScrollToBottomButton { scrollToBottom(animated: !reduceMotion) }
+                            .padding(.bottom, Theme.Space.s3)
+                            .transition(.opacity.combined(with: .scale(scale: 0.9)))
+                    }
                 }
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: isNearBottom)
             }
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: isNearBottom)
         }
     }
 
@@ -116,9 +183,14 @@ struct ChatThread: View {
             VStack(alignment: .leading, spacing: Theme.Space.s4) { rows }
                 .modifier(ThreadColumn())
         } else {
-            LazyVStack(alignment: .leading, spacing: Theme.Space.s4) { rows }
-                .scrollTargetLayout()
-                .modifier(ThreadColumn())
+            LazyVStack(alignment: .leading, spacing: Theme.Space.s4) {
+                // The space above the first message, in the stack of scroll targets: outside
+                // (a padding, a margin), the place a tool keeps as it opens was off by as much.
+                Color.clear.frame(height: 0)
+                rows
+            }
+            .scrollTargetLayout()
+            .modifier(ThreadColumn(top: 0))
         }
     }
 
@@ -127,7 +199,7 @@ struct ChatThread: View {
         if loadingAnchor != nil {
             HStack(spacing: Theme.Space.s2) {
                 BusyIndicator()
-                Text("Messages précédents…")
+                Text(tr("Messages précédents…"))
                     .font(.system(size: 11))
                     .foregroundStyle(Palette.ink3)
             }
@@ -181,6 +253,99 @@ struct ChatThread: View {
     }
 }
 
+/// Tells the bench where the scroll stands; nothing in the app (no probe).
+private struct ThreadProbe: ViewModifier {
+    let sessionId: String
+    @Environment(\.chatThreadProbe) private var probe
+
+    /// With the conversation: another one shown is heard even at the same place.
+    private struct Reading: Equatable {
+        let sessionId: String
+        let gap: CGFloat
+    }
+
+    func body(content: Content) -> some View {
+        if let probe {
+            content.onScrollGeometryChange(for: Reading.self) { geometry in
+                Reading(sessionId: sessionId, gap: geometry.contentSize.height - geometry.visibleRect.maxY)
+            } action: { _, reading in
+                probe.report(reading.sessionId, reading.gap)
+            }
+            .modifier(ViewportProbe(probe: probe))
+        } else {
+            content
+        }
+    }
+}
+
+/// Tells the unfold bench where the thread's view stands and how far it is scrolled.
+private struct ViewportProbe: ViewModifier {
+    let probe: ChatThreadProbe
+
+    func body(content: Content) -> some View {
+        if probe.watchesRows {
+            content
+                .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y } action: { _, offset in
+                    probe.viewport(.null, offset)
+                }
+                .background(FrameProbe { probe.viewport($0, .nan) })
+        } else {
+            content
+        }
+    }
+}
+
+/// Tells the unfold bench where a tool row stands in the window; nothing in the app.
+private struct RowProbe: ViewModifier {
+    let id: String
+    var opens = true
+    @Environment(\.chatThreadProbe) private var probe
+
+    func body(content: Content) -> some View {
+        if let probe, probe.watchesRows {
+            content
+                .background(FrameProbe { probe.row(id, opens, $0) })
+                .onDisappear { probe.row(id, opens, .null) }
+        } else {
+            content
+        }
+    }
+}
+
+extension View {
+    /// The motion bench hears this view's frame in the window; nothing in the app.
+    func chatProbeFrame(_ name: String) -> some View {
+        modifier(NamedFrameProbe(name: name))
+    }
+}
+
+private struct NamedFrameProbe: ViewModifier {
+    let name: String
+    @Environment(\.chatThreadProbe) private var probe
+
+    func body(content: Content) -> some View {
+        if let report = probe?.frame {
+            content.background(FrameProbe { report(name, $0) })
+        } else {
+            content
+        }
+    }
+}
+
+/// A view's frame in the window, as it appears and at each change.
+private struct FrameProbe: View {
+    let report: (CGRect) -> Void
+
+    var body: some View {
+        GeometryReader { proxy in
+            let frame = proxy.frame(in: .global)
+            Color.clear
+                .onAppear { report(frame) }
+                .onChange(of: frame) { report(frame) }
+        }
+    }
+}
+
 /// Back to the latest message, when the user scrolled up: a round button above the composer.
 struct ScrollToBottomButton: View {
     let action: () -> Void
@@ -200,17 +365,20 @@ struct ScrollToBottomButton: View {
         }
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }
-        .help("Revenir au dernier message")
-        .accessibilityLabel("Revenir au dernier message")
+        .help(tr("Revenir au dernier message"))
+        .accessibilityLabel(tr("Revenir au dernier message"))
     }
 }
 
 /// The thread's column: 720 pt at most, centered, 16 · 32 · 24 around.
 private struct ThreadColumn: ViewModifier {
+    /// Above the first message; the scrolling thread has it in its stack.
+    var top = Theme.Space.s4
+
     func body(content: Content) -> some View {
         content
             .padding(.horizontal, Theme.Space.s8)
-            .padding(.top, Theme.Space.s4)
+            .padding(.top, top)
             .padding(.bottom, Theme.Space.s6)
             .frame(maxWidth: ChatThread.maxWidth + 2 * Theme.Space.s8)
             .frame(maxWidth: .infinity)
@@ -235,8 +403,8 @@ private struct OlderDivider: View {
     }
 
     private var label: String {
-        guard let count, count > 0 else { return "Messages plus anciens, chargés en remontant" }
-        return count == 1 ? "1 message plus ancien, chargé en remontant" : "\(count) messages plus anciens, chargés en remontant"
+        guard let count, count > 0 else { return tr("Messages plus anciens, chargés en remontant") }
+        return tr(count, one: "\(count) message plus ancien, chargé en remontant", other: "\(count) messages plus anciens, chargés en remontant")
     }
 }
 
@@ -309,7 +477,7 @@ private struct UserBubble: View {
                     }
                 }
                 if !message.text.isEmpty {
-                    ChatMarkdownText(text: message.text)
+                    ChatMarkdownText(text: message.text, messageId: message.id)
                 }
             }
             .padding(.horizontal, 14)
@@ -326,8 +494,8 @@ private struct UserBubble: View {
 
     private var accessibilityText: String {
         let images = message.images.count
-        let joined = images == 0 ? "" : images == 1 ? ", 1 image jointe" : ", \(images) images jointes"
-        return "Demande : \(message.text)\(joined)"
+        guard images > 0 else { return tr("Demande : \(message.text)") }
+        return tr(images, one: "Demande : \(message.text), \(images) image jointe", other: "Demande : \(message.text), \(images) images jointes")
     }
 }
 
@@ -337,11 +505,19 @@ private struct AssistantText: View {
     var isHighlighted = false
 
     var body: some View {
-        ChatMarkdownText(text: message.text)
+        ChatMarkdownText(text: message.text, messageId: message.id)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(HighlightBackground(isOn: isHighlighted))
             .accessibilityElement(children: .combine)
-            .accessibilityLabel("Claude : \(message.text)")
+            .accessibilityLabel(tr("Claude : \(message.text)"))
+    }
+}
+
+/// How the tools open and close: short, without bounce; at once with « Réduire les
+/// animations ».
+private enum ToolMotion {
+    static func unfold(reduceMotion: Bool) -> Animation? {
+        reduceMotion ? nil : .easeOut(duration: 0.2)
     }
 }
 
@@ -353,6 +529,8 @@ private struct ToolRun: View {
     var highlighted: String? = nil
     /// Previews: the tools with a result are drawn open.
     @Environment(\.chatStaticRendering) private var isStatic
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.chatThreadHold) private var hold
 
     @State private var isUnfolded = false
     @State private var expanded: Set<String> = []
@@ -364,7 +542,13 @@ private struct ToolRun: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             if isFolded {
-                FoldedTools(count: tools.count - Self.shownWhenFolded) { isUnfolded = true }
+                FoldedTools(count: tools.count - Self.shownWhenFolded) {
+                    keepPlace {
+                        withAnimation(ToolMotion.unfold(reduceMotion: reduceMotion)) { isUnfolded = true }
+                    }
+                }
+                .modifier(RowProbe(id: "more-" + (tools.first?.id ?? "")))
+                .transition(.opacity)
             }
             ForEach(shown, id: \.id) { tool in
                 ToolLine(
@@ -372,8 +556,14 @@ private struct ToolRun: View {
                     isExpanded: expanded.contains(tool.id) || (isStatic && tool.output != nil),
                     isHighlighted: highlighted == tool.id
                 ) {
-                    if expanded.contains(tool.id) { expanded.remove(tool.id) } else { expanded.insert(tool.id) }
+                    keepPlace {
+                        withAnimation(ToolMotion.unfold(reduceMotion: reduceMotion)) {
+                            if expanded.contains(tool.id) { expanded.remove(tool.id) } else { expanded.insert(tool.id) }
+                        }
+                    }
                 }
+                // The folded tools fade in while those below slide down.
+                .transition(.opacity)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -384,6 +574,11 @@ private struct ToolRun: View {
 
     private var isFolded: Bool {
         !isUnfolded && tools.count > Self.foldAbove
+    }
+
+    /// The thread stays where it stands as the run opens or closes (no thread: the previews).
+    private func keepPlace(then change: @escaping () -> Void) {
+        if let hold { hold.keepPlace(then: change) } else { change() }
     }
 
     private var shown: [ChatMessageView] {
@@ -404,7 +599,7 @@ private struct FoldedTools: View {
                 Image(systemName: "ellipsis")
                     .font(.system(size: 10, weight: .semibold))
                     .frame(width: 12)
-                Text(count == 1 ? "+ 1 action" : "+ \(count) actions")
+                Text(tr(count, one: "+ \(count) action", other: "+ \(count) actions"))
                     .font(.system(size: 12))
                     .monospacedDigit()
             }
@@ -414,13 +609,14 @@ private struct FoldedTools: View {
         }
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }
-        .help("Afficher toutes les actions")
-        .accessibilityLabel("Afficher toutes les actions")
+        .help(tr("Afficher toutes les actions"))
+        .accessibilityLabel(tr("Afficher toutes les actions"))
     }
 }
 
 /// A tool: its row (name and target in mono, what came of it at the right), or its card once
-/// opened (the row as header, the full command, the diff or the output).
+/// opened (the row as header, the full command, the diff or the output). One view for both: the
+/// row grows into the card, its height followed, what is under it sliding down.
 private struct ToolLine: View {
     let tool: ChatMessageView
     let isExpanded: Bool
@@ -430,47 +626,47 @@ private struct ToolLine: View {
     @State private var isHovered = false
 
     var body: some View {
-        Group {
-            if isExpanded && hasDetail {
-                card
-            } else {
-                row
-            }
-        }
-        .background(HighlightBackground(isOn: isHighlighted))
-    }
-
-    private var row: some View {
-        Button(action: onToggle) {
-            ToolHeader(tool: tool, isExpanded: false, showsChevron: hasDetail)
-                .frame(height: 28)
-                .padding(.horizontal, 6)
-                .background(
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(isHovered && hasDetail ? Palette.hover : .clear)
-                )
-                .padding(.horizontal, -6)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .disabled(!hasDetail)
-        .onHover { isHovered = $0 }
-        .help(tool.detail ?? tool.text)
-        .accessibilityLabel("Outil : \(tool.text)")
-        .accessibilityHint(hasDetail ? "Afficher le détail" : "")
-    }
-
-    private var card: some View {
+        let isOpen = isExpanded && hasDetail
+        let shape = RoundedRectangle(cornerRadius: isOpen ? 10 : 6, style: .continuous)
         VStack(alignment: .leading, spacing: 0) {
             Button(action: onToggle) {
-                ToolHeader(tool: tool, isExpanded: true, showsChevron: true)
-                    .padding(.horizontal, 12)
-                    .frame(height: 36)
+                ToolHeader(tool: tool, isExpanded: isOpen, showsChevron: hasDetail)
+                    .padding(.horizontal, isOpen ? 12 : 6)
+                    .frame(height: isOpen ? 36 : 28)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Outil : \(tool.text)")
-            .accessibilityHint("Masquer le détail")
+            .disabled(!hasDetail)
+            .onHover { isHovered = $0 }
+            .help(tool.detail ?? tool.text)
+            .accessibilityLabel(tr("Outil : \(tool.text)"))
+            .accessibilityHint(hasDetail ? (isOpen ? tr("Masquer le détail") : tr("Afficher le détail")) : "")
+            if isOpen {
+                detail
+                    .transition(.opacity)
+            }
+        }
+        .background(shape.fill(isHovered && hasDetail && !isOpen ? Palette.hover : .clear))
+        // The detail shows as the card grows, inside the panel's edge.
+        .clipShape(shape.inset(by: isOpen ? 1 : 0))
+        // The card's panel (its shadow outside), coming in as the row opens. Only then: a
+        // closed row costs no more than a row.
+        .background {
+            if isOpen {
+                Color.clear
+                    .controlPanel(radius: 10)
+                    .transition(.opacity)
+            }
+        }
+        // The row: its hover reaches 6 pt past the column, its text on the column's edge.
+        .padding(.horizontal, isOpen ? 0 : -6)
+        .background(HighlightBackground(isOn: isHighlighted))
+        .modifier(RowProbe(id: tool.id, opens: hasDetail))
+    }
+
+    /// Under the header once opened: the full command, then the diff or the output.
+    private var detail: some View {
+        VStack(alignment: .leading, spacing: 0) {
             Rectangle().fill(Palette.line).frame(height: 1)
             if let command = fullCommand {
                 Text(tool.toolName == "Bash" ? "$ " + command : command)
@@ -492,7 +688,6 @@ private struct ToolLine: View {
                 OutputBlock(text: output, isError: tool.outputIsError)
             }
         }
-        .controlPanel(radius: 10)
     }
 
     /// The whole command or path, when the row cuts it.
@@ -517,9 +712,11 @@ private struct ToolHeader: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+            Image(systemName: "chevron.right")
                 .font(.system(size: 9, weight: .semibold))
                 .foregroundStyle(Palette.ink2)
+                // Turns as the card opens, rather than another symbol.
+                .rotationEffect(.degrees(isExpanded ? 90 : 0))
                 .frame(width: 12)
                 .opacity(showsChevron ? 1 : 0)
             if let name = tool.toolName {
@@ -566,7 +763,7 @@ private struct ToolHeader: View {
                 .foregroundStyle(tool.outputIsError ? Palette.danger : Palette.done)
                 .fixedSize()
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel(tool.outputIsError ? meta : "Réussie, \(meta)")
+                .accessibilityLabel(tool.outputIsError ? meta : tr("Réussie, \(meta)"))
             } else {
                 Text(meta)
                     .monospacedDigit()
@@ -578,7 +775,7 @@ private struct ToolHeader: View {
             Image(systemName: "exclamationmark.circle.fill")
                 .font(.system(size: 11))
                 .foregroundStyle(Palette.danger)
-                .accessibilityLabel("Erreur")
+                .accessibilityLabel(tr("Erreur"))
         }
     }
 }
@@ -600,7 +797,7 @@ private struct DiffCounts: View {
         .font(.system(size: 12, design: .monospaced))
         .fixedSize()
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(added) lignes ajoutées, \(removed) supprimées")
+        .accessibilityLabel(tr("\(added) lignes ajoutées, \(removed) supprimées"))
     }
 }
 
@@ -624,7 +821,7 @@ private struct CardFooter: View {
             }
             .buttonStyle(.plain)
             .onHover { isHovered = $0 }
-            .accessibilityHint("Afficher les lignes")
+            .accessibilityHint(tr("Afficher les lignes"))
         }
     }
 }
@@ -635,6 +832,7 @@ private struct OutputBlock: View {
     let text: String
     let isError: Bool
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showsAll = false
     private static let shownLines = 24
 
@@ -655,10 +853,13 @@ private struct OutputBlock: View {
                 }
             if !showsAll, lines.count > Self.shownLines {
                 let more = lines.count - Self.shownLines
-                CardFooter(text: more == 1 ? "1 ligne de plus" : "\(more) lignes de plus") { showsAll = true }
+                CardFooter(text: tr(more, one: "\(more) ligne de plus", other: "\(more) lignes de plus")) {
+                    withAnimation(ToolMotion.unfold(reduceMotion: reduceMotion)) { showsAll = true }
+                }
+                .transition(.opacity)
             }
         }
-        .accessibilityLabel(isError ? "Erreur de l’outil" : "Sortie de l’outil")
+        .accessibilityLabel(isError ? tr("Erreur de l’outil") : tr("Sortie de l’outil"))
     }
 }
 
@@ -667,6 +868,7 @@ private struct OutputBlock: View {
 private struct DiffBlock: View {
     let lines: [DiffLineView]
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showsAll = false
     private static let shownLines = 40
 
@@ -683,9 +885,10 @@ private struct DiffBlock: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             if !showsAll, lines.count > Self.shownLines {
                 let more = lines.count - Self.shownLines
-                CardFooter(text: more == 1 ? "1 ligne de plus dans la modification" : "\(more) lignes de plus dans la modification") {
-                    showsAll = true
+                CardFooter(text: tr(more, one: "\(more) ligne de plus dans la modification", other: "\(more) lignes de plus dans la modification")) {
+                    withAnimation(ToolMotion.unfold(reduceMotion: reduceMotion)) { showsAll = true }
                 }
+                .transition(.opacity)
             }
         }
     }
@@ -728,19 +931,22 @@ private struct DiffBlock: View {
 /// `code` in SF Mono), headings in semibold, code blocks and tables in a `sunken` mono block.
 struct ChatMarkdownText: View {
     let text: String
+    /// The message's id: its Markdown is read once (`ChatMarkdown.rendered`), not at every
+    /// update of the thread.
+    var messageId: String? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Space.s2) {
-            ForEach(Array(ChatMarkdown.blocks(text).enumerated()), id: \.offset) { _, block in
+            ForEach(Array(ChatMarkdown.rendered(text, messageId: messageId).enumerated()), id: \.offset) { _, block in
                 switch block {
                 case .paragraph(let source):
-                    Text(ChatMarkdown.inline(source))
+                    Text(source)
                         .font(.bodyText)
                         .lineSpacing(Theme.LineSpacing.body)
                         .foregroundStyle(Palette.ink)
                         .fixedSize(horizontal: false, vertical: true)
                 case .heading(let source):
-                    Text(ChatMarkdown.inline(source))
+                    Text(source)
                         .font(.bodyStrong)
                         .foregroundStyle(Palette.ink)
                         .fixedSize(horizontal: false, vertical: true)
@@ -770,6 +976,64 @@ enum ChatMarkdown {
         case heading(String)
         /// A fenced code block, or a table laid out in columns.
         case code(String)
+    }
+
+    /// A block as it is drawn: its inline styles read.
+    enum Rendered: Sendable {
+        case paragraph(AttributedString)
+        case heading(AttributedString)
+        case code(String)
+    }
+
+    /// The blocks of a message, read once: by its id and length (a message written further is
+    /// read again). Without an id, read each time.
+    static func rendered(_ text: String, messageId: String?) -> [Rendered] {
+        guard let messageId else { return render(text) }
+        return RenderedCache.shared.blocks(for: "\(messageId)#\(text.utf8.count)") { render(text) }
+    }
+
+    /// Reads the Markdown of these messages off the main thread, for when they are shown.
+    static func prepare(_ messages: [ChatMessageView]) {
+        let texts = messages.filter { $0.role != .tool && !$0.text.isEmpty }.map { ($0.id, $0.text) }
+        guard !texts.isEmpty else { return }
+        Task.detached(priority: .utility) {
+            for (id, text) in texts { _ = rendered(text, messageId: id) }
+        }
+    }
+
+    static func render(_ text: String) -> [Rendered] {
+        blocks(text).map { block in
+            switch block {
+            case .paragraph(let source): .paragraph(inline(source))
+            case .heading(let source): .heading(inline(source))
+            case .code(let code): .code(code)
+            }
+        }
+    }
+
+    /// The messages' blocks lately drawn or read ahead; the oldest go beyond `capacity`.
+    private final class RenderedCache: @unchecked Sendable {
+        static let shared = RenderedCache()
+        static let capacity = 4_000
+
+        private let lock = NSLock()
+        private var entries: [String: [Rendered]] = [:]
+        private var order: [String] = []
+
+        func blocks(for key: String, render: () -> [Rendered]) -> [Rendered] {
+            if let hit = lock.withLock({ entries[key] }) { return hit }
+            let blocks = render()
+            lock.withLock {
+                guard entries.updateValue(blocks, forKey: key) == nil else { return }
+                order.append(key)
+                if order.count > Self.capacity {
+                    let dropped = order.prefix(Self.capacity / 4)
+                    for key in dropped { entries[key] = nil }
+                    order.removeFirst(dropped.count)
+                }
+            }
+            return blocks
+        }
     }
 
     static func blocks(_ text: String) -> [Block] {

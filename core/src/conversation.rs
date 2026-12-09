@@ -20,7 +20,9 @@ use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 /// A conversation without a first prompt yet.
-pub const UNTITLED: &str = "Session sans titre";
+pub fn untitled() -> &'static str {
+    tr!("Session sans titre")
+}
 const TITLE_CHARS: usize = 80;
 /// Longest prompt kept as is; longer ones end with « … ».
 const PROMPT_CHARS: usize = 8_000;
@@ -49,7 +51,8 @@ pub struct Conversation {
     pub workspace_name: String,
     /// No workspace covers it and the user set it apart (`one_off`).
     pub one_off: bool,
-    /// The first prompt, one line, or « Session sans titre ».
+    /// The name Claude Code shows (`session_names`), else the first prompt, one line, or
+    /// « Session sans titre ».
     pub title: String,
     pub state: SessionState,
     pub state_label: String,
@@ -64,6 +67,10 @@ pub struct Conversation {
     pub folder: String,
     /// The workspace's callsign (« COO·TOURNÉES »), or the folder's for « Non classé ».
     pub callsign: String,
+    /// Pinned in Mirador (`pins`): listed first, under « Épinglées ».
+    pub pinned: bool,
+    /// Claude Code holds a bookmarked answer of it (`bookmarks`).
+    pub bookmarked: bool,
 }
 
 /// « Opus 5.5 » for `claude-opus-5-5`, « Haiku 4.5 » for `claude-haiku-4-5-20251001`,
@@ -95,12 +102,12 @@ pub fn model_label(id: &str) -> String {
 /// « effort très élevé » for `xhigh`.
 pub fn effort_label(effort: &str) -> String {
     match effort {
-        "low" => "effort faible".to_string(),
-        "medium" => "effort moyen".to_string(),
-        "high" => "effort élevé".to_string(),
-        "xhigh" => "effort très élevé".to_string(),
-        "max" => "effort max".to_string(),
-        other => format!("effort {other}"),
+        "low" => tr!("effort faible").to_string(),
+        "medium" => tr!("effort moyen").to_string(),
+        "high" => tr!("effort élevé").to_string(),
+        "xhigh" => tr!("effort très élevé").to_string(),
+        "max" => tr!("effort max").to_string(),
+        other => tr!("effort {0}", other),
     }
 }
 
@@ -136,7 +143,7 @@ pub fn list(snapshot: &Snapshot, preview: impl Fn(&str) -> Option<String>) -> Ve
                     .as_deref()
                     .map(|t| first_line(t, TITLE_CHARS))
                     .filter(|t| !t.is_empty())
-                    .unwrap_or_else(|| UNTITLED.to_string()),
+                    .unwrap_or_else(|| untitled().to_string()),
                 state: session.state,
                 state_label: session.state.label().to_string(),
                 last_message: preview(&session.session_id)
@@ -156,6 +163,8 @@ pub fn list(snapshot: &Snapshot, preview: impl Fn(&str) -> Option<String>) -> Ve
                         None,
                     ),
                 },
+                pinned: snapshot.is_pinned(&session.session_id),
+                bookmarked: snapshot.is_bookmarked(&session.session_id),
             }
         })
         .collect()
@@ -238,7 +247,10 @@ impl ChatMessage {
         if lines.len() > DIFF_LINES {
             let more = lines.len() - DIFF_LINES;
             lines.truncate(DIFF_LINES);
-            lines.push(format!("@@ … {more} lignes de plus"));
+            lines.push(format!(
+                "@@ … {}",
+                trn!(more, "{0} ligne de plus", "{0} lignes de plus")
+            ));
         }
         self.diff = lines;
     }
@@ -254,7 +266,10 @@ fn cut_output(text: &str) -> String {
         cut = cut.max(1);
     }
     if cut > 0 {
-        kept.push_str(&format!("\n… {cut} lignes de plus"));
+        kept.push_str(&format!(
+            "\n… {}",
+            trn!(cut, "{0} ligne de plus", "{0} lignes de plus")
+        ));
     }
     kept
 }
@@ -265,15 +280,9 @@ fn tool_meta(name: Option<&str>, output: &ToolOutput) -> Option<String> {
     match name? {
         "Read" if !output.is_error => {
             let lines = output.text.lines().count();
-            (lines > 0).then(|| {
-                if lines == 1 {
-                    "1 ligne".to_string()
-                } else {
-                    format!("{lines} lignes")
-                }
-            })
+            (lines > 0).then(|| trn!(lines, "{0} ligne", "{0} lignes"))
         }
-        "Bash" if !output.is_error => Some("code 0".to_string()),
+        "Bash" if !output.is_error => Some(tr!("code {0}", 0)),
         "Bash" => {
             let code = output
                 .text
@@ -286,8 +295,8 @@ fn tool_meta(name: Option<&str>, output: &ToolOutput) -> Option<String> {
                 })
                 .filter(|code| !code.is_empty());
             Some(match code {
-                Some(code) => format!("code {code}"),
-                None => "erreur".to_string(),
+                Some(code) => tr!("code {0}", code),
+                None => tr!("erreur").to_string(),
             })
         }
         _ => None,
@@ -407,12 +416,22 @@ fn replace_lines(old: &str, new: &str) -> Vec<String> {
 
 /// The messages of one transcript line: a prompt, or Claude's words then its tool calls.
 pub fn messages_of(line: &Line, offset: u64, cwd: Option<&Path>) -> Vec<ChatMessage> {
-    let Some(entry) = line.entry() else {
-        return Vec::new();
-    };
     let at = line.at().unwrap_or(0);
     let base = message_base(line, offset);
     let id = |index: usize| format!("{base}:{index}");
+    // Typed while Claude worked: shown where Claude got it, in the middle of its turn.
+    if let Some(text) = line.queued_prompt() {
+        return vec![ChatMessage::new(
+            id(0),
+            ChatRole::User,
+            truncate(&text, PROMPT_CHARS),
+            None,
+            at,
+        )];
+    }
+    let Some(entry) = line.entry() else {
+        return Vec::new();
+    };
     match entry {
         Entry::Prompt { text } => vec![ChatMessage::new(
             id(0),
@@ -505,7 +524,7 @@ pub fn tool_parts(call: &ToolCall, cwd: Option<&Path>) -> (String, Option<String
         .and_then(|r| r.split_once("__"))
     {
         Some((server, tool)) => format!("{tool} ({server})"),
-        None if call.name.is_empty() => "Outil".to_string(),
+        None if call.name.is_empty() => tr!("Outil").to_string(),
         None => call.name.clone(),
     };
     let (line, _) = tool_words(call, cwd);
@@ -532,32 +551,32 @@ pub fn tool_words(call: &ToolCall, cwd: Option<&Path>) -> (String, Option<String
         |key: &str| field(key).map(|v| (first_line(v, TOOL_LINE_CHARS), Some(v.to_string())));
     let (word, what): (String, Option<(String, Option<String>)>) = match call.name.as_str() {
         "Bash" => ("Bash".into(), text("command")),
-        "Read" => ("Lecture".into(), path("file_path")),
-        "Edit" | "MultiEdit" => ("Modification".into(), path("file_path")),
-        "Write" => ("Écriture".into(), path("file_path")),
-        "NotebookEdit" => ("Modification".into(), path("notebook_path")),
-        "Grep" => ("Recherche".into(), text("pattern")),
-        "Glob" => ("Recherche de fichiers".into(), text("pattern")),
-        "WebFetch" => ("Page web".into(), text("url")),
-        "WebSearch" => ("Recherche web".into(), text("query")),
+        "Read" => (tr!("Lecture").into(), path("file_path")),
+        "Edit" | "MultiEdit" => (tr!("Modification").into(), path("file_path")),
+        "Write" => (tr!("Écriture").into(), path("file_path")),
+        "NotebookEdit" => (tr!("Modification").into(), path("notebook_path")),
+        "Grep" => (tr!("Recherche").into(), text("pattern")),
+        "Glob" => (tr!("Recherche de fichiers").into(), text("pattern")),
+        "WebFetch" => (tr!("Page web").into(), text("url")),
+        "WebSearch" => (tr!("Recherche web").into(), text("query")),
         "Task" | "Agent" => (
-            "Sous-agent".into(),
+            tr!("Sous-agent").into(),
             field("description").map(|d| (first_line(d, TOOL_LINE_CHARS), None)),
         ),
-        "TodoWrite" => ("Liste de tâches".into(), None),
+        "TodoWrite" => (tr!("Liste de tâches").into(), None),
         "AskUserQuestion" => (
-            "Question".into(),
+            tr!("Question").into(),
             crate::answer::questions(input)
                 .first()
                 .map(|q| (first_line(&q.question, TOOL_LINE_CHARS), None)),
         ),
-        "ExitPlanMode" => ("Plan prêt".into(), text("plan")),
+        "ExitPlanMode" => (tr!("Plan prêt").into(), text("plan")),
         "Skill" => ("Skill".into(), text("skill").or_else(|| text("command"))),
-        "ToolSearch" => ("Recherche d'outils".into(), text("query")),
+        "ToolSearch" => (tr!("Recherche d'outils").into(), text("query")),
         other => {
             let word = match other.strip_prefix("mcp__").and_then(|r| r.split_once("__")) {
                 Some((server, tool)) => format!("{tool} ({server})"),
-                None if other.is_empty() => "Outil".to_string(),
+                None if other.is_empty() => tr!("Outil").to_string(),
                 None => other.to_string(),
             };
             let detail = match input {
@@ -1286,13 +1305,17 @@ mod tests {
                 session("aside", 0, Some("Renomme les photos"), None),
             ],
             pending: vec![],
+            terminal_dialogs: Vec::new(),
             one_off: ["aside".to_string()].into(),
+            pinned: ["old".to_string()].into(),
+            bookmarked: ["aside".to_string()].into(),
+            task_owners: Vec::new(),
         };
         let list = list(&snapshot, |id| {
             (id == "old").then(|| "C'est fait.".to_string())
         });
         assert_eq!(list[0].session_id, "new");
-        assert_eq!(list[0].title, UNTITLED);
+        assert_eq!(list[0].title, untitled());
         assert_eq!(list[0].workspace_name, "Non classé");
         assert_eq!(list[0].workspace_id, None);
         assert!(!list[0].one_off);
@@ -1304,6 +1327,10 @@ mod tests {
         assert_eq!(list[1].last_message.as_deref(), Some("C'est fait."));
         assert_eq!(list[1].state_label, "À relire");
         assert!(list[1].in_editor);
+        // Pins and Claude Code's bookmarks (`pins`, `bookmarks`).
+        assert!(list[1].pinned && !list[1].bookmarked);
+        assert!(list[2].bookmarked && !list[2].pinned);
+        assert!(!list[0].pinned && !list[0].bookmarked);
     }
 }
 
@@ -1327,5 +1354,140 @@ mod live {
                 start.elapsed()
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod bench {
+    use super::MessageReader;
+    use crate::chat_tools::links::{LinkFilter, LinkReader};
+    use serde_json::json;
+    use std::io::Write;
+    use std::path::Path;
+    use std::time::{Duration, Instant};
+
+    /// A synthetic transcript of `turns` rounds, as Claude Code writes them: a prompt, a file
+    /// read with its whole content (twice, as the tool's result and in `toolUseResult`), an
+    /// edit, a command and its output, a Markdown answer. About 60 kB a round.
+    fn synthetic_transcript(turns: usize) -> tempfile::NamedTempFile {
+        let mut file = tempfile::NamedTempFile::new().unwrap();
+        let code: String = (0..600)
+            .map(|i| {
+                format!(
+                    "    let value_{i} = compute(&input, {i}).unwrap_or_default(); // step {i}\n"
+                )
+            })
+            .collect();
+        let answer = "## Résumé\n\nLe module `orders` lit maintenant le scope **studio** avant d'écrire. \
+                      Les tests passent.\n\n- `config/oidc.ts` : scope ajouté\n- `middleware/scope.ts` : contrôle\n\n\
+                      ```ts\nexport const scopes = ['orders:read', 'studio:read']\n```\n"
+            .repeat(4);
+        let mut n = 0u64;
+        let mut at = || {
+            n += 1;
+            format!(
+                "2026-12-01T{:02}:{:02}:{:02}.000Z",
+                (n / 3600) % 24,
+                (n / 60) % 60,
+                n % 60
+            )
+        };
+        for turn in 0..turns {
+            let lines = [
+                json!({"type": "user", "uuid": format!("u{turn}"), "timestamp": at(),
+                       "message": {"role": "user", "content": format!("Demande {turn} : ajoute le scope studio au portail, puis lance les tests. {}", "Détail. ".repeat(40))},
+                       "cwd": "/w/app", "sessionId": "s1", "origin": {"kind": "human"}}),
+                json!({"type": "assistant", "uuid": format!("a{turn}r"), "timestamp": at(),
+                       "message": {"id": format!("m{turn}r"), "role": "assistant", "model": "claude-opus-5-5",
+                                   "content": [{"type": "text", "text": "Je lis d'abord la configuration."},
+                                               {"type": "tool_use", "id": format!("r{turn}"), "name": "Read",
+                                                "input": {"file_path": format!("/w/app/src/file_{turn}.rs")}}],
+                                   "stop_reason": "tool_use"},
+                       "cwd": "/w/app", "sessionId": "s1"}),
+                json!({"type": "user", "uuid": format!("ur{turn}"), "timestamp": at(),
+                       "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": format!("r{turn}"), "content": code}]},
+                       "toolUseResult": {"type": "text", "file": {"filePath": format!("/w/app/src/file_{turn}.rs"), "content": code, "numLines": 600}},
+                       "cwd": "/w/app", "sessionId": "s1"}),
+                json!({"type": "assistant", "uuid": format!("a{turn}e"), "timestamp": at(),
+                       "message": {"id": format!("m{turn}e"), "role": "assistant", "model": "claude-opus-5-5",
+                                   "content": [{"type": "tool_use", "id": format!("e{turn}"), "name": "Edit",
+                                                "input": {"file_path": format!("/w/app/src/file_{turn}.rs"),
+                                                          "old_string": code[..2_000].to_string(), "new_string": code[..2_400].to_string()}}],
+                                   "stop_reason": "tool_use"},
+                       "cwd": "/w/app", "sessionId": "s1"}),
+                json!({"type": "user", "uuid": format!("ue{turn}"), "timestamp": at(),
+                       "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": format!("e{turn}"), "content": "The file has been updated."}]},
+                       "cwd": "/w/app", "sessionId": "s1"}),
+                json!({"type": "assistant", "uuid": format!("a{turn}b"), "timestamp": at(),
+                       "message": {"id": format!("m{turn}b"), "role": "assistant", "model": "claude-opus-5-5",
+                                   "content": [{"type": "tool_use", "id": format!("b{turn}"), "name": "Bash",
+                                                "input": {"command": "npm test -- oidc --reporter=dot"}}],
+                                   "stop_reason": "tool_use"},
+                       "cwd": "/w/app", "sessionId": "s1"}),
+                json!({"type": "user", "uuid": format!("ub{turn}"), "timestamp": at(),
+                       "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": format!("b{turn}"), "content": code[..8_000].to_string()}]},
+                       "toolUseResult": {"stdout": code[..8_000].to_string(), "stderr": "", "interrupted": false},
+                       "cwd": "/w/app", "sessionId": "s1"}),
+                json!({"type": "assistant", "uuid": format!("a{turn}t"), "timestamp": at(),
+                       "message": {"id": format!("m{turn}t"), "role": "assistant", "model": "claude-opus-5-5",
+                                   "content": [{"type": "text", "text": answer}], "stop_reason": "end_turn"},
+                       "cwd": "/w/app", "sessionId": "s1"}),
+            ];
+            for line in lines {
+                writeln!(file, "{line}").unwrap();
+            }
+        }
+        file.flush().unwrap();
+        file
+    }
+
+    fn timed<T>(f: impl FnOnce() -> T) -> (T, Duration) {
+        let start = Instant::now();
+        let value = f();
+        (value, start.elapsed())
+    }
+
+    /// What the chat asks of the core when the user goes from one conversation to another:
+    /// `cargo test --release -p mirador-core -- --ignored --nocapture bench_chat_switch_reads`.
+    #[test]
+    #[ignore = "benchmark: run by hand, in release"]
+    fn bench_chat_switch_reads() {
+        let cwd = Some(Path::new("/w/app"));
+        for turns in [50, 150] {
+            let file = synthetic_transcript(turns);
+            let size = std::fs::metadata(file.path()).unwrap().len();
+            println!("transcript: {turns} rounds, {:.1} MB", size as f64 / 1e6);
+
+            let mut reader = MessageReader::default();
+            let (page, cold) = timed(|| reader.read(file.path(), cwd, 60).unwrap());
+            let (_, warm) = timed(|| reader.read(file.path(), cwd, 60).unwrap());
+            let (_, model) = timed(|| {
+                reader.read(file.path(), cwd, 50).unwrap();
+                reader.model_of(file.path())
+            });
+            let (older, deeper) = timed(|| reader.read(file.path(), cwd, 180).unwrap());
+            println!(
+                "  messages: first read (60) {cold:.2?} for {} · again {warm:.2?} · model {model:.2?} · 180 {deeper:.2?} for {}",
+                page.len(),
+                older.len()
+            );
+
+            let mut links = LinkReader::default();
+            let (found, cold) = timed(|| links.read(file.path(), cwd, LinkFilter::All).unwrap());
+            let (_, warm) = timed(|| links.read(file.path(), cwd, LinkFilter::All).unwrap());
+            println!(
+                "  links: first read {cold:.2?} ({} items) · again {warm:.2?}",
+                found.total
+            );
+        }
+        // Read ahead: ten conversations never read, one after the other (one lock in the core).
+        let files: Vec<_> = (0..10).map(|_| synthetic_transcript(50)).collect();
+        let mut reader = MessageReader::default();
+        let (_, ahead) = timed(|| {
+            for file in &files {
+                reader.read(file.path(), cwd, 60).unwrap();
+            }
+        });
+        println!("read ahead of 10 conversations: {ahead:.2?}");
     }
 }

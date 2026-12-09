@@ -248,11 +248,11 @@ struct AttachmentChip: View {
             }
             .buttonStyle(.plain)
             .disabled(attachment.kind != .image)
-            .help(attachment.kind == .image ? "Voir l’image" : attachment.path)
+            .help(attachment.kind == .image ? tr("Voir l’image") : attachment.path)
             .popover(isPresented: $isPreviewing, arrowEdge: .top) {
                 AttachmentPreview(path: attachment.path, name: attachment.name)
             }
-            ToolbarIconButton(label: "Retirer \(attachment.name)", size: 20, radius: 5, action: onRemove) {
+            ToolbarIconButton(label: tr("Retirer \(attachment.name)"), size: 20, radius: 5, action: onRemove) {
                 Image(systemName: "xmark")
                     .font(.system(size: 9, weight: .bold))
                     .foregroundStyle(Palette.ink3)
@@ -263,7 +263,7 @@ struct AttachmentChip: View {
         .frame(height: 32)
         .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Palette.controlFill))
         .accessibilityElement(children: .contain)
-        .accessibilityLabel(attachment.kind == .mention ? "Fichier mentionné : \(attachment.name)" : "Fichier joint : \(attachment.name)")
+        .accessibilityLabel(attachment.kind == .mention ? tr("Fichier mentionné : \(attachment.name)") : tr("Fichier joint : \(attachment.name)"))
     }
 
     /// « 1462×682 », in pixels.
@@ -291,7 +291,7 @@ struct AttachmentPreview: View {
                     .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous))
                     .accessibilityLabel(name)
             } else {
-                Text("Image introuvable.")
+                Text(tr("Image introuvable."))
                     .font(.system(size: 12))
                     .foregroundStyle(Palette.ink3)
             }
@@ -391,12 +391,12 @@ struct ChatImageChip: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help("Voir l’image")
+        .help(tr("Voir l’image"))
         .popover(isPresented: $isPreviewing, arrowEdge: .bottom) {
             AttachmentPreview(path: path, name: name)
         }
-        .accessibilityLabel(sizeLabel.map { "Image \(name), \($0)" } ?? "Image \(name)")
-        .accessibilityHint("Voir l’image")
+        .accessibilityLabel(sizeLabel.map { tr("Image \(name), \($0)") } ?? tr("Image \(name)"))
+        .accessibilityHint(tr("Voir l’image"))
     }
 }
 
@@ -507,10 +507,10 @@ struct ChatPopupList: View {
 
     private var accessibilityTitle: String {
         switch popup.kind {
-        case .files: "Fichiers du projet"
-        case .commands: "Commandes"
-        case .model: "Modèle"
-        case .effort: "Effort"
+        case .files: tr("Fichiers du projet")
+        case .commands: tr("Commandes")
+        case .model: tr("Modèle")
+        case .effort: tr("Effort")
         }
     }
 
@@ -519,7 +519,7 @@ struct ChatPopupList: View {
     @ViewBuilder
     private var files: some View {
         if popup.files.isEmpty {
-            emptyRow(popup.hasLoaded ? (popup.query.isEmpty ? "Aucun fichier dans le projet" : "Aucun fichier pour « \(popup.query) »") : nil)
+            emptyRow(popup.hasLoaded ? (popup.query.isEmpty ? tr("Aucun fichier dans le projet") : tr("Aucun fichier pour « \(popup.query) »")) : nil)
         } else {
             ForEach(visible(popup.files), id: \.offset) { index, file in
                 PopupRow(isSelected: index == popup.selected, isEnabled: true, action: { onChoose(index) }) {
@@ -553,7 +553,7 @@ struct ChatPopupList: View {
     @ViewBuilder
     private var commands: some View {
         if popup.commands.isEmpty {
-            emptyRow(popup.hasLoaded ? "Aucune commande pour « /\(popup.query) »" : nil)
+            emptyRow(popup.hasLoaded ? tr("Aucune commande pour « /\(popup.query) »") : nil)
         } else {
             ForEach(visible(popup.commands), id: \.offset) { index, command in
                 let available = command.unavailable == nil
@@ -572,7 +572,7 @@ struct ChatPopupList: View {
                             .truncationMode(.tail)
                             .frame(maxWidth: .infinity, alignment: .leading)
                         if !available {
-                            Text("dans l’éditeur")
+                            Text(tr("dans l’éditeur"))
                                 .font(.system(size: 11))
                                 .foregroundStyle(Palette.ink3)
                                 .fixedSize()
@@ -653,7 +653,7 @@ struct ChatPopupList: View {
                     .lineLimit(1)
             } else {
                 BusyIndicator(size: 11)
-                Text("Lecture…")
+                Text(tr("Lecture…"))
                     .font(.system(size: 12))
                     .foregroundStyle(Palette.ink3)
             }
@@ -732,11 +732,11 @@ private struct PopupNote: View {
 
 extension ChatComposerInfo {
     /// « Opus 5.5 », or « Modèle » when the session does not tell (a new one).
-    var modelTitle: String { currentModel ?? "Modèle" }
+    var modelTitle: String { currentModel ?? tr("Modèle") }
 
     /// « Effort élevé », or « Effort ».
     var effortTitle: String {
-        guard let level = currentEffort, let effort = efforts.first(where: { $0.level == level }) else { return "Effort" }
-        return "Effort \(effort.label.lowercased())"
+        guard let level = currentEffort, let effort = efforts.first(where: { $0.level == level }) else { return tr("Effort") }
+        return tr("Effort \(effort.label.lowercased())")
     }
 }

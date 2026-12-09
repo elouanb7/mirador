@@ -89,7 +89,9 @@ impl MiradorCore {
                         let linear = self.linear_key_status();
                         let saved = linear.state == LinearKeyState::Present;
                         let status = match linear.state {
-                            LinearKeyState::Absent => mirador_core::api_keys::ABSENT.to_string(),
+                            LinearKeyState::Absent => {
+                                mirador_core::i18n::translate(mirador_core::api_keys::ABSENT)
+                            }
                             _ => linear.error.unwrap_or(linear.label),
                         };
                         (saved, false, status)

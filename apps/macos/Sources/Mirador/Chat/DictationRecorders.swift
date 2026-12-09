@@ -53,7 +53,7 @@ enum AppleDictation {
                     try await request.downloadAndInstall()
                 }
             } catch {
-                throw DictationIssue(message: "Le modèle de dictée d’Apple n’a pas pu être téléchargé : \(error.localizedDescription)")
+                throw DictationIssue(message: tr("Le modèle de dictée d’Apple n’a pas pu être téléchargé : \(error.localizedDescription)"))
             }
         }
         guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber]) else {
@@ -89,7 +89,7 @@ private final class AnalyzerRecorder: DictationRecorder {
     func start(onLevel: @escaping (Double) -> Void, onText: @escaping (String) -> Void) async throws {
         self.onLevel = onLevel
         guard let converter = SampleConverter(from: microphone.format, to: format) else {
-            throw DictationIssue(message: "Le son du micro n’est pas lisible par la dictée d’Apple.")
+            throw DictationIssue(message: tr("Le son du micro n’est pas lisible par la dictée d’Apple."))
         }
         let (stream, input) = AsyncStream.makeStream(of: AnalyzerInput.self)
         self.input = input
@@ -150,7 +150,7 @@ private final class SystemSpeechRecorder: DictationRecorder {
             .compactMap { SFSpeechRecognizer(locale: $0) }
             .first { $0.supportsOnDeviceRecognition }
         guard let recognizer else {
-            throw DictationIssue(message: "La dictée d’Apple n’est pas disponible sur ce Mac pour cette langue.")
+            throw DictationIssue(message: tr("La dictée d’Apple n’est pas disponible sur ce Mac pour cette langue."))
         }
         guard await SpeechAccess.authorize() else { throw DictationIssue.speechDenied }
         return SystemSpeechRecorder(recognizer: recognizer)
@@ -257,7 +257,7 @@ final class SampleRecorder: DictationRecorder {
         guard let output = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: sampleRate, channels: 1, interleaved: true),
               let converter = SampleConverter(from: microphone.format, to: output)
         else {
-            throw DictationIssue(message: "Le son du micro n’est pas lisible.")
+            throw DictationIssue(message: tr("Le son du micro n’est pas lisible."))
         }
         let samples = samples
         try microphone.start { [weak self] buffer in
@@ -295,7 +295,7 @@ final class MicrophoneTap: @unchecked Sendable {
         let input = engine.inputNode
         let format = input.outputFormat(forBus: 0)
         guard format.sampleRate > 0, format.channelCount > 0 else {
-            throw DictationIssue(message: "Aucun micro disponible.")
+            throw DictationIssue(message: tr("Aucun micro disponible."))
         }
         input.installTap(onBus: 0, bufferSize: 4096, format: format) { buffer, _ in
             onBuffer(buffer)

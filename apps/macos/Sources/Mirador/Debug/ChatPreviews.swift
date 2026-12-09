@@ -125,7 +125,6 @@ struct ChatPreviewOverlay: View {
     let panel: ChatPanel
     /// The window's content below the toolbar.
     let contentSize: CGSize
-    var withLinks = false
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
@@ -134,7 +133,7 @@ struct ChatPreviewOverlay: View {
             Color.black.opacity(colorScheme == .dark ? 0.28 : 0.1)
             panel
                 .frame(
-                    width: ChatPanelSize.width(in: contentSize, withLinks: withLinks),
+                    width: ChatPanelSize.width(in: contentSize),
                     height: ChatPanelSize.height(in: contentSize)
                 )
                 .padding(.top, Theme.Space.s3)

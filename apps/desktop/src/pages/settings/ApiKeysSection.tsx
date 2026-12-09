@@ -12,6 +12,7 @@ import { Icon } from "../../components/Icon";
 import { Busy, Group, Help, Row, Section } from "../../components/Layout";
 import { StateGlyph } from "../../components/StatusBadge";
 import { cx } from "../../components/cx";
+import { t } from "../../i18n";
 import { apiKeyAnchor } from "../SettingsSearch";
 import "../../styles/settings.css";
 
@@ -23,7 +24,7 @@ export function ApiKeysSection(props: {
   onChanged: () => void;
 }) {
   return (
-    <Section title="Clés API">
+    <Section title={t("Clés API")}>
       <Group>
         {props.keys ? (
           props.keys.map((view) => (
@@ -33,14 +34,15 @@ export function ApiKeysSection(props: {
           <Row>
             <div className="mi-group-sub mi-settings-note">
               <Busy />
-              Lecture du trousseau…
+              {t("Lecture du trousseau…")}
             </div>
           </Row>
         )}
       </Group>
       <Help>
-        Les clés restent dans le trousseau du système, jamais dans un fichier. Chacune est vérifiée auprès de son
-        service avant d’être enregistrée.
+        {t(
+          "Les clés restent dans le trousseau du système, jamais dans un fichier. Chacune est vérifiée auprès de son service avant d’être enregistrée.",
+        )}
       </Help>
     </Section>
   );
@@ -111,9 +113,9 @@ function ApiKeyRow(props: {
   };
   const confirmRemoval = () =>
     props.onConfirm({
-      title: `Retirer la clé ${view.name} ?`,
-      message: "La clé est effacée du trousseau du système.",
-      action: "Retirer",
+      title: t("Retirer la clé {0} ?", view.name),
+      message: t("La clé est effacée du trousseau du système."),
+      action: t("Retirer"),
       destructive: true,
       run: remove,
     });
@@ -124,13 +126,13 @@ function ApiKeyRow(props: {
     trailing = (
       <Button size="sm" variant="secondary" disabled={busy} onClick={retry}>
         {busy ? <Busy /> : null}
-        Réessayer
+        {t("Réessayer")}
       </Button>
     );
   } else if (view.saved) {
     trailing = (
       <Button size="sm" variant="secondary" disabled={busy} onClick={confirmRemoval}>
-        Retirer
+        {t("Retirer")}
       </Button>
     );
   } else if (view.whereToGet) {
@@ -165,8 +167,8 @@ function ApiKeyRow(props: {
               className="mi-field mi-key-field"
               type="password"
               value={text}
-              placeholder={`Saisir la clé ${view.name}`}
-              aria-label={`Clé ${view.name}`}
+              placeholder={t("Saisir la clé {0}", view.name)}
+              aria-label={t("Clé {0}", view.name)}
               autoComplete="off"
               autoCorrect="off"
               autoCapitalize="off"
@@ -179,7 +181,7 @@ function ApiKeyRow(props: {
             />
             <Button size="sm" variant="secondary" disabled={candidate === "" || busy} onClick={save}>
               {busy ? <Busy /> : null}
-              {busy ? "Vérification…" : "Enregistrer"}
+              {busy ? t("Vérification…") : t("Enregistrer")}
             </Button>
           </div>
         ) : null}

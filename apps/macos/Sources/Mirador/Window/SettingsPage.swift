@@ -20,6 +20,14 @@ protocol SettingsModel: AnyObject {
     /// Writes `~/.claude/settings.json`, after a `.bak` copy.
     func connectClaudeCode(replaceNotifications: Bool, removeOtherApps: Bool)
     func disconnectClaudeCode()
+    /// « Suivi des tâches dans STATUS.md » : Mirador's rule in `~/.claude/CLAUDE.md`, in the
+    /// core's words. Reads the file.
+    func statusRule() -> StatusRuleView?
+    /// Writes the rule in `~/.claude/CLAUDE.md` (a dated copy first). Only on a click. Returns
+    /// the error to show, nil when written.
+    func installStatusRule() -> String?
+    /// Takes Mirador's rule out of `~/.claude/CLAUDE.md` (a dated copy first). Only on a click.
+    func removeStatusRule() -> String?
     /// Reads Claude Code's settings and every workspace's `.claude/settings.local.json`.
     func allowRules() -> [AllowRuleView]
     /// The same, read off the main thread (a few dozen files).
@@ -66,6 +74,9 @@ protocol SettingsModel: AnyObject {
 extension AppModel: SettingsModel {}
 
 extension SettingsModel {
+    func statusRule() -> StatusRuleView? { nil }
+    func installStatusRule() -> String? { nil }
+    func removeStatusRule() -> String? { nil }
     func oneOffSettings() -> OneOffSettingsView? { nil }
     func removeOneOffFolder(_ path: String) {}
     func setScratchFolder(_ path: String?) -> String? { nil }
@@ -92,6 +103,9 @@ struct SettingsPreviewState {
     var keyErrors: [ApiKeyKind: String] = [:]
     /// « Dossiers ponctuels ».
     var oneOff: OneOffSettingsView?
+    /// « Suivi des tâches dans STATUS.md », its text unfolded or not.
+    var statusRule: StatusRuleView?
+    var showsRuleText = false
 }
 
 // MARK: - Page
@@ -148,6 +162,9 @@ private struct SettingsContent: View {
     /// (the user may have edited them meanwhile).
     @State private var integration: IntegrationStatus?
     @State private var usageLabel: String?
+    /// « Suivi des tâches dans STATUS.md » : read from `~/.claude/CLAUDE.md`.
+    @State private var statusRule: StatusRuleView?
+    @State private var statusRuleError: String?
     @State private var rules: [AllowRuleView]?
     /// Read from the core off the main thread (keychain, network), whenever the settings change.
     @State private var keys: [ApiKeyView]?
@@ -173,6 +190,7 @@ private struct SettingsContent: View {
         _query = State(initialValue: preview?.query ?? "")
         _selectedResult = State(initialValue: preview?.selectedResult)
         _keys = State(initialValue: preview?.keys)
+        _statusRule = State(initialValue: preview?.statusRule)
         _steps = State(initialValue: preview?.steps)
         _replySuggestion = State(initialValue: preview?.replySuggestion)
         _dictation = State(initialValue: preview?.dictation)
@@ -252,6 +270,8 @@ private struct SettingsContent: View {
             if tab == .rules { reloadRules() }
         }
         .onChange(of: query) { selectedResult = nil }
+        // « Langue » changed: the core's words read from files come again in the new language.
+        .onChange(of: Localizer.shared.language) { reload() }
         .alert(
             confirmation?.title ?? "",
             isPresented: Binding(
@@ -261,7 +281,7 @@ private struct SettingsContent: View {
             presenting: confirmation
         ) { item in
             Button(item.action, role: item.isDestructive ? .destructive : nil) { perform(item) }
-            Button("Annuler", role: .cancel) {}
+            Button(tr("Annuler"), role: .cancel) {}
         } message: { item in
             Text(item.message)
         }
@@ -285,7 +305,7 @@ private struct SettingsContent: View {
 
     /// ⌘F: the search field, while Réglages is on screen.
     private var searchShortcut: some View {
-        Button("Rechercher dans les réglages") { isSearchFocused = true }
+        Button(tr("Rechercher dans les réglages")) { isSearchFocused = true }
             .keyboardShortcut("f", modifiers: .command)
             .opacity(0)
             .frame(width: 0, height: 0)
@@ -374,7 +394,11 @@ private struct SettingsContent: View {
                     linear: model.linearConnection,
                     onOpenLinearKey: { go(to: .apiKeys, highlight: .apiKey(.linear)) },
                     settings: settings,
-                    onChange: onChange
+                    onChange: onChange,
+                    statusRule: statusRule ?? model.statusRule(),
+                    statusRuleError: statusRuleError,
+                    showsRuleText: page.preview?.showsRuleText ?? false,
+                    onStatusRule: { confirmation = $0 }
                 )
             case .apiKeys:
                 ApiKeysTab(
@@ -430,7 +454,7 @@ private struct SettingsContent: View {
             }
         } else {
             SettingsPanel {
-                SettingsPanelNote(text: "Les réglages s’affichent dès que le cœur de Mirador a démarré.")
+                SettingsPanelNote(text: tr("Les réglages s’affichent dès que le cœur de Mirador a démarré."))
             }
         }
     }
@@ -517,6 +541,7 @@ private struct SettingsContent: View {
         if page.preview == nil { oneOff = model.oneOffSettings() }
         integration = model.claudeIntegration()
         usageLabel = model.claudeUsageLabel()
+        if page.preview == nil { statusRule = model.statusRule() }
         reloadRules()
     }
 
@@ -546,6 +571,10 @@ private struct SettingsContent: View {
             // Gone from the list at once; the files are read again just after.
             withAnimation(.easeOut(duration: 0.2)) { rules?.removeAll { $0 == rule } }
             model.removeAllowRule(rule)
+        case .installStatusRule:
+            statusRuleError = model.installStatusRule()
+        case .removeStatusRule:
+            statusRuleError = model.removeStatusRule()
         }
         reload()
     }
@@ -567,28 +596,36 @@ enum SettingsConfirmation {
     case connect(ConnectOptions)
     case disconnect(settingsPath: String)
     case removeRule(AllowRuleView)
+    /// « Ajouter à CLAUDE.md » or « Mettre à jour » (`isUpdate`).
+    case installStatusRule(path: String, isUpdate: Bool)
+    case removeStatusRule(path: String)
 
     var title: String {
         switch self {
         case .connect(let options):
-            options.isUpdate ? "Mettre à jour la connexion ?" : "Connecter Claude Code ?"
-        case .disconnect: "Déconnecter Claude Code ?"
-        case .removeRule: "Retirer cette règle ?"
+            options.isUpdate ? tr("Mettre à jour la connexion ?") : tr("Connecter Claude Code ?")
+        case .disconnect: tr("Déconnecter Claude Code ?")
+        case .removeRule: tr("Retirer cette règle ?")
+        case .installStatusRule(_, let isUpdate):
+            isUpdate ? tr("Mettre à jour la règle de STATUS.md ?") : tr("Ajouter la règle de STATUS.md ?")
+        case .removeStatusRule: tr("Retirer la règle de STATUS.md ?")
         }
     }
 
     var action: String {
         switch self {
-        case .connect(let options): options.isUpdate ? "Mettre à jour" : "Connecter"
-        case .disconnect: "Déconnecter"
-        case .removeRule: "Retirer"
+        case .connect(let options): options.isUpdate ? tr("Mettre à jour") : tr("Connecter")
+        case .disconnect: tr("Déconnecter")
+        case .removeRule: tr("Retirer")
+        case .installStatusRule(_, let isUpdate): isUpdate ? tr("Mettre à jour") : tr("Ajouter")
+        case .removeStatusRule: tr("Retirer")
         }
     }
 
     var isDestructive: Bool {
         switch self {
-        case .connect: false
-        case .disconnect, .removeRule: true
+        case .connect, .installStatusRule: false
+        case .disconnect, .removeRule, .removeStatusRule: true
         }
     }
 
@@ -596,20 +633,26 @@ enum SettingsConfirmation {
         switch self {
         case .connect(let options):
             var lines = [
-                "Mirador copie \(options.settingsPath) en settings.json.bak, puis y écrit ses hooks et sa ligne d’état : Claude Code lui enverra ses demandes d’autorisation, ses questions et l’usage du forfait. Une ligne d’état déjà en place continue de s’afficher."
+                tr("Mirador copie \(options.settingsPath) en settings.json.bak, puis y écrit ses hooks et sa ligne d’état : Claude Code lui enverra ses demandes d’autorisation, ses questions et l’usage du forfait. Une ligne d’état déjà en place continue de s’afficher.")
             ]
             if !options.removing.isEmpty {
-                lines.append("Les hooks de \(options.removing.joined(separator: ", ")) seront retirés.")
+                lines.append(tr("Les hooks de \(options.removing.joined(separator: ", ")) seront retirés."))
             }
             if options.replaceNotifications {
-                lines.append("Le hook de notification actuel sera remplacé par celui de Mirador.")
+                lines.append(tr("Le hook de notification actuel sera remplacé par celui de Mirador."))
             }
             return lines.joined(separator: " ")
         case .disconnect(let path):
-            return "Mirador copie \(path) en settings.json.bak, puis en retire ses hooks et sa ligne d’état (l’ancienne revient). Les demandes ne passeront plus par l’encoche."
+            return tr("Mirador copie \(path) en settings.json.bak, puis en retire ses hooks et sa ligne d’état (l’ancienne revient). Les demandes ne passeront plus par l’encoche.")
         case .removeRule(let rule):
             let file = (rule.file as NSString).lastPathComponent
-            return "Claude Code redemandera l’autorisation avant \(rule.rule) (\(rule.scopeLabel)). Mirador copie d’abord \(file) en \(file).bak."
+            return tr("Claude Code redemandera l’autorisation avant \(rule.rule) (\(rule.scopeLabel)). Mirador copie d’abord \(file) en \(file).bak.")
+        case .installStatusRule(let path, let isUpdate):
+            return isUpdate
+                ? tr("Mirador copie \(path) en CLAUDE.md.bak.<date>, puis y remplace son bloc par le texte affiché. Le reste du fichier ne change pas. Les prochaines sessions de Claude Code tiendront STATUS.md et sa section « En cours ».")
+                : tr("Mirador copie \(path) en CLAUDE.md.bak.<date>, puis ajoute à la fin le texte affiché. Le reste du fichier ne change pas. Les prochaines sessions de Claude Code tiendront STATUS.md et sa section « En cours ».")
+        case .removeStatusRule(let path):
+            return tr("Mirador copie \(path) en CLAUDE.md.bak.<date>, puis en retire son bloc, et rien d’autre. Claude ne tiendra plus STATUS.md à la demande de Mirador.")
         }
     }
 }

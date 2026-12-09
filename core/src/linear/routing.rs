@@ -89,13 +89,13 @@ impl Routing {
 /// How the interface says why: « Projet Portail client », « Équipe ELO ».
 pub fn reason_label(reason: Reason, issue: &Issue) -> String {
     match reason {
-        Reason::Launched => "Lancée depuis Mirador".to_string(),
+        Reason::Launched => tr!("Lancée depuis Mirador").to_string(),
         Reason::Project => match &issue.project {
-            Some(project) => format!("Projet {}", project.name),
-            None => "Projet Linear".to_string(),
+            Some(project) => tr!("Projet {0}", project.name),
+            None => tr!("Projet Linear").to_string(),
         },
-        Reason::Team => format!("Équipe {}", issue.team.key),
-        Reason::Keywords => "Mots-clés du titre".to_string(),
+        Reason::Team => tr!("Équipe {0}", issue.team.key),
+        Reason::Keywords => tr!("Mots-clés du titre").to_string(),
     }
 }
 

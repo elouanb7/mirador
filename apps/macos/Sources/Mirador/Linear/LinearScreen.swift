@@ -153,19 +153,19 @@ struct LinearWebBar: View {
                 Image(systemName: "chevron.left")
             }
             .disabled(page.backForwardList.backList.isEmpty)
-            .help("Page précédente")
-            .accessibilityLabel("Page précédente")
+            .help(tr("Page précédente"))
+            .accessibilityLabel(tr("Page précédente"))
             Button(action: state.goForward) {
                 Image(systemName: "chevron.right")
             }
             .disabled(page.backForwardList.forwardList.isEmpty)
-            .help("Page suivante")
-            .accessibilityLabel("Page suivante")
+            .help(tr("Page suivante"))
+            .accessibilityLabel(tr("Page suivante"))
             Button(action: state.reload) {
                 Image(systemName: page.isLoading ? "xmark" : "arrow.clockwise")
             }
-            .help(page.isLoading ? "Arrêter" : "Recharger")
-            .accessibilityLabel(page.isLoading ? "Arrêter" : "Recharger")
+            .help(page.isLoading ? tr("Arrêter") : tr("Recharger"))
+            .accessibilityLabel(page.isLoading ? tr("Arrêter") : tr("Recharger"))
 
             Text(address)
                 .font(.calloutText)
@@ -178,14 +178,14 @@ struct LinearWebBar: View {
             Button {
                 if let url = page.url { NSWorkspace.shared.open(url) }
             } label: {
-                Label("Ouvrir dans le navigateur", systemImage: "safari")
+                Label(tr("Ouvrir dans le navigateur"), systemImage: "safari")
             }
             .disabled(page.url == nil)
-            .help("Ouvre cette page dans le navigateur par défaut (une autre session Linear que celle de Mirador).")
+            .help(tr("Ouvre cette page dans le navigateur par défaut (une autre session Linear que celle de Mirador)."))
             Menu {
-                Button("Accueil de Linear", systemImage: "house", action: state.goHome)
+                Button(tr("Accueil de Linear"), systemImage: "house", action: state.goHome)
                 Divider()
-                Button("Effacer la connexion…", systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) {
+                Button(tr("Effacer la connexion…"), systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) {
                     confirmsSignOut = true
                 }
             } label: {
@@ -194,19 +194,19 @@ struct LinearWebBar: View {
             .menuStyle(.button)
             .menuIndicator(.hidden)
             .fixedSize()
-            .help("Plus")
-            .accessibilityLabel("Plus")
+            .help(tr("Plus"))
+            .accessibilityLabel(tr("Plus"))
         }
         .buttonStyle(.window(.quiet, size: .sm))
         .padding(.horizontal, Theme.Space.s4)
         .padding(.vertical, 6)
-        .alert("Effacer la connexion à Linear ?", isPresented: $confirmsSignOut) {
-            Button("Effacer", role: .destructive) {
+        .alert(tr("Effacer la connexion à Linear ?"), isPresented: $confirmsSignOut) {
+            Button(tr("Effacer"), role: .destructive) {
                 Task { await state.signOut() }
             }
-            Button("Annuler", role: .cancel) {}
+            Button(tr("Annuler"), role: .cancel) {}
         } message: {
-            Text("Mirador oublie la session Linear et le compte Google de sa vue intégrée, puis revient à la page de connexion. Les navigateurs ne sont pas touchés ; la clé API reste.")
+            Text(tr("Mirador oublie la session Linear et le compte Google de sa vue intégrée, puis revient à la page de connexion. Les navigateurs ne sont pas touchés ; la clé API reste."))
         }
     }
 

@@ -24,6 +24,8 @@ protocol WindowModel: AnyObject {
     func deny(_ id: Int64)
     func answer(_ id: Int64, _ answers: [String: String])
     func openInEditor(_ id: Int64)
+    /// A button of a terminal's screen (`RequestKind.terminal`), by its index.
+    func answerTerminal(_ id: Int64, action: Int)
 
     func validateWorkspace(_ id: Int64)
     /// « Masquer » : out of the lists; its sessions go to the workspace around it.
@@ -164,7 +166,7 @@ extension AppModel {
     }
 
     func setScratchFolder(_ path: String?) -> String? {
-        guard let core else { return "Le cœur de Mirador n’a pas démarré." }
+        guard let core else { return tr("Le cœur de Mirador n’a pas démarré.") }
         do {
             try core.setScratchFolder(path: path)
             refresh()

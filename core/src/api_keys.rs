@@ -62,18 +62,26 @@ impl Provider {
     /// What the key is used for, and what leaves the machine with it.
     pub fn purpose(self) -> &'static str {
         match self {
-            Provider::Linear => "Issues au label claude.",
+            Provider::Linear => tr!("Issues au label claude."),
             Provider::Anthropic => {
-                "Claude Haiku pour le choix du projet. La demande et la liste des workspaces partent chez Anthropic ; avec « Réponse proposée », aussi la fin du message de Claude et les derniers messages envoyés à Claude ; avec « Relecture par Haiku », le texte dicté."
+                tr!(
+                    "Claude Haiku pour le choix du projet. La demande et la liste des workspaces partent chez Anthropic ; avec « Réponse proposée », aussi la fin du message de Claude et les derniers messages envoyés à Claude ; avec « Relecture par Haiku », le texte dicté."
+                )
             }
             Provider::TypeSafe => {
-                "Jev pour le choix du projet. La demande et la liste des workspaces partent chez TypeSafe ; avec « Réponse proposée », aussi la fin du message de Claude."
+                tr!(
+                    "Jev pour le choix du projet. La demande et la liste des workspaces partent chez TypeSafe ; avec « Réponse proposée », aussi la fin du message de Claude."
+                )
             }
             Provider::ElevenLabs => {
-                "Dictée avec ElevenLabs Scribe, quand ce moteur est choisi dans Réglages › Dictée. L'audio de chaque dictée part chez ElevenLabs."
+                tr!(
+                    "Dictée avec ElevenLabs Scribe, quand ce moteur est choisi dans Réglages › Dictée. L'audio de chaque dictée part chez ElevenLabs."
+                )
             }
             Provider::WisprFlow => {
-                "Dictée avec Wispr Flow, quand ce moteur est choisi dans Réglages › Dictée. L'audio de chaque dictée part chez Wispr. Clé fournie par Wispr sur demande (accès entreprise)."
+                tr!(
+                    "Dictée avec Wispr Flow, quand ce moteur est choisi dans Réglages › Dictée. L'audio de chaque dictée part chez Wispr. Clé fournie par Wispr sur demande (accès entreprise)."
+                )
             }
         }
     }
@@ -92,8 +100,8 @@ impl Provider {
     /// The button that opens [`Provider::where_to_get`]: Wispr gives keys on request only.
     pub fn get_key_label(self) -> &'static str {
         match self {
-            Provider::WisprFlow => "Demander l'accès",
-            _ => "Créer une clé",
+            Provider::WisprFlow => tr!("Demander l'accès"),
+            _ => tr!("Créer une clé"),
         }
     }
 
@@ -109,17 +117,22 @@ pub const TYPESAFE_MODELS_URL: &str = "https://api.typesafe.ai/v1/models";
 /// Checking a key before saving it.
 pub const CHECK_TIMEOUT: Duration = Duration::from_secs(10);
 
-pub const SAVED: &str = "Enregistrée dans le trousseau.";
-pub const ABSENT: &str = "Aucune clé.";
-pub const READING: &str = "Lecture du trousseau…";
+// The key's state, in French: translated where shown ([`crate::i18n::translate`]).
+pub const SAVED: &str = tr_key!("Enregistrée dans le trousseau.");
+pub const ABSENT: &str = tr_key!("Aucune clé.");
+pub const READING: &str = tr_key!("Lecture du trousseau…");
 /// The keychain did not hand the key over: macOS asked and was refused, or the question went
 /// unanswered. Ad hoc builds are asked again after each build.
 #[cfg(target_os = "macos")]
-pub const LOCKED: &str = "Clé dans le trousseau, accès refusé par macOS. « Réessayer » repose la question ; « Toujours autoriser » évite qu'elle revienne.";
+pub const LOCKED: &str = tr_key!(
+    "Clé dans le trousseau, accès refusé par macOS. « Réessayer » repose la question ; « Toujours autoriser » évite qu'elle revienne."
+);
 /// The system keyring did not hand the key over: still locked (Secret Service on Linux) or
 /// the unlock was refused.
 #[cfg(not(target_os = "macos"))]
-pub const LOCKED: &str = "Clé dans le trousseau du système, encore verrouillé. « Réessayer » demande de le déverrouiller.";
+pub const LOCKED: &str = tr_key!(
+    "Clé dans le trousseau du système, encore verrouillé. « Réessayer » demande de le déverrouiller."
+);
 
 /// Anthropic's headers: the key in `x-api-key`, the API version.
 pub fn with_anthropic_key(request: HttpRequest, key: &str) -> HttpRequest {
@@ -147,7 +160,7 @@ pub fn check_key(http: &dyn HttpClient, provider: Provider, key: &str) -> Result
         }
         Provider::ElevenLabs => elevenlabs::key_check_request(key, CHECK_TIMEOUT),
         Provider::WisprFlow => wispr::key_check_request(key, CHECK_TIMEOUT),
-        Provider::Linear => return Err("La clé Linear se vérifie auprès de Linear.".into()),
+        Provider::Linear => return Err(tr!("La clé Linear se vérifie auprès de Linear.").into()),
     };
     let name = provider.name();
     let passed = |status: u16, body: &serde_json::Value| match provider {
@@ -160,22 +173,24 @@ pub fn check_key(http: &dyn HttpClient, provider: Provider, key: &str) -> Result
     };
     match http.send(&request) {
         Ok(reply) if passed(reply.status, &reply.body) => Ok(()),
-        Ok(reply) if reply.status == 401 || reply.status == 403 => Err(format!(
-            "Clé refusée par {name} : la clé n'est pas enregistrée."
+        Ok(reply) if reply.status == 401 || reply.status == 403 => Err(tr!(
+            "Clé refusée par {0} : la clé n'est pas enregistrée.",
+            name
         )),
         Ok(reply) => {
             eprintln!(
                 "mirador: api keys: {name} answered {} to the check",
                 reply.status
             );
-            Err(format!(
-                "{name} ne répond pas (erreur {}) : la clé n'est pas enregistrée.",
+            Err(tr!(
+                "{0} ne répond pas (erreur {1}) : la clé n'est pas enregistrée.",
+                name,
                 reply.status
             ))
         }
-        Err(HttpError::Timeout | HttpError::Network(_)) => Err(format!(
-            "{name} injoignable : la clé n'est pas enregistrée."
-        )),
+        Err(HttpError::Timeout | HttpError::Network(_)) => {
+            Err(tr!("{0} injoignable : la clé n'est pas enregistrée.", name))
+        }
     }
 }
 
@@ -252,7 +267,7 @@ impl ApiKeys {
     fn store(&self, provider: Provider) -> Result<&Arc<dyn SecretStore>, String> {
         self.stores
             .get(&provider)
-            .ok_or_else(|| format!("Clé {} gérée ailleurs.", provider.name()))
+            .ok_or_else(|| tr!("Clé {0} gérée ailleurs.", provider.name()))
     }
 
     /// What is known without reading the keychain.
@@ -375,10 +390,10 @@ impl ApiKeys {
             Some(Cached::Present(_)) => (true, SAVED),
         };
         let status = if locked {
-            LOCKED.to_string()
+            crate::i18n::translate(LOCKED)
         } else {
             slot.and_then(|s| s.error.clone())
-                .unwrap_or_else(|| words.to_string())
+                .unwrap_or_else(|| crate::i18n::translate(words))
         };
         KeyView {
             provider,

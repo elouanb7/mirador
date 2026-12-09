@@ -76,7 +76,7 @@ struct LinearPage<Web: View>: View {
             }
             Spacer(minLength: Theme.Space.s3)
             SegmentedControl(
-                label: "Affichage",
+                label: tr("Affichage"),
                 options: LinearLayout.allCases.map { ($0, $0.title) },
                 selection: layout
             ) { layout = $0 }
@@ -91,8 +91,8 @@ struct LinearPage<Web: View>: View {
                 }
                 .buttonStyle(.window(.secondary))
                 .disabled(board?.syncing == true)
-                .help("Relire les issues dans Linear.")
-                .accessibilityLabel("Actualiser")
+                .help(tr("Relire les issues dans Linear."))
+                .accessibilityLabel(tr("Actualiser"))
             }
         }
         .frame(minHeight: 30)
@@ -109,7 +109,7 @@ struct LinearPage<Web: View>: View {
             } else {
                 LinearBoard(board: board, workspaces: workspaces, picks: picks, launching: launching, actions: actions)
             }
-            Text("« Lancer avec Claude » ouvre le workspace dans son éditeur avec la demande pré-remplie, et passe l’issue en In Progress dans Linear.")
+            Text(tr("« Lancer avec Claude » ouvre le workspace dans son éditeur avec la demande pré-remplie, et passe l’issue en In Progress dans Linear."))
                 .font(.system(size: 12))
                 .foregroundStyle(Palette.ink3)
                 .frame(maxWidth: 640, alignment: .leading)
@@ -117,9 +117,9 @@ struct LinearPage<Web: View>: View {
                 .padding(.top, 2)
         } else {
             LinearEmptyState(
-                title: board?.emptyTitle ?? "Aucune clé Linear enregistrée.",
+                title: board?.emptyTitle ?? tr("Aucune clé Linear enregistrée."),
                 message: board?.emptyMessage
-                    ?? "La clé personnelle Linear s’enregistre dans Réglages › Clés API.",
+                    ?? tr("La clé personnelle Linear s’enregistre dans Réglages › Clés API."),
                 onOpenSettings: actions.openSettings
             )
         }
@@ -295,13 +295,13 @@ private struct LinearWorkspaceChip: View {
         if issue.canLaunch {
             Menu {
                 if !issue.choices.isEmpty {
-                    Section("Suggérés") {
+                    Section(tr("Suggérés")) {
                         ForEach(issue.choices, id: \.id) { choice in
                             Button(choice.name) { onPick(choice.id) }
                         }
                     }
                 }
-                Section("Workspaces") {
+                Section(tr("Workspaces")) {
                     ForEach(others, id: \.id) { workspace in
                         Button(workspace.name) { onPick(workspace.id) }
                     }
@@ -313,8 +313,8 @@ private struct LinearWorkspaceChip: View {
             .buttonStyle(.plain)
             .menuIndicator(.hidden)
             .fixedSize()
-            .help(chosen == nil ? "Un workspace est à choisir d’abord." : issue.routeLabel)
-            .accessibilityLabel("Workspace de \(issue.identifier)")
+            .help(chosen == nil ? tr("Un workspace est à choisir d’abord.") : issue.routeLabel)
+            .accessibilityLabel(tr("Workspace de \(issue.identifier)"))
         } else if chosen != nil || issue.workspaceName != nil {
             chip
                 .help(issue.routeLabel)
@@ -331,7 +331,7 @@ private struct LinearWorkspaceChip: View {
                 Text(name)
                     .foregroundStyle(Palette.ink)
             } else {
-                Text("Choisir un workspace")
+                Text(tr("Choisir un workspace"))
                     .foregroundStyle(Palette.ink2)
             }
             if issue.canLaunch {
@@ -412,24 +412,24 @@ struct LinearIssueAction: View {
                     if let target { actions.launch(issue, target) }
                 } label: {
                     if isLaunching {
-                        Label { Text("Lancement…") } icon: { BusyIndicator(size: 11) }
+                        Label { Text(tr("Lancement…")) } icon: { BusyIndicator(size: 11) }
                     } else {
-                        Text("Lancer avec Claude")
+                        Text(tr("Lancer avec Claude"))
                     }
                 }
                 .buttonStyle(.window(target == nil ? .secondary : .ink, size: .sm))
                 .disabled(target == nil || isLaunching)
                 .help(target == nil
-                      ? "Un workspace est à choisir d’abord."
-                      : "Ouvre le workspace dans son éditeur, la demande pré-remplie, et passe l’issue en In Progress.")
+                      ? tr("Un workspace est à choisir d’abord.")
+                      : tr("Ouvre le workspace dans son éditeur, la demande pré-remplie, et passe l’issue en In Progress."))
                 .fixedSize()
             }
         } else if let sessionId = issue.sessionId {
-            Button("Ouvrir la session") { actions.openSession(sessionId) }
+            Button(tr("Ouvrir la session")) { actions.openSession(sessionId) }
                 .buttonStyle(.window(.secondary, size: .sm))
                 .fixedSize()
         } else if let url = issue.pullRequestUrl {
-            Button("Voir la PR") { actions.openInBrowser(url) }
+            Button(tr("Voir la PR")) { actions.openInBrowser(url) }
                 .buttonStyle(.window(.secondary, size: .sm))
                 .fixedSize()
         }
@@ -442,16 +442,16 @@ private struct LinearIssueMenu: View {
     let actions: LinearActions
 
     var body: some View {
-        Button("Ouvrir dans Linear") { actions.showInLinear(issue.url) }
-        Button("Ouvrir dans le navigateur") { actions.openInBrowser(issue.url) }
+        Button(tr("Ouvrir dans Linear")) { actions.showInLinear(issue.url) }
+        Button(tr("Ouvrir dans le navigateur")) { actions.openInBrowser(issue.url) }
         if let sessionId = issue.sessionId {
-            Button("Ouvrir la session") { actions.openSession(sessionId) }
+            Button(tr("Ouvrir la session")) { actions.openSession(sessionId) }
         }
         if let url = issue.pullRequestUrl {
-            Button("Voir la PR") { actions.openInBrowser(url) }
+            Button(tr("Voir la PR")) { actions.openInBrowser(url) }
         }
         Divider()
-        Button("Copier l’identifiant") {
+        Button(tr("Copier l’identifiant")) {
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(issue.identifier, forType: .string)
         }
@@ -476,7 +476,7 @@ private struct LinearList: View {
     var body: some View {
         if issues.isEmpty {
             SettingsPanel {
-                SettingsPanelNote(text: board.columns.first?.emptyLabel ?? "Aucune issue à lancer.")
+                SettingsPanelNote(text: board.columns.first?.emptyLabel ?? tr("Aucune issue à lancer."))
             }
         } else {
             ControlTable(rows: issues, rowHeight: 48) { issue in
@@ -565,7 +565,7 @@ private struct LinearEmptyState: View {
                 .frame(maxWidth: 420)
                 .fixedSize(horizontal: false, vertical: true)
             Button(action: onOpenSettings) {
-                Label("Ouvrir les réglages", systemImage: "gearshape")
+                Label(tr("Ouvrir les réglages"), systemImage: "gearshape")
             }
             .buttonStyle(.window(.accent))
             .padding(.top, 4)
@@ -618,6 +618,6 @@ struct SidebarLinearRow: View {
             }
         }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel(count > 0 ? "Linear, \(count) à lancer" : "Linear")
+        .accessibilityLabel(count > 0 ? tr("Linear, \(count) à lancer") : "Linear")
     }
 }

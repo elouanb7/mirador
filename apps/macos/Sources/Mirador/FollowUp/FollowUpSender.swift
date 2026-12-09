@@ -3,6 +3,7 @@ import ApplicationServices
 import Carbon.HIToolbox
 import MiradorCore
 import Observation
+import os
 
 /// « Message de suivi depuis Mirador » (cahier des charges V2): types a short message into a
 /// conversation that is open in Cursor. Fragile by nature, so behind a setting that is off by
@@ -13,8 +14,8 @@ import Observation
 ///    conversation's tab.
 /// 3. Nothing is typed unless Cursor is the frontmost app (bundle identifier) and the expected
 ///    window is its focused window.
-/// 4. The extension's message box is found by its accessible name and focused. It must be empty:
-///    a draft of the user's is never sent along.
+/// 4. The extension's message box is found by its accessible name and focused. It must be empty
+///    (its placeholder aside): a draft of the user's is never sent along.
 /// 5. The text goes through the clipboard (⌘V, posted to Cursor only), and the user's clipboard
 ///    is put back. ↩ is pressed only once the box holds exactly the message, with the same
 ///    window and box still focused.
@@ -31,12 +32,15 @@ final class FollowUpSender {
         case notSent(String)
         /// ↩ was pressed, but the box did not empty: the message may still be waiting in Cursor.
         case unconfirmed
+        /// Mirador may not type into the editor (Accessibility): nothing was typed.
+        case accessibilityMissing
 
         var message: String {
             switch self {
-            case .sent: "Envoyé à Claude."
+            case .sent: tr("Envoyé à Claude.")
             case .notSent(let reason): reason
-            case .unconfirmed: "Message collé dans l’éditeur, envoi non confirmé."
+            case .unconfirmed: tr("Message collé dans l’éditeur, envoi non confirmé.")
+            case .accessibilityMissing: WindowRaiser.missingMessage
             }
         }
     }
@@ -58,11 +62,11 @@ final class FollowUpSender {
     // MARK: Sending
 
     func send(_ text: String, toSession sessionId: String) async -> Outcome {
-        guard sendingSession == nil else { return .notSent("Un autre message est en cours d’envoi.") }
+        guard sendingSession == nil else { return .notSent(tr("Un autre message est en cours d’envoi.")) }
         sendingSession = sessionId
         defer { sendingSession = nil }
         guard let model, let core = model.core else {
-            return .notSent("Le cœur de Mirador n’a pas démarré.")
+            return .notSent(tr("Le cœur de Mirador n’a pas démarré."))
         }
 
         let plan: FollowUpPlan
@@ -73,57 +77,84 @@ final class FollowUpSender {
         }
         guard WindowRaiser.isTrusted else {
             WindowRaiser.requestTrust()
-            return .notSent(Self.accessibilityMissing)
+            return .accessibilityMissing
         }
-        guard let editor = WindowRaiser.runningEditor(plan.editorBundleIdentifier) else {
-            return .notSent("Cursor n’est pas ouvert : message non envoyé.")
+        let started = ContinuousClock.now
+        // Once done, the user is back where they were (see `giveBack`).
+        let previous = NSWorkspace.shared.frontmostApplication
+        func mark(_ step: String) {
+            Self.log.notice("\(step, privacy: .public): \(started.duration(to: .now), privacy: .public)")
         }
 
-        // 2. The session's window, then its conversation.
-        let windows = WindowRaiser.editorWindows(of: editor)
-        guard let index = core.editorWindowForSession(sessionId: sessionId, windows: windows.map(\.info)),
-              windows.indices.contains(Int(index))
-        else {
-            return .notSent("Aucune fenêtre Cursor ouverte sur cette session : message non envoyé.")
+        // 2. The session's window (its workspace opened when it is closed), then its conversation.
+        let editor: NSRunningApplication
+        let window: WindowRaiser.EditorWindow
+        let opened: Bool
+        switch await Self.sessionWindow(core: core, plan: plan, sessionId: sessionId) {
+        case .found(let app, let found, let justOpened): (editor, window, opened) = (app, found, justOpened)
+        case .failure(let reason): return .notSent(reason)
         }
-        let target = Element(windows[Int(index)].element)
-        guard WindowRaiser.raise(windows[Int(index)], of: editor) else {
-            return .notSent("La fenêtre Cursor n’a pas pu passer devant : message non envoyé.")
-        }
-        if let failure = await Self.openConversation(core: core, sessionId: sessionId) {
-            return .notSent(failure)
-        }
-        // The extension switches to the conversation after the link: give it time, so the box
-        // found below is this conversation's and not the one shown before.
-        try? await Task.sleep(for: Self.settleDelay)
-
-        // 3. Cursor in front, with the expected window focused.
+        mark("window")
+        // Cursor builds the tree of its web content meanwhile (see `exposeWebContent`).
         let app = Element(AXUIElementCreateApplication(editor.processIdentifier))
         AXUIElementSetMessagingTimeout(app.element, 1.0)
+        let restoreTree = Self.exposeWebContent(of: app)
+        defer { restoreTree() }
+        defer { Self.giveBack(to: previous, editor: editor, window: window) }
+
+        let target = Element(window.element)
+        guard WindowRaiser.raise(window, of: editor) else {
+            return .notSent(tr("La fenêtre Cursor n’a pas pu passer devant : message non envoyé."))
+        }
+
+        // 3. Cursor in front, with the expected window focused: the extension's link goes to it.
         let expected = Front(bundleIdentifier: plan.editorBundleIdentifier, app: app, window: target)
         guard await Self.wait(seconds: 3, until: { expected.holds() }) else {
-            return .notSent("La fenêtre attendue n’est pas passée au premier plan : message non envoyé.")
+            return .notSent(tr("La fenêtre attendue n’est pas passée au premier plan : message non envoyé."))
+        }
+        func showsConversation() -> Bool {
+            guard let name = plan.conversationTitle,
+                  let title: String = WindowRaiser.attribute(target.element, kAXTitleAttribute)
+            else { return false }
+            return windowShowsConversation(windowTitle: title, conversationTitle: name)
+        }
+        if opened || !showsConversation() {
+            if let failure = await Self.openConversation(core: core, sessionId: sessionId) {
+                return .notSent(failure)
+            }
+            // The tab has come when the window's title names it. A window just opened must show
+            // it (another conversation may come back with it); otherwise a name the title does
+            // not show gets the extension's usual time.
+            let shown = await Self.wait(seconds: opened ? 10 : Self.settleSeconds, until: { showsConversation() })
+            if shown {
+                try? await Task.sleep(for: .milliseconds(200))
+            } else if opened {
+                return .notSent(tr("La conversation ne s’est pas affichée dans \(plan.editorName) : message non envoyé."))
+            }
+        }
+        mark("conversation")
+        guard expected.holds() else {
+            return .notSent(tr("La fenêtre attendue n’est plus au premier plan : message non envoyé."))
         }
 
         // 4. The message box.
-        let restoreTree = Self.exposeWebContent(of: app)
-        defer { restoreTree() }
         let search = await Self.findInput(app: app, window: target, label: plan.inputLabel)
         let input: Element
         switch search {
         case .found(let element): input = element
         case .ambiguous:
-            return .notSent("Plusieurs conversations sont visibles dans cette fenêtre : message non envoyé.")
+            return .notSent(tr("Plusieurs conversations sont visibles dans cette fenêtre : message non envoyé."))
         case .missing:
-            return .notSent("Zone de saisie de Claude introuvable dans \(plan.editorName) : message non envoyé.")
+            return .notSent(tr("Zone de saisie de Claude introuvable dans \(plan.editorName) : message non envoyé."))
         }
         AXUIElementSetAttributeValue(input.element, kAXFocusedAttribute as CFString, kCFBooleanTrue)
         guard await Self.wait(seconds: 1, until: { expected.holds(focusedOn: input) }) else {
-            return .notSent("La zone de saisie de Claude n’a pas pris le focus : message non envoyé.")
+            return .notSent(tr("La zone de saisie de Claude n’a pas pris le focus : message non envoyé."))
         }
         guard Self.isEmpty(input) else {
-            return .notSent("Un brouillon attend déjà dans la zone de saisie : message non envoyé.")
+            return .notSent(tr("Un brouillon attend déjà dans la zone de saisie : message non envoyé."))
         }
+        mark("box")
 
         // 5. Paste, check, send.
         guard expected.holds(focusedOn: input) else { return .notSent(Self.focusLost) }
@@ -133,32 +164,94 @@ final class FollowUpSender {
         let pasted = await Self.wait(seconds: 1.5) { Self.normalized(input) == Self.normalized(plan.text) }
         clipboard.restore(ifStillOurs: ourCopy)
         guard pasted else {
-            return .notSent("Le texte n’a pas pu être collé dans \(plan.editorName) : message non envoyé.")
+            return .notSent(tr("Le texte n’a pas pu être collé dans \(plan.editorName) : message non envoyé."))
         }
         guard expected.holds(focusedOn: input) else { return .notSent(Self.focusLost) }
         Self.press(kVK_Return, flags: plan.sendWithModifier ? .maskCommand : [], to: editor.processIdentifier)
         let emptied = await Self.wait(seconds: 2) { Self.isEmpty(input) }
+        mark(emptied ? "sent" : "unconfirmed")
         return emptied ? .sent : .unconfirmed
     }
 
-    /// How long the extension gets to bring the conversation after its link.
-    private static let settleDelay: Duration = .milliseconds(1500)
+    /// How long the extension gets to bring the conversation after its link, when the window's
+    /// title cannot tell it has come.
+    private static let settleSeconds = 1.5
 
-    private static let accessibilityMissing =
-        "Accessibilité non autorisée. À autoriser dans Réglages Système › Confidentialité et sécurité › Accessibilité."
-    private static let focusLost = "Le focus a quitté la zone de saisie de Claude : message non envoyé."
+    /// The steps' times, in the system log (`log show --info --predicate 'subsystem ==
+    /// "app.mirador.Mirador"'`).
+    private static let log = Logger(subsystem: "app.mirador.Mirador", category: "follow-up")
 
-    /// The extension's link (`session=<id>`) brings the conversation's tab; the core opens the
-    /// workspace first and waits for the editor, so off the main thread. Returns the failure.
+    private static var focusLost: String { tr("Le focus a quitté la zone de saisie de Claude : message non envoyé.") }
+
+    /// The extension's link (`session=<id>`) brings the conversation's tab in the window in
+    /// front. Off the main thread (it runs `open`). Returns the failure.
     private static func openConversation(core: MiradorCore, sessionId: String) async -> String? {
         await Task.detached {
             do {
-                try core.openSession(sessionId: sessionId)
+                try core.openSessionLink(sessionId: sessionId)
                 return nil
             } catch {
                 return coreErrorMessage(error)
             }
         }.value
+    }
+
+    private enum WindowSearch {
+        /// The editor, its window on the session, and whether Mirador just opened it.
+        case found(NSRunningApplication, WindowRaiser.EditorWindow, Bool)
+        case failure(String)
+    }
+
+    /// The editor's window on the session. When the editor or that window is closed, the
+    /// session's workspace opens and Mirador waits for its window (20 s at most).
+    private static func sessionWindow(core: MiradorCore, plan: FollowUpPlan, sessionId: String) async -> WindowSearch {
+        if let (editor, window) = locateWindow(core: core, plan: plan, sessionId: sessionId) {
+            return .found(editor, window, false)
+        }
+        let failure: String? = await Task.detached {
+            do {
+                try core.openSessionWorkspace(sessionId: sessionId)
+                return nil
+            } catch {
+                return coreErrorMessage(error)
+            }
+        }.value
+        if let failure { return .failure(failure) }
+        let deadline = Date().addingTimeInterval(20)
+        while Date() < deadline {
+            try? await Task.sleep(for: .milliseconds(250))
+            if let (editor, window) = locateWindow(core: core, plan: plan, sessionId: sessionId) {
+                return .found(editor, window, true)
+            }
+        }
+        return .failure(tr("La fenêtre \(plan.editorName) de cette session ne s’est pas ouverte : message non envoyé."))
+    }
+
+    private static func locateWindow(
+        core: MiradorCore, plan: FollowUpPlan, sessionId: String
+    ) -> (NSRunningApplication, WindowRaiser.EditorWindow)? {
+        guard let editor = WindowRaiser.runningEditor(plan.editorBundleIdentifier) else { return nil }
+        let windows = WindowRaiser.editorWindows(of: editor)
+        guard let index = core.editorWindowForSession(sessionId: sessionId, windows: windows.map(\.info)),
+              windows.indices.contains(Int(index))
+        else { return nil }
+        return (editor, windows[Int(index)])
+    }
+
+    /// After the message: a window that was minimized goes back to the Dock, and the app the user
+    /// was in (Mirador, most often) comes back to the front.
+    private static func giveBack(
+        to previous: NSRunningApplication?, editor: NSRunningApplication, window: WindowRaiser.EditorWindow
+    ) {
+        if window.isMinimized {
+            AXUIElementSetAttributeValue(window.element, kAXMinimizedAttribute as CFString, kCFBooleanTrue)
+        }
+        guard let previous, previous.processIdentifier != editor.processIdentifier else { return }
+        if previous == NSRunningApplication.current {
+            NSApp.activate()
+        } else {
+            previous.activate()
+        }
     }
 
     // MARK: Front window
@@ -277,11 +370,45 @@ final class FollowUpSender {
         return AXValueGetValue(value as! AXValue, .cgSize, &size) && size.width > 1 && size.height > 1
     }
 
-    /// The box holds no text (some engines show their placeholder in the value: the character
-    /// count is checked first).
+    /// The box holds no text of the user's. The extension draws its placeholder (Claude Code's
+    /// suggested reply included) with CSS `::before`, and Chromium puts that text in the box's
+    /// value and character count: a box showing only it is empty.
     private static func isEmpty(_ input: Element) -> Bool {
-        if let count = numberValue(input.element, kAXNumberOfCharactersAttribute) { return count == 0 }
-        return (stringValue(input.element, kAXValueAttribute) ?? "").isEmpty
+        let count = numberValue(input.element, kAXNumberOfCharactersAttribute)
+        let value = stringValue(input.element, kAXValueAttribute) ?? ""
+        // Blank: a `<br>` left once everything was erased; harmless next to the message.
+        if count == 0 || normalized(value).isEmpty { return true }
+        return showsOnlyPlaceholder(input.element, value: value)
+    }
+
+    /// Chromium's tree for an empty box: a single group without DOM class (the `::before`),
+    /// nothing in it editable, whose text is the whole value. Typed text is editable (its value
+    /// is settable) and a mention chip is not wrapped in such a group: both stay drafts.
+    private nonisolated static func showsOnlyPlaceholder(_ box: AXUIElement, value: String) -> Bool {
+        let children = childElements(box)
+        guard children.count == 1, let generated = children.first,
+              stringValue(generated, kAXRoleAttribute) == kAXGroupRole,
+              domClasses(generated)?.isEmpty == true,
+              !containsEditable(generated, depth: 0)
+        else { return false }
+        let shown = normalized(text(of: generated, depth: 0))
+        return !shown.isEmpty && shown == normalized(value)
+    }
+
+    /// An element under `element` (or itself) takes typing. Too deep counts as yes: that is not
+    /// the placeholder's shape.
+    private nonisolated static func containsEditable(_ element: AXUIElement, depth: Int) -> Bool {
+        if isSettable(element, kAXValueAttribute) || depth > 4 { return true }
+        return childElements(element).contains { containsEditable($0, depth: depth + 1) }
+    }
+
+    /// The static texts under `element`, end to end.
+    private nonisolated static func text(of element: AXUIElement, depth: Int) -> String {
+        if stringValue(element, kAXRoleAttribute) == kAXStaticTextRole {
+            return stringValue(element, kAXValueAttribute) ?? ""
+        }
+        guard depth <= 4 else { return "" }
+        return childElements(element).map { text(of: $0, depth: depth + 1) }.joined()
     }
 
     /// The box's text, trimmed, with its line breaks unified.
@@ -289,7 +416,7 @@ final class FollowUpSender {
         normalized(stringValue(input.element, kAXValueAttribute) ?? "")
     }
 
-    private static func normalized(_ text: String) -> String {
+    private nonisolated static func normalized(_ text: String) -> String {
         text.replacingOccurrences(of: "\r\n", with: "\n")
             .replacingOccurrences(of: "\r", with: "\n")
             .replacingOccurrences(of: "\u{00A0}", with: " ")
@@ -338,6 +465,26 @@ final class FollowUpSender {
         var value: CFTypeRef?
         guard AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success else { return nil }
         return (value as? NSNumber)?.intValue
+    }
+
+    private nonisolated static func childElements(_ element: AXUIElement) -> [AXUIElement] {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, kAXChildrenAttribute as CFString, &value) == .success
+        else { return [] }
+        return (value as? [AXUIElement]) ?? []
+    }
+
+    /// The DOM classes Chromium gives each web element (`AXDOMClassList`).
+    private nonisolated static func domClasses(_ element: AXUIElement) -> [String]? {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, "AXDOMClassList" as CFString, &value) == .success
+        else { return nil }
+        return value as? [String]
+    }
+
+    private nonisolated static func isSettable(_ element: AXUIElement, _ name: String) -> Bool {
+        var settable = DarwinBoolean(false)
+        return AXUIElementIsAttributeSettable(element, name as CFString, &settable) == .success && settable.boolValue
     }
 
     private nonisolated static func elementValue(_ element: AXUIElement, _ name: String) -> AXUIElement? {

@@ -66,6 +66,12 @@ pub fn claude_user_settings() -> PathBuf {
     claude_home().join("settings.json")
 }
 
+/// The user's own instructions to Claude Code, `~/.claude/CLAUDE.md`: where « Suivi des tâches
+/// dans STATUS.md » adds its rule (`claude_rules`).
+pub fn claude_user_memory() -> PathBuf {
+    claude_home().join("CLAUDE.md")
+}
+
 pub fn home() -> PathBuf {
     dirs::home_dir().unwrap_or_else(|| PathBuf::from("."))
 }

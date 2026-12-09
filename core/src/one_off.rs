@@ -30,15 +30,16 @@ const MAX_FOLDERS: usize = 200;
 
 #[derive(Debug, thiserror::Error)]
 pub enum OneOffError {
-    #[error("Session introuvable.")]
+    #[error("{}", tr!("Session introuvable."))]
     UnknownSession,
     #[error(
-        "« {0} » n'est pas un chemin complet : il faut la forme ~/Mirador ou /chemin/du/dossier."
+        "{}",
+        tr!("« {0} » n'est pas un chemin complet : il faut la forme ~/Mirador ou /chemin/du/dossier.", .0)
     )]
     NotAbsolute(String),
-    #[error("Le dossier racine ne peut pas servir de dossier sans workspace.")]
+    #[error("{}", tr!("Le dossier racine ne peut pas servir de dossier sans workspace."))]
     Root,
-    #[error("Impossible de créer {folder} : {source}")]
+    #[error("{}", tr!("Impossible de créer {0} : {1}", .folder, .source))]
     Create {
         folder: String,
         #[source]

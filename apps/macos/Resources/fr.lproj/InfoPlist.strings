@@ -1,0 +1,4 @@
+/* Ce que macOS montre de Mirador en français : les textes d’Info.plist, la langue où il est écrit. */
+NSHumanReadableCopyright = "Licence MIT";
+NSMicrophoneUsageDescription = "Mirador écoute le micro seulement pendant une dictée dans le chat, lancée par le bouton micro ou ⇧⌘D. Le texte va dans le champ ; rien n’est envoyé sans ↩.";
+NSSpeechRecognitionUsageDescription = "La dictée d’Apple transcrit la voix sur le Mac, pour écrire dans le champ du chat.";

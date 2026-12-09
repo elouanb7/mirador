@@ -4,6 +4,7 @@
 // the confirm button or ↩ otherwise), then the next question without one shows. Answers can be
 // changed until « Envoyer les réponses », the only way they leave: nothing here sends. With one
 // question, the card sends the answer as soon as it is recorded, as before.
+import { t } from "../i18n";
 import type { QuestionView } from "../types";
 
 /** An answer to one question: the options chosen (clicked or ticked) and the free answer. */
@@ -32,7 +33,7 @@ export function answerText(question: QuestionView, answer: QuestionAnswer): stri
 
 /** The words of a question's tab: its short title, else « Question 2 ». */
 export function tabTitle(questions: QuestionView[], position: number): string {
-  return questions[position]?.header || `Question ${position + 1}`;
+  return questions[position]?.header || t("Question {0}", position + 1);
 }
 
 /** What a question shows: what was ticked or typed, else its recorded answer. */

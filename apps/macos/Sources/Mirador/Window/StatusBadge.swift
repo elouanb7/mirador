@@ -125,6 +125,6 @@ struct SignalCount: View {
             .font(.system(size: 12, weight: .medium, design: .monospaced))
             .foregroundStyle(ink ? Palette.ink : Palette.signalText)
             .fixedSize()
-            .accessibilityLabel(count == 1 ? "1 demande" : "\(count) demandes")
+            .accessibilityLabel(tr(count, one: "\(count) demande", other: "\(count) demandes"))
     }
 }

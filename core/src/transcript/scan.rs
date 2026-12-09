@@ -71,6 +71,8 @@ pub struct Transcript {
     pub preview: Option<String>,
     /// When the user last sent a message (within the tail read).
     pub last_prompt_at: Option<i64>,
+    /// The names Claude Code wrote for the session (`session_names`).
+    pub names: crate::session_names::Names,
 }
 
 impl Transcript {
@@ -131,6 +133,12 @@ pub fn read(
         None => read_head(&mut transcript),
     }
     read_tail(&mut transcript, known_prompt);
+    transcript.names = crate::session_names::read(
+        path,
+        &transcript.session_id,
+        size,
+        previous.map(|p| (p.size, &p.names)),
+    );
     transcript
 }
 
@@ -322,6 +330,7 @@ struct Handed {
     summary: Option<String>,
     entrypoint: Option<String>,
     path: PathBuf,
+    names: crate::session_names::Names,
 }
 
 pub struct Scanner {
@@ -446,7 +455,7 @@ impl Scanner {
             .collect()
     }
 
-    /// The sessions whose state, activity, title or summary changed since they were last
+    /// The sessions whose state, activity, title, names or summary changed since they were last
     /// handed out (time alone turns « À relire » into « Au repos »).
     pub fn take_updates(&mut self, now: i64) -> Vec<Update> {
         let mut updates = Vec::new();
@@ -465,6 +474,7 @@ impl Scanner {
                 summary: update.summary.clone(),
                 entrypoint: t.entrypoint.clone(),
                 path: t.path.clone(),
+                names: t.names.clone(),
             };
             if self.handed.get(&t.session_id) != Some(&handed) {
                 updates.push((handed, update));

@@ -11,17 +11,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var menuBar: MenuBarItem?
     private var shortcut: GlobalShortcut?
     private var registeredShortcut: String?
+    /// « Couleur d'accent du Mac »: the Mac's accent, handed to the core as it changes.
+    private var systemAccent: SystemAccent?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         if let problem = model.start() {
             let alert = NSAlert()
-            alert.messageText = "Mirador ne peut pas démarrer"
+            alert.messageText = tr("Mirador ne peut pas démarrer")
             alert.informativeText = problem
-            alert.addButton(withTitle: "Quitter")
+            alert.addButton(withTitle: tr("Quitter"))
             NSApp.activate()
             alert.runModal()
             NSApp.terminate(nil)
             return
+        }
+        systemAccent = SystemAccent { [weak self] hex in
+            self?.model.core?.setSystemAccentColor(hex: hex)
         }
         // A discreet sound when a request arrives (charter: « un son discret à l'arrivée »), the
         // one chosen in Réglages › Encoche.
@@ -139,6 +144,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case .dark: NSApp.appearance = NSAppearance(named: .darkAqua)
         }
         applyPresence(settings)
+        MainWindowController.updateMainMenuLanguage()
         notch?.openOnHover = settings.notchOpenOnHover
         notch?.hoverDelay = .milliseconds(Int(settings.notchHoverDelayMs))
 
@@ -151,8 +157,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             registeredShortcut = settings.globalShortcut
             if shortcut?.isRegistered == false {
                 model.report(
-                    "Le raccourci \(settings.globalShortcut) est déjà utilisé par une autre app. "
-                        + "Un autre peut être choisi dans Réglages.")
+                    tr("Le raccourci \(settings.globalShortcut) est déjà utilisé par une autre app. Un autre peut être choisi dans Réglages."))
             }
         }
     }

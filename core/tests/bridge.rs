@@ -279,6 +279,94 @@ fn the_hook_tells_an_answer_given_in_the_editor() {
     ));
 }
 
+/// Auto mode: the hook let the call go as if settled in the editor, then Claude Code says the
+/// editor shows it. The notice carries the call, and the app is told to bring the editor up
+/// only with « Ramener l'éditeur quand une autorisation l'attend » on, once per notice.
+#[test]
+fn a_permission_shown_in_the_editor_brings_the_editor_up_only_when_asked() {
+    let dir = tempfile::tempdir().unwrap();
+    let address = if cfg!(windows) {
+        format!("mirador-bridge-editor-prompt-{}", std::process::id())
+    } else {
+        dir.path()
+            .join("prompt.sock")
+            .to_string_lossy()
+            .into_owned()
+    };
+    let server = Server::bind(ServerConfig {
+        address: address.clone(),
+        db_path: dir.path().join("prompt.db"),
+        detect: DetectConfig {
+            home: dir.path().to_path_buf(),
+            claude_home: dir.path().join(".claude"),
+            claude_json: dir.path().join(".claude.json"),
+            ..DetectConfig::default()
+        },
+        on_change: None,
+        probe_usage: false,
+    })
+    .unwrap();
+    let handle = server.handle();
+    std::thread::spawn(move || server.run());
+
+    for on in [false, true] {
+        let settings = mirador_core::settings::AppSettings {
+            raise_editor_for_prompts: on,
+            ..handle.app_settings().unwrap()
+        };
+        handle.update_app_settings(settings).unwrap();
+        let session = if on { "s-on" } else { "s-off" };
+        let with_session = |mut raw: Value| {
+            raw["session_id"] = json!(session);
+            raw
+        };
+        let hook = send_hook(
+            &address,
+            with_session(event("PermissionRequest", bash("npm run migrate"))),
+        );
+        wait_until(&address, "pending", |s| {
+            s.pending.iter().any(|r| r.session_id == session)
+        });
+        write_message(&hook, &ClientMessage::AnsweredInEditor).unwrap();
+        drop(hook);
+        wait_until(&address, "let go", |s| {
+            !s.pending.iter().any(|r| r.session_id == session)
+        });
+        drop(send_hook(
+            &address,
+            with_session(event(
+                "Notification",
+                json!({"notification_type": "permission_prompt",
+                       "message": "Claude needs your permission to use Bash"}),
+            )),
+        ));
+        let snap = wait_until(&address, "the notice", |s| {
+            s.pending.iter().any(|r| r.session_id == session)
+        });
+        let notice = snap
+            .pending
+            .iter()
+            .find(|r| r.session_id == session)
+            .unwrap();
+        assert_eq!(notice.kind, RequestKind::Notice);
+        assert!(notice.in_editor);
+        assert_eq!(notice.text, "npm run migrate");
+        let raises = handle.take_editor_raises();
+        if on {
+            assert_eq!(raises, vec![notice.id]);
+        } else {
+            assert!(raises.is_empty(), "off by default");
+        }
+        assert!(handle.take_editor_raises().is_empty(), "given once");
+        // Never an answer from Mirador.
+        assert!(
+            handle
+                .answer(notice.id, Answer::Allow, Channel::Notch)
+                .is_err()
+        );
+    }
+}
+
 #[test]
 fn a_hook_that_goes_away_takes_its_request_with_it() {
     let server = start();

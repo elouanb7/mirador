@@ -195,9 +195,12 @@ impl SessionTokens {
         let unknown = self.by_model.iter().any(|m| m.cost.is_none());
         let total = pricing::dollars(self.cost().total());
         if unknown {
-            format!("≈ {total} au tarif de l'API (hors modèles au tarif inconnu)")
+            tr!(
+                "≈ {0} au tarif de l'API (hors modèles au tarif inconnu)",
+                total
+            )
         } else {
-            format!("≈ {total} au tarif de l'API")
+            tr!("≈ {0} au tarif de l'API", total)
         }
     }
 
@@ -211,14 +214,18 @@ impl SessionTokens {
             let u = &model.used;
             searches += u.web_searches;
             let kinds: [(&str, u64, Option<f64>); 4] = [
-                ("cache lu", u.cache_read, model.cost.map(|c| c.cache_read)),
                 (
-                    "cache écrit",
+                    tr!("cache lu"),
+                    u.cache_read,
+                    model.cost.map(|c| c.cache_read),
+                ),
+                (
+                    tr!("cache écrit"),
                     u.cache_write,
                     model.cost.map(|c| c.cache_write),
                 ),
-                ("produits", u.output, model.cost.map(|c| c.output)),
-                ("envoyés", u.input, model.cost.map(|c| c.input)),
+                (tr!("produits"), u.output, model.cost.map(|c| c.output)),
+                (tr!("envoyés"), u.input, model.cost.map(|c| c.input)),
             ];
             for (kind, count, cost) in kinds {
                 if count == 0 {
@@ -227,7 +234,7 @@ impl SessionTokens {
                 lines.push(CostLine {
                     label: format!("{name} · {kind}"),
                     amount: short_count(count),
-                    cost: cost.map_or_else(|| "tarif inconnu".to_string(), pricing::dollars),
+                    cost: cost.map_or_else(|| tr!("tarif inconnu").to_string(), pricing::dollars),
                 });
             }
             if let Some(cost) = &model.cost {
@@ -236,7 +243,7 @@ impl SessionTokens {
         }
         if searches > 0 {
             lines.push(CostLine {
-                label: "Recherches web".into(),
+                label: tr!("Recherches web").into(),
                 amount: searches.to_string(),
                 cost: pricing::dollars(search_cost),
             });
@@ -264,22 +271,18 @@ impl SessionTokens {
 
     /// « contexte 84 k ».
     pub fn context_label(&self) -> Option<String> {
-        self.context.map(|c| format!("contexte {}", short_count(c)))
+        self.context.map(|c| tr!("contexte {0}", short_count(c)))
     }
 
     /// « 1,1 M lus en cache · 60 k écrits en cache · 45 k produits · 2 k envoyés · 120 réponses ».
     pub fn detail(&self) -> String {
         let u = &self.used;
-        let answers = match u.answers {
-            1 => "1 réponse".to_string(),
-            n => format!("{n} réponses"),
-        };
         [
-            format!("{} lus en cache", short_count(u.cache_read)),
-            format!("{} écrits en cache", short_count(u.cache_write)),
-            format!("{} produits", short_count(u.output)),
-            format!("{} envoyés", short_count(u.input)),
-            answers,
+            tr!("{0} lus en cache", short_count(u.cache_read)),
+            tr!("{0} écrits en cache", short_count(u.cache_write)),
+            tr!("{0} produits", short_count(u.output)),
+            tr!("{0} envoyés", short_count(u.input)),
+            trn!(u.answers, "{0} réponse", "{0} réponses"),
         ]
         .join(" · ")
     }
@@ -287,29 +290,34 @@ impl SessionTokens {
 
 /// What the « équivalent API » means.
 pub fn cost_note() -> String {
-    format!(
-        "Ce que ces tokens coûteraient facturés par l'API d'Anthropic, aux tarifs publics du {}. Un abonnement Claude (Pro, Max, Ultra) ne les facture pas ainsi : il compte en quotas.",
-        pricing::PRICES_DATE
+    tr!(
+        "Ce que ces tokens coûteraient facturés par l'API d'Anthropic, aux tarifs publics du {0}. Un abonnement Claude (Pro, Max, Ultra) ne les facture pas ainsi : il compte en quotas.",
+        crate::i18n::translate(pricing::PRICES_DATE)
     )
 }
 
 /// « 950 », « 84 k », « 1,2 M », « 12 M », « 1,8 Md »: three significant figures at most,
-/// French decimal comma.
+/// French decimal comma. In English "950", "84k", "1.2M", "12M", "1.8B".
 pub fn short_count(n: u64) -> String {
+    let english = crate::i18n::current() == crate::i18n::Language::En;
     let scaled = |value: f64, unit: &str| {
         let text = if value < 10.0 {
             format!("{value:.1}")
         } else {
             format!("{value:.0}")
         };
-        let text = text.strip_suffix(".0").unwrap_or(&text).replace('.', ",");
-        format!("{text}\u{a0}{unit}")
+        let text = text.strip_suffix(".0").unwrap_or(&text);
+        if english {
+            format!("{text}{unit}")
+        } else {
+            format!("{}\u{a0}{unit}", text.replace('.', ","))
+        }
     };
     match n {
         0..1_000 => n.to_string(),
         1_000..999_500 => scaled(n as f64 / 1_000.0, "k"),
         999_500..999_500_000 => scaled(n as f64 / 1_000_000.0, "M"),
-        _ => scaled(n as f64 / 1_000_000_000.0, "Md"),
+        _ => scaled(n as f64 / 1_000_000_000.0, if english { "B" } else { "Md" }),
     }
 }
 
@@ -889,6 +897,22 @@ mod tests {
             tokens.detail(),
             "1,1\u{a0}M lus en cache · 60\u{a0}k écrits en cache · 45\u{a0}k produits · 2\u{a0}k envoyés · 120 réponses"
         );
+        crate::i18n::with_language(crate::i18n::Language::En, || {
+            assert_eq!(short_count(84_312), "84k");
+            assert_eq!(short_count(1_234_567), "1.2M");
+            assert_eq!(short_count(1_775_000_000), "1.8B");
+            assert_eq!(tokens.total_label(), "1.2M tokens");
+            assert_eq!(tokens.context_label().as_deref(), Some("context 84k"));
+            assert_eq!(
+                tokens.detail(),
+                "1.1M read from cache · 60k written to cache · 45k output · 2k input · 120 answers"
+            );
+            assert_eq!(
+                tokens.cost_label(),
+                "≈ $0.00 at API prices (excluding models with unknown prices)"
+            );
+            assert!(cost_note().contains("public prices of December 7, 2026."));
+        });
     }
 }
 

@@ -23,7 +23,7 @@ struct WorkspaceTagItems: View {
         if !offered.isEmpty {
             Divider()
         }
-        Button("Nouveau tag…") {
+        Button(tr("Nouveau tag…")) {
             // After the menu has closed: a modal from inside it would block its tracking.
             DispatchQueue.main.async {
                 if let tag = WorkspaceTags.ask(for: workspace.name) {
@@ -57,8 +57,8 @@ struct TagChips: View {
                                 .foregroundStyle(Palette.ink3)
                         }
                         .buttonStyle(.plain)
-                        .help("Retirer le tag")
-                        .accessibilityLabel("Retirer \(tag)")
+                        .help(tr("Retirer le tag"))
+                        .accessibilityLabel(tr("Retirer \(tag)"))
                     }
                 }
                 .padding(.horizontal, 7)
@@ -67,7 +67,7 @@ struct TagChips: View {
             }
         }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Tags : \(tags.joined(separator: ", "))")
+        .accessibilityLabel(tr("Tags : \(tags.joined(separator: ", "))"))
     }
 }
 
@@ -101,13 +101,13 @@ enum WorkspaceTags {
     /// « Nouveau tag » : a small dialog; nil when cancelled or empty.
     static func ask(for workspaceName: String) -> String? {
         let alert = NSAlert()
-        alert.messageText = "Nouveau tag"
-        alert.informativeText = "Pour « \(workspaceName) ». Par exemple « Freelance », « Perso », « Maison »."
+        alert.messageText = tr("Nouveau tag")
+        alert.informativeText = tr("Pour « \(workspaceName) ». Par exemple « Freelance », « Perso », « Maison ».")
         let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
-        field.placeholderString = "Nom du tag"
+        field.placeholderString = tr("Nom du tag")
         alert.accessoryView = field
-        alert.addButton(withTitle: "Ajouter")
-        alert.addButton(withTitle: "Annuler")
+        alert.addButton(withTitle: tr("Ajouter"))
+        alert.addButton(withTitle: tr("Annuler"))
         alert.window.initialFirstResponder = field
         guard alert.runModal() == .alertFirstButtonReturn else { return nil }
         let tag = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -133,8 +133,8 @@ enum WorkspaceTagFilter {
 
     static func label(_ filter: String) -> String {
         switch filter {
-        case "": "Tous les tags"
-        case none: "Sans tag"
+        case "": tr("Tous les tags")
+        case none: tr("Sans tag")
         default: filter
         }
     }
@@ -146,7 +146,7 @@ struct TagFilterMenuItems: View {
     @Binding var filter: String
 
     var body: some View {
-        Button("Tous les tags") { filter = "" }
+        Button(tr("Tous les tags")) { filter = "" }
         Divider()
         ForEach(tags, id: \.self) { tag in
             Button {
@@ -160,7 +160,7 @@ struct TagFilterMenuItems: View {
             }
         }
         Divider()
-        Button("Sans tag") { filter = WorkspaceTagFilter.none }
+        Button(tr("Sans tag")) { filter = WorkspaceTagFilter.none }
     }
 }
 

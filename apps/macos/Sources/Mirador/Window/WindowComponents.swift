@@ -240,7 +240,7 @@ struct HelpText: View {
 /// « Bientôt » : marks a setting that does not work yet.
 struct SoonBadge: View {
     var body: some View {
-        Text("Bientôt")
+        Text(tr("Bientôt"))
             .font(.captionText)
             .foregroundStyle(Palette.ink2)
             .padding(.horizontal, 9)
@@ -279,7 +279,7 @@ struct BusyIndicator: View {
             .font(.system(size: size, weight: .medium))
             .foregroundStyle(Palette.ink2)
             .symbolEffect(.variableColor.iterative.dimInactiveLayers.nonReversing, options: .repeat(.continuous))
-            .accessibilityLabel("En cours")
+            .accessibilityLabel(tr("En cours"))
     }
 }
 

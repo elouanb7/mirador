@@ -32,6 +32,11 @@ struct WorkspacePage: View {
 
     @State private var width: CGFloat = 1100
     @State private var pages = ListPages()
+    /// « Renommer… » and « Épingler » on a session (core `session_names`, `pins`).
+    @Environment(\.sessionNaming) private var naming
+    @State private var renaming = SessionRenaming()
+    /// The previews' session in « Renommer… ».
+    var previewRenaming: String? = nil
 
     /// Sessions a page of the table holds.
     private static let sessionsPerPage: UInt32 = 10
@@ -68,7 +73,7 @@ struct WorkspacePage: View {
                         Image(systemName: "pin.fill")
                             .font(.system(size: 10))
                             .foregroundStyle(Palette.ink3)
-                            .accessibilityLabel("Épinglé")
+                            .accessibilityLabel(tr("Épinglé"))
                     }
                 }
                 HStack(spacing: Theme.Space.s2) {
@@ -84,17 +89,17 @@ struct WorkspacePage: View {
             .accessibilityAddTraits(.isHeader)
             Spacer(minLength: Theme.Space.s3)
             Button(action: onNewSession) {
-                Label("Nouvelle session", systemImage: "plus")
+                Label(tr("Nouvelle session"), systemImage: "plus")
             }
             .buttonStyle(.window(.accent))
             .fixedSize()
-            .help("La demande se saisit dans la barre du haut, puis s’ouvre dans \(workspace.launchEditorName), pré-remplie.")
+            .help(tr("La demande se saisit dans la barre du haut, puis s’ouvre dans \(workspace.launchEditorName), pré-remplie."))
             Button(action: onOpenWorkspace) {
-                Text("Ouvrir dans \(workspace.editorName)")
+                Text(tr("Ouvrir dans \(workspace.editorName)"))
             }
             .buttonStyle(.window(.secondary))
             .fixedSize()
-            .help("Ouvre le workspace entier dans \(workspace.editorName).")
+            .help(tr("Ouvre le workspace entier dans \(workspace.editorName)."))
             moreMenu
         }
     }
@@ -107,12 +112,12 @@ struct WorkspacePage: View {
     /// « ··· » : pin, tags, hide.
     private var moreMenu: some View {
         Menu {
-            Button(workspace.pinned ? "Désépingler" : "Épingler", systemImage: workspace.pinned ? "pin.slash" : "pin", action: onTogglePin)
-            Menu("Tags", systemImage: "tag") {
+            Button(workspace.pinned ? tr("Désépingler") : tr("Épingler"), systemImage: workspace.pinned ? "pin.slash" : "pin", action: onTogglePin)
+            Menu(tr("Tags"), systemImage: "tag") {
                 WorkspaceTagItems(workspace: workspace, actions: actions)
             }
             Divider()
-            Button("Masquer", systemImage: "eye.slash", action: onHide)
+            Button(tr("Masquer"), systemImage: "eye.slash", action: onHide)
         } label: {
             Image(systemName: "ellipsis")
                 .font(.system(size: 13, weight: .semibold))
@@ -122,8 +127,8 @@ struct WorkspacePage: View {
         .menuIndicator(.hidden)
         .buttonStyle(.window(.secondary))
         .fixedSize()
-        .help("Épingler, ranger par tags, masquer")
-        .accessibilityLabel("Plus d’actions")
+        .help(tr("Épingler, ranger par tags, masquer"))
+        .accessibilityLabel(tr("Plus d’actions"))
     }
 
     // MARK: Content
@@ -134,7 +139,7 @@ struct WorkspacePage: View {
             windowsAndFiche
 
             if !requests.isEmpty {
-                ControlSection(title: "En attente", count: requests.count) {
+                ControlSection(title: tr("En attente"), count: requests.count) {
                     RequestGrid(
                         requests: requests,
                         workspaces: workspaces,
@@ -153,7 +158,9 @@ struct WorkspacePage: View {
 
             sessionsSection
 
-            projectStatusSection
+            // Each folder's STATUS.md, its « En cours » sections first, each with its session
+            // (ProjectStatusSection.swift).
+            ProjectStatusSection(workspace: workspace, now: now, onOpenSession: onOpenConversation)
 
             // Its Linear team and project, once a Linear key is saved (Linear/LinearSettings.swift).
             WorkspaceLinearSection(workspaceId: workspace.id)
@@ -179,7 +186,7 @@ struct WorkspacePage: View {
                     .frame(width: max(300, width * 0.4))
             }
             .accessibilityElement(children: .contain)
-            .accessibilityLabel("Fenêtres et fiche du workspace")
+            .accessibilityLabel(tr("Fenêtres et fiche du workspace"))
         } else {
             VStack(alignment: .leading, spacing: Theme.Space.s4) {
                 if hasThumbnail {
@@ -201,7 +208,7 @@ struct WorkspacePage: View {
                     .padding(.horizontal, Theme.Space.s3)
                     .frame(maxHeight: .infinity)
                     .background { SunkenFill() }
-                Text("Indicatif du workspace")
+                Text(tr("Indicatif du workspace"))
                     .font(.system(size: 12))
                     .foregroundStyle(Palette.ink3)
                 Spacer(minLength: 0)
@@ -209,34 +216,34 @@ struct WorkspacePage: View {
             .frame(height: 38)
             rule(horizontal: true)
             ficheRow {
-                FicheCell(label: workspace.folders.count > 1 ? "Dossiers" : "Dossier") {
+                FicheCell(label: tr(workspace.folders.count, one: "Dossier", other: "Dossiers")) {
                     folders
                 }
             } trailing: {
-                FicheCell(label: "Tags") {
+                FicheCell(label: tr("Tags")) {
                     tags
                 }
             }
             rule(horizontal: true)
             ficheRow {
-                FicheCell(label: "Aujourd’hui") {
+                FicheCell(label: tr("Aujourd’hui")) {
                     Text(todayFigures)
                         .font(.system(size: 12, design: .monospaced))
                 }
             } trailing: {
-                FicheCell(label: "Sessions") {
+                FicheCell(label: tr("Sessions")) {
                     Text(openSessions)
                         .font(.system(size: 12))
                 }
             }
             rule(horizontal: true)
             ficheRow {
-                FicheCell(label: "Client") {
+                FicheCell(label: tr("Client")) {
                     Text(workspace.client.flatMap { $0.isEmpty ? nil : $0 } ?? "—")
                         .font(.system(size: 12))
                 }
             } trailing: {
-                FicheCell(label: "Éditeur") {
+                FicheCell(label: tr("Éditeur")) {
                     Text(workspace.editorName)
                         .font(.system(size: 12))
                 }
@@ -268,7 +275,7 @@ struct WorkspacePage: View {
     @ViewBuilder
     private var folders: some View {
         if workspace.folders.isEmpty {
-            Text("Aucun dossier enregistré.")
+            Text(tr("Aucun dossier enregistré."))
                 .font(.system(size: 12))
                 .foregroundStyle(Palette.ink3)
         } else {
@@ -288,8 +295,8 @@ struct WorkspacePage: View {
                                 .foregroundStyle(Palette.ink3)
                         }
                         .buttonStyle(.plain)
-                        .help("Afficher \(folder) dans le Finder")
-                        .accessibilityLabel("Afficher dans le Finder")
+                        .help(tr("Afficher \(folder) dans le Finder"))
+                        .accessibilityLabel(tr("Afficher dans le Finder"))
                     }
                 }
             }
@@ -314,8 +321,8 @@ struct WorkspacePage: View {
             .menuIndicator(.hidden)
             .buttonStyle(.window(.quiet, size: .sm))
             .fixedSize()
-            .help("Les tags rangent les workspaces par usage (Freelance, Perso…) et filtrent la vue d’ensemble et la barre latérale.")
-            .accessibilityLabel(workspace.tags.isEmpty ? "Ajouter un tag" : "Tags")
+            .help(tr("Les tags rangent les workspaces par usage (Freelance, Perso…) et filtrent la vue d’ensemble et la barre latérale."))
+            .accessibilityLabel(workspace.tags.isEmpty ? tr("Ajouter un tag") : tr("Tags"))
         }
     }
 
@@ -328,33 +335,67 @@ struct WorkspacePage: View {
     /// « 2 ouvertes »: its sessions that run, wait, or have something to read.
     private var openSessions: String {
         let open = sessions.count { $0.state != .idle }
-        switch open {
-        case 0: return sessions.isEmpty ? "Aucune" : "Aucune ouverte"
-        case 1: return "1 ouverte"
-        default: return "\(open) ouvertes"
-        }
+        if open == 0 { return sessions.isEmpty ? tr("Aucune") : tr("Aucune ouverte") }
+        return tr(open, one: "\(open) ouverte", other: "\(open) ouvertes")
     }
 
     // MARK: Sessions
 
     private var sessionsSection: some View {
         let page = pages.slice(sessions, list: "sessions", size: Self.sessionsPerPage)
-        return ControlSection(title: "Sessions", count: sessions.isEmpty ? nil : sessions.count) {
+        return ControlSection(title: tr("Sessions"), count: sessions.isEmpty ? nil : sessions.count) {
             PageControl(slice: page.slice) { pages.show($0, of: "sessions") }
         } content: {
             if sessions.isEmpty {
-                Text("Aucune session ces derniers jours. Une tâche se lance depuis la barre du haut.")
+                Text(tr("Aucune session ces derniers jours. Une tâche se lance depuis la barre du haut."))
                     .font(.system(size: 13))
                     .foregroundStyle(Palette.ink2)
                     .padding(Theme.Space.s4)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .controlPanel()
             } else {
-                ControlTable(rows: page.items, rowHeight: 52, onSelect: { onOpenConversation($0.sessionId) }) { session in
+                ControlTable(rows: page.items, rowHeight: 52, onSelect: { session in
+                    if !isRenaming(session) { onOpenConversation(session.sessionId) }
+                }) { session in
                     sessionCells(session)
+                } menu: { session in
+                    SessionNamingMenu(
+                        isPinned: session.pinned,
+                        onRename: { renaming.sessionId = session.sessionId },
+                        onSetPinned: { naming.setPinned(session.sessionId, $0) }
+                    )
                 }
                 // Each row as tall as its content, whatever room the page leaves.
                 .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .onChange(of: sessions.map(\.title)) {
+            renaming.received(Dictionary(sessions.map { ($0.sessionId, $0.title) }) { first, _ in first })
+        }
+    }
+
+    private func isRenaming(_ session: SessionView) -> Bool {
+        (renaming.sessionId ?? previewRenaming) == session.sessionId
+    }
+
+    /// The session's title, its pin and its bookmark; a field while « Renommer… ».
+    @ViewBuilder
+    private func titleLine(_ session: SessionView) -> some View {
+        if isRenaming(session) {
+            SessionRenameField(
+                title: sessionTitle(session),
+                onCommit: { name in
+                    renaming.end(session.sessionId, written: naming.rename(session.sessionId, name), was: session.title)
+                },
+                onCancel: { renaming.end(session.sessionId, written: nil, was: session.title) }
+            )
+        } else {
+            HStack(spacing: Theme.Space.s2) {
+                Text(sessionTitle(session))
+                    .font(.system(size: 13))
+                    .foregroundStyle(Palette.ink)
+                    .lineLimit(1)
+                SessionMarks(pinned: session.pinned, bookmarked: session.bookmarked)
             }
         }
     }
@@ -366,10 +407,7 @@ struct WorkspacePage: View {
     private func sessionCells(_ session: SessionView) -> some View {
         SessionStateCell(session: session)
         VStack(alignment: .leading, spacing: 2) {
-            Text(sessionTitle(session))
-                .font(.system(size: 13))
-                .foregroundStyle(Palette.ink)
-                .lineLimit(1)
+            titleLine(session)
             Text(timeAgo(nowMs: now, atMs: session.lastActivityAt))
                 .font(.system(size: 11))
                 .monospacedDigit()
@@ -393,13 +431,14 @@ struct WorkspacePage: View {
             figure(session.tokens?.costShort ?? "—", width: 112)
             figure(session.elapsedLabel(now: now), width: 84)
         }
-        Button { onOpenSession(session.sessionId) } label: {
-            Text("Ouvrir dans \(session.opensIn)")
-        }
-        .buttonStyle(.window(.secondary, size: .sm))
-        .fixedSize()
-        .padding(.leading, Theme.Space.s2)
-        .padding(.trailing, Theme.Space.s4)
+        // The app's own icon, as on the Overview's workspace rows; Mirador's for a session it runs.
+        EditorIconButton(
+            editorName: session.opensIn,
+            bundleIdentifier: session.hosted ? Bundle.main.bundleIdentifier : session.opensInBundleIdentifier
+        ) { onOpenSession(session.sessionId) }
+            .fixedSize()
+            .padding(.leading, Theme.Space.s2)
+            .padding(.trailing, Theme.Space.s3)
     }
 
     private func figure(_ text: String, width: CGFloat) -> some View {
@@ -411,93 +450,12 @@ struct WorkspacePage: View {
             .frame(width: width, alignment: .trailing)
     }
 
-    /// The session's own title: the core's label without the workspace in front.
+    /// The session's own title (the name just written until the core carries it); from an
+    /// older core, its label without the workspace in front.
     private func sessionTitle(_ session: SessionView) -> String {
+        if !session.title.isEmpty { return renaming.title(session.sessionId, session.title) }
         let parts = WindowWords.split(label: session.label, knownNames: [workspace.name])
         return parts.session ?? session.label
-    }
-
-    // MARK: STATUS.md
-
-    private var projectStatusSection: some View {
-        VStack(alignment: .leading, spacing: Theme.Space.s3) {
-            HStack(alignment: .firstTextBaseline, spacing: Theme.Space.s2) {
-                Text("État du projet")
-                    .font(.system(size: 15, weight: .medium))
-                    .foregroundStyle(Palette.ink)
-                    .accessibilityAddTraits(.isHeader)
-                Text("STATUS.md")
-                    .font(.system(size: 12, design: .monospaced))
-                    .foregroundStyle(Palette.ink3)
-                Spacer(minLength: Theme.Space.s2)
-                if let updatedAt = workspace.projectStatus?.updatedAt {
-                    Text("Mis à jour \(timeAgo(nowMs: now, atMs: updatedAt))")
-                        .font(.system(size: 12))
-                        .foregroundStyle(Palette.ink3)
-                }
-            }
-            if let status = workspace.projectStatus {
-                VStack(spacing: 0) {
-                    HStack(alignment: .top, spacing: 0) {
-                        statusCell("Fait récemment", status.done)
-                        rule(horizontal: false)
-                        statusCell("À valider", status.toValidate, isSignal: true)
-                    }
-                    .fixedSize(horizontal: false, vertical: true)
-                    rule(horizontal: true)
-                    HStack(alignment: .top, spacing: 0) {
-                        statusCell("Prochaine étape", status.next)
-                        rule(horizontal: false)
-                        statusCell("Bloquants", status.blockers)
-                    }
-                    .fixedSize(horizontal: false, vertical: true)
-                }
-                .controlPanel()
-            } else {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Pas de STATUS.md")
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(Palette.ink)
-                    Text("Mirador le lit à la racine du premier dossier du workspace.")
-                        .font(.system(size: 12))
-                        .foregroundStyle(Palette.ink2)
-                }
-                .padding(Theme.Space.s4)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .controlPanel()
-            }
-        }
-    }
-
-    private func statusCell(_ title: String, _ items: [String], isSignal: Bool = false) -> some View {
-        VStack(alignment: .leading, spacing: Theme.Space.s2) {
-            Text(title)
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(isSignal && !items.isEmpty ? Palette.signalText : Palette.ink2)
-            if items.isEmpty {
-                Text("Aucun élément.")
-                    .font(.system(size: 13))
-                    .foregroundStyle(Palette.ink3)
-            } else {
-                VStack(alignment: .leading, spacing: 4) {
-                    ForEach(Array(items.enumerated()), id: \.offset) { _, item in
-                        HStack(alignment: .firstTextBaseline, spacing: 6) {
-                            Text("•")
-                                .foregroundStyle(Palette.ink3)
-                            Text(item)
-                                .foregroundStyle(Palette.ink)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .textSelection(.enabled)
-                        }
-                        .font(.system(size: 13))
-                        .lineSpacing(2)
-                    }
-                }
-            }
-        }
-        .padding(.vertical, Theme.Space.s4)
-        .padding(.horizontal, 20)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 }
 
@@ -561,8 +519,8 @@ struct SessionTokensFigure: View {
             }
             .buttonStyle(.plain)
             .pointerStyle(.link)
-            .help([tokens.totalLabel, tokens.contextLabel].compactMap { $0 }.joined(separator: " · ") + ". Équivalent en coût d’API")
-            .accessibilityLabel("\(tokens.totalLabel). Équivalent en coût d’API")
+            .help(tr("\([tokens.totalLabel, tokens.contextLabel].compactMap { $0 }.joined(separator: " · ")). Équivalent en coût d’API"))
+            .accessibilityLabel(tr("\(tokens.totalLabel). Équivalent en coût d’API"))
             .popover(isPresented: $isShowingCost, arrowEdge: .bottom) {
                 TokenCostDetail(tokens: tokens)
             }

@@ -6,6 +6,7 @@
 // window), and the core brings it back when the list shrinks.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../api";
+import { t } from "../i18n";
 import type { PageSlice } from "../types";
 import { Icon } from "./Icon";
 
@@ -93,8 +94,8 @@ export function Pager<T>(props: { paged: Paged<T>; label: string }) {
       <button
         type="button"
         className="mi-pager-btn"
-        aria-label="Page précédente"
-        title="Page précédente"
+        aria-label={t("Page précédente")}
+        title={t("Page précédente")}
         disabled={!slice.hasPrevious}
         onClick={props.paged.previous}
       >
@@ -103,8 +104,8 @@ export function Pager<T>(props: { paged: Paged<T>; label: string }) {
       <button
         type="button"
         className="mi-pager-btn"
-        aria-label="Page suivante"
-        title="Page suivante"
+        aria-label={t("Page suivante")}
+        title={t("Page suivante")}
         disabled={!slice.hasNext}
         onClick={props.paged.next}
       >

@@ -7,7 +7,9 @@
 //! version may word them otherwise, and then no dialog shows (the session waits; « Arrêter »
 //! still works).
 
+use serde::{Deserialize, Serialize};
 use std::num::NonZeroU16;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// The terminal's size: wide enough that Claude Code's dialogs seldom wrap.
 pub const ROWS: u16 = 40;
@@ -18,6 +20,14 @@ const SCROLLBACK: usize = 200;
 const DIALOG_LINES: usize = 30;
 /// « Press Enter to continue » counts only at the very bottom.
 const CONTINUE_LINES: usize = 6;
+/// A dialog that goes and comes back within this time (ms) is the same one: Claude Code's
+/// renderer erases and redraws, and a redraw split across two reads hides it for a moment.
+pub const REDRAW_GRACE_MS: i64 = 1500;
+/// Lines of a permission prompt kept for its card: the tool, the command, its description.
+const PROMPT_LINES: usize = 8;
+
+/// The numbers given to the dialogs, unique in this run.
+static NEXT_DIALOG: AtomicU64 = AtomicU64::new(1);
 
 /// A key the user's click sends to the terminal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -37,7 +47,7 @@ impl Key {
     }
 }
 
-/// A button under a dialog: its words and the key it sends.
+/// A button under a dialog: its words (in French, translated where shown) and the key it sends.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DialogAction {
     pub label: &'static str,
@@ -45,7 +55,8 @@ pub struct DialogAction {
 }
 
 /// The screens Claude Code blocks on, outside the hooks.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum DialogKind {
     /// « Quick safety check: Is this a project you created or one you trust? » (a folder Claude
     /// Code has not run in yet).
@@ -72,15 +83,17 @@ impl DialogKind {
     /// What the chat shows as the dialog's title.
     pub fn title(self) -> &'static str {
         match self {
-            Self::FolderTrust => "Claude Code demande s’il peut faire confiance à ce dossier",
-            Self::Theme => "Claude Code demande un thème d’affichage",
-            Self::Login => "Claude Code demande une connexion",
-            Self::ApiKey => "Claude Code demande quelle clé API utiliser",
-            Self::BypassPermissions => "Claude Code demande d’accepter le mode sans autorisations",
-            Self::McpServers => "Le projet déclare plusieurs serveurs MCP",
-            Self::McpServer => "Le projet déclare un serveur MCP",
-            Self::Permission => "Claude Code demande une autorisation dans son terminal",
-            Self::Continue => "Claude Code attend Entrée pour continuer",
+            Self::FolderTrust => tr!("Claude Code demande s’il peut faire confiance à ce dossier"),
+            Self::Theme => tr!("Claude Code demande un thème d’affichage"),
+            Self::Login => tr!("Claude Code demande une connexion"),
+            Self::ApiKey => tr!("Claude Code demande quelle clé API utiliser"),
+            Self::BypassPermissions => {
+                tr!("Claude Code demande d’accepter le mode sans autorisations")
+            }
+            Self::McpServers => tr!("Le projet déclare plusieurs serveurs MCP"),
+            Self::McpServer => tr!("Le projet déclare un serveur MCP"),
+            Self::Permission => tr!("Claude Code demande une autorisation dans son terminal"),
+            Self::Continue => tr!("Claude Code attend Entrée pour continuer"),
         }
     }
 
@@ -88,31 +101,49 @@ impl DialogKind {
     pub fn detail(self) -> &'static str {
         match self {
             Self::FolderTrust => {
-                "Première session de Claude Code dans ce dossier : il demande si son contenu est sûr avant d’en lire les réglages. « Faire confiance au dossier » répond oui, comme dans un terminal ; sinon, arrêter la session."
+                tr!(
+                    "Première session de Claude Code dans ce dossier : il demande si son contenu est sûr avant d’en lire les réglages. « Faire confiance au dossier » répond oui, comme dans un terminal ; sinon, arrêter la session."
+                )
             }
             Self::Theme => {
-                "Premier lancement de Claude Code. Le thème ne compte pas ici : le terminal de la session n’est pas affiché."
+                tr!(
+                    "Premier lancement de Claude Code. Le thème ne compte pas ici : le terminal de la session n’est pas affiché."
+                )
             }
             Self::Login => {
-                "La connexion se fait une fois dans un terminal, avec la commande claude ; la session se relance ensuite depuis Mirador."
+                tr!(
+                    "La connexion se fait une fois dans un terminal, avec la commande claude ; la session se relance ensuite depuis Mirador."
+                )
             }
             Self::ApiKey => {
-                "Une clé ANTHROPIC_API_KEY est définie dans l’environnement. Le choix se fait une fois dans un terminal, avec la commande claude dans ce dossier."
+                tr!(
+                    "Une clé ANTHROPIC_API_KEY est définie dans l’environnement. Le choix se fait une fois dans un terminal, avec la commande claude dans ce dossier."
+                )
             }
             Self::BypassPermissions => {
-                "Mirador n’accepte pas ce mode à la place de l’utilisateur : le choix se fait dans un terminal, ou en retirant ce mode des réglages de Claude Code."
+                tr!(
+                    "Mirador n’accepte pas ce mode à la place de l’utilisateur : le choix se fait dans un terminal, ou en retirant ce mode des réglages de Claude Code."
+                )
             }
             Self::McpServers => {
-                "Le choix des serveurs du fichier .mcp.json se fait une fois dans un terminal, avec la commande claude dans ce dossier."
+                tr!(
+                    "Le choix des serveurs du fichier .mcp.json se fait une fois dans un terminal, avec la commande claude dans ce dossier."
+                )
             }
             Self::McpServer => {
-                "Claude Code demande s’il peut utiliser le serveur du fichier .mcp.json de ce projet. « Utiliser le serveur » l’accepte pour ce projet ; sinon, arrêter la session."
+                tr!(
+                    "Claude Code demande s’il peut utiliser le serveur du fichier .mcp.json de ce projet. « Utiliser le serveur » l’accepte pour ce projet ; sinon, arrêter la session."
+                )
             }
             Self::Permission => {
-                "La demande n’est pas passée par Mirador (hooks absents, ou attente dépassée). « Autoriser » accepte cette fois seulement ; « Refuser » répond non."
+                tr!(
+                    "La demande n’est pas passée par Mirador (hooks absents, ou attente dépassée). « Autoriser » accepte cette fois seulement ; « Refuser » répond non."
+                )
             }
             Self::Continue => {
-                "Un message de Claude Code demande d’appuyer sur Entrée, après la reprise d’une limite d’usage par exemple."
+                tr!(
+                    "Un message de Claude Code demande d’appuyer sur Entrée, après la reprise d’une limite d’usage par exemple."
+                )
             }
         }
     }
@@ -121,29 +152,29 @@ impl DialogKind {
     /// elsewhere (a terminal), or stops the session.
     pub fn actions(self) -> &'static [DialogAction] {
         const TRUST: &[DialogAction] = &[DialogAction {
-            label: "Faire confiance au dossier",
+            label: tr_key!("Faire confiance au dossier"),
             key: Key::Enter,
         }];
         const THEME: &[DialogAction] = &[DialogAction {
-            label: "Garder le thème proposé",
+            label: tr_key!("Garder le thème proposé"),
             key: Key::Enter,
         }];
         const MCP: &[DialogAction] = &[DialogAction {
-            label: "Utiliser le serveur",
+            label: tr_key!("Utiliser le serveur"),
             key: Key::Enter,
         }];
         const PERMISSION: &[DialogAction] = &[
             DialogAction {
-                label: "Autoriser",
+                label: tr_key!("Autoriser"),
                 key: Key::Enter,
             },
             DialogAction {
-                label: "Refuser",
+                label: tr_key!("Refuser"),
                 key: Key::Escape,
             },
         ];
         const CONTINUE: &[DialogAction] = &[DialogAction {
-            label: "Continuer",
+            label: tr_key!("Continuer"),
             key: Key::Enter,
         }];
         match self {
@@ -155,6 +186,17 @@ impl DialogKind {
             Self::Login | Self::ApiKey | Self::BypassPermissions | Self::McpServers => &[],
         }
     }
+}
+
+/// A dialog on the screen, as one occurrence: its kind, its number and when it appeared.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ShownDialog {
+    pub kind: DialogKind,
+    /// Unique in this run. The same while the dialog stays, a redraw that hid it for a moment
+    /// included; a new one once a key answered it and Claude Code drew a dialog again.
+    pub id: u64,
+    /// When it appeared (ms).
+    pub since: i64,
 }
 
 /// The dialog the screen shows, if any. `screen`: the screen's text, one line per row.
@@ -226,10 +268,58 @@ fn plain(text: &str) -> String {
     out.trim_end().to_string()
 }
 
+/// The lines of a permission prompt above its question (« Do you want to proceed? »): the tool,
+/// the command or the file, its description, as the terminal draws them, frames left out. The
+/// command shows as is on the card: it is what « Autoriser » accepts. Empty when the screen
+/// shows no such question.
+pub fn prompt_lines(screen: &str) -> Vec<String> {
+    let lines: Vec<&str> = screen.lines().filter(|l| !l.trim().is_empty()).collect();
+    let window = &lines[lines.len().saturating_sub(DIALOG_LINES)..];
+    let Some(question) = window
+        .iter()
+        .rposition(|line| plain(line).starts_with("do you want to"))
+    else {
+        return Vec::new();
+    };
+    // Up to the frame or the rule that opens the prompt.
+    let start = window[..question]
+        .iter()
+        .rposition(|line| is_rule(line))
+        .map_or(0, |rule| rule + 1);
+    let kept: Vec<String> = window[start..question]
+        .iter()
+        .map(|line| unframed(line))
+        .filter(|line| !line.trim().is_empty())
+        .collect();
+    kept[kept.len().saturating_sub(PROMPT_LINES)..].to_vec()
+}
+
+/// A line drawn with box characters only: a frame's top or a rule.
+fn is_rule(line: &str) -> bool {
+    let line = line.trim();
+    !line.is_empty() && line.chars().all(|c| ('\u{2500}'..='\u{257f}').contains(&c))
+}
+
+/// A line without the frame's sides and the trailing spaces; its own indent kept, less the
+/// frame's margin.
+fn unframed(line: &str) -> String {
+    let line = line.trim_end();
+    let line = line.strip_suffix('│').unwrap_or(line).trim_end();
+    let trimmed = line.trim_start();
+    match trimmed.strip_prefix('│') {
+        Some(inner) => inner.strip_prefix(' ').unwrap_or(inner).to_string(),
+        None => line.strip_prefix(' ').unwrap_or(line).to_string(),
+    }
+}
+
 /// The terminal of one hosted session: every byte Claude Code writes goes through it.
 pub struct Screen {
     parser: vt100::Parser,
-    dialog: Option<DialogKind>,
+    dialog: Option<ShownDialog>,
+    /// The dialog that just went, and when: it keeps its number if it comes back at once.
+    gone: Option<(ShownDialog, i64)>,
+    /// A key answered the dialog shown: it waits no more, and the next one is a new one.
+    answered: bool,
 }
 
 impl Default for Screen {
@@ -245,16 +335,47 @@ impl Screen {
         Self {
             parser: vt100::Parser::new(rows, cols, SCROLLBACK),
             dialog: None,
+            gone: None,
+            answered: false,
         }
     }
 
     /// Takes what the program wrote. True when the dialog shown changed.
     pub fn feed(&mut self, bytes: &[u8]) -> bool {
+        self.feed_at(bytes, crate::util::now_ms())
+    }
+
+    /// [`Screen::feed`] at `now` (ms).
+    pub fn feed_at(&mut self, bytes: &[u8], now: i64) -> bool {
         self.parser.process(bytes);
-        let dialog = detect_dialog(&self.text());
-        let changed = dialog != self.dialog;
-        self.dialog = dialog;
-        changed
+        let kind = detect_dialog(&self.text());
+        let before = self.dialog;
+        let after = match (before, kind) {
+            (_, None) => None,
+            (Some(shown), Some(kind)) if shown.kind == kind && !self.answered => Some(shown),
+            (_, Some(kind)) => Some(self.appear(kind, now)),
+        };
+        if let Some(went) = before.filter(|b| after.map(|a| a.id) != Some(b.id)) {
+            // An answered dialog that comes back is a new one: its key was spent.
+            self.gone = (!self.answered).then_some((went, now));
+            self.answered = false;
+        }
+        self.dialog = after;
+        before != after
+    }
+
+    /// A dialog of `kind` appears: the one that just went if it is the same, else a new one.
+    fn appear(&mut self, kind: DialogKind, now: i64) -> ShownDialog {
+        if let Some((went, at)) = self.gone.take() {
+            if went.kind == kind && now - at <= REDRAW_GRACE_MS {
+                return went;
+            }
+        }
+        ShownDialog {
+            kind,
+            id: NEXT_DIALOG.fetch_add(1, Ordering::Relaxed),
+            since: now,
+        }
     }
 
     /// The screen's text, one line per row.
@@ -279,8 +400,38 @@ impl Screen {
         self.parser.screen().bracketed_paste()
     }
 
-    pub fn dialog(&self) -> Option<DialogKind> {
+    /// The dialog waiting for the user: none once a key answered it (until Claude Code draws
+    /// the next screen).
+    pub fn dialog(&self) -> Option<ShownDialog> {
+        self.dialog.filter(|_| !self.answered)
+    }
+
+    /// The dialog the screen shows, answered or not: a message typed now would go into it.
+    pub fn shown(&self) -> Option<ShownDialog> {
         self.dialog
+    }
+
+    /// A key answered the dialog shown (the user's click, or the hook's decision for the same
+    /// permission): it is no longer listed, and what Claude Code draws next is a new dialog.
+    pub fn mark_answered(&mut self) {
+        if self.dialog.is_some() {
+            self.answered = true;
+        }
+    }
+
+    /// The key went nowhere (the write failed): the dialog waits again.
+    pub fn unmark_answered(&mut self, id: u64) {
+        if self.dialog.is_some_and(|d| d.id == id) {
+            self.answered = false;
+        }
+    }
+
+    /// The lines of the permission prompt shown ([`prompt_lines`]); empty for other screens.
+    pub fn prompt_lines(&self) -> Vec<String> {
+        match self.dialog {
+            Some(shown) if shown.kind == DialogKind::Permission => prompt_lines(&self.text()),
+            _ => Vec::new(),
+        }
     }
 }
 
@@ -385,9 +536,99 @@ mod tests {
         assert_eq!(screen.tail(5), vec!["Bonjour", "ligne"]);
         let trust = TRUST.replace('\n', "\r\n");
         assert!(screen.feed(trust.as_bytes()), "the dialog appeared");
-        assert_eq!(screen.dialog(), Some(DialogKind::FolderTrust));
+        assert_eq!(
+            screen.dialog().map(|d| d.kind),
+            Some(DialogKind::FolderTrust)
+        );
         assert!(!screen.feed(b""), "unchanged");
         assert!(screen.feed(b"\x1b[2J\x1b[1;1H> "), "the dialog went away");
         assert_eq!(screen.dialog(), None);
+    }
+
+    /// The trust prompt drawn on a clean screen, as the pty brings it.
+    fn draw_trust(screen: &mut Screen, now: i64) -> bool {
+        let trust = format!("\x1b[2J\x1b[1;1H{}", TRUST.replace('\n', "\r\n"));
+        screen.feed_at(trust.as_bytes(), now)
+    }
+
+    fn clear(screen: &mut Screen, now: i64) -> bool {
+        screen.feed_at(b"\x1b[2J\x1b[1;1H> ", now)
+    }
+
+    #[test]
+    fn a_dialog_keeps_its_number_and_time_through_a_redraw() {
+        let mut screen = Screen::new();
+        assert!(draw_trust(&mut screen, 1_000));
+        let first = screen.dialog().unwrap();
+        assert_eq!((first.kind, first.since), (DialogKind::FolderTrust, 1_000));
+        // Erased, then drawn again a moment later: the same dialog.
+        assert!(clear(&mut screen, 1_200));
+        assert!(draw_trust(&mut screen, 1_250));
+        assert_eq!(screen.dialog(), Some(first));
+        // Gone for longer than a redraw: a new one.
+        assert!(clear(&mut screen, 2_000));
+        assert!(draw_trust(&mut screen, 2_000 + REDRAW_GRACE_MS + 1));
+        let second = screen.dialog().unwrap();
+        assert_ne!(second.id, first.id);
+        assert_eq!(second.since, 2_000 + REDRAW_GRACE_MS + 1);
+    }
+
+    #[test]
+    fn an_answered_dialog_waits_no_more() {
+        let mut screen = Screen::new();
+        draw_trust(&mut screen, 1_000);
+        let first = screen.dialog().unwrap();
+        screen.mark_answered();
+        assert_eq!(screen.dialog(), None, "its key is spent");
+        assert_eq!(screen.shown(), Some(first), "still on the screen");
+        // Claude Code draws a dialog again before any other screen: a new one, to answer anew.
+        assert!(draw_trust(&mut screen, 1_100));
+        let again = screen.dialog().unwrap();
+        assert_ne!(again.id, first.id);
+        assert_eq!(again.since, 1_100);
+        // Answered, then gone and back at once: not the answered one either.
+        screen.mark_answered();
+        clear(&mut screen, 1_200);
+        draw_trust(&mut screen, 1_250);
+        assert_ne!(screen.dialog().unwrap().id, again.id);
+        // A failed key: the dialog waits again.
+        let shown = screen.dialog().unwrap();
+        screen.mark_answered();
+        screen.unmark_answered(shown.id);
+        assert_eq!(screen.dialog(), Some(shown));
+    }
+
+    #[test]
+    fn a_permission_prompt_shows_its_command() {
+        let framed = "\
+╭──────────────────────────────────────────────╮
+│ Bash command                                 │
+│                                              │
+│   npm test -- --watch=false                  │
+│   Run the tests once                         │
+│                                              │
+│ Do you want to proceed?                      │
+│ ❯ 1. Yes                                     │
+│   2. No, and tell Claude what to do (esc)    │
+╰──────────────────────────────────────────────╯
+";
+        assert_eq!(
+            prompt_lines(framed),
+            [
+                "Bash command",
+                "  npm test -- --watch=false",
+                "  Run the tests once"
+            ]
+        );
+        let ruled = "● Je lance les tests.\n────────────────────\n Edit file\n src/main.rs\n Do you want to make this edit to main.rs?\n ❯ 1. Yes\n   2. No";
+        assert_eq!(prompt_lines(ruled), ["Edit file", "src/main.rs"]);
+        assert!(prompt_lines("> Bonjour\n  ? for shortcuts").is_empty());
+        let mut screen = Screen::new();
+        screen.feed_at(framed.replace('\n', "\r\n").as_bytes(), 1);
+        assert_eq!(
+            screen.dialog().map(|d| d.kind),
+            Some(DialogKind::Permission)
+        );
+        assert_eq!(screen.prompt_lines().len(), 3);
     }
 }

@@ -95,3 +95,100 @@
   border-radius: 50%;
   background: var(--on-run);
 }
+
+/* ---------- « Suivi des tâches dans STATUS.md » (Intégrations, first setup) ---------- */
+/* pages/settings/StatusRuleSection.tsx: the state as the row of Claude Code (its shape, then its
+   words), the exact text folded on `sunken`, the note on the dated copy. */
+.mi-status-rule-state {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  margin-top: 2px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--ink-2);
+}
+.mi-status-rule-state .mi-glyph {
+  align-self: flex-start;
+  margin-top: 2px;
+}
+.mi-status-rule-state-label {
+  font-weight: 500;
+  color: var(--ink);
+}
+.mi-status-rule-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.mi-status-rule-toggle {
+  all: unset;
+  cursor: pointer;
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--ink-2);
+}
+.mi-status-rule-toggle:hover {
+  color: var(--ink);
+}
+.mi-status-rule-toggle:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+.mi-status-rule-chevron {
+  flex: none;
+}
+.mi-status-rule-toggle.is-open .mi-status-rule-chevron {
+  transform: rotate(90deg);
+}
+.mi-status-rule-block {
+  margin: 0;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: var(--sunken);
+  font: 11px/16px var(--font-mono);
+  color: var(--ink);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+/* The first setup's step, under « Connecter Claude Code ». */
+.mi-status-rule-step {
+  margin: 12px 28px 0;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--inset);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--ink-2);
+}
+.mi-status-rule-step-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.mi-status-rule-step-title {
+  flex: 1;
+  color: var(--ink);
+  font-weight: 500;
+}
+.mi-status-rule-step-text,
+.mi-status-rule-step-note {
+  margin: 0;
+}
+.mi-status-rule-step-note {
+  font-size: 11px;
+  color: var(--ink-3);
+}

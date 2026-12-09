@@ -144,14 +144,14 @@ export const LINKS_WIDTH = 300;
 
 /**
  * The chat's size in the window: about 960 × 640, more in a large window (mostly in height: more
- * of the conversation in view; the reading column stays narrow), less in a small one; « Images et
- * liens » adds its width.
+ * of the conversation in view; the reading column stays narrow), less in a small one; with room
+ * for « Images et liens » always: the panel slides in and out beside the thread, the chat keeping
+ * its size and place (its header does not move).
  */
-export function panelSize(width: number, height: number, withLinks: boolean): { width: number; height: number } {
+export function panelSize(width: number, height: number): { width: number; height: number } {
   const base = Math.min(Math.max(960, width * 0.72), 1200);
-  const wanted = withLinks ? base + LINKS_WIDTH + 1 : base;
   return {
-    width: Math.max(0, Math.min(width - 32, wanted)),
+    width: Math.max(0, Math.min(width - 32, base + LINKS_WIDTH + 1)),
     height: Math.max(0, Math.min(height - 28, Math.min(Math.max(640, height * 0.86), 1080))),
   };
 }

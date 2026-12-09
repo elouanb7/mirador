@@ -18,7 +18,7 @@ struct ApiKeysTab: View {
     var previewErrors: [ApiKeyKind: String] = [:]
 
     var body: some View {
-        ControlSection(title: "Clés API") {
+        ControlSection(title: tr("Clés API")) {
             VStack(alignment: .leading, spacing: Theme.Space.s3) {
                 SettingsPanel {
                     if let keys {
@@ -33,10 +33,10 @@ struct ApiKeysTab: View {
                             .settingsAnchor(.apiKey(key.kind))
                         }
                     } else {
-                        SettingsPanelNote(text: "Lecture du trousseau…", isBusy: true)
+                        SettingsPanelNote(text: tr("Lecture du trousseau…"), isBusy: true)
                     }
                 }
-                HelpText("Les clés restent dans le trousseau du Mac, jamais dans un fichier. Chacune est vérifiée auprès de son service avant d’être enregistrée.")
+                HelpText(tr("Les clés restent dans le trousseau du Mac, jamais dans un fichier. Chacune est vérifiée auprès de son service avant d’être enregistrée."))
             }
         }
     }
@@ -89,11 +89,11 @@ struct ApiKeyRow: View {
             trailing
                 .padding(.top, 1)
         }
-        .alert("Retirer la clé \(key.name) ?", isPresented: $isConfirmingRemoval) {
-            Button("Retirer", role: .destructive, action: remove)
-            Button("Annuler", role: .cancel) {}
+        .alert(tr("Retirer la clé \(key.name) ?"), isPresented: $isConfirmingRemoval) {
+            Button(tr("Retirer"), role: .destructive, action: remove)
+            Button(tr("Annuler"), role: .cancel) {}
         } message: {
-            Text("La clé est effacée du trousseau du Mac.")
+            Text(tr("La clé est effacée du trousseau du Mac."))
         }
     }
 
@@ -115,16 +115,16 @@ struct ApiKeyRow: View {
         HStack(spacing: Theme.Space.s2) {
             Group {
                 if drawsFieldsAsText {
-                    Text("Saisir la clé \(key.name)")
+                    Text(tr("Saisir la clé \(key.name)"))
                         .foregroundStyle(Palette.ink3)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 } else {
-                    SecureField("Clé \(key.name)", text: $text, prompt: Text("Saisir la clé \(key.name)").foregroundStyle(Palette.ink3))
+                    SecureField(tr("Clé \(key.name)"), text: $text, prompt: Text(tr("Saisir la clé \(key.name)")).foregroundStyle(Palette.ink3))
                         .textFieldStyle(.plain)
                         .foregroundStyle(Palette.ink)
                         .onSubmit(save)
                         .disabled(isBusy)
-                        .accessibilityLabel("Clé \(key.name)")
+                        .accessibilityLabel(tr("Clé \(key.name)"))
                 }
             }
             .font(.system(size: 12, design: .monospaced))
@@ -134,9 +134,9 @@ struct ApiKeyRow: View {
             .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Palette.line, lineWidth: 1))
             Button(action: save) {
                 if isBusy {
-                    Label { Text("Vérification…") } icon: { BusyIndicator(size: 11) }
+                    Label { Text(tr("Vérification…")) } icon: { BusyIndicator(size: 11) }
                 } else {
-                    Text("Enregistrer")
+                    Text(tr("Enregistrer"))
                 }
             }
             .buttonStyle(.window(.secondary, size: .sm))
@@ -151,16 +151,16 @@ struct ApiKeyRow: View {
             // The key is there: asking macOS again beats typing it again.
             Button(action: retry) {
                 if isBusy {
-                    Label { Text("Réessayer") } icon: { BusyIndicator(size: 11) }
+                    Label { Text(tr("Réessayer")) } icon: { BusyIndicator(size: 11) }
                 } else {
-                    Text("Réessayer")
+                    Text(tr("Réessayer"))
                 }
             }
             .buttonStyle(.window(.secondary, size: .sm))
             .disabled(isBusy)
             .fixedSize()
         } else if key.saved {
-            Button("Retirer") { isConfirmingRemoval = true }
+            Button(tr("Retirer")) { isConfirmingRemoval = true }
                 .buttonStyle(.window(.secondary, size: .sm))
                 .disabled(isBusy)
                 .fixedSize()
@@ -229,8 +229,8 @@ struct PickerTab: View {
     let onOpenKey: (ApiKeyKind) -> Void
 
     var body: some View {
-        ControlSection(title: "Choix du projet") {
-            Text("Dans l’ordre, jusqu’à une réponse nette")
+        ControlSection(title: tr("Choix du projet")) {
+            Text(tr("Dans l’ordre, jusqu’à une réponse nette"))
         } content: {
             VStack(alignment: .leading, spacing: Theme.Space.s3) {
                 SettingsPanel {
@@ -249,10 +249,10 @@ struct PickerTab: View {
                             .settingsAnchor(.pickerStep(kind))
                         }
                     } else {
-                        SettingsPanelNote(text: "Lecture des réglages…", isBusy: true)
+                        SettingsPanelNote(text: tr("Lecture des réglages…"), isBusy: true)
                     }
                 }
-                HelpText("Chaque étape ne sert que si les précédentes n’ont pas tranché. La demande et la liste des workspaces ne quittent le Mac que vers les services activés ici.")
+                HelpText(tr("Chaque étape ne sert que si les précédentes n’ont pas tranché. La demande et la liste des workspaces ne quittent le Mac que vers les services activés ici."))
             }
         }
     }
@@ -273,8 +273,8 @@ struct ReplySuggestionSection: View {
     private var available: Bool { setting?.available ?? true }
 
     var body: some View {
-        ControlSection(title: "Chat") {
-            Text("À la fin d’un tour de Claude")
+        ControlSection(title: tr("Chat")) {
+            Text(tr("À la fin d’un tour de Claude"))
         } content: {
             SettingsPanel {
                 SettingsRow {
@@ -284,7 +284,7 @@ struct ReplySuggestionSection: View {
                     )
                     if !available {
                         Button(action: onOpenKeys) {
-                            Label("Enregistrer une clé", systemImage: "key")
+                            Label(tr("Enregistrer une clé"), systemImage: "key")
                         }
                         .buttonStyle(.window(.secondary, size: .sm))
                         .fixedSize()
@@ -317,11 +317,11 @@ private struct PickerStepRow: View {
                 .frame(width: 24, height: 24)
                 .background(SunkenFill().clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous)))
                 .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(Palette.line, lineWidth: 1))
-                .accessibilityLabel("Étape \(number)")
+                .accessibilityLabel(tr("Étape \(number)"))
             SettingsRowText(title: step.name, subtitle: step.detail, subtitleLines: 3)
             if !step.available, let onOpenKey {
                 Button(action: onOpenKey) {
-                    Label("Enregistrer la clé", systemImage: "key")
+                    Label(tr("Enregistrer la clé"), systemImage: "key")
                 }
                 .buttonStyle(.window(.secondary, size: .sm))
                 .fixedSize()
@@ -330,7 +330,7 @@ private struct PickerStepRow: View {
                 onToggle(isOn)
             }
             .disabled(isLocked || !step.available)
-            .help(isLocked ? "Toujours actif" : step.name)
+            .help(isLocked ? tr("Toujours actif") : step.name)
         }
     }
 }

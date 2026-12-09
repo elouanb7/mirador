@@ -74,8 +74,9 @@ protocol ChatModel: DictationServices {
     func sendToHosted(_ text: String, toSession sessionId: String) async -> String?
     /// « Interrompre »: Échap in the session's terminal. Nil, or why not.
     func interruptHosted(_ sessionId: String) async -> String?
-    /// A button of the dialog Claude Code shows in its terminal (its index). Nil, or why not.
-    func answerHostedDialog(_ sessionId: String, kind: TerminalDialogKind, action: Int) async -> String?
+    /// A button of the dialog Claude Code shows in its terminal (the dialog's number, the
+    /// button's index). Nil, or why not.
+    func answerHostedDialog(_ sessionId: String, dialogId: UInt64, action: Int) async -> String?
     /// « Arrêter »: the session ends (a few seconds at most). Nil, or why not.
     func stopHosted(_ sessionId: String) async -> String?
     /// « Reprendre dans Cursor »: the session stops here, then its conversation opens in the
@@ -91,11 +92,11 @@ extension ChatModel {
     var hostedSessionsEnabled: Bool { false }
     func hostedSession(_ sessionId: String) async -> HostedSessionView? { nil }
     func launchHosted(_ target: ChatTarget, text: String, suggested: Int64?) async -> Result<String, ChatComposeError> {
-        .failure(ChatComposeError(message: "Sessions sans éditeur indisponibles."))
+        .failure(ChatComposeError(message: tr("Sessions sans éditeur indisponibles.")))
     }
     func sendToHosted(_ text: String, toSession sessionId: String) async -> String? { nil }
     func interruptHosted(_ sessionId: String) async -> String? { nil }
-    func answerHostedDialog(_ sessionId: String, kind: TerminalDialogKind, action: Int) async -> String? { nil }
+    func answerHostedDialog(_ sessionId: String, dialogId: UInt64, action: Int) async -> String? { nil }
     func stopHosted(_ sessionId: String) async -> String? { nil }
     func resumeHostedInEditor(_ sessionId: String) async -> String? { nil }
 }
@@ -183,7 +184,7 @@ extension AppModel: ChatModel {
     }
 
     func transcribeDictation(_ audio: Data, language: String) async -> Result<String, ChatComposeError> {
-        guard let core else { return .failure(ChatComposeError(message: "Le cœur de Mirador n’a pas démarré.")) }
+        guard let core else { return .failure(ChatComposeError(message: tr("Le cœur de Mirador n’a pas démarré."))) }
         return await Task.detached { () -> Result<String, ChatComposeError> in
             do {
                 return .success(try core.transcribeDictation(audio: audio, language: language))
@@ -201,7 +202,7 @@ extension AppModel: ChatModel {
     func composeMessage(
         _ target: ChatTarget, text: String, mentions: [String], attachments: [String]
     ) async -> Result<String, ChatComposeError> {
-        guard let core else { return .failure(ChatComposeError(message: "Le cœur de Mirador n’a pas démarré.")) }
+        guard let core else { return .failure(ChatComposeError(message: tr("Le cœur de Mirador n’a pas démarré."))) }
         return await Task.detached { () -> Result<String, ChatComposeError> in
             do {
                 return .success(
@@ -224,7 +225,7 @@ extension AppModel: ChatModel {
     }
 
     func launchHosted(_ target: ChatTarget, text: String, suggested: Int64?) async -> Result<String, ChatComposeError> {
-        guard let core else { return .failure(ChatComposeError(message: "Le cœur de Mirador n’a pas démarré.")) }
+        guard let core else { return .failure(ChatComposeError(message: tr("Le cœur de Mirador n’a pas démarré."))) }
         let result = await Task.detached { () -> Result<String, ChatComposeError> in
             do {
                 return .success(try core.launchHosted(target: target, text: text, suggestedId: suggested))
@@ -244,8 +245,10 @@ extension AppModel: ChatModel {
         await hostedCall { try $0.interruptHosted(sessionId: sessionId) }
     }
 
-    func answerHostedDialog(_ sessionId: String, kind: TerminalDialogKind, action: Int) async -> String? {
-        await hostedCall { try $0.answerHostedDialog(sessionId: sessionId, kind: kind, action: UInt32(clamping: action)) }
+    func answerHostedDialog(_ sessionId: String, dialogId: UInt64, action: Int) async -> String? {
+        await hostedCall {
+            try $0.answerHostedDialog(sessionId: sessionId, dialogId: dialogId, action: UInt32(clamping: action))
+        }
     }
 
     func stopHosted(_ sessionId: String) async -> String? {
@@ -266,7 +269,7 @@ extension AppModel: ChatModel {
     /// A call that writes into a terminal or waits for a process: off the main thread, then the
     /// state again. The error in words, nil when it went.
     private func hostedCall(_ call: @escaping @Sendable (MiradorCore) throws -> Void) async -> String? {
-        guard let core else { return "Le cœur de Mirador n’a pas démarré." }
+        guard let core else { return tr("Le cœur de Mirador n’a pas démarré.") }
         let failure: String? = await Task.detached {
             do {
                 try call(core)
@@ -366,14 +369,37 @@ final class ChatState {
         sessionIds.filter { messageCache[$0] == nil }
     }
 
-    /// A conversation read ahead: kept for when it is opened.
+    /// A conversation read ahead: kept for when it is opened, its Markdown made off the main
+    /// thread meanwhile.
     func cache(messages list: [ChatMessageView], for sessionId: String) {
-        messageCache[sessionId] = Array(list.suffix(Self.messagePage))
+        let page = Array(list.suffix(Self.messagePage))
+        if messageCache[sessionId] != page {
+            messageCache[sessionId] = page
+            ChatMarkdown.prepare(page)
+        }
         cacheOrder.removeAll { $0 == sessionId }
         cacheOrder.append(sessionId)
         while cacheOrder.count > Self.cachedConversations {
-            messageCache[cacheOrder.removeFirst()] = nil
+            let dropped = cacheOrder.removeFirst()
+            messageCache[dropped] = nil
+            aheadDetails[dropped] = nil
         }
+    }
+
+    /// The model, the links and the composer's tools of a conversation read ahead: shown with
+    /// its messages when it is opened, in the same frame (not one after the other as each is
+    /// read). Not observed: reading ahead redraws nothing.
+    struct Details {
+        var model: String?
+        var links: ConversationLinksView?
+        var composerInfo: ChatComposerInfo?
+    }
+
+    @ObservationIgnored private var aheadDetails: [String: Details] = [:]
+
+    func keep(_ details: Details, for sessionId: String) {
+        guard messageCache[sessionId] != nil else { return }
+        aheadDetails[sessionId] = details
     }
 
     /// The next page of older messages, read at the next round.
@@ -503,12 +529,18 @@ final class ChatState {
             popup = nil
             dictation.detach()
         }
+        let previous = self.selection
         self.selection = selection
         selectedConversation = selection.sessionId.flatMap { id in conversations.first { $0.sessionId == id } }
         // Read before: shown at once, the next read brings what changed since.
         if let id = selection.sessionId, id != messagesSession, let cached = messageCache[id] {
             messages = cached
             messagesSession = id
+            if let details = aheadDetails[id] { apply(details, for: id) }
+        } else if selection.sessionId != nil, previous.sessionId == nil, messagesSession != selection.sessionId {
+            // From a new conversation: « Lecture… » rather than a conversation shown long ago.
+            messages = []
+            messagesSession = nil
         }
         if selection == .new {
             // « Nouvelle conversation » again: the launched request is left to Cursor.
@@ -521,9 +553,18 @@ final class ChatState {
         focusRequest += 1
     }
 
-    /// The messages to show: those of the selected conversation once read, else none.
+    /// What was read ahead, where nothing newer was read since.
+    private func apply(_ details: Details, for id: String) {
+        if models[id] == nil, let model = details.model { models[id] = model }
+        if links[id] == nil, let found = details.links { links[id] = found }
+        let target = ChatTarget.session(sessionId: id)
+        if composerInfo[target] == nil, let info = details.composerInfo { composerInfo[target] = info }
+    }
+
+    /// The messages to show: those of the selected conversation once read; until then, those
+    /// of the conversation shown before (`messagesSession`), so the thread does not go blank.
     var shownMessages: [ChatMessageView] {
-        guard let id = selection.sessionId, id == messagesSession else { return [] }
+        guard selection.sessionId != nil, messagesSession != nil else { return [] }
         return messages
     }
 
@@ -533,10 +574,13 @@ final class ChatState {
         return id != messagesSession
     }
 
+    /// Only what changed is set: an equal list read every 2 s redraws nothing.
     func receive(conversations list: [ConversationView], now: Int64) {
-        conversations = list
-        hasLoadedConversations = true
-        if let id = selection.sessionId, let current = list.first(where: { $0.sessionId == id }) {
+        if conversations != list { conversations = list }
+        if !hasLoadedConversations { hasLoadedConversations = true }
+        if let id = selection.sessionId, let current = list.first(where: { $0.sessionId == id }),
+           selectedConversation != current
+        {
             selectedConversation = current
         }
         adoptLaunchedSession(from: list, now: now)

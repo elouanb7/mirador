@@ -13,7 +13,7 @@ struct ColorIllustration: View {
             VStack(alignment: .leading, spacing: Theme.Space.s2) {
                 CallsignText("MIR·APP")
                 Spacer(minLength: 0)
-                Text("Autorisation")
+                Text(tr("Autorisation"))
                     .font(.system(size: 12, weight: .medium))
             }
             .foregroundStyle(Palette.onSignal)
@@ -32,9 +32,9 @@ struct ColorIllustration: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(SunkenFill().clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous)))
                 HStack(spacing: Theme.Space.s2) {
-                    Button("Autoriser") {}
+                    Button(tr("Autoriser")) {}
                         .buttonStyle(.window(.primary, size: .sm))
-                    Button("Refuser") {}
+                    Button(tr("Refuser")) {}
                         .buttonStyle(.window(.deny, size: .sm))
                     Spacer(minLength: Theme.Space.s3)
                     HStack(spacing: Theme.Space.s3) {
@@ -43,11 +43,11 @@ struct ColorIllustration: View {
                             Text("2")
                                 .font(.system(size: 12, design: .monospaced))
                                 .foregroundStyle(ThemeState.shared.inkButtons ? Palette.ink : Palette.signalText)
-                            Text("en attente")
+                            Text(tr("en attente"))
                         }
                         HStack(spacing: 6) {
                             StateGlyph(state: .running, size: 11)
-                            Text("En cours")
+                            Text(tr("En cours"))
                         }
                     }
                     .font(.system(size: 12))
@@ -65,7 +65,7 @@ struct ColorIllustration: View {
         .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Palette.line, lineWidth: 1))
         .allowsHitTesting(false)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Aperçu de la couleur et du bouton Autoriser")
+        .accessibilityLabel(tr("Aperçu de la couleur et du bouton Autoriser"))
     }
 }
 
@@ -80,19 +80,24 @@ struct NotchIllustration: View {
     let sound: String
 
     /// One more than the most cards, so « + 1 dans Mirador » always has something to count.
-    private static let requests: [(callsign: String, title: String)] = [
-        ("MIR·APP", "Autorisation · cargo publish --dry-run"),
-        ("ATE·SITE", "Question · format de la colonne date"),
-        ("ATE·BORNES", "Autorisation · pnpm build --filter kiosk"),
-        ("STU·EXPORT", "Autorisation · git push origin export-pdf"),
-        ("MIR·COEUR", "Autorisation · cargo clippy --workspace"),
-        ("ATE·PORTAIL", "Question · nom du nouveau scope"),
-    ]
+    private static var requests: [(callsign: String, title: String)] {
+        [
+            ("MIR·APP", permission("cargo publish --dry-run")),
+            ("ATE·SITE", question(tr("format de la colonne date"))),
+            ("ATE·BORNES", permission("pnpm build --filter kiosk")),
+            ("STU·EXPORT", permission("git push origin export-pdf")),
+            ("MIR·COEUR", permission("cargo clippy --workspace")),
+            ("ATE·PORTAIL", question(tr("nom du nouveau scope"))),
+        ]
+    }
+
+    private static func permission(_ command: String) -> String { tr("Autorisation · \(command)") }
+    private static func question(_ topic: String) -> String { tr("Question · \(topic)") }
 
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Space.s3) {
             HStack(alignment: .firstTextBaseline, spacing: Theme.Space.s3) {
-                Text("Aperçu, avec \(Self.requests.count) demandes en attente")
+                Text(tr(Self.requests.count, one: "Aperçu, avec \(Self.requests.count) demande en attente", other: "Aperçu, avec \(Self.requests.count) demandes en attente"))
                 Spacer(minLength: Theme.Space.s2)
                 Text("\(opening) · \(sound)")
                     .lineLimit(1)
@@ -118,7 +123,7 @@ struct NotchIllustration: View {
             .animation(.easeOut(duration: 0.2), value: cards)
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Aperçu de l’encoche : \(cards) cartes, \(opening), \(sound)")
+        .accessibilityLabel(tr(cards, one: "Aperçu de l’encoche : \(cards) carte, \(opening), \(sound)", other: "Aperçu de l’encoche : \(cards) cartes, \(opening), \(sound)"))
     }
 
     private var notch: some View {
@@ -151,7 +156,7 @@ struct NotchIllustration: View {
                 .transition(.opacity)
             }
             if rest > 0 {
-                Text("+ \(rest) dans Mirador")
+                Text(tr("+ \(rest) dans Mirador"))
                     .font(.system(size: 11))
                     .foregroundStyle(Palette.notchInk2)
                     .padding(.horizontal, 4)

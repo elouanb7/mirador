@@ -4,15 +4,19 @@
 //! session on its own.
 
 use super::chat_tools::{ChatTarget, sends_command};
-use super::{CoreError, MiradorCore, failed, open_then_link};
-use mirador_core::hosted::{self, DialogKind};
-use mirador_core::model::Workspace;
-use mirador_core::{editors, follow_up, launcher};
+use super::{CoreError, MiradorCore, RequestKind, RequestView, failed, open_then_link};
+use mirador_core::hosted::{self, DialogKind, ShownDialog};
+use mirador_core::model::{Snapshot, TerminalDialog, Workspace};
+use mirador_core::{editors, follow_up, launcher, present, tr};
 
 /// Where a hosted session runs, as the lists name it.
 pub const HOST_NAME: &str = "Mirador";
 /// Why an editor's path (open, paste) is refused for a session Mirador runs.
-pub const RUNS_IN_MIRADOR: &str = "Cette session tourne dans Mirador : elle se suit dans le chat, et « Reprendre dans Cursor » l’arrête avant de la rouvrir dans l’éditeur.";
+pub fn runs_in_mirador() -> &'static str {
+    tr!(
+        "Cette session tourne dans Mirador : elle se suit dans le chat, et « Reprendre dans Cursor » l’arrête avant de la rouvrir dans l’éditeur."
+    )
+}
 
 /// A blocking screen of Claude Code (`mirador_core::hosted::DialogKind`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, uniffi::Enum)]
@@ -37,6 +41,14 @@ pub struct TerminalDialogView {
     /// The buttons' words, the main one first (`answer_hosted_dialog` takes the index). Empty
     /// when it is answered elsewhere: « Arrêter » is then the only way out.
     pub actions: Vec<String>,
+    /// This screen's number, what `answer_hosted_dialog` answers: a card left from an earlier
+    /// screen never answers the next one.
+    #[uniffi(default = 0)]
+    pub id: u64,
+    /// A permission prompt's own lines, as the terminal draws them (the tool, the command): to
+    /// show as code. Empty for the other screens.
+    #[uniffi(default = [])]
+    pub prompt: Vec<String>,
 }
 
 /// A session Mirador started in this run.
@@ -73,11 +85,11 @@ impl MiradorCore {
             ChatTarget::Scratch => self.handle.ready_scratch_folder().map_err(failed)?,
             ChatTarget::Workspace { .. } => self
                 .chat_folder(&target)
-                .ok_or_else(|| failed("Dossier du workspace introuvable."))?,
+                .ok_or_else(|| failed(tr!("Dossier du workspace introuvable.")))?,
             ChatTarget::Session { .. } => {
-                return Err(failed(
-                    "Une nouvelle session part d’un projet, pas d’une conversation.",
-                ));
+                return Err(failed(tr!(
+                    "Une nouvelle session part d’un projet, pas d’une conversation."
+                )));
             }
         };
         let session_id = self
@@ -98,20 +110,18 @@ impl MiradorCore {
     pub fn hosted_session(&self, session_id: String) -> Option<HostedSessionView> {
         let status = self.handle.hosted().status(&session_id)?;
         // A permission the hooks brought is answered on its card in the chat: the same prompt
-        // in the terminal is not shown twice.
-        let hook_asks = self
-            .handle
-            .snapshot()
-            .is_ok_and(|s| s.pending.iter().any(|r| r.session_id == session_id));
+        // in the terminal is not shown twice (`hosted::waiting`).
         let dialog = status
             .dialog
-            .filter(|kind| !(hook_asks && *kind == DialogKind::Permission))
-            .map(dialog_view);
+            .filter(|shown| {
+                !hosted::waiting::held_by_hook(shown, self.handle.hook_waits(&session_id))
+            })
+            .map(|shown| dialog_view(shown, status.prompt.clone()));
         let ended_alone = status.exit.as_ref().is_some_and(|exit| !exit.by_mirador);
         Some(HostedSessionView {
             running: status.is_running(),
             status_label: match &status.exit {
-                None => "Lancée dans Mirador, arrêtée quand Mirador quitte".to_string(),
+                None => tr!("Lancée dans Mirador, arrêtée quand Mirador quitte").to_string(),
                 Some(exit) => exit.label(),
             },
             dialog,
@@ -146,17 +156,18 @@ impl MiradorCore {
             .map_err(|e| failed(e.to_string()))
     }
 
-    /// A dialog's button (`action`: its index in `TerminalDialogView.actions`): its key, sent
-    /// only if Claude Code still shows that dialog.
+    /// A screen's button, clicked by the user (in the chat, the notch or the window): its key
+    /// (`action`: its index in `TerminalDialogView.actions`), sent only if the screen
+    /// `dialog_id` still waits, and once.
     pub fn answer_hosted_dialog(
         &self,
         session_id: String,
-        kind: TerminalDialogKind,
+        dialog_id: u64,
         action: u32,
     ) -> Result<(), CoreError> {
         self.handle
             .hosted()
-            .answer_dialog(&session_id, dialog_kind(kind), action as usize)
+            .answer_dialog(&session_id, dialog_id, action as usize)
             .map_err(|e| failed(e.to_string()))
     }
 
@@ -192,14 +203,14 @@ impl MiradorCore {
                 .map_err(|e| failed(e.to_string()))?;
         }
         if hosted.is_running(&session_id) {
-            return Err(failed(
-                "La session tourne encore : rien n’est ouvert dans l’éditeur.",
-            ));
+            return Err(failed(tr!(
+                "La session tourne encore : rien n’est ouvert dans l’éditeur."
+            )));
         }
         let snapshot = self.handle.snapshot().map_err(failed)?;
         let session = snapshot
             .session(&session_id)
-            .ok_or_else(|| failed("Session introuvable."))?;
+            .ok_or_else(|| failed(tr!("Session introuvable.")))?;
         let target = snapshot
             .workspace(session.workspace_id)
             .map(Workspace::open_target)
@@ -232,8 +243,55 @@ impl MiradorCore {
     }
 }
 
-fn dialog_view(kind: DialogKind) -> TerminalDialogView {
+/// The number a terminal's screen takes in the queue of requests: negative, never a request's.
+pub fn terminal_request_id(dialog_id: u64) -> i64 {
+    -i64::try_from(dialog_id).unwrap_or(i64::MAX)
+}
+
+/// A terminal's screen as a card of the queue (`RequestKind::Terminal`): « projet · session »
+/// as for a request, its title as the sentence, a permission's command as the code.
+pub(crate) fn terminal_request_view(snapshot: &Snapshot, dialog: &TerminalDialog) -> RequestView {
+    let session = snapshot.session(&dialog.session_id);
+    let project = session.map(|s| present::project_name(snapshot, s));
+    let title = session
+        .and_then(|s| s.title.as_deref())
+        .filter(|t| !t.is_empty());
+    let shown = ShownDialog {
+        kind: dialog.kind,
+        id: dialog.id,
+        since: dialog.since,
+    };
+    RequestView {
+        id: terminal_request_id(dialog.id),
+        kind: RequestKind::Terminal,
+        label: present::session_label(project, title),
+        workspace_id: snapshot
+            .workspace(session.and_then(|s| s.workspace_id))
+            .map(|w| w.id),
+        project: project.unwrap_or(present::unsorted()).to_string(),
+        session: title.map(str::to_string),
+        sentence: dialog.kind.title().to_string(),
+        detail: (!dialog.prompt.is_empty()).then(|| dialog.prompt.join("\n")),
+        questions: Vec::new(),
+        rules: Vec::new(),
+        from_subagent: false,
+        received_at: dialog.since,
+        opens_in: HOST_NAME.to_string(),
+        session_id: dialog.session_id.clone(),
+        tool: None,
+        callsign: super::session_callsign(snapshot, session),
+        // Its session runs in Mirador: « Ouvrir » shows the chat.
+        hosted: true,
+        editor_prompt: None,
+        terminal: Some(dialog_view(shown, dialog.prompt.clone())),
+    }
+}
+
+fn dialog_view(shown: ShownDialog, prompt: Vec<String>) -> TerminalDialogView {
+    let kind = shown.kind;
     TerminalDialogView {
+        id: shown.id,
+        prompt,
         kind: match kind {
             DialogKind::FolderTrust => TerminalDialogKind::FolderTrust,
             DialogKind::Theme => TerminalDialogKind::Theme,
@@ -247,21 +305,11 @@ fn dialog_view(kind: DialogKind) -> TerminalDialogView {
         },
         title: kind.title().to_string(),
         detail: kind.detail().to_string(),
-        actions: kind.actions().iter().map(|a| a.label.to_string()).collect(),
-    }
-}
-
-fn dialog_kind(kind: TerminalDialogKind) -> DialogKind {
-    match kind {
-        TerminalDialogKind::FolderTrust => DialogKind::FolderTrust,
-        TerminalDialogKind::Theme => DialogKind::Theme,
-        TerminalDialogKind::Login => DialogKind::Login,
-        TerminalDialogKind::ApiKey => DialogKind::ApiKey,
-        TerminalDialogKind::BypassPermissions => DialogKind::BypassPermissions,
-        TerminalDialogKind::McpServers => DialogKind::McpServers,
-        TerminalDialogKind::McpServer => DialogKind::McpServer,
-        TerminalDialogKind::Permission => DialogKind::Permission,
-        TerminalDialogKind::Continue => DialogKind::Continue,
+        actions: kind
+            .actions()
+            .iter()
+            .map(|a| mirador_core::i18n::translate(a.label))
+            .collect(),
     }
 }
 
@@ -282,13 +330,67 @@ mod tests {
             DialogKind::Permission,
             DialogKind::Continue,
         ] {
-            let view = dialog_view(kind);
-            assert_eq!(dialog_kind(view.kind), kind);
+            let shown = ShownDialog {
+                kind,
+                id: 3,
+                since: 0,
+            };
+            let view = dialog_view(shown, Vec::new());
+            assert_eq!(format!("{:?}", view.kind), format!("{kind:?}"));
             assert_eq!(view.actions.len(), kind.actions().len());
+            assert_eq!(view.id, 3);
         }
+        let trust = ShownDialog {
+            kind: DialogKind::FolderTrust,
+            id: 1,
+            since: 0,
+        };
         assert_eq!(
-            dialog_view(DialogKind::FolderTrust).actions,
+            dialog_view(trust, Vec::new()).actions,
             ["Faire confiance au dossier"]
         );
+    }
+
+    #[test]
+    fn a_terminal_screen_is_a_card_of_the_queue() {
+        use mirador_core::model::{Session, SessionState};
+        let snapshot = Snapshot {
+            sessions: vec![Session {
+                session_id: "h".into(),
+                workspace_id: None,
+                title: Some("Corrige le panier".into()),
+                state: SessionState::Waiting,
+                cwd: "/code/boutique".into(),
+                transcript_path: None,
+                entrypoint: Some("cli".into()),
+                started_at: 0,
+                last_activity_at: 0,
+                summary: None,
+                ended_at: None,
+                last_prompt_at: None,
+            }],
+            ..Snapshot::default()
+        };
+        let dialog = TerminalDialog {
+            id: 12,
+            session_id: "h".into(),
+            kind: DialogKind::Permission,
+            since: 4_000,
+            prompt: vec!["Bash command".into(), "  npm test".into()],
+        };
+        let card = terminal_request_view(&snapshot, &dialog);
+        assert_eq!(card.id, -12);
+        assert_eq!(card.kind, RequestKind::Terminal);
+        assert_eq!(card.label, "Non classé · Corrige le panier");
+        assert_eq!(card.sentence, DialogKind::Permission.title());
+        assert_eq!(card.detail.as_deref(), Some("Bash command\n  npm test"));
+        assert_eq!(
+            (card.received_at, card.opens_in.as_str()),
+            (4_000, "Mirador")
+        );
+        assert_eq!(card.callsign, "BOUTIQUE");
+        let terminal = card.terminal.unwrap();
+        assert_eq!(terminal.id, 12);
+        assert_eq!(terminal.actions, ["Autoriser", "Refuser"]);
     }
 }

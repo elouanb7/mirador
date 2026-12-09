@@ -172,10 +172,10 @@ struct MetaBoxes: View {
     static func items(for tokens: SessionTokensView?) -> [Item] {
         guard let tokens else { return [] }
         var items: [Item] = []
-        if let model = tokens.model { items.append(Item(label: "Modèle", value: model)) }
-        if let context = tokens.contextShort { items.append(Item(label: "Contexte", value: context)) }
-        items.append(Item(label: "Tokens", value: tokens.totalShort))
-        items.append(Item(label: "Coût API", value: tokens.costShort))
+        if let model = tokens.model { items.append(Item(label: tr("Modèle"), value: model)) }
+        if let context = tokens.contextShort { items.append(Item(label: tr("Contexte"), value: context)) }
+        items.append(Item(label: tr("Tokens"), value: tokens.totalShort))
+        items.append(Item(label: tr("Coût API"), value: tokens.costShort))
         return items
     }
 }

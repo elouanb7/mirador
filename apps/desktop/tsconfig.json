@@ -23,6 +23,9 @@
     "paths": {
       "@charter/*": [
         "../../docs/charte/*"
+      ],
+      "@locales/*": [
+        "../../core/locales/*"
       ]
     }
   },

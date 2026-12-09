@@ -76,7 +76,7 @@ struct DayTimelineChart: View {
                     .padding(.top, 6)
                     .layoutValue(key: TimelineFraction.self, value: fraction(now))
             }
-            .accessibilityLabel("Maintenant, \(day.nowLabel)")
+            .accessibilityLabel(tr("Maintenant, \(day.nowLabel)"))
         } else {
             Color.clear
         }
@@ -153,24 +153,25 @@ struct DayTimelineChart: View {
 
 /// The legend under a chart: a swatch and its words for each kind of mark.
 struct DayTimelineLegend: View {
-    /// « Session active » on « Vue d’ensemble », « Claude travaille » on a workspace's page.
-    var active = "Session active"
+    /// « Session active » on « Vue d’ensemble », « Claude travaille » on a workspace's page
+    /// (French texts, translated where shown).
+    var active = trKey("Session active")
     /// « Session terminée » on « Vue d’ensemble », « Réponse terminée » on a workspace's page.
-    var finished = "Session terminée"
+    var finished = trKey("Session terminée")
 
     var body: some View {
         HStack(spacing: 20) {
-            item(active) {
+            item(tr(key: active)) {
                 RoundedRectangle(cornerRadius: 3, style: .continuous)
                     .fill(Palette.segmentLive)
                     .frame(width: 20, height: 8)
             }
-            item("Décision attendue") {
+            item(tr("Décision attendue")) {
                 RoundedRectangle(cornerRadius: 2, style: .continuous)
                     .fill(Palette.signal)
                     .frame(width: 4, height: 14)
             }
-            item(finished) {
+            item(tr(key: finished)) {
                 RoundedRectangle(cornerRadius: 1, style: .continuous)
                     .fill(Palette.ink2)
                     .frame(width: 2, height: 14)
@@ -192,16 +193,16 @@ struct DayTimelineLegend: View {
 /// bar, its tokens and their API price; the note on what that price means at the foot.
 struct DayTokensPanel: View {
     let ranked: [TimelineRankView]
-    var title = "Tokens par workspace"
+    var title = trKey("Tokens par workspace")
     var onSelect: ((TimelineRankView) -> Void)?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(title)
+            Text(tr(key: title))
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(Palette.ink2)
             if ranked.isEmpty {
-                Text("Aucun token compté aujourd’hui.")
+                Text(tr("Aucun token compté aujourd’hui."))
                     .font(.system(size: 12))
                     .foregroundStyle(Palette.ink3)
                     .padding(.top, Theme.Space.s3)
@@ -215,7 +216,7 @@ struct DayTokensPanel: View {
                 .padding(.top, Theme.Space.s1)
             }
             Spacer(minLength: Theme.Space.s4)
-            Text("Équivalent au tarif public de l’API, à titre indicatif : le forfait ne se paie pas au token")
+            Text(tr("Équivalent au tarif public de l’API, à titre indicatif : le forfait ne se paie pas au token"))
                 .font(.system(size: 11))
                 .foregroundStyle(Palette.ink3)
                 .fixedSize(horizontal: false, vertical: true)
@@ -265,7 +266,7 @@ struct DayTokensPanel: View {
         .contentShape(Rectangle())
         .onTapGesture { onSelect?(rank) }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(rank.label), \(rank.tokensShort) tokens, \(rank.costShort)")
+        .accessibilityLabel(tr("\(rank.label), \(rank.tokensShort) tokens, \(rank.costShort)"))
         .accessibilityAddTraits(onSelect == nil || rank.workspaceId == nil ? [] : .isButton)
     }
 }
@@ -278,7 +279,7 @@ struct DaySectionHeader<Trailing: View>: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: Theme.Space.s2) {
-            Text("Journée")
+            Text(tr("Journée"))
                 .font(.system(size: 15, weight: .medium))
                 .foregroundStyle(Palette.ink)
                 .accessibilityAddTraits(.isHeader)
@@ -300,13 +301,20 @@ struct DayTokensLine: View {
 
     var body: some View {
         if day.tokensLabel != nil {
-            Text("\(Self.mono(day.tokensShort)) tokens · \(Self.mono(day.costShort)) au tarif de l’API")
+            Text(line)
                 .accessibilityLabel(day.tokensLabel ?? "")
         }
     }
 
-    private static func mono(_ text: String) -> Text {
-        Text(verbatim: text).font(.system(size: 12, design: .monospaced))
+    /// The sentence in the interface's language, its two figures in mono.
+    private var line: AttributedString {
+        var line = AttributedString(tr("\(day.tokensShort) tokens · \(day.costShort) au tarif de l’API"))
+        for figure in [day.tokensShort, day.costShort] where !figure.isEmpty {
+            if let range = line.range(of: figure) {
+                line[range].font = .system(size: 12, design: .monospaced)
+            }
+        }
+        return line
     }
 }
 
@@ -399,7 +407,7 @@ struct WorkspaceDaySection: View {
                 DayTimelineChart(day: shown, labelWidth: 240, rowHeight: 36, monoLabels: false, onSelect: onSelect.map { select in
                     { row in if let id = row.sessionId { select(id) } }
                 })
-                DayTimelineLegend(active: "Claude travaille", finished: "Réponse terminée")
+                DayTimelineLegend(active: trKey("Claude travaille"), finished: trKey("Réponse terminée"))
             }
             .padding(.vertical, Theme.Space.s4)
             .padding(.horizontal, 20)

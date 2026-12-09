@@ -7,6 +7,7 @@
 import { useEffect, useState } from "react";
 import type { ChatMessageView } from "../types";
 import { MarkGlyph } from "../components/Mark";
+import { t } from "../i18n";
 
 /** When the turn started: the user's last message among those read. */
 export function turnStart(messages: ChatMessageView[]): number | null {
@@ -28,7 +29,7 @@ export function elapsedLabel(ms: number): string {
   }
   const days = Math.floor(minutes / (24 * 60));
   const hours = Math.floor((minutes % (24 * 60)) / 60);
-  return hours === 0 ? `${days} j` : `${days} j ${hours} h`;
+  return hours === 0 ? t("{0} j", days) : t("{0} j {1} h", days, hours);
 }
 
 export function ChatWorkingLine(props: { text: string; since: number | null }) {
