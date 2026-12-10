@@ -196,6 +196,8 @@ CREATE TABLE quota_readings (
 ALTER TABLE day_usage ADD COLUMN hour_tokens BLOB;
 DELETE FROM usage_files;
 "#,
+    // 15: the Linear workspace (its id) a workspace is linked to: several can be read at once.
+    "ALTER TABLE linear_routes ADD COLUMN organization TEXT;",
 ];
 
 pub struct Store {
@@ -1234,7 +1236,7 @@ impl Store {
             .optional()?)
     }
 
-    /// Saves a workspace's Linear team, project and label; empty fields are cleared, and a
+    /// Saves what a workspace is linked to in Linear, and its label; empty fields are cleared, and a
     /// route left empty is removed.
     pub fn set_linear_route(&self, route: &crate::linear::Route) -> Result<()> {
         let clean = |value: &Option<String>| {
@@ -1244,21 +1246,24 @@ impl Store {
                 .filter(|v| !v.is_empty())
                 .map(str::to_string)
         };
-        let (team, project, label) = (
+        let (organization, team, project, label) = (
+            clean(&route.organization),
             clean(&route.team),
             clean(&route.project),
             clean(&route.label),
         );
-        if team.is_none() && project.is_none() && label.is_none() {
+        if organization.is_none() && team.is_none() && project.is_none() && label.is_none() {
             self.conn.execute(
                 "DELETE FROM linear_routes WHERE workspace_id = ?1",
                 [route.workspace_id],
             )?;
         } else {
             self.conn.execute(
-                "INSERT INTO linear_routes (workspace_id, team, project, label) VALUES (?1, ?2, ?3, ?4)
-                 ON CONFLICT(workspace_id) DO UPDATE SET team = ?2, project = ?3, label = ?4",
-                params![route.workspace_id, team, project, label],
+                "INSERT INTO linear_routes (workspace_id, team, project, label, organization)
+                 VALUES (?1, ?2, ?3, ?4, ?5)
+                 ON CONFLICT(workspace_id) DO UPDATE SET team = ?2, project = ?3, label = ?4,
+                    organization = ?5",
+                params![route.workspace_id, team, project, label, organization],
             )?;
         }
         Ok(())
@@ -1331,7 +1336,8 @@ impl Store {
     }
 }
 
-const LINEAR_ROUTE_SELECT: &str = "SELECT workspace_id, team, project, label FROM linear_routes";
+const LINEAR_ROUTE_SELECT: &str =
+    "SELECT workspace_id, team, project, label, organization FROM linear_routes";
 
 fn linear_route_from_row(row: &Row) -> rusqlite::Result<crate::linear::Route> {
     Ok(crate::linear::Route {
@@ -1339,6 +1345,7 @@ fn linear_route_from_row(row: &Row) -> rusqlite::Result<crate::linear::Route> {
         team: row.get(1)?,
         project: row.get(2)?,
         label: row.get(3)?,
+        organization: row.get(4)?,
     })
 }
 
@@ -1495,6 +1502,28 @@ mod tests {
             sources: BTreeSet::from(["cursor".to_string()]),
             ..Candidate::default()
         }
+    }
+
+    #[test]
+    fn a_linear_route_kept_before_linear_workspaces_still_reads() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("base.db");
+        let old = base_at_version(&path, 14);
+        old.execute_batch(
+            "INSERT INTO workspaces (id, key, name, updated_at) VALUES (1, '/w/a', 'a', 0);
+             INSERT INTO linear_routes (workspace_id, team) VALUES (1, 'ELO');",
+        )
+        .unwrap();
+        drop(old);
+        let store = Store::open(&path).unwrap();
+        let mut route = store.linear_route(1).unwrap().unwrap();
+        assert_eq!(route.team.as_deref(), Some("ELO"));
+        assert_eq!(route.organization, None);
+        // Linked to a whole Linear workspace: no team, and the row stays.
+        route.team = None;
+        route.organization = Some("org-atelier".into());
+        store.set_linear_route(&route).unwrap();
+        assert_eq!(store.linear_route(1).unwrap().unwrap(), route);
     }
 
     #[test]

@@ -62,7 +62,11 @@ impl Provider {
     /// What the key is used for, and what leaves the machine with it.
     pub fn purpose(self) -> &'static str {
         match self {
-            Provider::Linear => tr!("Issues au label claude."),
+            Provider::Linear => {
+                tr!(
+                    "Issues au label claude. Une clé ouvre un seul workspace Linear : une clé pour chacun."
+                )
+            }
             Provider::Anthropic => {
                 tr!(
                     "Claude Haiku pour le choix du projet. La demande et la liste des workspaces partent chez Anthropic ; avec « Réponse proposée », aussi la fin du message de Claude et les derniers messages envoyés à Claude ; avec « Relecture par Haiku », le texte dicté."
@@ -448,7 +452,11 @@ mod tests {
         assert_eq!(Provider::Linear.account(), "linear");
         assert_eq!(Provider::Anthropic.account(), "anthropic");
         assert_eq!(Provider::TypeSafe.account(), "typesafe");
-        assert_eq!(Provider::Linear.purpose(), "Issues au label claude.");
+        assert!(
+            Provider::Linear
+                .purpose()
+                .starts_with("Issues au label claude.")
+        );
         assert!(
             Provider::TypeSafe
                 .purpose()

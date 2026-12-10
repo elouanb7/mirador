@@ -212,6 +212,31 @@ pub fn date_words(date: chrono::NaiveDate) -> String {
     }
 }
 
+/// A date without its weekday: « 12 décembre », « 1er mars 2027 » when it is not this year's
+/// (English: "December 12", "March 1, 2027").
+pub fn date_in_year(date: chrono::NaiveDate, today: chrono::NaiveDate) -> String {
+    use crate::i18n::Language;
+    use chrono::Datelike;
+    let month = month_name(date.month0());
+    let day = date.day();
+    let year = Some(date.year()).filter(|year| *year != today.year());
+    match crate::i18n::current() {
+        Language::Fr => {
+            let day = if day == 1 {
+                "1er".into()
+            } else {
+                day.to_string()
+            };
+            let year = year.map(|y| format!(" {y}")).unwrap_or_default();
+            format!("{day} {month}{year}")
+        }
+        Language::En => {
+            let year = year.map(|y| format!(", {y}")).unwrap_or_default();
+            format!("{month} {day}{year}")
+        }
+    }
+}
+
 /// « lundi » (English: "Monday").
 pub fn weekday_name(day: chrono::Weekday) -> &'static str {
     match day {

@@ -9,6 +9,16 @@ extension AppModel {
     /// Linear's connection, for Intégrations: the core's last reading.
     var linearConnection: LinearKeyStatus? { linear.keyStatus }
 
+    var linearConnections: [LinearConnectionView] { linear.connections }
+
+    func removeLinearKey(_ id: String) async -> String? {
+        guard let core else { return nil }
+        let result = await Task.detached { Result { try core.removeLinearKey(id: id) } }.value
+        refresh()
+        if case .failure(let error) = result { return coreErrorMessage(error) }
+        return nil
+    }
+
     /// No network, no keychain on the core's side (it read the keys in the background once);
     /// off the main thread all the same.
     func loadEditors() async -> [EditorView] {

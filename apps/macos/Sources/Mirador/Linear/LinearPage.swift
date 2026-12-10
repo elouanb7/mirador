@@ -15,6 +15,8 @@ struct LinearActions {
     /// A pull request, or the issue, in the default browser.
     var openInBrowser: (String) -> Void = { _ in }
     var refresh: () -> Void = {}
+    /// Other filters, another order.
+    var show: (LinearShown) -> Void = { _ in }
     var openSettings: () -> Void = {}
 }
 
@@ -28,6 +30,7 @@ struct LinearPage<Web: View>: View {
     let workspaces: [WorkspaceView]
     var picks: [String: Int64] = [:]
     var launching: Set<String> = []
+    var shown = LinearShownPreference.everything
     var actions = LinearActions()
     @ViewBuilder var web: () -> Web
 
@@ -138,6 +141,7 @@ struct LinearPage<Web: View>: View {
             if let error = board.error {
                 LinearNotice(text: error)
             }
+            LinearFilterBar(board: board, shown: shown, onChange: actions.show)
             if layout == .list {
                 LinearList(board: board, workspaces: workspaces, picks: picks, launching: launching, actions: actions)
             } else {
@@ -271,11 +275,14 @@ struct LinearIssueCard: View {
             Rectangle().fill(Palette.line).frame(height: 1)
 
             VStack(alignment: .leading, spacing: 10) {
-                Text(issue.title)
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(Palette.ink)
-                    .lineLimit(3)
-                    .fixedSize(horizontal: false, vertical: true)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(issue.title)
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(Palette.ink)
+                        .lineLimit(3)
+                        .fixedSize(horizontal: false, vertical: true)
+                    LinearIssueFacts(issue: issue)
+                }
                 FlowLayout(spacing: Theme.Space.s2, lineSpacing: Theme.Space.s2) {
                     LinearWorkspaceChip(
                         issue: issue,
@@ -523,11 +530,14 @@ private struct LinearList: View {
     @ViewBuilder
     private func cells(of issue: LinearIssueView) -> some View {
                 CallsignCell(text: issue.identifier, width: 96)
-                Text(issue.title)
-                    .font(.system(size: 13))
-                    .foregroundStyle(Palette.ink)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(issue.title)
+                        .font(.system(size: 13))
+                        .foregroundStyle(Palette.ink)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    LinearIssueFacts(issue: issue)
+                }
                     .padding(.horizontal, Theme.Space.s4)
                     .frame(minWidth: 200, maxWidth: .infinity, alignment: .leading)
                     .layoutPriority(1)

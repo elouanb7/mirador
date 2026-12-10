@@ -28,6 +28,14 @@ final class LinearState {
     /// nil until the core has started.
     var board: LinearBoardView?
     var keyStatus: LinearKeyStatus?
+    /// One per key saved: the Linear workspaces read.
+    var connections: [LinearConnectionView] = []
+    /// The page's filters and order, kept between launches.
+    var shown: LinearShown = LinearShownPreference.read() {
+        didSet { LinearShownPreference.write(shown) }
+    }
+    /// Counts the core's answers: what a workspace is linked to is read again with each.
+    private(set) var revision = 0
     var layout: LinearLayout = .board
     /// Issue id → workspace chosen by the user, for the issues no workspace took.
     var picks: [String: Int64] = [:]
@@ -35,6 +43,8 @@ final class LinearState {
     var launching: Set<String> = []
 
     @ObservationIgnored private var page: WebPage?
+
+    func coreAnswered() { revision += 1 }
 
     /// The embedded Linear, created on first use on linear.app, signed in with the user's own
     /// Linear session (the default website data store keeps it between launches).
@@ -107,16 +117,14 @@ protocol LinearModel: AnyObject {
 
     /// Reads Linear again in the background.
     func refreshLinear()
-    /// Checks the key with Linear, then saves it in the keychain. Returns the error to show,
-    /// nil when saved.
-    func saveLinearKey(_ key: String) async -> String?
-    func removeLinearKey()
+    /// The page's filters and order: the board is worked out again at once (no network).
+    func showLinear(_ shown: LinearShown)
     /// Puts the workspace's editor window in front, opens it with the prompt filled in, moves
     /// the issue to « In Progress ». Returns the sentence to show, nil on failure (the error goes
     /// to the window's toast).
     func launchLinearIssue(_ issueId: String, in workspaceId: Int64) async -> String?
-    /// The issue open in the embedded Linear, read from Linear when it is not on the board.
-    func linearIssue(identifier: String) async -> LinearIssueView?
+    /// The issue of a page of the embedded Linear, read from Linear when it is not on the board.
+    func linearIssue(address: String) async -> LinearIssueView?
     func linearWorkspaceSettings(_ workspaceId: Int64) -> LinearWorkspaceSettings?
     func setLinearWorkspaceSettings(_ settings: LinearWorkspaceSettings)
     func openSession(_ sessionId: String) async
@@ -127,10 +135,19 @@ extension AppModel: LinearModel {
     /// (no network here).
     func reloadLinear() {
         guard let core else { return }
-        if let board = try? core.linearBoard() {
+        if let board = try? core.linearBoard(shown: linear.shown) {
             linear.board = board
         }
         linear.keyStatus = core.linearKeyStatus()
+        linear.connections = core.linearConnections()
+        linear.coreAnswered()
+    }
+
+    func showLinear(_ shown: LinearShown) {
+        linear.shown = shown
+        if let board = try? core?.linearBoard(shown: shown) {
+            linear.board = board
+        }
     }
 
     func refreshLinear() {
@@ -142,21 +159,6 @@ extension AppModel: LinearModel {
         core?.setLinearWindowOpen(open: open)
     }
 
-    func saveLinearKey(_ key: String) async -> String? {
-        guard let core else { return tr("Le cœur de Mirador n’a pas démarré.") }
-        let result = await Task.detached { Result { try core.saveLinearKey(key: key) } }.value
-        reloadLinear()
-        switch result {
-        case .success: return nil
-        case .failure(let error): return coreErrorMessage(error)
-        }
-    }
-
-    /// The keychain may ask the user first: off the main thread.
-    func removeLinearKey() {
-        Task { await background { try $0.removeLinearKey() } }
-    }
-
     func launchLinearIssue(_ issueId: String, in workspaceId: Int64) async -> String? {
         raiseEditorWindow(ofWorkspace: workspaceId)
         let message = LaunchMessage()
@@ -166,9 +168,9 @@ extension AppModel: LinearModel {
         return message.value
     }
 
-    func linearIssue(identifier: String) async -> LinearIssueView? {
+    func linearIssue(address: String) async -> LinearIssueView? {
         guard let core else { return nil }
-        return await Task.detached { (try? core.linearIssue(identifier: identifier)) ?? nil }.value
+        return await Task.detached { (try? core.linearIssue(address: address)) ?? nil }.value
     }
 
     func linearWorkspaceSettings(_ workspaceId: Int64) -> LinearWorkspaceSettings? {
@@ -178,8 +180,8 @@ extension AppModel: LinearModel {
     func setLinearWorkspaceSettings(_ settings: LinearWorkspaceSettings) {
         send {
             try $0.setLinearWorkspaceSettings(
-                workspaceId: settings.workspaceId, team: settings.team, project: settings.project,
-                label: settings.label)
+                workspaceId: settings.workspaceId, organization: settings.organization,
+                team: settings.team, project: settings.project, label: settings.label)
         }
     }
 }

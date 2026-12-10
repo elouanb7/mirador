@@ -149,7 +149,7 @@ impl MiradorCore {
     pub fn remove_api_key(&self, kind: ApiKeyKind) -> Result<(), CoreError> {
         let provider = provider(kind);
         if provider == Provider::Linear {
-            return self.remove_linear_key();
+            return self.linear().remove_keys().map_err(failed);
         }
         self.api_key_service().remove(provider).map_err(failed)?;
         if let Some(step) = step(provider) {

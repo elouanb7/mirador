@@ -1,13 +1,15 @@
-//! Linear (V1.1), as Swift sees it: the board in words ready to draw, the key, « Lancer avec
-//! Claude », each workspace's team and project. The work is in `mirador_core::linear`; this
-//! file only crosses the bridge.
+//! Linear (V1.1), as Swift sees it: the board in words ready to draw, its filters and order, the
+//! keys (one per Linear workspace), « Lancer avec Claude », what each workspace is linked to.
+//! The work is in `mirador_core::linear`; this file only crosses the bridge.
 
 use super::{CoreError, MiradorCore, SessionState, WorkspaceChoice, failed, open_then_link, state};
 use mirador_core::launcher;
 use mirador_core::linear::api::HttpTransport;
-use mirador_core::linear::board::{self, Board, Card, Column};
+use mirador_core::linear::board::{self, Board, Card, Column, Shown};
+use mirador_core::linear::choices::LinkSettings;
+use mirador_core::linear::filter::{Facet, FacetKind, Filter, Sort};
 use mirador_core::linear::secret::Keychain;
-use mirador_core::linear::service::{KeyState, KeyStatus};
+use mirador_core::linear::service::{ConnectionView, KeyState, KeyStatus};
 use mirador_core::linear::{self, LinearService, Route};
 use mirador_core::model::Workspace;
 use mirador_core::util::now_ms;
@@ -52,8 +54,76 @@ pub struct LinearIssueView {
     /// « À lancer ».
     pub status_label: Option<String>,
     pub pull_request_url: Option<String>,
+    /// « Produit ».
+    pub team_name: String,
+    /// Its Linear workspace, when several are read.
+    pub organization_name: Option<String>,
+    /// « Urgente », « Haute », « Moyenne », « Basse ».
+    pub priority_label: Option<String>,
+    pub urgent: bool,
+    /// « Pour le 12 décembre », « En retard, 3 décembre ».
+    pub due_label: Option<String>,
+    pub overdue: bool,
     /// « Lancer avec Claude » is offered.
     pub can_launch: bool,
+}
+
+/// The page's order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, uniffi::Enum)]
+pub enum LinearSort {
+    Updated,
+    Priority,
+    DueDate,
+    Team,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct LinearSortOption {
+    pub sort: LinearSort,
+    /// « Dernière modification ».
+    pub title: String,
+}
+
+/// What the user chose to see: the options' ids, as the board gave them; empty lists: all.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct LinearShown {
+    pub organizations: Vec<String>,
+    pub teams: Vec<String>,
+    pub projects: Vec<String>,
+    pub sort: LinearSort,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, uniffi::Enum)]
+pub enum LinearFacetKind {
+    /// The Linear workspaces, when several are read.
+    Organization,
+    Team,
+    Project,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct LinearFacetOption {
+    pub id: String,
+    /// « Produit », « Portail client », « Sans projet ».
+    pub title: String,
+    /// A team's key, « ELO ».
+    pub detail: Option<String>,
+    /// Its Linear workspace, when several are read: a title over its options.
+    pub section: Option<String>,
+    pub count: u32,
+    pub selected: bool,
+}
+
+/// A filter of the page, several choices at once.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct LinearFacet {
+    pub kind: LinearFacetKind,
+    /// « Équipe ».
+    pub title: String,
+    /// On its button: « Toutes les équipes », « Produit », « 2 équipes ».
+    pub label: String,
+    pub active: bool,
+    pub options: Vec<LinearFacetOption>,
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
@@ -77,8 +147,13 @@ pub struct LinearBoardView {
     pub syncing: bool,
     /// Always three: « À lancer », « Avec Claude », « En review ».
     pub columns: Vec<LinearColumnView>,
-    /// For the sidebar.
+    /// For the sidebar: whatever the filters.
     pub to_launch_count: u32,
+    /// The filters worth showing, Linear workspaces first.
+    pub facets: Vec<LinearFacet>,
+    pub sorts: Vec<LinearSortOption>,
+    /// « 3 issues masquées », by the filters.
+    pub hidden_label: Option<String>,
     /// Without a key: « Aucune clé Linear enregistrée. » and where to save one.
     pub empty_title: String,
     pub empty_message: String,
@@ -96,33 +171,80 @@ pub enum LinearKeyState {
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct LinearKeyStatus {
     pub state: LinearKeyState,
-    /// « Aucune clé enregistrée. », « Clé enregistrée pour Elouan. »
+    /// « Aucune clé enregistrée. », « Connecté à Atelier Nord et Studio Bleu. »
+    pub label: String,
+    /// The last readings' failure.
+    pub error: Option<String>,
+}
+
+/// A Linear workspace and its key, in « Réglages › Clés API ».
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct LinearConnectionView {
+    /// For `remove_linear_key`.
+    pub id: String,
+    /// « Atelier Nord ».
+    pub name: String,
+    /// « Clé enregistrée pour Elouan. »
     pub label: String,
     /// The last reading's failure.
     pub error: Option<String>,
+}
+
+/// A choice of « Relié à »: a Linear workspace, or one of its teams.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct LinearLinkOption {
+    pub organization: String,
+    /// The Linear workspace's name, over its choices.
+    pub section: String,
+    /// The team's key; empty: every team.
+    pub team: String,
+    /// « Toutes les équipes », « Produit (ELO) ».
+    pub title: String,
+    pub selected: bool,
+}
+
+/// A choice of « Projet ».
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct LinearProjectOption {
+    pub organization: String,
+    pub section: String,
+    pub name: String,
+    pub selected: bool,
 }
 
 /// A workspace's Linear settings, on its page.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct LinearWorkspaceSettings {
     pub workspace_id: i64,
-    /// Team key (« ELO ») or name; empty: `mirador.json`'s.
+    /// The Linear workspace's id; empty: none chosen.
+    pub organization: String,
+    /// The team's key; empty: every team, or none chosen.
     pub team: String,
-    /// Project name; empty: none.
+    /// The project's name; empty: every project.
     pub project: String,
     /// Empty: `mirador.json`'s, else « claude ».
     pub label: String,
-    /// What applies when the field is empty: « JAL (mirador.json) », « Clé de l'équipe ».
-    pub team_placeholder: String,
-    pub project_placeholder: String,
+    /// « Atelier Nord, Produit (ELO) », « ELO (mirador.json) », « Rien ».
+    pub link_label: String,
+    /// The user linked it: « Délier » is offered.
+    pub linked: bool,
+    pub links: Vec<LinearLinkOption>,
+    /// « Portail client », « Tous les projets ».
+    pub project_label: String,
+    pub projects: Vec<LinearProjectOption>,
+    /// What applies while the field is empty: « claude », « ia (mirador.json) ».
     pub label_placeholder: String,
 }
 
 #[uniffi::export]
 impl MiradorCore {
-    /// The Linear page, from the last reading. No network: call it with the rest of the state.
-    pub fn linear_board(&self) -> Result<LinearBoardView, CoreError> {
-        let board = self.linear().board(now_ms()).map_err(failed)?;
+    /// The Linear page, from the last readings, filtered and in order. No network: call it with
+    /// the rest of the state, and at each change of filter.
+    pub fn linear_board(&self, shown: LinearShown) -> Result<LinearBoardView, CoreError> {
+        let board = self
+            .linear()
+            .board(&shown_of(shown), now_ms())
+            .map_err(failed)?;
         let workspaces = self.registry()?;
         Ok(board_view(board, &workspaces))
     }
@@ -131,15 +253,25 @@ impl MiradorCore {
         key_status_view(self.linear().key_status())
     }
 
-    /// Checks the key with Linear, then saves it in the keychain; returns « Clé enregistrée
-    /// pour Elouan. ». Waits for Linear: call it off the main thread.
+    /// The Linear workspaces whose key is saved, in the order they were added.
+    pub fn linear_connections(&self) -> Vec<LinearConnectionView> {
+        self.linear()
+            .connections()
+            .into_iter()
+            .map(connection_view)
+            .collect()
+    }
+
+    /// Checks the key with Linear, then saves it in the keychain next to those of the other
+    /// Linear workspaces (it replaces the key of its own); returns « Connecté à Atelier Nord. ».
+    /// Waits for Linear: call it off the main thread.
     pub fn save_linear_key(&self, key: String) -> Result<String, CoreError> {
         self.linear().save_key(&key).map_err(failed)
     }
 
-    /// « Retirer la clé ».
-    pub fn remove_linear_key(&self) -> Result<(), CoreError> {
-        self.linear().remove_key().map_err(failed)
+    /// « Retirer » on a Linear workspace (`LinearConnectionView::id`).
+    pub fn remove_linear_key(&self, id: String) -> Result<(), CoreError> {
+        self.linear().remove_key(&id).map_err(failed)
     }
 
     /// « Actualiser »: Linear is read again in the background; the listener is told.
@@ -178,13 +310,16 @@ impl MiradorCore {
             .map_err(failed)
     }
 
-    /// The issue open in the embedded Linear (« ELO-142 », from `linear_issue_identifier`),
-    /// read from Linear when it is not on the board. `None` without a key or for an issue
-    /// Linear does not show. May wait for Linear: call it off the main thread.
-    pub fn linear_issue(&self, identifier: String) -> Result<Option<LinearIssueView>, CoreError> {
+    /// The issue of a page of the embedded Linear (its address), read from Linear when it is not
+    /// on the board. `None` without a key for its Linear workspace or for an issue Linear does
+    /// not show. May wait for Linear: call it off the main thread.
+    pub fn linear_issue(&self, address: String) -> Result<Option<LinearIssueView>, CoreError> {
+        let Some(page) = linear::issue_address(&address) else {
+            return Ok(None);
+        };
         let card = self
             .linear()
-            .issue_card(&identifier, now_ms())
+            .issue_card(&page.identifier, Some(&page.url_key), now_ms())
             .map_err(failed)?;
         let workspaces = self.registry()?;
         Ok(card.map(|card| issue_view(card, &workspaces)))
@@ -194,20 +329,18 @@ impl MiradorCore {
         &self,
         workspace_id: i64,
     ) -> Result<LinearWorkspaceSettings, CoreError> {
-        let route = self.linear().route(workspace_id).map_err(failed)?;
-        let workspace = self
-            .handle
-            .all_workspaces()
-            .map_err(failed)?
-            .into_iter()
-            .find(|w| w.id == workspace_id);
-        Ok(workspace_settings_view(route, workspace.as_ref()))
+        self.linear()
+            .link_settings(workspace_id)
+            .map(settings_view)
+            .map_err(failed)
     }
 
-    /// Saves a workspace's Linear team, project and label (empty: cleared). The listener is told.
+    /// Links a workspace to a Linear workspace, a team, a project, and sets its label (empty:
+    /// cleared). The listener is told.
     pub fn set_linear_workspace_settings(
         &self,
         workspace_id: i64,
+        organization: String,
         team: String,
         project: String,
         label: String,
@@ -216,6 +349,7 @@ impl MiradorCore {
         self.linear()
             .set_route(&Route {
                 workspace_id,
+                organization: some(organization),
                 team: some(team),
                 project: some(project),
                 label: some(label),
@@ -228,11 +362,11 @@ impl MiradorCore {
 /// `None` for any other address.
 #[uniffi::export]
 pub fn linear_issue_identifier(url: String) -> Option<String> {
-    linear::issue_identifier_from_url(&url)
+    linear::issue_address(&url).map(|page| page.identifier)
 }
 
 impl MiradorCore {
-    fn linear(&self) -> Arc<LinearService> {
+    pub(crate) fn linear(&self) -> Arc<LinearService> {
         SERVICE
             .get_or_init(|| {
                 let service = LinearService::new(
@@ -252,6 +386,68 @@ fn column(column: Column) -> LinearColumn {
         Column::ToLaunch => LinearColumn::ToLaunch,
         Column::WithClaude => LinearColumn::WithClaude,
         Column::InReview => LinearColumn::InReview,
+    }
+}
+
+fn shown_of(shown: LinearShown) -> Shown {
+    Shown {
+        filter: Filter {
+            organizations: shown.organizations,
+            teams: shown.teams,
+            projects: shown.projects,
+        },
+        sort: match shown.sort {
+            LinearSort::Updated => Sort::Updated,
+            LinearSort::Priority => Sort::Priority,
+            LinearSort::DueDate => Sort::DueDate,
+            LinearSort::Team => Sort::Team,
+        },
+    }
+}
+
+fn sort_view(sort: Sort) -> LinearSortOption {
+    LinearSortOption {
+        sort: match sort {
+            Sort::Updated => LinearSort::Updated,
+            Sort::Priority => LinearSort::Priority,
+            Sort::DueDate => LinearSort::DueDate,
+            Sort::Team => LinearSort::Team,
+        },
+        title: sort.title().to_string(),
+    }
+}
+
+fn facet_view(facet: Facet) -> LinearFacet {
+    LinearFacet {
+        kind: match facet.kind {
+            FacetKind::Organization => LinearFacetKind::Organization,
+            FacetKind::Team => LinearFacetKind::Team,
+            FacetKind::Project => LinearFacetKind::Project,
+        },
+        title: facet.title,
+        label: facet.label,
+        active: facet.active,
+        options: facet
+            .options
+            .into_iter()
+            .map(|o| LinearFacetOption {
+                id: o.id,
+                title: o.title,
+                detail: o.detail,
+                section: o.section,
+                count: o.count as u32,
+                selected: o.selected,
+            })
+            .collect(),
+    }
+}
+
+fn connection_view(connection: ConnectionView) -> LinearConnectionView {
+    LinearConnectionView {
+        id: connection.id,
+        name: connection.name,
+        label: connection.label,
+        error: connection.error,
     }
 }
 
@@ -280,6 +476,12 @@ fn issue_view(card: Card, workspaces: &[Workspace]) -> LinearIssueView {
         session_state: card.session_state.map(state),
         status_label: card.status_label,
         pull_request_url: card.pull_request_url,
+        team_name: card.team_name,
+        organization_name: card.organization_name,
+        priority_label: card.priority_label,
+        urgent: card.urgent,
+        due_label: card.due_label,
+        overdue: card.overdue,
         can_launch: card.can_launch,
     }
 }
@@ -291,6 +493,9 @@ fn board_view(board: Board, workspaces: &[Workspace]) -> LinearBoardView {
         error: board.error,
         syncing: board.syncing,
         to_launch_count: board.to_launch as u32,
+        facets: board.facets.into_iter().map(facet_view).collect(),
+        sorts: Sort::ALL.into_iter().map(sort_view).collect(),
+        hidden_label: board.hidden_label,
         columns: board
             .columns
             .into_iter()
@@ -322,23 +527,38 @@ fn key_status_view(status: KeyStatus) -> LinearKeyStatus {
     }
 }
 
-fn workspace_settings_view(route: Route, workspace: Option<&Workspace>) -> LinearWorkspaceSettings {
-    let manifest = |value: Option<&String>| {
-        value
-            .map(|v| v.trim().to_string())
-            .filter(|v| !v.is_empty())
-            .map(|v| format!("{v} (mirador.json)"))
-    };
+fn settings_view(settings: LinkSettings) -> LinearWorkspaceSettings {
     LinearWorkspaceSettings {
-        workspace_id: route.workspace_id,
-        team: route.team.unwrap_or_default(),
-        project: route.project.unwrap_or_default(),
-        label: route.label.unwrap_or_default(),
-        team_placeholder: manifest(workspace.and_then(|w| w.linear_team.as_ref()))
-            .unwrap_or_else(|| mirador_core::tr!("Clé de l'équipe, ELO par exemple").to_string()),
-        project_placeholder: mirador_core::tr!("Nom du projet Linear").to_string(),
-        label_placeholder: manifest(workspace.and_then(|w| w.linear_label.as_ref()))
-            .unwrap_or_else(|| linear::DEFAULT_LABEL.to_string()),
+        workspace_id: settings.route.workspace_id,
+        organization: settings.route.organization.unwrap_or_default(),
+        team: settings.route.team.unwrap_or_default(),
+        project: settings.route.project.unwrap_or_default(),
+        label: settings.route.label.unwrap_or_default(),
+        link_label: settings.link_label,
+        linked: settings.linked,
+        links: settings
+            .links
+            .into_iter()
+            .map(|l| LinearLinkOption {
+                organization: l.organization,
+                section: l.section,
+                team: l.team.unwrap_or_default(),
+                title: l.title,
+                selected: l.selected,
+            })
+            .collect(),
+        project_label: settings.project_label,
+        projects: settings
+            .projects
+            .into_iter()
+            .map(|p| LinearProjectOption {
+                organization: p.organization,
+                section: p.section,
+                name: p.name,
+                selected: p.selected,
+            })
+            .collect(),
+        label_placeholder: settings.label_placeholder,
     }
 }
 
@@ -385,6 +605,12 @@ mod tests {
             session_state: Some(model::SessionState::Waiting),
             status_label: Some("En attente".into()),
             pull_request_url: None,
+            team_name: "Elouan".into(),
+            organization_name: Some("Atelier Nord".into()),
+            priority_label: Some("Urgente".into()),
+            urgent: true,
+            due_label: None,
+            overdue: false,
             can_launch: false,
         }
     }
@@ -410,37 +636,27 @@ mod tests {
                 cards: vec![card()],
             }],
             to_launch: 0,
+            facets: vec![],
+            hidden_label: None,
         };
         let view = board_view(board, &workspaces);
         assert_eq!(view.columns[0].issues[0].identifier, "ELO-142");
         assert_eq!(view.empty_title, "Aucune clé Linear enregistrée.");
+        assert_eq!(view.sorts[0].title, "Dernière modification");
     }
 
     #[test]
-    fn workspace_settings_show_what_applies() {
+    fn workspace_settings_cross_the_bridge() {
         let w = workspace(1, "Portail");
-        let empty = workspace_settings_view(
-            Route {
-                workspace_id: 1,
-                ..Route::default()
-            },
-            Some(&w),
-        );
-        assert_eq!(empty.team, "");
-        assert_eq!(empty.team_placeholder, "JAL (mirador.json)");
-        assert_eq!(empty.label_placeholder, "claude");
-        let set = workspace_settings_view(
-            Route {
-                workspace_id: 1,
-                team: Some("ELO".into()),
-                project: Some("Portail client".into()),
-                label: None,
-            },
-            None,
-        );
-        assert_eq!(set.team, "ELO");
-        assert_eq!(set.project, "Portail client");
-        assert_eq!(set.team_placeholder, "Clé de l'équipe, ELO par exemple");
+        let route = Route {
+            workspace_id: 1,
+            ..Route::default()
+        };
+        let view = settings_view(linear::choices::settings(route, Some(&w), &[]));
+        assert_eq!((view.workspace_id, view.team.as_str()), (1, ""));
+        assert_eq!(view.link_label, "JAL (mirador.json)");
+        assert_eq!(view.label_placeholder, "claude");
+        assert!(!view.linked && view.links.is_empty());
     }
 
     #[test]

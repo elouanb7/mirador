@@ -15,26 +15,33 @@ enum LinearSamples {
         }
         let toLaunch = [
             issue("POR-142", "Ajouter le scope studio au portail", "Todo", .toLaunch,
-                  workspace: 1, name: name(1), route: "Projet Portail client"),
+                  workspace: 1, name: name(1), route: "Projet Portail client",
+                  team: "Portail", priority: "Urgente", due: "En retard, 3 décembre", overdue: true),
             issue("MIR-151", "Afficher la version de l’app dans le pied de page", "Backlog", .toLaunch,
-                  route: "Workspace à choisir", choices: [8, 1].compactMap(choice)),
+                  route: "Workspace à choisir", choices: [8, 1].compactMap(choice),
+                  team: "Mirador", organization: "Elouan"),
             issue("COM-31", "Arrondir les commissions au centime près", "Todo", .toLaunch,
-                  workspace: 3, name: name(3), route: "Équipe COM"),
+                  workspace: 3, name: name(3), route: "Équipe COM",
+                  team: "Commissions", priority: "Haute", due: "Pour le 12 décembre"),
         ]
         let withClaude = [
             issue("BOR-143", "Export USB des réponses de la borne", "In Progress", .withClaude,
                   workspace: 2, name: name(2), route: "Lancée depuis Mirador",
-                  session: "s5", state: .waiting, status: "En attente"),
+                  session: "s5", state: .waiting, status: "En attente",
+                  team: "Bornes", priority: "Moyenne"),
             issue("FLO-9", "Importer le parc véhicules depuis le CSV", "In Progress", .withClaude,
                   workspace: 4, name: name(4), route: "Lancée depuis Mirador",
-                  session: "s8", state: .running, status: "En cours"),
+                  session: "s8", state: .running, status: "En cours",
+                  team: "Flotte", due: "Pour demain"),
             issue("MIR-12", "Résumé des sessions dans l’encoche", "In Progress", .withClaude,
-                  workspace: 8, name: name(8), route: "Lancée depuis Mirador", status: "Session attendue"),
+                  workspace: 8, name: name(8), route: "Lancée depuis Mirador", status: "Session attendue",
+                  team: "Mirador", organization: "Elouan", priority: "Basse"),
         ]
         let inReview = [
             issue("POR-128", "Refresh token OIDC du studio", "In Review", .inReview,
                   workspace: 1, name: name(1), route: "Équipe POR", status: "PR #214 à relire",
-                  pullRequest: "https://github.com/atelier/portail/pull/214"),
+                  pullRequest: "https://github.com/atelier/portail/pull/214",
+                  team: "Portail"),
         ]
         return LinearBoardView(
             connected: true,
@@ -47,9 +54,70 @@ enum LinearSamples {
                 LinearColumnView(column: .inReview, title: "En review", emptyLabel: "Aucune issue en review.", issues: inReview),
             ],
             toLaunchCount: toLaunchCount,
+            facets: facets,
+            sorts: sorts,
+            hiddenLabel: nil,
             emptyTitle: noKeyTitle,
             emptyMessage: noKeyMessage
         )
+    }
+
+    static let sorts = [
+        LinearSortOption(sort: .updated, title: "Dernière modification"),
+        LinearSortOption(sort: .priority, title: "Priorité"),
+        LinearSortOption(sort: .dueDate, title: "Échéance"),
+        LinearSortOption(sort: .team, title: "Équipe"),
+    ]
+
+    /// Two Linear workspaces, nothing chosen.
+    static let facets = [
+        LinearFacet(
+            kind: .organization, title: "Workspace Linear", label: "Tous les workspaces Linear", active: false,
+            options: [
+                option("org-atelier", "Atelier Nord", count: 5),
+                option("org-elouan", "Elouan", count: 2),
+            ]),
+        LinearFacet(kind: .team, title: "Équipe", label: "Toutes les équipes", active: false, options: teams(selected: [])),
+        LinearFacet(
+            kind: .project, title: "Projet", label: "Tous les projets", active: false,
+            options: [
+                option("p1", "Portail client", section: "Atelier Nord", count: 2),
+                option("none", "Sans projet", count: 5),
+            ]),
+    ]
+
+    static func teams(selected: Set<String>) -> [LinearFacetOption] {
+        [
+            option("t1", "Bornes", detail: "BOR", section: "Atelier Nord", count: 1, selected: selected),
+            option("t2", "Commissions", detail: "COM", section: "Atelier Nord", count: 1, selected: selected),
+            option("t3", "Flotte", detail: "FLO", section: "Atelier Nord", count: 1, selected: selected),
+            option("t4", "Portail", detail: "POR", section: "Atelier Nord", count: 2, selected: selected),
+            option("t5", "Mirador", detail: "MIR", section: "Elouan", count: 2, selected: selected),
+        ]
+    }
+
+    private static func option(
+        _ id: String, _ title: String, detail: String? = nil, section: String? = nil, count: UInt32,
+        selected: Set<String> = []
+    ) -> LinearFacetOption {
+        LinearFacetOption(
+            id: id, title: title, detail: detail, section: section, count: count, selected: selected.contains(id))
+    }
+
+    /// « Portail » and « Commissions » chosen: the others are hidden.
+    static func filteredBoard(workspaces: [WorkspaceView]) -> LinearBoardView {
+        var board = board(workspaces: workspaces)
+        board.facets[1].active = true
+        board.facets[1].label = "2 équipes"
+        board.facets[1].options = teams(selected: ["t2", "t4"])
+        board.columns = board.columns.map { column in
+            var column = column
+            column.issues = column.issues.filter { ["POR-142", "COM-31", "POR-128"].contains($0.identifier) }
+            column.emptyLabel = "Aucune issue avec ces filtres."
+            return column
+        }
+        board.hiddenLabel = "4 issues masquées"
+        return board
     }
 
     /// Linear could not be read: the last issues stay, with the sentence. Nothing in review.
@@ -71,23 +139,37 @@ enum LinearSamples {
         syncing: false,
         columns: [],
         toLaunchCount: 0,
+        facets: [],
+        sorts: sorts,
+        hiddenLabel: nil,
         emptyTitle: noKeyTitle,
         emptyMessage: noKeyMessage
     )
 
     static let keyAbsent = LinearKeyStatus(state: .absent, label: "Aucune clé enregistrée.", error: nil)
-    static let keyPresent = LinearKeyStatus(state: .present, label: "Clé enregistrée pour Camille.", error: nil)
+    static let keyPresent = LinearKeyStatus(state: .present, label: "Connecté à Atelier Nord et Elouan.", error: nil)
     static let keyRefused = LinearKeyStatus(
-        state: .present, label: "Clé enregistrée pour Camille.",
-        error: "Clé Linear refusée : une autre clé s'enregistre dans Réglages › Clés API.")
+        state: .present, label: "Connecté à Atelier Nord et Elouan.",
+        error: "Elouan : Clé Linear refusée : une autre clé s'enregistre dans Réglages › Clés API.")
+
+    static let connections = [
+        LinearConnectionView(id: "org-atelier", name: "Atelier Nord", label: "Clé enregistrée pour Camille.", error: nil),
+        LinearConnectionView(
+            id: "org-elouan", name: "Elouan", label: "Clé enregistrée pour Camille.",
+            error: "Clé Linear refusée : une autre clé s'enregistre dans Réglages › Clés API."),
+    ]
 
     static let workspaceSettings = LinearWorkspaceSettings(
         workspaceId: 1,
-        team: "",
-        project: "Portail client",
+        organization: "org-atelier",
+        team: "POR",
+        project: "",
         label: "",
-        teamPlaceholder: "POR (mirador.json)",
-        projectPlaceholder: "Nom du projet Linear",
+        linkLabel: "Atelier Nord, Portail (POR)",
+        linked: true,
+        links: [],
+        projectLabel: "Tous les projets",
+        projects: [LinearProjectOption(organization: "org-atelier", section: "Atelier Nord", name: "Portail client", selected: false)],
         labelPlaceholder: "claude"
     )
 
@@ -103,7 +185,12 @@ enum LinearSamples {
         session: String? = nil,
         state sessionState: SessionState? = nil,
         status: String? = nil,
-        pullRequest: String? = nil
+        pullRequest: String? = nil,
+        team: String = "",
+        organization: String = "Atelier Nord",
+        priority: String? = nil,
+        due: String? = nil,
+        overdue: Bool = false
     ) -> LinearIssueView {
         LinearIssueView(
             id: "issue-\(identifier)",
@@ -120,6 +207,12 @@ enum LinearSamples {
             sessionState: sessionState,
             statusLabel: status,
             pullRequestUrl: pullRequest,
+            teamName: team,
+            organizationName: organization,
+            priorityLabel: priority,
+            urgent: priority == "Urgente",
+            dueLabel: due,
+            overdue: overdue,
             canLaunch: column == .toLaunch
         )
     }
@@ -166,8 +259,18 @@ struct LinearPartsSheet: View {
             }
             .frame(width: 680)
 
-            LinearWorkspaceFields(settings: LinearSamples.workspaceSettings)
-                .frame(width: 680)
+            HStack(alignment: .top, spacing: 24) {
+                LinearWorkspaceFields(settings: LinearSamples.workspaceSettings)
+                    .frame(width: 560)
+                LinearFacetList(
+                    facet: LinearFacet(
+                        kind: .team, title: "Équipe", label: "2 équipes", active: true,
+                        options: LinearSamples.teams(selected: ["t2", "t4"])),
+                    onToggle: { _ in }, onClear: {}
+                )
+                .background(RoundedRectangle(cornerRadius: Theme.Radius.lg, style: .continuous).fill(Palette.card))
+                .environment(\.drawsScrollsAsClips, true)
+            }
 
             ZStack(alignment: .bottom) {
                 FakeLinearPage()

@@ -47,6 +47,10 @@ protocol SettingsModel: AnyObject {
 
     /// Linear's connection, for Intégrations: the core's last reading, no network.
     var linearConnection: LinearKeyStatus? { get }
+    /// One per Linear workspace whose key is saved, for Clés API.
+    var linearConnections: [LinearConnectionView] { get }
+    /// Forgets the key of one Linear workspace. Returns the error to show, nil when removed.
+    func removeLinearKey(_ id: String) async -> String?
     /// Réglages › Clés API, in the core's words. Off the main thread: macOS may ask before the
     /// keychain answers.
     func apiKeys() async -> [ApiKeyView]
@@ -101,6 +105,8 @@ extension SettingsModel {
     func claudeUsageLabel() -> String? { nil }
     var addRules: AddRulesActions? { nil }
     func retryApiKey(_ kind: ApiKeyKind) async {}
+    var linearConnections: [LinearConnectionView] { [] }
+    func removeLinearKey(_ id: String) async -> String? { nil }
     func loadEditors() async -> [EditorView] { [] }
     func replySuggestionSetting() async -> ReplySuggestionSettingView? { nil }
     func dictationSetting() async -> DictationSettingView? { nil }
@@ -460,6 +466,12 @@ private struct SettingsContent: View {
                     onRetry: { kind in
                         await model.retryApiKey(kind)
                         await reloadCore()
+                    },
+                    linearConnections: model.linearConnections,
+                    onRemoveLinear: { id in
+                        let failure = await model.removeLinearKey(id)
+                        await reloadCore()
+                        return failure
                     },
                     previewErrors: page.preview?.keyErrors ?? [:],
                     previewEditors: page.preview?.keyEditors ?? [:]

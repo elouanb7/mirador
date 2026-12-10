@@ -32,6 +32,7 @@ struct LinearScreen: View {
             workspaces: model.workspaces,
             picks: state.picks,
             launching: state.launching,
+            shown: state.shown,
             actions: actions
         ) {
             LinearWebTab(
@@ -41,7 +42,7 @@ struct LinearScreen: View {
                 picks: state.picks,
                 launching: state.launching,
                 actions: actions,
-                lookup: { await model.linearIssue(identifier: $0) }
+                lookup: { await model.linearIssue(address: $0) }
             )
         }
     }
@@ -69,6 +70,7 @@ struct LinearScreen: View {
                 if let url = URL(string: url) { NSWorkspace.shared.open(url) }
             },
             refresh: { model.refreshLinear() },
+            show: { model.showLinear($0) },
             openSettings: onOpenSettings
         )
     }
@@ -85,7 +87,7 @@ struct LinearWebTab: View {
     let picks: [String: Int64]
     let launching: Set<String>
     let actions: LinearActions
-    /// The issue for an identifier (may read Linear).
+    /// The issue of a page, from its address (may read Linear).
     let lookup: (String) async -> LinearIssueView?
 
     @State private var issue: LinearIssueView?
@@ -127,7 +129,7 @@ struct LinearWebTab: View {
                     return
                 }
                 if issue?.identifier != identifier { issue = nil }
-                let found = await lookup(identifier)
+                let found = await lookup(address)
                 guard !Task.isCancelled else { return }
                 issue = found
             }

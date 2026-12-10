@@ -4,9 +4,15 @@
 //! them by workspace, and launches the session in the editor in one click. Claude, in the
 //! session, reads the issue itself through the Linear MCP: Mirador only fills the prompt.
 //!
+//! A key belongs to one Linear workspace (« organization » in its API): Mirador keeps one key per
+//! Linear workspace and reads them all.
+//!
 //! - [`api`]: the GraphQL client (`https://api.linear.app/graphql`, personal key).
-//! - [`secret`]: the key in the system's keychain.
-//! - [`routing`]: which workspace an issue goes to (project, then team, then title keywords).
+//! - [`secret`]: the key in the system's keychain; [`keys`]: several of them in that one item.
+//! - [`routing`]: which workspace an issue goes to (what the workspace is linked to: a project, a
+//!   team, a whole Linear workspace; then the title's keywords).
+//! - [`choices`]: what a workspace can be linked to, for its page.
+//! - [`filter`]: the page's filters and its order.
 //! - [`board`]: the three columns, in words ready to draw.
 //! - [`links`]: an issue launched from Mirador is linked to the session that starts for it.
 //! - [`service`]: the last issues read, the polling, the key, « Lancer avec Claude ».
@@ -16,6 +22,9 @@
 
 pub mod api;
 pub mod board;
+pub mod choices;
+pub mod filter;
+pub mod keys;
 pub mod links;
 pub mod routing;
 pub mod secret;
@@ -27,6 +36,16 @@ pub use service::LinearService;
 
 /// The label Mirador looks for when a workspace sets none.
 pub const DEFAULT_LABEL: &str = "claude";
+
+/// A Linear workspace (« organization » in Linear's API): the one a key belongs to.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Organization {
+    pub id: String,
+    /// « Atelier Nord ».
+    pub name: String,
+    /// « atelier-nord » in `https://linear.app/atelier-nord/…`.
+    pub url_key: String,
+}
 
 /// An issue as Mirador reads it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -45,6 +64,18 @@ pub struct Issue {
     pub labels: Vec<String>,
     /// Pull requests attached to the issue (GitHub, GitLab).
     pub pull_requests: Vec<PullRequest>,
+    /// Linear's scale: 1 urgent, 2 high, 3 medium, 4 low, 0 none.
+    #[serde(default)]
+    pub priority: u8,
+    /// « 2026-12-12 ».
+    #[serde(default)]
+    pub due_date: Option<String>,
+    /// ISO 8601, UTC: compared as text.
+    #[serde(default)]
+    pub updated_at: String,
+    /// The Linear workspace it was read in; `None` while its name is not known.
+    #[serde(default)]
+    pub organization: Option<Organization>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -105,13 +136,15 @@ impl PullRequest {
     }
 }
 
-/// What the user set for a workspace (Réglages of its page): the Linear team and project whose
-/// issues go to it, and its label. Empty fields fall back to `mirador.json`, then to
-/// [`DEFAULT_LABEL`].
+/// What the user linked a workspace to, on its page: a Linear workspace, or one of its teams,
+/// narrowed to a project or not; and its label. Nothing linked falls back to `mirador.json`'s
+/// team, no label to its label, then to [`DEFAULT_LABEL`].
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Route {
     pub workspace_id: i64,
-    /// Team key (« ELO ») or name.
+    /// The Linear workspace's id; `None`: any.
+    pub organization: Option<String>,
+    /// Team key (« ELO ») or name; `None`: every team.
     pub team: Option<String>,
     /// Project name or id.
     pub project: Option<String>,
@@ -130,29 +163,49 @@ pub struct Link {
 }
 
 /// What Mirador fills in the extension's prompt (cahier des charges, « Lancer avec Claude »):
-/// the user's message to Claude, in Mirador's language, the user's.
-pub fn launch_prompt(identifier: &str) -> String {
+/// the user's message to Claude, in Mirador's language, the user's. `url` when several Linear
+/// workspaces are read: two can both have an « ELO-142 », the address says which is meant.
+pub fn launch_prompt(identifier: &str, url: Option<&str>) -> String {
+    if let Some(url) = url {
+        return tr!(
+            "Prends l'issue {0} ({1}) avec le MCP Linear. Pose-moi tes questions avant de commencer.",
+            identifier,
+            url
+        );
+    }
     tr!(
         "Prends l'issue {0} avec le MCP Linear. Pose-moi tes questions avant de commencer.",
         identifier
     )
 }
 
+/// The issue a page of the Linear web app shows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IssueAddress {
+    /// The Linear workspace's [`Organization::url_key`]: two workspaces can both have an « ELO-142 ».
+    pub url_key: String,
+    /// « ELO-142 ».
+    pub identifier: String,
+}
+
 /// The issue an address of the Linear web app shows: `https://linear.app/<workspace>/issue/
-/// ELO-142/<slug>` gives « ELO-142 ». `None` for any other page.
-pub fn issue_identifier_from_url(address: &str) -> Option<String> {
+/// ELO-142/<slug>` gives « ELO-142 » in `<workspace>`. `None` for any other page.
+pub fn issue_address(address: &str) -> Option<IssueAddress> {
     let url = url::Url::parse(address.trim()).ok()?;
     let host = url.host_str()?;
     if host != "linear.app" && !host.ends_with(".linear.app") {
         return None;
     }
     let mut segments = url.path_segments()?;
-    segments.next()?; // the workspace's slug
+    let url_key = segments.next()?.to_string();
     if segments.next()? != "issue" {
         return None;
     }
     let identifier = segments.next()?;
-    is_identifier(identifier).then(|| identifier.to_uppercase())
+    is_identifier(identifier).then(|| IssueAddress {
+        url_key,
+        identifier: identifier.to_uppercase(),
+    })
 }
 
 /// « ELO-142 »: a team key (letters, then letters or digits), a dash, a number.
@@ -187,7 +240,13 @@ mod tests {
 
     #[test]
     fn reads_the_identifier_of_an_issue_page() {
-        let read = issue_identifier_from_url;
+        let read = |address: &str| issue_address(address).map(|a| a.identifier);
+        assert_eq!(
+            issue_address("https://linear.app/elouan/issue/ELO-142/titre")
+                .unwrap()
+                .url_key,
+            "elouan"
+        );
         assert_eq!(
             read("https://linear.app/elouan/issue/ELO-142/ajouter-le-scope-studio").as_deref(),
             Some("ELO-142")
@@ -215,7 +274,7 @@ mod tests {
         assert!(!is_identifier("1A-1"));
         assert!(!is_identifier("ELO-"));
         assert!(!is_identifier("ELO142"));
-        assert!(mentions(&launch_prompt("ELO-142"), "ELO-142"));
+        assert!(mentions(&launch_prompt("ELO-142", None), "ELO-142"));
         assert!(mentions("prends elo-142.", "ELO-142"));
         assert!(!mentions("Prends ELO-1420", "ELO-142"));
         assert!(!mentions("Prends XELO-142", "ELO-142"));
@@ -224,14 +283,20 @@ mod tests {
     #[test]
     fn the_prompt_names_the_issue_and_the_mcp() {
         assert_eq!(
-            launch_prompt("ELO-142"),
+            launch_prompt("ELO-142", None),
             "Prends l'issue ELO-142 avec le MCP Linear. Pose-moi tes questions avant de commencer."
         );
         // The user's message, in their language.
         assert_eq!(
-            crate::i18n::with_language(crate::i18n::Language::En, || launch_prompt("ELO-142")),
+            crate::i18n::with_language(crate::i18n::Language::En, || launch_prompt(
+                "ELO-142", None
+            )),
             "Take issue ELO-142 with the Linear MCP. Ask me your questions before you start."
         );
+        let url = "https://linear.app/atelier/issue/ELO-142/titre";
+        let prompt = launch_prompt("ELO-142", Some(url));
+        assert!(prompt.contains(url));
+        assert!(mentions(&prompt, "ELO-142"), "still links its session");
     }
 
     #[test]

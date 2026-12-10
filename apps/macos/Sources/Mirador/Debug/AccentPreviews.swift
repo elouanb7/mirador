@@ -191,6 +191,7 @@ private final class AccentSettingsModel: SettingsModel {
     func removeAllowRule(_ rule: AllowRuleView) {}
 
     var linearConnection: LinearKeyStatus? { LinearSamples.keyPresent }
+    var linearConnections: [LinearConnectionView] { LinearSamples.connections }
     func apiKeys() async -> [ApiKeyView] { SettingsSamples.keys }
     func saveApiKey(_ kind: ApiKeyKind, key: String) async -> String? { nil }
     func removeApiKey(_ kind: ApiKeyKind) async -> String? { nil }

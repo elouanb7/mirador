@@ -2,11 +2,13 @@
 //! (label, no session), « Avec Claude » (a session linked, or about to be), « En review » (a
 //! review state in Linear, or a pull request attached).
 
+use super::filter::{self, Facet, Filter, Sort, Source};
 use super::links::is_pending;
 use super::routing::{self, Target};
 use super::{Issue, Link};
 use crate::model::{Session, SessionState};
 use crate::present;
+use chrono::{NaiveDate, TimeZone};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Column {
@@ -70,6 +72,18 @@ pub struct Card {
     /// « In Review ». `None` in « À lancer » (the button is there).
     pub status_label: Option<String>,
     pub pull_request_url: Option<String>,
+    /// « Produit ».
+    pub team_name: String,
+    /// Its Linear workspace, « Atelier Nord », when several are read.
+    pub organization_name: Option<String>,
+    /// « Urgente », « Haute », « Moyenne », « Basse »; `None` without one.
+    pub priority_label: Option<String>,
+    /// « Urgente »: worth a stronger color.
+    pub urgent: bool,
+    /// « Pour le 12 décembre », « Pour demain », « En retard, 3 décembre »; `None` without a due
+    /// date, or once in review.
+    pub due_label: Option<String>,
+    pub overdue: bool,
     /// « Lancer avec Claude » is offered.
     pub can_launch: bool,
 }
@@ -103,6 +117,12 @@ pub fn card(
         }
     });
     let pull_request = issue.pull_requests.first();
+    let today = local_date(now);
+    let due: Option<NaiveDate> = issue
+        .due_date
+        .as_ref()
+        .filter(|_| column != Column::InReview)
+        .and_then(|d| d.parse().ok());
     let status_label = match column {
         Column::ToLaunch => None,
         Column::WithClaude => Some(match (session_state, link) {
@@ -136,7 +156,41 @@ pub fn card(
         session_state,
         status_label,
         pull_request_url: pull_request.map(|pr| pr.url.clone()),
+        team_name: issue.team.name.clone(),
+        organization_name: None,
+        priority_label: priority_label(issue.priority).map(str::to_string),
+        urgent: issue.priority == 1,
+        overdue: due.is_some_and(|due| due < today),
+        due_label: due.map(|due| due_words(due, today)),
         can_launch: column == Column::ToLaunch,
+    }
+}
+
+/// Linear's priorities; `None` without one.
+pub fn priority_label(priority: u8) -> Option<&'static str> {
+    match priority {
+        1 => Some(tr!("Urgente")),
+        2 => Some(tr!("Haute")),
+        3 => Some(tr!("Moyenne")),
+        4 => Some(tr!("Basse")),
+        _ => None,
+    }
+}
+
+fn local_date(at_ms: i64) -> NaiveDate {
+    chrono::Local
+        .timestamp_millis_opt(at_ms)
+        .single()
+        .map(|at| at.date_naive())
+        .unwrap_or_default()
+}
+
+fn due_words(due: NaiveDate, today: NaiveDate) -> String {
+    match (due - today).num_days() {
+        0 => tr!("Pour aujourd'hui").to_string(),
+        1 => tr!("Pour demain").to_string(),
+        days if days < 0 => tr!("En retard, {0}", present::date_in_year(due, today)),
+        _ => tr!("Pour le {0}", present::date_in_year(due, today)),
     }
 }
 
@@ -168,8 +222,31 @@ pub struct Board {
     pub error: Option<String>,
     pub syncing: bool,
     pub columns: Vec<ColumnView>,
-    /// For the sidebar.
+    /// For the sidebar: whatever the filters.
     pub to_launch: usize,
+    pub facets: Vec<Facet>,
+    /// « 3 issues masquées », by the filters; `None` when nothing is filtered out.
+    pub hidden_label: Option<String>,
+}
+
+/// What the page shows of the issues read, as the user chose it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Shown {
+    pub filter: Filter,
+    pub sort: Sort,
+}
+
+/// What a board is made of: the last readings, then Mirador's side.
+#[derive(Clone, Copy)]
+pub struct Input<'a> {
+    /// Every Linear workspace's, in any order.
+    pub issues: &'a [Issue],
+    /// The Linear workspaces read.
+    pub sources: &'a [Source],
+    pub targets: &'a [Target<'a>],
+    pub links: &'a [Link],
+    pub sessions: &'a [Session],
+    pub sync: &'a SyncInfo,
 }
 
 // Translated where shown ([`crate::i18n::translate`]).
@@ -178,34 +255,53 @@ pub const NO_KEY_HELP: &str = tr_key!(
     "La clé personnelle Linear s'enregistre dans Réglages › Clés API. Les issues au label « claude » s'affichent ensuite ici."
 );
 
-/// Visible issues only (a workspace takes the issues carrying its label), in Linear's order
-/// (most recently updated first).
-pub fn build(
-    issues: &[Issue],
-    targets: &[Target],
-    links: &[Link],
-    sessions: &[Session],
-    sync: &SyncInfo,
-    now: i64,
-) -> Board {
+/// Visible issues only (a workspace takes the issues carrying its label), filtered and in the
+/// order asked for.
+pub fn build(input: &Input, shown: &Shown, now: i64) -> Board {
+    let Input {
+        targets,
+        links,
+        sessions,
+        sync,
+        sources,
+        ..
+    } = *input;
     let labels = routing::labels(targets);
-    let cards: Vec<Card> = if sync.has_key {
-        issues
-            .iter()
-            .map(|issue| {
-                let link = links.iter().find(|l| l.issue_id == issue.id);
-                card(issue, targets, link, sessions, now)
-            })
-            .collect()
+    let mut issues = if sync.has_key {
+        input.issues.to_vec()
     } else {
         Vec::new()
     };
+    filter::sort(&mut issues, shown.sort);
+    let link_of = |issue: &Issue| links.iter().find(|l| l.issue_id == issue.id);
+    let to_launch = issues
+        .iter()
+        .filter(|i| column(i, link_of(i), now) == Column::ToLaunch)
+        .count();
+    let filtered = filter::apply(&issues, &shown.filter, sources);
+    let hidden = issues.len() - filtered.issues.len();
+    let cards: Vec<Card> = filtered
+        .issues
+        .iter()
+        .map(|issue| Card {
+            organization_name: issue
+                .organization
+                .as_ref()
+                .filter(|_| sources.len() > 1)
+                .map(|o| o.name.clone()),
+            ..card(issue, targets, link_of(issue), sessions, now)
+        })
+        .collect();
     let columns: Vec<ColumnView> = Column::ALL
         .iter()
         .map(|&column| ColumnView {
             column,
             title: column.title().to_string(),
-            empty_label: column.empty_label().to_string(),
+            empty_label: if hidden > 0 {
+                tr!("Aucune issue avec ces filtres.").to_string()
+            } else {
+                column.empty_label().to_string()
+            },
             cards: cards
                 .iter()
                 .filter(|c| c.column == column)
@@ -218,8 +314,11 @@ pub fn build(
         subtitle: subtitle(&labels, sync, now),
         error: sync.error.clone().filter(|_| sync.has_key),
         syncing: sync.syncing,
-        to_launch: columns[0].cards.len(),
+        to_launch,
         columns,
+        facets: filtered.facets,
+        hidden_label: (hidden > 0)
+            .then(|| trn!(hidden, "{0} issue masquée", "{0} issues masquées")),
     }
 }
 
@@ -287,6 +386,20 @@ mod tests {
         }
     }
 
+    /// Without filters, in Linear's order.
+    fn board(targets: &[Target], links: &[Link], sessions: &[Session], sync: &SyncInfo) -> Board {
+        let issues = issues();
+        let input = Input {
+            issues: &issues,
+            sources: &[],
+            targets,
+            links,
+            sessions,
+            sync,
+        };
+        build(&input, &Shown::default(), NOW)
+    }
+
     #[test]
     fn sorts_issues_into_three_columns() {
         let mut workspaces = registry();
@@ -304,7 +417,7 @@ mod tests {
             link("issue-stu-3", "STU-3", None, NOW - 60_000),
         ];
         let sessions = vec![session("s1", SessionState::Running)];
-        let board = build(&issues(), &targets, &links, &sessions, &sync(), NOW);
+        let board = board(&targets, &links, &sessions, &sync());
 
         let identifiers = |column: usize| -> Vec<&str> {
             board.columns[column]
@@ -357,6 +470,67 @@ mod tests {
     }
 
     #[test]
+    fn filters_hide_issues_but_not_the_count_to_launch() {
+        let workspaces = registry();
+        let targets = targets(&workspaces, &[]);
+        let issues = issues();
+        let sync = sync();
+        let input = Input {
+            issues: &issues,
+            sources: &[],
+            targets: &targets,
+            links: &[],
+            sessions: &[],
+            sync: &sync,
+        };
+        let shown = Shown {
+            filter: Filter {
+                teams: vec!["team-jal".into()],
+                ..Filter::default()
+            },
+            sort: Sort::Priority,
+        };
+        let board = build(&input, &shown, NOW);
+        assert!(board.columns[0].cards.is_empty());
+        assert_eq!(
+            board.columns[0].empty_label,
+            "Aucune issue avec ces filtres."
+        );
+        assert_eq!(board.columns[2].cards[0].identifier, "JAL-12");
+        assert_eq!(board.to_launch, 4);
+        assert_eq!(board.hidden_label.as_deref(), Some("4 issues masquées"));
+        let board = build(
+            &input,
+            &Shown {
+                sort: Sort::Priority,
+                ..Shown::default()
+            },
+            NOW,
+        );
+        assert_eq!(board.hidden_label, None);
+        let first = &board.columns[0].cards[0];
+        assert_eq!((first.identifier.as_str(), first.urgent), ("MIR-7", true));
+        assert_eq!(first.priority_label.as_deref(), Some("Urgente"));
+        assert_eq!(first.organization_name, None);
+    }
+
+    #[test]
+    fn due_dates_in_words() {
+        let day = |text: &str| text.parse::<NaiveDate>().unwrap();
+        let words = |due: &str| due_words(day(due), day("2026-12-10"));
+        assert_eq!(words("2026-12-10"), "Pour aujourd'hui");
+        assert_eq!(words("2026-12-11"), "Pour demain");
+        assert_eq!(words("2026-12-31"), "Pour le 31 décembre");
+        assert_eq!(words("2027-03-01"), "Pour le 1er mars 2027");
+        assert_eq!(words("2026-12-03"), "En retard, 3 décembre");
+        crate::i18n::with_language(crate::i18n::Language::En, || {
+            assert_eq!(words("2026-12-31"), "Due December 31");
+            assert_eq!(words("2027-03-01"), "Due March 1, 2027");
+            assert_eq!(words("2026-12-03"), "Overdue, December 3");
+        });
+    }
+
+    #[test]
     fn a_launch_never_sent_goes_back_to_launch() {
         let issues = issues();
         let issue = issues.iter().find(|i| i.identifier == "ELO-142").unwrap();
@@ -384,11 +558,11 @@ mod tests {
             ended_at: Some(NOW),
             ..session("s1", SessionState::Review)
         };
-        let board = build(&issues(), &targets, &links, &[ended], &sync(), NOW);
-        let card = &board.columns[1].cards[0];
+        let ended = board(&targets, &links, &[ended], &sync());
+        let card = &ended.columns[1].cards[0];
         assert_eq!(card.status_label.as_deref(), Some("Au repos"));
         // The session left the window of the last days: still linked.
-        let board = build(&issues(), &targets, &links, &[], &sync(), NOW);
+        let board = board(&targets, &links, &[], &sync());
         assert_eq!(
             board.columns[1].cards[0].status_label.as_deref(),
             Some(SESSION_LINKED)
@@ -399,8 +573,7 @@ mod tests {
     fn without_a_key_the_board_is_empty() {
         let workspaces = registry();
         let targets = targets(&workspaces, &[]);
-        let board = build(
-            &issues(),
+        let board = board(
             &targets,
             &[],
             &[],
@@ -408,7 +581,6 @@ mod tests {
                 error: Some("ancienne erreur".into()),
                 ..SyncInfo::default()
             },
-            NOW,
         );
         assert!(!board.connected);
         assert_eq!(board.subtitle, "Issues au label « claude ».");

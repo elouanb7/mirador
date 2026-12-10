@@ -14,6 +14,9 @@ struct ApiKeysTab: View {
     let onRemove: (ApiKeyKind) async -> String?
     /// « Réessayer » after macOS refused the keychain.
     var onRetry: (ApiKeyKind) async -> Void = { _ in }
+    /// The Linear workspaces whose key is saved: one key each.
+    var linearConnections: [LinearConnectionView] = []
+    var onRemoveLinear: (String) async -> String? = { _ in nil }
     /// Previews only: an error already under a row.
     var previewErrors: [ApiKeyKind: String] = [:]
     /// Previews only: editors already open.
@@ -30,6 +33,8 @@ struct ApiKeysTab: View {
                                 onSave: { await onSave(key.kind, $0) },
                                 onRemove: { await onRemove(key.kind) },
                                 onRetry: { await onRetry(key.kind) },
+                                connections: key.kind == .linear ? linearConnections : [],
+                                onRemoveConnection: onRemoveLinear,
                                 initialError: previewErrors[key.kind],
                                 previewEditor: previewEditors[key.kind]
                             )
@@ -60,6 +65,8 @@ struct ApiKeyEditorPreview {
 /// « Remplacer » and « Retirer » once saved, or « Réessayer » when macOS keeps it locked.
 /// « Ajouter la clé » and « Remplacer » open the editor under the words: a field to paste the
 /// key, « Annuler » and « Enregistrer ». A jump from another screen to a key not saved opens it too.
+/// Linear has a key per Linear workspace: each on its line with « Retirer », and « Ajouter une
+/// clé » stays.
 struct ApiKeyRow: View {
     let key: ApiKeyView
     /// Returns the error to show, nil when saved.
@@ -68,7 +75,11 @@ struct ApiKeyRow: View {
     let onRemove: () async -> String?
     /// macOS refused the keychain: asks it again.
     let onRetry: () async -> Void
+    /// Linear's workspaces; empty for the other services.
+    let connections: [LinearConnectionView]
+    let onRemoveConnection: (String) async -> String?
 
+    @State private var connectionToRemove: LinearConnectionView?
     @State private var isEditing: Bool
     @State private var text: String
     @State private var isBusy: Bool
@@ -86,6 +97,8 @@ struct ApiKeyRow: View {
         onSave: @escaping (String) async -> String?,
         onRemove: @escaping () async -> String?,
         onRetry: @escaping () async -> Void = {},
+        connections: [LinearConnectionView] = [],
+        onRemoveConnection: @escaping (String) async -> String? = { _ in nil },
         initialError: String? = nil,
         previewEditor: ApiKeyEditorPreview? = nil
     ) {
@@ -93,6 +106,8 @@ struct ApiKeyRow: View {
         self.onSave = onSave
         self.onRemove = onRemove
         self.onRetry = onRetry
+        self.connections = connections
+        self.onRemoveConnection = onRemoveConnection
         _error = State(initialValue: initialError)
         _isEditing = State(initialValue: previewEditor != nil)
         _text = State(initialValue: previewEditor?.text ?? "")
@@ -102,20 +117,26 @@ struct ApiKeyRow: View {
 
     var body: some View {
         SettingsRow(alignment: .top) {
-            VStack(alignment: .leading, spacing: 8) {
-                SettingsRowText(title: key.name, subtitle: key.purpose, subtitleLines: 3)
-                status
-                if isEditing {
-                    editor
-                        .padding(.top, 4)
-                        .transition(.opacity)
+            if connections.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    words
+                    status
+                    editorAndError
                 }
-                if let error {
-                    InlineError(text: error)
+                trailing
+                    .padding(.top, 1)
+            } else {
+                // Its lines take the whole width: their buttons line up with those above.
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(alignment: .top, spacing: Theme.Space.s3) {
+                        words
+                        trailing
+                            .padding(.top, 1)
+                    }
+                    connectionList
+                    editorAndError
                 }
             }
-            trailing
-                .padding(.top, 1)
         }
         // « Enregistrer la clé » elsewhere, or a search result: the field, ready to paste.
         .onChange(of: highlight, initial: true) { _, lit in
@@ -126,6 +147,60 @@ struct ApiKeyRow: View {
             Button(tr("Annuler"), role: .cancel) {}
         } message: {
             Text(tr("La clé est effacée du trousseau du Mac."))
+        }
+        .alert(
+            tr("Retirer la clé de \(connectionToRemove?.name ?? "") ?"),
+            isPresented: Binding(get: { connectionToRemove != nil }, set: { if !$0 { connectionToRemove = nil } }),
+            presenting: connectionToRemove
+        ) { connection in
+            Button(tr("Retirer"), role: .destructive) { remove(connection) }
+            Button(tr("Annuler"), role: .cancel) {}
+        } message: { _ in
+            Text(tr("La clé est effacée du trousseau du Mac et les issues de ce workspace Linear ne s’affichent plus. Les workspaces qui lui sont reliés le restent, pour le jour où une clé revient."))
+        }
+    }
+
+    private var words: some View {
+        SettingsRowText(title: key.name, subtitle: key.purpose, subtitleLines: 3)
+    }
+
+    @ViewBuilder
+    private var editorAndError: some View {
+        if isEditing {
+            editor
+                .padding(.top, 4)
+                .transition(.opacity)
+        }
+        if let error {
+            InlineError(text: error)
+        }
+    }
+
+    /// Linear's workspaces, one under the other: the name, whose key it is or why it fails.
+    private var connectionList: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ForEach(connections, id: \.id) { connection in
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    StateGlyph(state: connection.error == nil ? .review : .error, size: 11)
+                        .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 4 }
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(connection.name)
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(Palette.ink)
+                        Text(connection.error ?? connection.label)
+                            .font(.system(size: 12))
+                            .foregroundStyle(connection.error == nil ? Palette.ink3 : Palette.danger)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .accessibilityElement(children: .combine)
+                    Spacer(minLength: Theme.Space.s2)
+                    Button(tr("Retirer")) { connectionToRemove = connection }
+                        .buttonStyle(.window(.quiet, size: .sm))
+                        .disabled(isBusy)
+                        .fixedSize()
+                        .accessibilityLabel(tr("Retirer la clé de \(connection.name)"))
+                }
+            }
         }
     }
 
@@ -246,7 +321,17 @@ struct ApiKeyRow: View {
     @ViewBuilder
     private var restActions: some View {
         HStack(spacing: Theme.Space.s2) {
-            if key.saved {
+            if key.kind == .linear, key.saved {
+                // A key for the same Linear workspace takes the old one's place.
+                getKeyLink
+                Button(action: edit) {
+                    Label(tr("Ajouter une clé"), systemImage: "key")
+                }
+                .buttonStyle(.window(.secondary, size: .sm))
+                .disabled(isBusy)
+                .fixedSize()
+                .help(tr("La clé d’un autre workspace Linear, ou une nouvelle clé pour l’un de ceux-ci."))
+            } else if key.saved {
                 Button(tr("Remplacer"), action: edit)
                     .buttonStyle(.window(.secondary, size: .sm))
                     .disabled(isBusy)
@@ -338,6 +423,16 @@ struct ApiKeyRow: View {
         error = nil
         Task {
             await onRetry()
+            isBusy = false
+        }
+    }
+
+    private func remove(_ connection: LinearConnectionView) {
+        guard !isBusy else { return }
+        isBusy = true
+        error = nil
+        Task {
+            error = await onRemoveConnection(connection.id)
             isBusy = false
         }
     }

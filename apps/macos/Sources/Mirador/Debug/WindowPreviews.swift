@@ -874,6 +874,7 @@ final class SampleSettingsModel: SettingsModel {
     }
 
     var linearConnection: LinearKeyStatus? { LinearSamples.keyPresent }
+    var linearConnections: [LinearConnectionView] { LinearSamples.connections }
     func apiKeys() async -> [ApiKeyView] { SettingsSamples.keys }
     func saveApiKey(_ kind: ApiKeyKind, key: String) async -> String? { nil }
     func removeApiKey(_ kind: ApiKeyKind) async -> String? { nil }
@@ -1490,6 +1491,7 @@ extension WindowPreviews {
         let pages: [(String, LinearBoardView, LinearLayout, CGFloat)] = [
             ("board", board, .board, 900),
             ("list", board, .list, 760),
+            ("filtered", LinearSamples.filteredBoard(workspaces: data.workspaces), .board, 900),
             ("offline", LinearSamples.offlineBoard(workspaces: data.workspaces), .board, 900),
             ("empty", LinearSamples.emptyBoard, .board, 760),
         ]
@@ -1769,7 +1771,7 @@ extension WindowPreviews {
         }
 
         // « Enregistrer la clé » on Jev: the TypeSafe key lit up; an Anthropic key refused, kept
-        // in its field; « Remplacer » on Linear.
+        // in its field; « Ajouter une clé » on Linear.
         var lit = SettingsSamples.state
         lit.tab = .apiKeys
         lit.highlight = .apiKey(.typeSafe)
@@ -1862,8 +1864,9 @@ enum SettingsSamples {
 
     static let keys: [ApiKeyView] = [
         ApiKeyView(
-            kind: .linear, name: "Linear", purpose: "Issues au label claude.",
-            saved: true, locked: false, status: "Enregistrée dans le trousseau.",
+            kind: .linear, name: "Linear",
+            purpose: "Issues au label claude. Une clé ouvre un seul workspace Linear : une clé pour chacun.",
+            saved: true, locked: false, status: "Connecté à Atelier Nord et Elouan.",
             whereToGet: "https://linear.app/settings/account/security"),
         ApiKeyView(
             kind: .anthropic, name: "Anthropic",
