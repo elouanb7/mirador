@@ -69,11 +69,13 @@
 .mi-task-button.is-open {
   background: var(--control-fill);
 }
-/* In a workspace's row: the gauge stays on the state's left edge, the hover spills around it. */
+/* In a workspace's row: the gauge starts under the state's word (after its 12px glyph and the
+   6px gap), the hover spills around it up to the glyph's edge. */
 .mi-task-button.is-in-row {
   align-self: flex-start;
   height: 20px;
-  margin: -3px 0 -3px -8px;
+  padding: 0 6px;
+  margin: -3px 0 -3px 12px;
 }
 .mi-task-button.is-in-row .mi-task-bar {
   width: 32px;

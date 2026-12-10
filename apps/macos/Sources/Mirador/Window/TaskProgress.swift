@@ -140,8 +140,8 @@ private struct TaskProgressRingFigure: View {
 
 /// The compact gauge in a conversation's header and a workspace's row: a click shows the
 /// checklist in a bubble. Several sections show the first one's gauge and « +1 »; the bubble
-/// lists them all. In a row (`isInRow`) the gauge keeps the state's left edge, its hover spills
-/// around it, and the click stays on it: the row behind does not open.
+/// lists them all. In a row (`isInRow`) the gauge keeps the left edge it is given (the state's
+/// word), its hover spills around it, and the click stays on it: the row behind does not open.
 struct TaskProgressButton: View {
     let tasks: [TaskProgressView]
     var isInRow = false

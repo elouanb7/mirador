@@ -417,7 +417,7 @@ struct OverviewView: View {
                 .padding(.horizontal, Theme.Space.s3)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
-        VStack(alignment: .leading, spacing: 3) {
+        VStack(alignment: .leading, spacing: Theme.Space.s1) {
             HStack(spacing: Theme.Space.s2) {
                 StateGlyph(state: workspace.state, size: 11)
                 Text(workspace.badgeLabel)
@@ -425,11 +425,12 @@ struct OverviewView: View {
                     .foregroundStyle(workspace.state == .waiting ? Palette.signalText : Palette.ink2)
                     .lineLimit(1)
             }
-            // « En cours » of its newest STATUS.md under its state: the gauge and « 3/7 »; a click
-            // shows every task under way and its steps (TaskProgress.swift).
+            // « En cours » of its newest STATUS.md under its state's word, not its glyph: the
+            // gauge and « 3/7 »; a click shows every task under way and its steps (TaskProgress.swift).
             let tasks = workspace.overviewTasks
             if !tasks.isEmpty {
                 TaskProgressButton(tasks: tasks, isInRow: true)
+                    .padding(.leading, StateGlyph.box(for: 11) + Theme.Space.s2)
             }
         }
         .padding(.horizontal, Theme.Space.s3)

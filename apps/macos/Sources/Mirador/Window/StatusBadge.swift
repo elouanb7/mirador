@@ -20,7 +20,10 @@ struct StateGlyph: View {
     }
 
     /// The glyph's box: 12 pt next to 11 pt text.
-    private var box: CGFloat { (size * 1.1).rounded() }
+    private var box: CGFloat { Self.box(for: size) }
+
+    /// The width the glyph takes next to text of `size`: what sits under its word starts after it.
+    static func box(for size: CGFloat) -> CGFloat { (size * 1.1).rounded() }
 
     var body: some View {
         Group {
