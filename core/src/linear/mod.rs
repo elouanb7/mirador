@@ -129,11 +129,12 @@ pub struct Link {
     pub linked_at: Option<i64>,
 }
 
-/// What Mirador fills in the extension's prompt (cahier des charges, « Lancer avec Claude »).
-/// It is the user's message to Claude, not Mirador's interface: it keeps the spec's words.
+/// What Mirador fills in the extension's prompt (cahier des charges, « Lancer avec Claude »):
+/// the user's message to Claude, in Mirador's language, the user's.
 pub fn launch_prompt(identifier: &str) -> String {
-    format!(
-        "Prends l'issue {identifier} avec le MCP Linear. Pose-moi tes questions avant de commencer."
+    tr!(
+        "Prends l'issue {0} avec le MCP Linear. Pose-moi tes questions avant de commencer.",
+        identifier
     )
 }
 
@@ -225,6 +226,11 @@ mod tests {
         assert_eq!(
             launch_prompt("ELO-142"),
             "Prends l'issue ELO-142 avec le MCP Linear. Pose-moi tes questions avant de commencer."
+        );
+        // The user's message, in their language.
+        assert_eq!(
+            crate::i18n::with_language(crate::i18n::Language::En, || launch_prompt("ELO-142")),
+            "Take issue ELO-142 with the Linear MCP. Ask me your questions before you start."
         );
     }
 

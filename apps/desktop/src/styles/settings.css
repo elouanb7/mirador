@@ -258,6 +258,21 @@
   font-size: 11px;
   color: var(--ink-3);
 }
+/* « Aussi les lignes de fin des réponses » : the box, then its words. */
+.mi-status-rule-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding-top: 2px;
+}
+.mi-status-rule-option .mi-check {
+  flex: none;
+  margin-top: 1px;
+}
+.mi-status-rule-option-title {
+  color: var(--ink);
+  font-weight: 500;
+}
 
 /* ---------- Réglages › Stockage ---------- */
 /* pages/settings/StorageSection.tsx: what a place holds and what empties it at the left; its

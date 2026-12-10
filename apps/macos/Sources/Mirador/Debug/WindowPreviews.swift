@@ -718,6 +718,16 @@ private final class SampleSettingsModel: SettingsModel {
     func claudeIntegration() -> IntegrationStatus? { integration }
     /// « Suivi des tâches dans STATUS.md », read by the core from a sample file.
     func statusRule() -> StatusRuleView? { StatusRuleSamples.missing }
+    /// « Désinstaller Mirador », as the core words it for a connected Mac.
+    func uninstallView() -> UninstallView? {
+        UninstallView(
+            items: [
+                "Ses hooks et sa ligne d’état, dans ~/.claude/settings.json (copié d’abord en settings.json.bak)",
+                "Ses 2 règles, dans ~/.claude/CLAUDE.md (copié d’abord en CLAUDE.md.bak.<date>)",
+            ],
+            note: "Restent : les règles « Toujours autorisé », qui sont celles de Claude Code ; l’historique et les réglages de Mirador, dans ~/Library/Application Support/Mirador ; ses clés API, dans le trousseau. Il ne reste qu’à mettre Mirador à la corbeille.",
+            unreadable: [])
+    }
     func connectClaudeCode(replaceNotifications: Bool, removeOtherApps: Bool) {}
     func disconnectClaudeCode() {}
     func allowRules() -> [AllowRuleView] { rules }
@@ -1527,8 +1537,8 @@ extension WindowPreviews {
         data: WindowSample, scheme: ColorScheme, suffix: String, to directory: URL
     ) throws {
         let heights: [SettingsTab: CGFloat] = [
-            .general: 1220, .notch: 1120, .workspaces: 1320, .cursor: 1120,
-            .integrations: 1080, .apiKeys: 1100, .picker: 760, .dictation: 820, .storage: 760, .rules: 640,
+            .general: 1400, .notch: 1120, .workspaces: 1320, .cursor: 1120,
+            .integrations: 1240, .apiKeys: 1100, .picker: 760, .dictation: 820, .storage: 760, .rules: 640,
         ]
         for tab in SettingsTab.allCases {
             var state = SettingsSamples.state
@@ -1543,7 +1553,7 @@ extension WindowPreviews {
                 storage: SettingsSamples.storage.items,
                 workspaces: data.workspaces, rules: SampleSettingsModel.plain.rules,
                 oneOffFolders: SettingsSamples.oneOff.folders)
-            for query in ["claude.md", "status", "jauge", "raccourci", "clé", "dock", "son", "haiku", "jev", "linear", "apple", "règle", "ecran", "imprimante", "bornes", "atelier", "pnpm", "ponctuel", "sans workspace", "sauvegarde", "dictée", "micro", "wispr", "superwhisper", "espace", "disque", "cache", "vider", "historique", "cleanupperioddays"] {
+            for query in ["claude.md", "status", "jauge", "désinstaller", "fait", "raccourci", "clé", "dock", "son", "haiku", "jev", "linear", "apple", "règle", "ecran", "imprimante", "bornes", "atelier", "pnpm", "ponctuel", "sans workspace", "sauvegarde", "dictée", "micro", "wispr", "superwhisper", "espace", "disque", "cache", "vider", "historique", "cleanupperioddays"] {
                 let titles = SettingsIndex.search(query, in: entries).map { "\($0.tab.title) › \($0.title)" }
                 print("Search « \(query) » → \(titles.isEmpty ? "nothing" : titles.joined(separator: ", "))")
             }
@@ -1554,11 +1564,11 @@ extension WindowPreviews {
         rule.tab = .integrations
         rule.showsRuleText = true
         rule.highlight = .statusRule
-        try writeSettings("window-settings-status-rule-\(suffix).png", state: rule, height: 1340, data: data, scheme: scheme, to: directory)
+        try writeSettings("window-settings-status-rule-\(suffix).png", state: rule, height: 1500, data: data, scheme: scheme, to: directory)
         rule.statusRule = StatusRuleSamples.personal
         rule.showsRuleText = false
         rule.highlight = nil
-        try writeSettings("window-settings-status-rule-personal-\(suffix).png", state: rule, height: 1080, data: data, scheme: scheme, to: directory)
+        try writeSettings("window-settings-status-rule-personal-\(suffix).png", state: rule, height: 1240, data: data, scheme: scheme, to: directory)
 
         var search = SettingsSamples.state
         search.query = "clé"

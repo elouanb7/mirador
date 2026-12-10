@@ -712,7 +712,7 @@ fn heading(line: &str) -> Option<&str> {
 }
 
 /// The section a title names. A heading may say more after the name (« À valider par Elouan »,
-/// « Bloquants (2) »); a bold line only « par … », as it could be an item in bold.
+/// « Bloquants (2) »); a bold line only « par … » or « by … », as it could be an item in bold.
 fn section_of(title: &str, heading: bool) -> Option<Section> {
     let title = normalize(title);
     // « 1. Fait », « 2 - Suite » : leading numbers are not part of the name.
@@ -722,7 +722,10 @@ fn section_of(title: &str, heading: bool) -> Option<Section> {
             .iter()
             .any(|name| match title.strip_prefix(*name) {
                 Some("") => true,
-                Some(rest) => rest.starts_with(' ') && (heading || rest.starts_with(" par ")),
+                Some(rest) => {
+                    rest.starts_with(' ')
+                        && (heading || rest.starts_with(" par ") || rest.starts_with(" by "))
+                }
                 None => false,
             })
             .then_some(*section)

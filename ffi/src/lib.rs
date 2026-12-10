@@ -27,6 +27,7 @@ mod system_accent;
 mod tags;
 mod task_progress;
 mod timeline;
+mod uninstall;
 
 // The Tauri shell (apps/desktop) takes this crate as a Rust library: what it builds or matches.
 pub use chat_tools::{
@@ -48,10 +49,14 @@ pub use reply_suggestion::ReplySuggestionSettingView;
 // « Sessions sans éditeur » : the Tauri shell answers a dialog by its kind.
 pub use hosted::{HostedSessionView, TerminalDialogKind, TerminalDialogView};
 // « En cours » of a STATUS.md: the Tauri shell words its own view from it.
-pub use status_rule::{StatusRuleState, StatusRuleView, status_rule_at};
+pub use status_rule::{
+    ClaudeRule, ClaudeRuleView, StatusRuleState, StatusRuleView, status_rule_at,
+};
 // Tags: the Tauri shell lays the tag views out as JSON.
 pub use tags::{TagChoiceView, TagQueryView, TagView, TagWorkspaceView, tag_query};
+// « Désinstaller Mirador ».
 pub use task_progress::{FolderStatusView, TaskProgressView, TaskStepView, tasks_for_session};
+pub use uninstall::UninstallView;
 
 use mirador_core::answer::{self, Answer};
 use mirador_core::model::{self, Channel, Request, Session, Snapshot, Workspace};

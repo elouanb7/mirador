@@ -387,7 +387,7 @@ pub fn on_shortcut(app: &AppHandle) {
     let _ = app.emit_to(MAIN, COMMAND_BAR_EVENT, ());
 }
 
-fn apply_launch_at_login(app: &AppHandle, enabled: bool) {
+pub(crate) fn apply_launch_at_login(app: &AppHandle, enabled: bool) {
     use tauri_plugin_autostart::ManagerExt;
     let launcher = app.autolaunch();
     if launcher.is_enabled().unwrap_or(false) == enabled {

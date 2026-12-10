@@ -134,6 +134,18 @@ extension WindowPreviews {
                 previewShowsRuleText: true
             )
         }
+        // The STATUS.md rule already there: the box of the closing lines, and its own button.
+        try write("setup-status-rule-closing-\(suffix).png", scheme: scheme, to: directory) {
+            SetupSheet(
+                settings: setupSettings,
+                loadEditors: { [] },
+                onDone: { _ in },
+                onConnect: { _ in },
+                previewEditors: sampleEditors,
+                previewStatusRule: StatusRuleSamples.statusOnly,
+                previewShowsRuleText: true
+            )
+        }
         // The same once added: « Déjà en place », nothing more to click.
         try write("setup-status-rule-added-\(suffix).png", scheme: scheme, to: directory) {
             SetupSheet(
@@ -178,10 +190,15 @@ enum StatusRuleSamples {
         À la fin de chaque tâche, mets à jour STATUS.md à la racine du repo.
         Pour une tâche en plusieurs étapes, écris ses étapes sous « ## En cours : <tâche> ».
         """)
-    /// Mirador's block in place.
+    /// Mirador's blocks in place, the closing lines too.
     static let added: StatusRuleView = {
-        let text = "Répondre en français.\n\n" + missing.ruleText + "\n"
+        let text = "Répondre en français.\n\n" + missing.ruleText + "\n\n" + missing.closingLines.ruleText + "\n"
         return read("added.md", text: text)
+    }()
+    /// The STATUS.md rule in place, the closing lines not yet.
+    static let statusOnly: StatusRuleView = {
+        let text = "Répondre en français.\n\n" + missing.ruleText + "\n"
+        return read("status-only.md", text: text)
     }()
 }
 

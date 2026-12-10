@@ -84,11 +84,11 @@ mod tests {
 
     #[test]
     fn the_request_constrains_the_answer() {
-        let request = request("llama3.2:3b", "Projets : …", &ids());
+        let request = request("llama3.2:3b", "Projects: …", &ids());
         assert_eq!(request["model"], "llama3.2:3b");
         assert_eq!(request["stream"], false);
         assert_eq!(request["messages"][0]["content"], MODEL_INSTRUCTIONS);
-        assert_eq!(request["messages"][1]["content"], "Projets : …");
+        assert_eq!(request["messages"][1]["content"], "Projects: …");
         let format = &request["format"];
         assert_eq!(
             format["properties"]["workspace"]["enum"],

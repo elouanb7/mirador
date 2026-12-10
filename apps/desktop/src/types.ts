@@ -484,19 +484,41 @@ export interface ProjectSuggestion {
 }
 
 /** « Suivi des tâches dans STATUS.md » : Mirador's rule in ~/.claude/CLAUDE.md, in the core's words. */
-export interface StatusRuleView {
-  state: "missing" | "upToDate" | "outdated" | "personal" | "unreadable";
+export type StatusRuleState = "missing" | "upToDate" | "outdated" | "personal" | "unreadable";
+
+/** A rule Mirador can add to ~/.claude/CLAUDE.md. */
+export type ClaudeRule = "statusFile" | "closingLines";
+
+/** One rule's state and text. */
+export interface ClaudeRuleView {
+  state: StatusRuleState;
   /** « Pas encore ajoutée », « Déjà en place », « Règle personnelle détectée »… */
   stateLabel: string;
   detail: string;
-  /** `~/.claude/CLAUDE.md`. */
-  path: string;
   /** The block Mirador writes, markers included. */
   ruleText: string;
   /** « Ajouter à CLAUDE.md », « Mettre à jour »; null when there is nothing to write. */
   installLabel: string | null;
   canRemove: boolean;
+}
+
+/** « Règles dans CLAUDE.md » : « Suivi des tâches dans STATUS.md », and the closing lines. */
+export interface StatusRuleView extends ClaudeRuleView {
+  /** `~/.claude/CLAUDE.md`. */
+  path: string;
   backupNote: string;
+  /** « Lignes de fin des réponses », the option. */
+  closingLines: ClaudeRuleView;
+}
+
+/** « Désinstaller Mirador » : what Mirador left in Claude Code's files, in the core's words. */
+export interface UninstallView {
+  /** What goes, one sentence each; empty when nothing is left. */
+  items: string[];
+  /** What stays, and what is left to do. */
+  note: string;
+  /** Files Mirador cannot read: nothing is written there. */
+  unreadable: string[];
 }
 
 /** A row of « Stockage » (src-tauri/src/storage.rs; the Mac's `StorageItemView`). */

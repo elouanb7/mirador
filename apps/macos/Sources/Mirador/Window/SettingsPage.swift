@@ -20,14 +20,20 @@ protocol SettingsModel: AnyObject {
     /// Writes `~/.claude/settings.json`, after a `.bak` copy.
     func connectClaudeCode(replaceNotifications: Bool, removeOtherApps: Bool)
     func disconnectClaudeCode()
-    /// « Suivi des tâches dans STATUS.md » : Mirador's rule in `~/.claude/CLAUDE.md`, in the
-    /// core's words. Reads the file.
+    /// « Règles dans CLAUDE.md » : Mirador's rules in `~/.claude/CLAUDE.md` (STATUS.md, and
+    /// the closing lines as an option), in the core's words. Reads the file.
     func statusRule() -> StatusRuleView?
-    /// Writes the rule in `~/.claude/CLAUDE.md` (a dated copy first). Only on a click. Returns
+    /// Writes `rules` in `~/.claude/CLAUDE.md` (a dated copy first). Only on a click. Returns
     /// the error to show, nil when written.
-    func installStatusRule() -> String?
-    /// Takes Mirador's rule out of `~/.claude/CLAUDE.md` (a dated copy first). Only on a click.
-    func removeStatusRule() -> String?
+    func installClaudeRules(_ rules: [ClaudeRule]) -> String?
+    /// Takes Mirador's `rules` out of `~/.claude/CLAUDE.md` (a dated copy first). Only on a
+    /// click.
+    func removeClaudeRules(_ rules: [ClaudeRule]) -> String?
+    /// « Désinstaller Mirador » : what Mirador left in Claude Code's files. Reads them.
+    func uninstallView() -> UninstallView?
+    /// Takes it out (each file copied first) and the login item, after a confirmation. Returns
+    /// the error to show, nil when done (the page then quits Mirador).
+    func uninstall() -> String?
     /// Reads Claude Code's settings and every workspace's `.claude/settings.local.json`.
     func allowRules() -> [AllowRuleView]
     /// The same, read off the main thread (a few dozen files).
@@ -81,8 +87,10 @@ extension AppModel: SettingsModel {}
 
 extension SettingsModel {
     func statusRule() -> StatusRuleView? { nil }
-    func installStatusRule() -> String? { nil }
-    func removeStatusRule() -> String? { nil }
+    func installClaudeRules(_ rules: [ClaudeRule]) -> String? { nil }
+    func removeClaudeRules(_ rules: [ClaudeRule]) -> String? { nil }
+    func uninstallView() -> UninstallView? { nil }
+    func uninstall() -> String? { nil }
     func oneOffSettings() -> OneOffSettingsView? { nil }
     func removeOneOffFolder(_ path: String) {}
     func setScratchFolder(_ path: String?) -> String? { nil }
@@ -113,9 +121,11 @@ struct SettingsPreviewState {
     var keyEditors: [ApiKeyKind: ApiKeyEditorPreview] = [:]
     /// « Dossiers ponctuels ».
     var oneOff: OneOffSettingsView?
-    /// « Suivi des tâches dans STATUS.md », its text unfolded or not.
+    /// « Règles dans CLAUDE.md », their text unfolded or not.
     var statusRule: StatusRuleView?
     var showsRuleText = false
+    /// « Désinstaller Mirador » (Général).
+    var uninstall: UninstallView?
     /// « Stockage », as measured.
     var storage: StorageReport?
 }
@@ -174,9 +184,12 @@ private struct SettingsContent: View {
     /// (the user may have edited them meanwhile).
     @State private var integration: IntegrationStatus?
     @State private var usageLabel: String?
-    /// « Suivi des tâches dans STATUS.md » : read from `~/.claude/CLAUDE.md`.
+    /// « Règles dans CLAUDE.md » : read from `~/.claude/CLAUDE.md`.
     @State private var statusRule: StatusRuleView?
     @State private var statusRuleError: String?
+    /// « Désinstaller Mirador » : what Mirador left in Claude Code's files.
+    @State private var uninstallView: UninstallView?
+    @State private var uninstallError: String?
     @State private var rules: [AllowRuleView]?
     /// Read from the core off the main thread (keychain, network), whenever the settings change.
     @State private var keys: [ApiKeyView]?
@@ -207,6 +220,7 @@ private struct SettingsContent: View {
         _selectedResult = State(initialValue: preview?.selectedResult)
         _keys = State(initialValue: preview?.keys)
         _statusRule = State(initialValue: preview?.statusRule)
+        _uninstallView = State(initialValue: preview?.uninstall)
         _steps = State(initialValue: preview?.steps)
         _replySuggestion = State(initialValue: preview?.replySuggestion)
         _dictation = State(initialValue: preview?.dictation)
@@ -396,7 +410,12 @@ private struct SettingsContent: View {
             let onChange: (SettingsView) -> Void = { model.updateSettings($0) }
             switch tab {
             case .general:
-                GeneralTab(settings: settings, swatches: model.swatches, onChange: onChange)
+                GeneralTab(
+                    settings: settings, swatches: model.swatches, onChange: onChange,
+                    uninstall: uninstallView ?? model.uninstallView(),
+                    uninstallError: uninstallError,
+                    onUninstall: { confirmation = $0 }
+                )
             case .notch:
                 NotchTab(settings: settings, onChange: onChange)
             case .cursor:
@@ -574,7 +593,10 @@ private struct SettingsContent: View {
         if page.preview == nil { oneOff = model.oneOffSettings() }
         integration = model.claudeIntegration()
         usageLabel = model.claudeUsageLabel()
-        if page.preview == nil { statusRule = model.statusRule() }
+        if page.preview == nil {
+            statusRule = model.statusRule()
+            uninstallView = model.uninstallView()
+        }
         reloadRules()
     }
 
@@ -621,10 +643,17 @@ private struct SettingsContent: View {
             // Gone from the list at once; the files are read again just after.
             withAnimation(.easeOut(duration: 0.2)) { rules?.removeAll { $0 == rule } }
             model.removeAllowRule(rule)
-        case .installStatusRule:
-            statusRuleError = model.installStatusRule()
-        case .removeStatusRule:
-            statusRuleError = model.removeStatusRule()
+        case .installClaudeRule(let rule, _, _):
+            statusRuleError = model.installClaudeRules([rule])
+        case .removeClaudeRule(let rule, _):
+            statusRuleError = model.removeClaudeRules([rule])
+        case .uninstall:
+            uninstallError = model.uninstall()
+            // Done: nothing of Mirador's is left in Claude Code, Mirador goes too.
+            if uninstallError == nil, page.preview == nil {
+                NSApp.terminate(nil)
+                return
+            }
         case .clearStorage(let item):
             clearStorage(item.kind)
         }
@@ -648,9 +677,11 @@ enum SettingsConfirmation {
     case connect(ConnectOptions)
     case disconnect(settingsPath: String)
     case removeRule(AllowRuleView)
-    /// « Ajouter à CLAUDE.md » or « Mettre à jour » (`isUpdate`).
-    case installStatusRule(path: String, isUpdate: Bool)
-    case removeStatusRule(path: String)
+    /// « Ajouter à CLAUDE.md » or « Mettre à jour » (`isUpdate`), for one rule.
+    case installClaudeRule(ClaudeRule, path: String, isUpdate: Bool)
+    case removeClaudeRule(ClaudeRule, path: String)
+    /// « Désinstaller Mirador » : what goes, then Mirador quits.
+    case uninstall(UninstallView)
     /// « Vider » on the pasted images or the app's cache.
     case clearStorage(StorageItemView)
 
@@ -660,9 +691,13 @@ enum SettingsConfirmation {
             options.isUpdate ? tr("Mettre à jour la connexion ?") : tr("Connecter Claude Code ?")
         case .disconnect: tr("Déconnecter Claude Code ?")
         case .removeRule: tr("Retirer cette règle ?")
-        case .installStatusRule(_, let isUpdate):
+        case .installClaudeRule(.statusFile, _, let isUpdate):
             isUpdate ? tr("Mettre à jour la règle de STATUS.md ?") : tr("Ajouter la règle de STATUS.md ?")
-        case .removeStatusRule: tr("Retirer la règle de STATUS.md ?")
+        case .installClaudeRule(.closingLines, _, let isUpdate):
+            isUpdate ? tr("Mettre à jour les lignes de fin ?") : tr("Ajouter les lignes de fin ?")
+        case .removeClaudeRule(.statusFile, _): tr("Retirer la règle de STATUS.md ?")
+        case .removeClaudeRule(.closingLines, _): tr("Retirer les lignes de fin ?")
+        case .uninstall: tr("Désinstaller Mirador ?")
         case .clearStorage(let item):
             item.kind == .cache ? tr("Vider le cache de l’app ?") : tr("Vider les images du chat ?")
         }
@@ -673,16 +708,17 @@ enum SettingsConfirmation {
         case .connect(let options): options.isUpdate ? tr("Mettre à jour") : tr("Connecter")
         case .disconnect: tr("Déconnecter")
         case .removeRule: tr("Retirer")
-        case .installStatusRule(_, let isUpdate): isUpdate ? tr("Mettre à jour") : tr("Ajouter")
-        case .removeStatusRule: tr("Retirer")
+        case .installClaudeRule(_, _, let isUpdate): isUpdate ? tr("Mettre à jour") : tr("Ajouter")
+        case .removeClaudeRule: tr("Retirer")
+        case .uninstall: tr("Retirer et quitter")
         case .clearStorage: tr("Vider")
         }
     }
 
     var isDestructive: Bool {
         switch self {
-        case .connect, .installStatusRule: false
-        case .disconnect, .removeRule, .removeStatusRule, .clearStorage: true
+        case .connect, .installClaudeRule: false
+        case .disconnect, .removeRule, .removeClaudeRule, .uninstall, .clearStorage: true
         }
     }
 
@@ -704,12 +740,23 @@ enum SettingsConfirmation {
         case .removeRule(let rule):
             let file = (rule.file as NSString).lastPathComponent
             return tr("Claude Code redemandera l’autorisation avant \(rule.rule) (\(rule.scopeLabel)). Mirador copie d’abord \(file) en \(file).bak.")
-        case .installStatusRule(let path, let isUpdate):
+        case .installClaudeRule(.statusFile, let path, let isUpdate):
             return isUpdate
                 ? tr("Mirador copie \(path) en CLAUDE.md.bak.<date>, puis y remplace son bloc par le texte affiché. Le reste du fichier ne change pas. Les prochaines sessions de Claude Code tiendront STATUS.md et sa section « En cours ».")
                 : tr("Mirador copie \(path) en CLAUDE.md.bak.<date>, puis ajoute à la fin le texte affiché. Le reste du fichier ne change pas. Les prochaines sessions de Claude Code tiendront STATUS.md et sa section « En cours ».")
-        case .removeStatusRule(let path):
+        case .installClaudeRule(.closingLines, let path, let isUpdate):
+            return isUpdate
+                ? tr("Mirador copie \(path) en CLAUDE.md.bak.<date>, puis y remplace son bloc des lignes de fin par le texte affiché. Le reste du fichier ne change pas.")
+                : tr("Mirador copie \(path) en CLAUDE.md.bak.<date>, puis ajoute à la fin le texte affiché. Le reste du fichier ne change pas. Les prochaines sessions de Claude Code finiront leurs réponses par « Fait — À valider — Suite ».")
+        case .removeClaudeRule(.statusFile, let path):
             return tr("Mirador copie \(path) en CLAUDE.md.bak.<date>, puis en retire son bloc, et rien d’autre. Claude ne tiendra plus STATUS.md à la demande de Mirador.")
+        case .removeClaudeRule(.closingLines, let path):
+            return tr("Mirador copie \(path) en CLAUDE.md.bak.<date>, puis en retire son bloc des lignes de fin, et rien d’autre. Claude ne finira plus ses réponses par ces lignes à la demande de Mirador.")
+        case .uninstall(let view):
+            let head = view.items.isEmpty
+                ? tr("Rien de Mirador ne reste dans les fichiers de Claude Code : Mirador quitte, simplement.")
+                : ([tr("Mirador retire, puis quitte :")] + view.items.map { "• \($0)" }).joined(separator: "\n")
+            return head + "\n\n" + view.note
         case .clearStorage(let item):
             return item.kind == .cache
                 ? tr("Les pages et images déjà affichées (\(item.size)) sont effacées ; elles se rechargent à la prochaine visite. La connexion à Linear est gardée.")

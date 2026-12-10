@@ -89,6 +89,7 @@ pub mod task_owners;
 pub mod timeline;
 pub mod transcript;
 pub mod transport;
+pub mod uninstall;
 pub mod usage;
 pub mod usage_probe;
 pub mod util;

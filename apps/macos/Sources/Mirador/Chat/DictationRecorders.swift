@@ -30,8 +30,8 @@ protocol DictationRecorder: AnyObject {
 
 @MainActor
 enum AppleDictation {
-    /// French when Apple's engine does not know the system's language.
-    static let fallbackLocale = Locale(identifier: "fr-FR")
+    /// English when Apple's engine does not know the system's language.
+    static let fallbackLocale = Locale(identifier: "en-US")
 
     /// A recorder with Apple's engine for `locale`: SpeechAnalyzer, its model downloaded first
     /// when missing (`onDownload` says so); SFSpeechRecognizer on the Mac when it cannot run.

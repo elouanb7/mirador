@@ -60,6 +60,14 @@ reste à traduire.
    `apps/macos/Resources/<code>.lproj/InfoPlist.strings` et `CFBundleLocalizations` dans
    `Info.plist`.
 5. `core/tests/i18n_catalog.rs` : le code dans `CATALOGS`.
+6. Les mots que Claude écrit dans la langue, pour que Mirador les lise : les règles de CLAUDE.md
+   (traduites dans le catalogue) lui font tenir STATUS.md et écrire les lignes de fin dans la
+   langue de Mirador, donc les noms de sections dans `SECTION_NAMES` et `NOTHING`
+   (`core/src/project_status.rs`), les lignes de fin dans `Label::words`
+   (`core/src/reply_suggestion.rs`) et `CLOSING_MARKERS` (`core/src/summary.rs`), la section
+   « En cours » d'une règle personnelle dans `Rule::is_personal` (`core/src/claude_rules.rs`).
+   Les trois mots de la règle des lignes de fin traduite doivent être ceux de `Label::words` :
+   `the_closing_lines_asked_for_are_the_ones_mirador_reads` le vérifie.
 
 ## Anglais : ton et glossaire
 

@@ -1,11 +1,30 @@
-//! « Suivi des tâches dans STATUS.md » (Réglages › Intégrations, first launch), as Swift and the
-//! Tauri shell see it: the state of Mirador's rule in `~/.claude/CLAUDE.md`, its exact text,
-//! and the two writes, done only on a click. The work is in `mirador_core::claude_rules`.
+//! « Règles dans CLAUDE.md » (Réglages › Intégrations, first launch), as Swift and the Tauri
+//! shell see them: the state of Mirador's two rules in `~/.claude/CLAUDE.md` (« Suivi des tâches
+//! dans STATUS.md », and « Lignes de fin des réponses » as an option), their exact text, and the
+//! writes, done only on a click. The work is in `mirador_core::claude_rules`.
 
 use super::{CoreError, MiradorCore, failed};
-use mirador_core::claude_rules::{self, RuleState, RuleStatus};
+use mirador_core::claude_rules::{self, Rule, RuleState, RuleStatus};
 use mirador_core::{paths, present, tr};
 use std::path::Path;
+
+/// A rule Mirador can add to `~/.claude/CLAUDE.md`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum ClaudeRule {
+    /// « Suivi des tâches dans STATUS.md ».
+    StatusFile,
+    /// « Lignes de fin des réponses » : « Fait — À valider — Suite », an option.
+    ClosingLines,
+}
+
+impl From<ClaudeRule> for Rule {
+    fn from(rule: ClaudeRule) -> Self {
+        match rule {
+            ClaudeRule::StatusFile => Rule::StatusFile,
+            ClaudeRule::ClosingLines => Rule::ClosingLines,
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum StatusRuleState {
@@ -13,7 +32,7 @@ pub enum StatusRuleState {
     Missing,
     /// Mirador's rule, as this version writes it.
     UpToDate,
-    /// Mirador's rule, older or changed by hand: « Mettre à jour ».
+    /// Mirador's rule, older, changed by hand or in another language: « Mettre à jour ».
     Outdated,
     /// A rule of the user's own: nothing to add.
     Personal,
@@ -21,34 +40,46 @@ pub enum StatusRuleState {
     Unreadable,
 }
 
+/// One rule's state and text.
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
-pub struct StatusRuleView {
+pub struct ClaudeRuleView {
     pub state: StatusRuleState,
     /// « Pas encore ajoutée », « Déjà en place », « Règle personnelle détectée »…
     pub state_label: String,
     /// One sentence under the row (or why the file cannot be read).
     pub detail: String,
-    /// `~/.claude/CLAUDE.md`.
-    pub path: String,
     /// The block Mirador writes, markers included: what is shown before it is added.
     pub rule_text: String,
     /// « Ajouter à CLAUDE.md », « Mettre à jour »; `None` when there is nothing to write.
     pub install_label: Option<String>,
     /// « Retirer » removes Mirador's block.
     pub can_remove: bool,
-    /// « Mirador copie ~/.claude/CLAUDE.md en CLAUDE.md.bak.<date> avant d'écrire. » : under the
-    /// buttons.
-    pub backup_note: String,
 }
 
-/// The view of the rule in the file at `path`.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct StatusRuleView {
+    /// « Suivi des tâches dans STATUS.md ».
+    pub state: StatusRuleState,
+    pub state_label: String,
+    pub detail: String,
+    /// `~/.claude/CLAUDE.md`.
+    pub path: String,
+    pub rule_text: String,
+    pub install_label: Option<String>,
+    pub can_remove: bool,
+    /// « Mirador ne modifie ce fichier qu’après un clic… » : under the buttons.
+    pub backup_note: String,
+    /// « Lignes de fin des réponses », the option.
+    pub closing_lines: ClaudeRuleView,
+}
+
+/// The view of the rules in the file at `path`.
 pub(crate) fn status_rule_view(path: &Path) -> StatusRuleView {
     let shown = present::tilde(&path.to_string_lossy());
-    let rule_text = claude_rules::block();
     let backup_note = tr!("Mirador ne modifie ce fichier qu’après un clic, et le copie d’abord en CLAUDE.md.bak.<date>. Le reste du fichier ne change pas.").to_string();
-    match claude_rules::read_status(path) {
-        Ok(status) => view_of(&status, shown, rule_text, backup_note),
-        Err(error) => StatusRuleView {
+    let rule_view = |rule: Rule| match claude_rules::read_status(path, rule) {
+        Ok(status) => view_of(&status),
+        Err(error) => ClaudeRuleView {
             state: StatusRuleState::Unreadable,
             state_label: tr!("Illisible").to_string(),
             detail: tr!(
@@ -56,35 +87,40 @@ pub(crate) fn status_rule_view(path: &Path) -> StatusRuleView {
                 shown,
                 error
             ),
-            path: shown,
-            rule_text,
+            rule_text: rule.block(),
             install_label: None,
             can_remove: false,
-            backup_note,
         },
+    };
+    let status = rule_view(Rule::StatusFile);
+    StatusRuleView {
+        state: status.state,
+        state_label: status.state_label,
+        detail: status.detail,
+        path: shown.clone(),
+        rule_text: status.rule_text,
+        install_label: status.install_label,
+        can_remove: status.can_remove,
+        backup_note,
+        closing_lines: rule_view(Rule::ClosingLines),
     }
 }
 
-fn view_of(
-    status: &RuleStatus,
-    path: String,
-    rule_text: String,
-    backup_note: String,
-) -> StatusRuleView {
-    StatusRuleView {
+fn view_of(status: &RuleStatus) -> ClaudeRuleView {
+    ClaudeRuleView {
         state: match status.state {
             RuleState::Missing => StatusRuleState::Missing,
             RuleState::UpToDate => StatusRuleState::UpToDate,
-            RuleState::Outdated | RuleState::Modified => StatusRuleState::Outdated,
+            RuleState::Outdated | RuleState::Modified | RuleState::OtherLanguage => {
+                StatusRuleState::Outdated
+            }
             RuleState::Personal => StatusRuleState::Personal,
         },
         state_label: status.state_label().to_string(),
         detail: status.detail().to_string(),
-        path,
-        rule_text,
+        rule_text: status.rule.block(),
         install_label: status.install_label().map(str::to_string),
         can_remove: status.can_remove(),
-        backup_note,
     }
 }
 
@@ -96,34 +132,41 @@ fn rule_error(path: &Path, error: std::io::Error) -> CoreError {
     ))
 }
 
+fn core_rules(list: Vec<ClaudeRule>) -> Vec<Rule> {
+    list.into_iter().map(Rule::from).collect()
+}
+
 #[uniffi::export]
 impl MiradorCore {
-    /// The state of Mirador's rule in `~/.claude/CLAUDE.md`. Reads the file.
+    /// The state of Mirador's rules in `~/.claude/CLAUDE.md`. Reads the file.
     pub fn status_rule(&self) -> StatusRuleView {
         status_rule_view(&paths::claude_user_memory())
     }
 
-    /// « Ajouter à CLAUDE.md » or « Mettre à jour » : writes Mirador's block in
-    /// `~/.claude/CLAUDE.md` (created when missing), after a dated copy. Call it only on the
-    /// user's click. Returns the new state.
-    pub fn install_status_rule(&self) -> Result<StatusRuleView, CoreError> {
+    /// « Ajouter à CLAUDE.md » or « Mettre à jour » : writes the blocks of `rules` that are
+    /// missing or to update in `~/.claude/CLAUDE.md` (created when missing), in one write after a
+    /// dated copy. Call it only on the user's click. Returns the new state.
+    pub fn install_claude_rules(
+        &self,
+        rules: Vec<ClaudeRule>,
+    ) -> Result<StatusRuleView, CoreError> {
         let path = paths::claude_user_memory();
-        claude_rules::install(&path, mirador_core::util::now_ms())
+        claude_rules::install(&path, &core_rules(rules), mirador_core::util::now_ms())
             .map_err(|e| rule_error(&path, e))?;
         Ok(status_rule_view(&path))
     }
 
-    /// « Retirer » : takes Mirador's block out of `~/.claude/CLAUDE.md`, after a dated copy;
-    /// the rest stays. Returns the new state.
-    pub fn remove_status_rule(&self) -> Result<StatusRuleView, CoreError> {
+    /// « Retirer » : takes the blocks of `rules` out of `~/.claude/CLAUDE.md`, after a dated
+    /// copy; the rest stays. Returns the new state.
+    pub fn remove_claude_rules(&self, rules: Vec<ClaudeRule>) -> Result<StatusRuleView, CoreError> {
         let path = paths::claude_user_memory();
-        claude_rules::remove(&path, mirador_core::util::now_ms())
+        claude_rules::remove(&path, &core_rules(rules), mirador_core::util::now_ms())
             .map_err(|e| rule_error(&path, e))?;
         Ok(status_rule_view(&path))
     }
 }
 
-/// The state of the rule in the file at `path`, without the core started: the apps' previews
+/// The state of the rules in the file at `path`, without the core started: the apps' previews
 /// read sample files with it, never the user's.
 #[uniffi::export]
 pub fn status_rule_at(path: String) -> StatusRuleView {
@@ -157,12 +200,24 @@ mod tests {
                 .starts_with("<!-- mirador:status-rule:start v1 -->")
         );
 
-        claude_rules::install(&path, 0).unwrap();
+        claude_rules::install(&path, &[Rule::StatusFile], 0).unwrap();
         let view = status_rule_view(&path);
         assert_eq!(view.state, StatusRuleState::UpToDate);
         assert_eq!(view.state_label, "Déjà en place");
         assert_eq!(view.install_label, None);
         assert!(view.can_remove);
+        // The option, on its own.
+        assert_eq!(view.closing_lines.state, StatusRuleState::Missing);
+        assert_eq!(view.closing_lines.state_label, "Pas encore ajoutées");
+        assert!(
+            view.closing_lines
+                .rule_text
+                .starts_with("<!-- mirador:closing-lines:start v1 -->")
+        );
+        claude_rules::install(&path, &[Rule::ClosingLines], 0).unwrap();
+        let view = status_rule_view(&path);
+        assert_eq!(view.closing_lines.state, StatusRuleState::UpToDate);
+        assert!(view.closing_lines.can_remove);
 
         std::fs::write(&path, "STATUS.md, avec une section « En cours ».\n").unwrap();
         let view = status_rule_view(&path);
@@ -178,6 +233,7 @@ mod tests {
         assert_eq!(view.state, StatusRuleState::Unreadable);
         assert_eq!(view.install_label, None);
         assert!(!view.can_remove);
+        assert_eq!(view.closing_lines.state, StatusRuleState::Unreadable);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

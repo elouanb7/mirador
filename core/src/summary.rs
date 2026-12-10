@@ -8,10 +8,20 @@ use std::path::Path;
 const MAX_SUMMARY_CHARS: usize = 280;
 /// How much of the end of a transcript is read to find the last answer.
 const TRANSCRIPT_TAIL_BYTES: u64 = 512 * 1024;
-const CLOSING_MARKERS: [&str; 4] = ["fait", "à valider", "a valider", "suite"];
+const CLOSING_MARKERS: [&str; 9] = [
+    "fait",
+    "à valider",
+    "a valider",
+    "suite",
+    "done",
+    "to validate",
+    "to check",
+    "to review",
+    "next",
+];
 
-/// The closing "Fait — À valider — Suite" lines when Claude wrote them, else the start of the
-/// message.
+/// The closing "Fait — À valider — Suite" lines (or "Done — To check — Next") when Claude wrote
+/// them, else the start of the message.
 pub fn summarize(message: &str) -> Option<String> {
     let lines: Vec<&str> = message
         .lines()
@@ -84,6 +94,15 @@ mod tests {
         assert_eq!(
             summarize(message).unwrap(),
             "Fait — Export CSV ajouté.\nÀ valider — Le nom des colonnes.\nSuite — Les filtres."
+        );
+    }
+
+    #[test]
+    fn keeps_the_closing_block_in_english() {
+        let message = "Fixed the export.\n\nDone — CSV export added.\nTo check — The column names.\nNext — The filters.";
+        assert_eq!(
+            summarize(message).unwrap(),
+            "Done — CSV export added.\nTo check — The column names.\nNext — The filters."
         );
     }
 

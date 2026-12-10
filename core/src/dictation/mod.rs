@@ -107,7 +107,7 @@ pub const SUPERWHISPER_NOTE: &str = tr_key!(
 );
 
 /// The user's language, as the cloud engines take it (ISO 639-1): the system's (« fr_FR »,
-/// « en-US », « fr »), French when it cannot be read.
+/// « en-US », « fr »), English when it cannot be read.
 pub fn language_code(system: &str) -> String {
     let primary = system
         .split(['-', '_', '.', '@'])
@@ -118,7 +118,7 @@ pub fn language_code(system: &str) -> String {
     if (2..=3).contains(&primary.len()) && primary.bytes().all(|b| b.is_ascii_lowercase()) {
         primary
     } else {
-        "fr".to_string()
+        "en".to_string()
     }
 }
 
@@ -493,8 +493,8 @@ mod tests {
         assert_eq!(language_code("en-US"), "en");
         assert_eq!(language_code("de"), "de");
         assert_eq!(language_code("zh-Hans-CN"), "zh");
-        assert_eq!(language_code(""), "fr");
-        assert_eq!(language_code("C.UTF-8"), "fr");
+        assert_eq!(language_code(""), "en");
+        assert_eq!(language_code("C.UTF-8"), "en");
     }
 
     #[test]

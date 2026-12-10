@@ -264,25 +264,43 @@ final class AppModel {
 
     func statusRule() -> StatusRuleView? { core?.statusRule() }
 
-    /// Writes Mirador's rule into ~/.claude/CLAUDE.md (a dated copy first). Only on a click.
-    func installStatusRule() -> String? {
+    /// Writes Mirador's `rules` into ~/.claude/CLAUDE.md, in one write (a dated copy first).
+    /// Only on a click.
+    func installClaudeRules(_ rules: [ClaudeRule]) -> String? {
         guard let core else { return nil }
         do {
-            _ = try core.installStatusRule()
+            _ = try core.installClaudeRules(rules: rules)
             return nil
         } catch {
             return coreErrorMessage(error)
         }
     }
 
-    func removeStatusRule() -> String? {
+    func removeClaudeRules(_ rules: [ClaudeRule]) -> String? {
         guard let core else { return nil }
         do {
-            _ = try core.removeStatusRule()
+            _ = try core.removeClaudeRules(rules: rules)
             return nil
         } catch {
             return coreErrorMessage(error)
         }
+    }
+
+    func uninstallView() -> UninstallView? { core?.uninstallView() }
+
+    /// « Désinstaller » : the core takes Mirador out of Claude Code's files (each copied first)
+    /// and turns its setting off, then the login item goes. Returns the error to show (nothing
+    /// to quit then), nil when done.
+    func uninstall() -> String? {
+        guard let core else { return nil }
+        do {
+            try core.uninstall()
+        } catch {
+            return coreErrorMessage(error)
+        }
+        // From `swift run` there is no login item: nothing to take out.
+        try? LaunchAtLogin.set(false)
+        return nil
     }
 
     func allowRules() -> [AllowRuleView] { (try? core?.allowRules()) ?? [] }

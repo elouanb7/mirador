@@ -24,6 +24,7 @@ import type {
   SettingsView,
   StatusRuleView,
   Swatch,
+  UninstallView,
   WorkspaceView,
 } from "../types";
 import { Button } from "../components/Button";
@@ -50,6 +51,8 @@ import {
   settingsEntries,
   SettingsSearchField,
   SettingsSearchResults,
+  UNINSTALL_SUBTITLE,
+  UNINSTALL_TITLE,
   workspaceAnchor,
   type SettingsAnchor,
   type SettingsEntry,
@@ -120,6 +123,7 @@ export function SettingsPage(props: {
   const [integration, setIntegration] = useState<IntegrationStatus | null>(null);
   const [statusRule, setStatusRule] = useState<StatusRuleView | null>(null);
   const [statusRuleError, setStatusRuleError] = useState<string | null>(null);
+  const [uninstall, setUninstall] = useState<UninstallView | null>(null);
   const [rules, setRules] = useState<AllowRuleView[] | null>(null);
   const [hidden, setHidden] = useState<WorkspaceView[]>([]);
   const [oneOff, setOneOff] = useState<OneOffSettingsView | null>(null);
@@ -221,6 +225,10 @@ export function SettingsPage(props: {
       .then(setStatusRule)
       .catch(() => setStatusRule(null));
     api
+      .uninstallView()
+      .then(setUninstall)
+      .catch(() => setUninstall(null));
+    api
       .allowRules()
       .then(setRules)
       .catch(() => setRules([]));
@@ -293,7 +301,10 @@ export function SettingsPage(props: {
     );
   } else if (tab === "general") {
     content = (
-      <GeneralSection state={state} settings={settings} swatches={swatches} change={change} onError={props.onError} />
+      <>
+        <GeneralSection state={state} settings={settings} swatches={swatches} change={change} onError={props.onError} />
+        <UninstallSection view={uninstall} onConfirm={props.onConfirm} />
+      </>
     );
   } else if (tab === "float") {
     content = <FloatSection settings={settings} change={change} />;
@@ -325,8 +336,8 @@ export function SettingsPage(props: {
           rule={statusRule}
           error={statusRuleError}
           onConfirm={props.onConfirm}
-          onInstall={() => writeStatusRule(api.installStatusRule())}
-          onRemove={() => writeStatusRule(api.removeStatusRule())}
+          onInstall={(rules) => writeStatusRule(api.installClaudeRules(rules))}
+          onRemove={(rules) => writeStatusRule(api.removeClaudeRules(rules))}
         />
       </>
     );
@@ -588,6 +599,59 @@ function GeneralSection(props: {
         </Group>
       </Section>
     </>
+  );
+}
+
+/**
+ * « Désinstaller Mirador » : one row; its button asks first, with the list of what goes (the
+ * core's words), then the core takes it out, the login item goes and Mirador quits. An error
+ * leaves Mirador open, under the row.
+ */
+function UninstallSection(props: { view: UninstallView | null; onConfirm: (confirmation: Confirmation) => void }) {
+  const { view } = props;
+  const [error, setError] = useState<string | null>(null);
+  const confirm = (view: UninstallView) => {
+    const head =
+      view.items.length === 0
+        ? t("Rien de Mirador ne reste dans les fichiers de Claude Code : Mirador quitte, simplement.")
+        : [t("Mirador retire, puis quitte :"), ...view.items.map((item) => `• ${item}`)].join("\n");
+    props.onConfirm({
+      title: t("Désinstaller Mirador ?"),
+      message: `${head}\n\n${view.note}`,
+      action: t("Retirer et quitter"),
+      destructive: true,
+      run: () => {
+        setError(null);
+        api.uninstall().catch((failure) => setError(errorText(failure)));
+      },
+    });
+  };
+  const subtitle =
+    view && view.items.length === 0
+      ? t("Rien de Mirador ne reste dans les fichiers de Claude Code.")
+      : t(UNINSTALL_SUBTITLE);
+  return (
+    <Section title={t("Désinstaller")}>
+      <Group>
+        <Row align="start">
+          <div className="mi-group-main">
+            <div className="mi-group-title">{t(UNINSTALL_TITLE)}</div>
+            <div className="mi-group-sub">{subtitle}</div>
+            {[...(view?.unreadable ?? []), ...(error ? [error] : [])].map((line) => (
+              <div key={line} className="mi-group-sub mi-error">
+                <Icon name="triangle" size={11} />
+                {line}
+              </div>
+            ))}
+          </div>
+          {view ? (
+            <Button size="sm" variant="deny" onClick={() => confirm(view)}>
+              {t("Désinstaller…")}
+            </Button>
+          ) : null}
+        </Row>
+      </Group>
+    </Section>
   );
 }
 

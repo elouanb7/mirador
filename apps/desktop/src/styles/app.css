@@ -400,6 +400,8 @@ textarea,
   font-size: 13px;
   line-height: 18px;
   color: var(--ink-2);
+  /* A list of what goes (« Désinstaller Mirador ») keeps its lines. */
+  white-space: pre-line;
 }
 .mi-dialog-actions {
   justify-content: flex-end;

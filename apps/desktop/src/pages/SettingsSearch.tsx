@@ -86,8 +86,15 @@ function capitalized(text: string): string {
 export const HOSTED_SESSIONS_TITLE = tk("Sessions sans éditeur (essai)");
 export const HOSTED_SESSIONS_SUBTITLE = tk("Le chat lance Claude Code dans Mirador, sans fenêtre d’éditeur");
 
-/** « Suivi des tâches dans STATUS.md » (Intégrations): the section reads its words from here. */
+/** « Règles dans CLAUDE.md » (Intégrations): the section and its rows read their words from here. */
+export const CLAUDE_RULES_TITLE = tk("Règles dans CLAUDE.md");
 export const STATUS_RULE_TITLE = tk("Suivi des tâches dans STATUS.md");
+export const CLOSING_LINES_TITLE = tk("Lignes de fin des réponses");
+/** « Désinstaller Mirador » (Général). */
+export const UNINSTALL_TITLE = tk("Désinstaller Mirador");
+export const UNINSTALL_SUBTITLE = tk(
+  "Retire de Claude Code ce que Mirador y a ajouté (hooks, ligne d’état, règles de CLAUDE.md) et l’ouverture à la connexion, chaque fichier copié d’abord, puis quitte",
+);
 export const STATUS_RULE_SUBTITLE = tk(
   "La règle de ~/.claude/CLAUDE.md qui fait tenir à Claude le STATUS.md de chaque repo et les étapes de la tâche en cours",
 );
@@ -259,6 +266,13 @@ const SETTINGS: SettingsEntry[] = [
     anchor: { row: tk("Raccourci global") },
   },
   {
+    tab: "general",
+    title: UNINSTALL_TITLE,
+    subtitle: UNINSTALL_SUBTITLE,
+    keywords: [tk("supprimer"), tk("enlever"), tk("retirer"), tk("nettoyer"), tk("quitter"), "hooks", "claude.md"],
+    anchor: { row: UNINSTALL_TITLE },
+  },
+  {
     tab: "float",
     title: tk("Son à l’arrivée d’une demande"),
     subtitle: tk("Joué une fois, quand la fenêtre flottante s’ouvre"),
@@ -396,7 +410,25 @@ const SETTINGS: SettingsEntry[] = [
       tk("ajouter"),
       tk("retirer"),
     ],
-    anchor: { section: STATUS_RULE_TITLE },
+    anchor: { row: STATUS_RULE_TITLE },
+  },
+  {
+    tab: "integrations",
+    title: CLOSING_LINES_TITLE,
+    subtitle: tk(
+      "En option : Claude finit ses réponses par « Fait — À valider — Suite », d’où viennent le résumé sous la session et « Réponse proposée »",
+    ),
+    keywords: [
+      "claude.md",
+      tk("règle"),
+      tk("fait"),
+      tk("à valider"),
+      tk("suite"),
+      tk("résumé"),
+      tk("réponse proposée"),
+      tk("option"),
+    ],
+    anchor: { row: CLOSING_LINES_TITLE },
   },
   {
     tab: "integrations",

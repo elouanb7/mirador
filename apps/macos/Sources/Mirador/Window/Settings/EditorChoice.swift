@@ -208,8 +208,9 @@ struct SetupSheet: View {
     let onConnect: (SettingsView) -> Void
     /// « Suivi des tâches dans STATUS.md » : the rule's state, read from `~/.claude/CLAUDE.md`.
     var loadStatusRule: () -> StatusRuleView? = { nil }
-    /// « Ajouter à CLAUDE.md », on its click: the error to show, nil when written.
-    var installStatusRule: () -> String? = { nil }
+    /// « Ajouter à CLAUDE.md », on its click, with the rules to write: the error to show, nil
+    /// when written.
+    var installClaudeRules: ([ClaudeRule]) -> String? = { _ in nil }
 
     @State private var editors: [EditorView]?
     @State private var statusRule: StatusRuleView?
@@ -226,7 +227,7 @@ struct SetupSheet: View {
         onDone: @escaping (SettingsView) -> Void,
         onConnect: @escaping (SettingsView) -> Void,
         loadStatusRule: @escaping () -> StatusRuleView? = { nil },
-        installStatusRule: @escaping () -> String? = { nil },
+        installClaudeRules: @escaping ([ClaudeRule]) -> String? = { _ in nil },
         previewEditors: [EditorView]? = nil,
         previewStatusRule: StatusRuleView? = nil,
         previewShowsRuleText: Bool = false
@@ -236,7 +237,7 @@ struct SetupSheet: View {
         self.onDone = onDone
         self.onConnect = onConnect
         self.loadStatusRule = loadStatusRule
-        self.installStatusRule = installStatusRule
+        self.installClaudeRules = installClaudeRules
         _statusRule = State(initialValue: previewStatusRule)
         showsRuleText = previewShowsRuleText
         // Previews: drawn without running the task.
@@ -287,8 +288,8 @@ struct SetupSheet: View {
                 StatusRuleSetupStep(
                     rule: statusRule,
                     error: statusRuleError,
-                    onInstall: {
-                        statusRuleError = installStatusRule()
+                    onInstall: { rules in
+                        statusRuleError = installClaudeRules(rules)
                         self.statusRule = loadStatusRule() ?? self.statusRule
                     },
                     showsText: showsRuleText

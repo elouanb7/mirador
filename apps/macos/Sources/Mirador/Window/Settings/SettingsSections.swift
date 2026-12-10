@@ -13,11 +13,17 @@ private func change(_ settings: SettingsView, _ onChange: (SettingsView) -> Void
 // MARK: - Général
 
 /// Général: the look (theme, glass, « Couleur », Autoriser's style, and what they change), then
-/// how Mirador lives on the Mac (Dock, menu bar, login, global shortcut).
+/// how Mirador lives on the Mac (Dock, menu bar, login, global shortcut), and last « Désinstaller
+/// Mirador ».
 struct GeneralTab: View {
     let settings: SettingsView
     let swatches: [Swatch]
     let onChange: (SettingsView) -> Void
+    /// What Mirador left in Claude Code's files, in the core's words.
+    var uninstall: UninstallView?
+    var uninstallError: String?
+    /// Asks before taking it out (`SettingsConfirmation.uninstall`).
+    var onUninstall: (SettingsConfirmation) -> Void = { _ in }
 
     @State private var loginIsOn = LaunchAtLogin.isEnabled || LaunchAtLogin.needsApproval
     @State private var loginNeedsApproval = LaunchAtLogin.needsApproval
@@ -133,6 +139,36 @@ struct GeneralTab: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             readLoginState()
         }
+        uninstallSection
+    }
+
+    // MARK: Uninstall
+
+    /// « Désinstaller Mirador » : one row, its button asks first (the list of what goes).
+    private var uninstallSection: some View {
+        ControlSection(title: tr("Désinstaller")) {
+            SettingsPanel {
+                SettingsRow(alignment: .top) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        SettingText(SettingsIndex.uninstall, subtitle: uninstallSubtitle, error: uninstallError)
+                        ForEach(uninstall?.unreadable ?? [], id: \.self) { line in
+                            InlineError(text: line)
+                        }
+                    }
+                    if let uninstall {
+                        Button(tr("Désinstaller…")) { onUninstall(.uninstall(uninstall)) }
+                            .buttonStyle(.window(.deny, size: .sm))
+                            .fixedSize()
+                    }
+                }
+                .settingsAnchor(.uninstall)
+            }
+        }
+    }
+
+    private var uninstallSubtitle: String? {
+        guard let uninstall, uninstall.items.isEmpty else { return SettingsIndex.uninstall.subtitle }
+        return tr("Rien de Mirador ne reste dans les fichiers de Claude Code.")
     }
 
     /// nil: the Mac's accent (« Couleur d’accent du Mac »).

@@ -7,7 +7,7 @@
 // ~/.claude/CLAUDE.md: written on its button's click only, after a dated copy.
 import { Fragment, useEffect, useState, type ReactNode } from "react";
 import { api, errorText } from "../api";
-import type { EditorView, SettingsView, StatusRuleView } from "../types";
+import type { ClaudeRule, EditorView, SettingsView, StatusRuleView } from "../types";
 import { Button } from "../components/Button";
 import { Check } from "../components/Check";
 import { cx } from "../components/cx";
@@ -39,10 +39,10 @@ export function SetupScreen(props: {
       .then(setStatusRule)
       .catch(() => setStatusRule(null));
   }, []);
-  const installStatusRule = () => {
+  const installRules = (rules: ClaudeRule[]) => {
     setStatusRuleError(null);
     api
-      .installStatusRule()
+      .installClaudeRules(rules)
       .then(setStatusRule)
       .catch((error) => setStatusRuleError(errorText(error)));
   };
@@ -108,7 +108,7 @@ export function SetupScreen(props: {
         </div>
 
         {statusRule ? (
-          <StatusRuleSetupStep rule={statusRule} error={statusRuleError} onInstall={installStatusRule} />
+          <StatusRuleSetupStep rule={statusRule} error={statusRuleError} onInstall={installRules} />
         ) : null}
 
         <p className="mi-welcome-note">

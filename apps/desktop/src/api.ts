@@ -37,6 +37,8 @@ import type {
   WorkspaceFileView,
   WorkspaceView,
   StatusRuleView,
+  UninstallView,
+  ClaudeRule,
   StorageReport,
   RecapKind,
   RecapView,
@@ -117,11 +119,15 @@ export const api = {
   connectClaudeCode: (replaceNotifications: boolean, removeOtherApps: boolean) =>
     invoke<void>("connect_claude_code", { replaceNotifications, removeOtherApps }),
   disconnectClaudeCode: () => invoke<void>("disconnect_claude_code"),
-  /** « Suivi des tâches dans STATUS.md » : reads ~/.claude/CLAUDE.md. */
+  /** « Règles dans CLAUDE.md » : reads ~/.claude/CLAUDE.md. */
   statusRule: () => invoke<StatusRuleView>("status_rule"),
-  /** Writes Mirador's rule (a dated copy first): only after a click and its confirmation. */
-  installStatusRule: () => invoke<StatusRuleView>("install_status_rule"),
-  removeStatusRule: () => invoke<StatusRuleView>("remove_status_rule"),
+  /** Writes Mirador's `rules` (a dated copy first): only after a click and its confirmation. */
+  installClaudeRules: (rules: ClaudeRule[]) => invoke<StatusRuleView>("install_claude_rules", { rules }),
+  removeClaudeRules: (rules: ClaudeRule[]) => invoke<StatusRuleView>("remove_claude_rules", { rules }),
+  /** « Désinstaller Mirador » : reads Claude Code's files. */
+  uninstallView: () => invoke<UninstallView>("uninstall_view"),
+  /** Takes Mirador out of Claude Code's files and the login items, then quits: only after the dialog. */
+  uninstall: () => invoke<void>("uninstall"),
   allowRules: () => invoke<AllowRuleView[]>("allow_rules"),
   removeAllowRule: (file: string, rule: string) => invoke<void>("remove_allow_rule", { file, rule }),
   replySuggestionSetting: () => invoke<ReplySuggestionSettingView>("reply_suggestion_setting"),

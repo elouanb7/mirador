@@ -421,10 +421,10 @@ final class DictationController {
     }
 }
 
-/// The language dictated: the system's first one, French when Apple's engine does not know it
-/// (decided in `AppleDictation`).
+/// The language dictated: the system's first one (Mirador's own when one is chosen in Réglages ›
+/// Général › Langue), English when Apple's engine does not know it (decided in `AppleDictation`).
 enum DictationLanguage {
-    static var identifier: String { Locale.preferredLanguages.first ?? "fr-FR" }
+    static var identifier: String { Locale.preferredLanguages.first ?? "en-US" }
     static var locale: Locale { Locale(identifier: identifier) }
 }
 

@@ -117,7 +117,7 @@ struct MainWindowView<Model: WindowModel>: View {
                     state.destination = .settings
                 },
                 loadStatusRule: { settingsModel.statusRule() },
-                installStatusRule: { settingsModel.installStatusRule() }
+                installClaudeRules: { settingsModel.installClaudeRules($0) }
             )
         }
     }

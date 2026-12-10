@@ -104,15 +104,30 @@ pub struct Change {
     pub removed_status_line: bool,
 }
 
+/// Some hook of Mirador's is in `settings`.
+fn has_mirador_hook(settings: &Value) -> bool {
+    claude_settings::hooks(settings)
+        .iter()
+        .any(|e| claude_settings::is_mirador_hook(e.hook))
+}
+
+/// Mirador's status line is in `settings`.
+fn has_mirador_status_line(settings: &Value) -> bool {
+    settings
+        .get("statusLine")
+        .is_some_and(claude_settings::is_mirador_status_line)
+}
+
+/// Some hook of Mirador's, or its status line, is in `settings`: what « Débrancher » takes out.
+pub fn has_mirador(settings: &Value) -> bool {
+    has_mirador_hook(settings) || has_mirador_status_line(settings)
+}
+
 /// The status of `settings` for Mirador's hook `command` (see [`claude_settings::hook_command`]).
 pub fn status(settings: &Value, command: &str) -> IntegrationStatus {
     let entries = claude_settings::hooks(settings);
-    let hooked = entries
-        .iter()
-        .any(|e| claude_settings::is_mirador_hook(e.hook));
-    let status_line = settings
-        .get("statusLine")
-        .is_some_and(claude_settings::is_mirador_status_line);
+    let hooked = has_mirador_hook(settings);
+    let status_line = has_mirador_status_line(settings);
     let installed = hooked || status_line;
     let mut expected = settings.clone();
     claude_settings::install(&mut expected, command);

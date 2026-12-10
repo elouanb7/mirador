@@ -56,7 +56,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
 enum SettingsRowID: Hashable {
     case language, appearance, signalColor, glass, allowButtonStyle
     case sidebarHideIdle
-    case dockIcon, menuBarIcon, launchAtLogin, globalShortcut
+    case dockIcon, menuBarIcon, launchAtLogin, globalShortcut, uninstall
     case notchHover, notchDelay, notchSound, notchCards, notchRaiseEditor
     case workspacesShown, workspacesHidden, workspaceTags
     /// One workspace's row, shown or hidden.
@@ -66,7 +66,7 @@ enum SettingsRowID: Hashable {
     case oneOffFolder(String)
     case editorList, defaultEditor, setupAgain
     case liveThumbnails, followUp, hostedSessions
-    case claudeCode, usageFromClaudeCode, statusRule, linearConnection
+    case claudeCode, usageFromClaudeCode, statusRule, closingLinesRule, linearConnection
     case apiKey(ApiKeyKind)
     case pickerStep(PickerStepKind)
     case replySuggestion
@@ -148,6 +148,10 @@ enum SettingsIndex {
         anchor: .launchAtLogin, tab: .general, title: tr("Ouvrir Mirador à la connexion"),
         subtitle: tr("Les demandes arrivent même avant la première ouverture"),
         keywords: [tr("démarrage, démarrer, lancement, login, session")]) }
+    static var uninstall: SettingsEntry { SettingsEntry(
+        anchor: .uninstall, tab: .general, title: tr("Désinstaller Mirador"),
+        subtitle: tr("Retire de Claude Code ce que Mirador y a ajouté (hooks, ligne d’état, règles de CLAUDE.md) et l’ouverture à la connexion, chaque fichier copié d’abord, puis quitte"),
+        keywords: [tr("supprimer, enlever, retirer, nettoyer, quitter, corbeille, hooks, claude.md")]) }
     static var globalShortcut: SettingsEntry { SettingsEntry(
         anchor: .globalShortcut, tab: .general, title: tr("Raccourci global"),
         subtitle: tr("Ouvre les conversations depuis n’importe quelle app"),
@@ -241,6 +245,10 @@ enum SettingsIndex {
         anchor: .statusRule, tab: .integrations, title: tr("Suivi des tâches dans STATUS.md"),
         subtitle: tr("La règle de ~/.claude/CLAUDE.md qui fait tenir à Claude l’état du projet et les étapes de la tâche en cours"),
         keywords: ["claude.md", "status.md", tr("règle, en cours, jauge, tâches, étapes, état du projet, instructions, mémoire")]) }
+    static var closingLinesRule: SettingsEntry { SettingsEntry(
+        anchor: .closingLinesRule, tab: .integrations, title: tr("Lignes de fin des réponses"),
+        subtitle: tr("En option : Claude finit ses réponses par « Fait — À valider — Suite », d’où viennent le résumé sous la session et « Réponse proposée »"),
+        keywords: ["claude.md", tr("règle, fait, à valider, suite, résumé, réponse proposée, option")]) }
     static var linearConnection: SettingsEntry { SettingsEntry(
         anchor: .linearConnection, tab: .integrations, title: "Linear",
         subtitle: tr("Les issues au label « claude », lancées avec Claude"),
@@ -363,12 +371,12 @@ enum SettingsIndex {
             + workspaceEntries(workspaces, hidden: false) + workspaceEntries(setAside, hidden: true)
             + [workspaceTags, Self.oneOffFolders, scratchFolder] + oneOffFolders.map(oneOffFolderEntry)
         let firstTabs: [SettingsEntry] = [
-            language, appearance, signalColor, glass, allowButtonStyle, sidebarHideIdle, dockIcon, menuBarIcon, launchAtLogin, globalShortcut,
+            language, appearance, signalColor, glass, allowButtonStyle, sidebarHideIdle, dockIcon, menuBarIcon, launchAtLogin, globalShortcut, uninstall,
             notchHover, notchDelay, notchSound, notchCards, notchRaiseEditor,
         ]
         let lastTabs: [SettingsEntry] = [
             editorList, defaultEditor, setupAgain, liveThumbnails, followUp, hostedSessions,
-            claudeCode, usageFromClaudeCode, statusRule, linearConnection,
+            claudeCode, usageFromClaudeCode, statusRule, closingLinesRule, linearConnection,
         ]
         return firstTabs + workspacesTab + lastTabs + keyEntries + stepEntries
             + [replySuggestionEntry(replySuggestion)] + dictationEntries(dictation) + storageEntries(storage)
