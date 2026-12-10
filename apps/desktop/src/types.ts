@@ -527,16 +527,16 @@ export interface StorageReport {
   miradorTotal: string;
 }
 
-/** « Activité » (src-tauri/src/recap.rs; the Mac's `RecapView`): a week (Monday to Sunday) or a month. */
-export type RecapKind = "week" | "month";
+/** « Activité » (src-tauri/src/recap.rs; the Mac's `RecapView`): a day, a week (Monday to Sunday) or a month. */
+export type RecapKind = "day" | "week" | "month";
 
 /** One figure of the head of the page: « Temps actif », « 23 h 40 ». */
 export interface RecapFigureView {
-  /** « Tokens », « Équivalent API », « Temps actif », « Sessions », « Jours actifs ». */
+  /** « Tokens », « Équivalent API », « Temps actif », « Sessions », then « Jours actifs » (a week, a month) or « Plage » (a day). */
   label: string;
-  /** « 51,2 M », « ≈ 84,70 $ », « 23 h 40 », « 12 », « 5 ». */
+  /** « 51,2 M », « ≈ 84,70 $ », « 23 h 40 », « 12 », « 5 », « 09:12 – 23:40 ». */
   value: string;
-  /** « +12 % par rapport à la semaine précédente », « 1 240 réponses », « sur 7 »; null for the others. */
+  /** « +12 % par rapport à la semaine précédente », « 1 240 réponses », « sur 7 », « 14 h 28 d'amplitude »; null for the others. */
   detail: string | null;
 }
 
@@ -577,6 +577,61 @@ export interface RecapDayView {
   isFuture: boolean;
   /** « 4,2 M tokens · ≈ 7,40 $ · actif 2 h 10 », « Pas d'activité », « À venir »: the bar's help. */
   summary: string;
+}
+
+/** One hour of a day: a bar of « Tokens par heure ». */
+export interface RecapHourView {
+  /** 0 to 23, local time: stable, for the chart's keys. */
+  hour: number;
+  /** Under the bar: « 9 h » (English: "9:00"). */
+  label: string;
+  /** 0 when the day does not tell its hours (`hasHourTokens`). */
+  tokens: number;
+  /** « 1,2 M ». */
+  tokensShort: string;
+  /** Minutes Claude was at work in it, every session together (0 to 60). */
+  activeMinutes: number;
+  /** « 42 min ». */
+  activeLabel: string;
+  /** Its tokens against the day's busiest hour, 0 to 1: the bar's height. */
+  ratio: number;
+  /** Its active time against the day's most active hour, 0 to 1: the bar's height when the day does not tell its hours. */
+  activeRatio: number;
+  /** Today, the hour now. */
+  isNow: boolean;
+  /** Today, an hour still to come: shown, empty. */
+  isFuture: boolean;
+  /** « 14 h – 15 h : 1,2 M tokens · actif 42 min », « 14 h – 15 h : à venir »: the bar's help. */
+  summary: string;
+}
+
+/** A stretch of a day at work, in local minutes of the day. */
+export interface RecapSegmentView {
+  /** Its first minute, 0 to 1439. */
+  startMinute: number;
+  /** The minute after its last one, 1 to 1440. */
+  endMinute: number;
+  /** « 09:12 – 11:40 »: its help. */
+  label: string;
+}
+
+/** A line of « Fil de la journée »: a workspace's stretches at work that day. */
+export interface RecapTimelineRowView {
+  /** `workspace-12`, `unsorted`: as in « Tokens par workspace ». */
+  id: string;
+  /** « COO·TOURNÉES », « Non classé ». */
+  label: string;
+  /** The workspace, to open its page; null for `unsorted`. */
+  workspaceId: number | null;
+  /** Its sessions' minutes together, the silences of 5 min or less filled, in order. */
+  segments: RecapSegmentView[];
+  tokens: number;
+  /** « 4,2 M ». */
+  tokensShort: string;
+  /** Its sessions' minutes together (without the silences filled), as « Tokens par workspace ». */
+  activeMinutes: number;
+  /** « 2 h 10 ». */
+  activeLabel: string;
 }
 
 /** A line of « Tokens par workspace », most tokens first. */
@@ -622,7 +677,7 @@ export interface RecapQuotaView {
   fiveHourTitle: string;
   /** « Quota hebdomadaire ». */
   weeklyTitle: string;
-  /** 5-hour windows that started in the period. */
+  /** 5-hour windows that started in the period; for a day, those that overlap it. */
   windowsUsed: number;
   /** 0 to 100; null without a window. */
   averagePeak: number | null;
@@ -636,7 +691,7 @@ export interface RecapQuotaView {
   limitLabel: string | null;
   /** The 5-hour windows, oldest first. */
   windows: RecapQuotaWindowView[];
-  /** The weekly windows overlapping the period, oldest first. */
+  /** The weekly windows overlapping the period, oldest first (for a day, its week). */
   weeks: RecapQuotaWindowView[];
   /** Instead of the 5-hour figures when there is no window (no reading yet, history starting later…). */
   emptyLabel: string | null;
@@ -646,26 +701,27 @@ export interface RecapQuotaView {
   note: string;
 }
 
-/** « Activité » for one week or month, ready to show: every word comes from the core. */
+/** « Activité » for one day, week or month, ready to show: every word comes from the core. */
 export interface RecapView {
   kind: RecapKind;
   /** 0: the current period, −1 the one before… (never positive). */
   offset: number;
   /** « Activité ». */
   title: string;
-  /** « Semaine », « Mois »: the page's two choices. */
+  /** « Jour », « Semaine », « Mois »: the page's choices. */
+  dayLabel: string;
   weekLabel: string;
   monthLabel: string;
-  /** « Semaine du 1er au 7 décembre », « Décembre 2026 ». */
+  /** « Aujourd’hui », « Hier », « Mardi 8 décembre », « Semaine du 1er au 7 décembre », « Décembre 2026 ». */
   label: string;
-  /** `2026-12-01`, `2026-12-07`. */
+  /** `2026-12-01`, `2026-12-07` (the same for a day). */
   firstDay: string;
   lastDay: string;
   /** Something is kept before this period: the « previous » arrow is on. */
   hasPrevious: boolean;
   /** A later period exists: the « next » arrow is on. */
   hasNext: boolean;
-  /** « Semaine précédente », « Mois suivant »: the arrows' help. */
+  /** « Jour précédent », « Semaine précédente », « Mois suivant »: the arrows' help. */
   previousLabel: string;
   nextLabel: string;
   tokens: number;
@@ -685,16 +741,28 @@ export interface RecapView {
   activeDays: number;
   /** Days of the period up to today (all of them for a past period). */
   elapsedDays: number;
-  /** 7, or 28 to 31. */
+  /** 1, 7, or 28 to 31. */
   dayCount: number;
-  /** The head of the page, in order: tokens, API equivalent, active time, sessions, active days. */
+  /** The head of the page, in order: tokens, API equivalent, active time, sessions, then active days (a week, a month) or span (a day). */
   figures: RecapFigureView[];
-  /** null when the period before used no token. */
+  /** null when the period before used no token. Today is set against the day before up to the same hour. */
   comparison: RecapComparisonView | null;
   /** « Tokens par jour ». */
   daysTitle: string;
-  /** Every day of the period, in order, those to come included (`isFuture`). */
+  /** Every day of a week or month, in order, those to come included (`isFuture`); empty for a day. */
   days: RecapDayView[];
+  /** « Tokens par heure ». */
+  hoursTitle: string;
+  /** A day's 24 hours, in order, those to come included (`isFuture`); empty for a week or month. */
+  hours: RecapHourView[];
+  /** Every session of the day tells its tokens hour by hour. False for a day kept before Mirador counted them (its conversation since deleted): draw the hours' `activeRatio` instead. False for a week or month. */
+  hasHourTokens: boolean;
+  /** « Fil de la journée ». */
+  timelineTitle: string;
+  /** A day's workspaces at work, in the order they started; empty for a week or month. */
+  timeline: RecapTimelineRowView[];
+  /** Today: the current local minute of the day (0 to 1439), where « now » stands on the thread; null for another day, a week or a month. */
+  nowMinute: number | null;
   /** « Tokens par workspace ». */
   workspacesTitle: string;
   /** At most eight lines, the smallest together on the last one. */

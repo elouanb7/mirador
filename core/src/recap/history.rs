@@ -8,10 +8,14 @@
 //!   which already holds the transcripts of the last 7 days): its minutes, subagents included.
 //! - The minutes are grouped by local day: tokens, API cost, answers, and the minutes Claude was
 //!   at work ([`DayMinutes`]): those it wrote in, plus the silences of 5 min or less between two
-//!   of them, as « Journée » draws its segments (`timeline::ACTIVITY_GAP_MS`).
+//!   of them, as « Journée » draws its segments (`timeline::ACTIVITY_GAP_MS`). The tokens are
+//!   also kept local hour by local hour ([`HourTokens`]), for the « Jour » page.
 //! - A transcript that disappeared keeps its rows: that is the point. A transcript read again
 //!   never lowers a day already kept ([`merge`]): Claude Code may delete a long session's old
 //!   subagent files.
+//! - The hours came later (migration 14): it forgot every signature, so the next sync reads each
+//!   transcript still there once more and gives its days their hours. The days of the
+//!   transcripts already deleted keep their figures without hours (`hours: None`).
 //! - Left out, as the sessions shown: `claude -p` and the Agent SDK (`sdk-…` entry points), and
 //!   the sessions in the ignored folders (temporary folders: Mirador's own calls to Haiku).
 
@@ -27,6 +31,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
 pub const MINUTES_PER_DAY: usize = 24 * 60;
+pub const HOURS_PER_DAY: usize = 24;
 const MINUTE_MS: i64 = 60_000;
 /// Read at most this much from the start of a transcript for its folder and entry point.
 const HEAD_BUDGET: u64 = 2 * 1024 * 1024;
@@ -89,6 +94,55 @@ impl DayMinutes {
     }
 }
 
+/// The tokens of a local day, hour by hour (hour 0 is 0:00 to 1:00), read from the local time
+/// as the minutes are: a change of hour puts the repeated hour's tokens together, and leaves the
+/// skipped one empty.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct HourTokens(pub [u64; HOURS_PER_DAY]);
+
+impl HourTokens {
+    /// Bytes in the database: 24 × u64, little-endian.
+    pub const BYTES: usize = HOURS_PER_DAY * 8;
+
+    /// Tokens of hour `hour` (0 to 23); past the day's end, the last hour.
+    pub fn add(&mut self, hour: usize, tokens: u64) {
+        let hour = hour.min(HOURS_PER_DAY - 1);
+        self.0[hour] = self.0[hour].saturating_add(tokens);
+    }
+
+    pub fn get(&self, hour: usize) -> u64 {
+        self.0.get(hour).copied().unwrap_or(0)
+    }
+
+    /// The tokens of hours 0 to `hour`, included.
+    pub fn until(&self, hour: usize) -> u64 {
+        self.0[..=hour.min(HOURS_PER_DAY - 1)].iter().sum()
+    }
+
+    /// Both days' tokens, hour by hour.
+    pub fn add_all(&mut self, other: &HourTokens) {
+        for (mine, theirs) in self.0.iter_mut().zip(other.0.iter()) {
+            *mine = mine.saturating_add(*theirs);
+        }
+    }
+
+    pub fn to_bytes(&self) -> Vec<u8> {
+        self.0
+            .iter()
+            .flat_map(|tokens| tokens.to_le_bytes())
+            .collect()
+    }
+
+    /// From the database: a shorter blob leaves the last hours empty, a longer one is cut.
+    pub fn from_bytes(bytes: &[u8]) -> Self {
+        let mut hours = Self::default();
+        for (hour, chunk) in hours.0.iter_mut().zip(bytes.chunks_exact(8)) {
+            *hour = u64::from_le_bytes(chunk.try_into().unwrap_or_default());
+        }
+        hours
+    }
+}
+
 /// One session's local day.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DayUsage {
@@ -104,6 +158,9 @@ pub struct DayUsage {
     /// Claude's answers (API calls), subagents' included.
     pub answers: u32,
     pub minutes: DayMinutes,
+    /// Its tokens hour by hour; `None` for a day kept before Mirador counted them (migration 14)
+    /// whose transcript is gone.
+    pub hours: Option<HourTokens>,
 }
 
 /// What tells a transcript changed: its size and its subagents' together, and the latest date
@@ -125,7 +182,9 @@ pub struct SessionRead {
 
 /// The days of a session as last kept and as read now, merged: a day read again takes the
 /// figures of the reading with the most tokens (they only grow while the transcript is written;
-/// fewer means a file went away) and the minutes of both; a day no longer read stays.
+/// fewer means a file went away), its hours with them, and the minutes of both; a day no longer
+/// read stays. A kept day that wins without hours stays without: the hours of a reading with
+/// fewer tokens would not add up to the day's.
 pub fn merge(kept: Vec<DayUsage>, read: Vec<DayUsage>) -> Vec<DayUsage> {
     let mut days: BTreeMap<NaiveDate, DayUsage> =
         kept.into_iter().map(|day| (day.day, day)).collect();
@@ -166,6 +225,7 @@ pub fn days_of<Tz: TimeZone>(
         unpriced: false,
         answers: 0,
         minutes: DayMinutes::default(),
+        hours: Some(HourTokens::default()),
     };
     let mut previous: Option<&ActivityMinute> = None;
     for minute in minutes {
@@ -188,6 +248,9 @@ pub fn days_of<Tz: TimeZone>(
             day.cost += minute.cost;
             day.unpriced |= minute.unpriced;
             day.answers += minute.answers;
+            day.hours
+                .get_or_insert_with(HourTokens::default)
+                .add(index / 60, minute.tokens);
         }
         previous = Some(minute);
     }
@@ -546,6 +609,33 @@ mod tests {
     }
 
     #[test]
+    fn hours_add_up_and_round_trip() {
+        let mut hours = HourTokens::default();
+        hours.add(0, 5);
+        hours.add(9, 1_000);
+        hours.add(9, 24);
+        hours.add(99, 7);
+        assert_eq!((hours.get(9), hours.get(23), hours.get(24)), (1_024, 7, 0));
+        assert_eq!(
+            (hours.until(0), hours.until(9), hours.until(50)),
+            (5, 1_029, 1_036)
+        );
+        let bytes = hours.to_bytes();
+        assert_eq!(bytes.len(), HourTokens::BYTES);
+        assert_eq!(HourTokens::from_bytes(&bytes), hours);
+        // A shorter blob leaves the last hours empty, a longer one is cut.
+        assert_eq!(HourTokens::from_bytes(&bytes[..80]).get(9), 1_024);
+        assert_eq!(HourTokens::from_bytes(&bytes[..80]).get(23), 0);
+        assert_eq!(
+            HourTokens::from_bytes(&[bytes.clone(), vec![1; 9]].concat()),
+            hours
+        );
+        let mut both = hours;
+        both.add_all(&hours);
+        assert_eq!(both.get(9), 2_048);
+    }
+
+    #[test]
     fn minutes_go_to_their_local_day() {
         // 23:58 to 00:02 in Paris (UTC+1): two days; the silence of 3 min at 23:59 is work.
         let paris = FixedOffset::east_opt(3600).unwrap();
@@ -565,8 +655,12 @@ mod tests {
             (100, 1, 2)
         );
         assert!(first.minutes.contains(23 * 60 + 58) && first.minutes.contains(23 * 60 + 59));
+        assert_eq!(first.hours.unwrap().get(23), 100);
         assert_eq!(second.day, NaiveDate::from_ymd_opt(2026, 12, 7).unwrap());
         assert_eq!((second.tokens, second.answers), (57, 2));
+        // 0:02 and 0:22: the first hour.
+        assert_eq!(second.hours.unwrap().get(0), 57);
+        assert_eq!(second.hours.unwrap().until(23), 57);
         // 0:00, 0:01 (silence), 0:02 (work), then 0:22 alone.
         assert_eq!(second.minutes.count(), 4);
         assert!(second.minutes.contains(22) && !second.minutes.contains(10));
@@ -599,6 +693,42 @@ mod tests {
         );
     }
 
+    #[test]
+    fn hours_follow_the_local_clock_across_a_change_of_hour() {
+        use crate::recap::tests::Paris2026;
+        const HOUR: i64 = 3_600_000;
+        // 25 October 2026: 0:30 and 1:30 UTC are both 2:30 in Paris, 2:30 UTC is 3:30.
+        let autumn = 1_792_888_200_000_i64;
+        let days = days_of(
+            "s",
+            "",
+            &[
+                minute(autumn, 10),
+                minute(autumn + HOUR, 20),
+                minute(autumn + 2 * HOUR, 5),
+            ],
+            &Paris2026,
+        );
+        assert_eq!(days.len(), 1);
+        let hours = days[0].hours.unwrap();
+        assert_eq!((hours.get(1), hours.get(2), hours.get(3)), (0, 30, 5));
+        assert_eq!(hours.until(23), days[0].tokens);
+        // 29 March 2026: 0:30 UTC is 1:30, 1:30 UTC already 3:30; no 2:00 that day.
+        let spring = 1_774_747_800_000_i64;
+        let days = days_of(
+            "s",
+            "",
+            &[minute(spring - HOUR, 4), minute(spring, 6)],
+            &Paris2026,
+        );
+        let hours = days[0].hours.unwrap();
+        assert_eq!((hours.get(1), hours.get(2), hours.get(3)), (4, 0, 6));
+        // 23:30 UTC on the 28th is 0:30 on the 29th in Paris (UTC+1).
+        let late = days_of("s", "", &[minute(spring - 2 * HOUR, 9)], &Paris2026);
+        assert_eq!(late[0].day, NaiveDate::from_ymd_opt(2026, 3, 29).unwrap());
+        assert_eq!(late[0].hours.unwrap().get(0), 9);
+    }
+
     fn day(date: u32, tokens: u64, minutes: &[usize]) -> DayUsage {
         let mut bits = DayMinutes::default();
         for m in minutes {
@@ -613,6 +743,7 @@ mod tests {
             unpriced: false,
             answers: 1,
             minutes: bits,
+            hours: None,
         }
     }
 
@@ -630,6 +761,41 @@ mod tests {
             figures,
             vec![(1, 500, 1), (2, 300, 2), (3, 80, 2), (4, 9, 1)]
         );
+    }
+
+    fn with_hours(mut day: DayUsage, hour: usize) -> DayUsage {
+        let mut hours = HourTokens::default();
+        hours.add(hour, day.tokens);
+        day.hours = Some(hours);
+        day
+    }
+
+    #[test]
+    fn a_reading_that_wins_brings_its_hours() {
+        let kept = vec![
+            day(1, 500, &[1]),
+            day(2, 100, &[2]),
+            with_hours(day(3, 80, &[3]), 1),
+        ];
+        let read = vec![
+            // As many tokens: the reading wins, its hours with it.
+            with_hours(day(1, 500, &[1]), 9),
+            // Fewer: the day kept stays, without hours (they would not add up).
+            with_hours(day(2, 90, &[2]), 10),
+            with_hours(day(3, 120, &[4]), 4),
+        ];
+        let merged = merge(kept, read);
+        let hours: Vec<Option<(u64, u64)>> = merged
+            .iter()
+            .map(|d| d.hours.map(|h| (h.get(9), h.get(4))))
+            .collect();
+        assert_eq!(hours, vec![Some((500, 0)), None, Some((0, 120))]);
+        assert_eq!(merged[1].tokens, 100);
+        assert_eq!(merged[2].minutes.count(), 2, "the minutes of both");
+        // A day kept with its hours keeps them against a smaller reading.
+        let kept = vec![with_hours(day(5, 300, &[5]), 7)];
+        let merged = merge(kept.clone(), vec![with_hours(day(5, 200, &[5]), 8)]);
+        assert_eq!(merged[0].hours, kept[0].hours);
     }
 
     /// A line of Claude's answer, as Claude Code writes it.
@@ -741,6 +907,10 @@ mod tests {
         );
         assert_eq!(rows[1].cwd, "/w/a");
         assert_eq!(rows[1].minutes.count(), 2, "9:00 and the subagent's 9:01");
+        // The tokens hour by hour, the subagent's with them.
+        assert_eq!(rows[0].hours.unwrap().get(23), 100);
+        assert_eq!(rows[1].hours.unwrap().get(9), 250);
+        assert_eq!(rows[2].hours.unwrap().get(10), 11);
         assert_eq!(
             store
                 .usage_tokens_between(
@@ -778,6 +948,62 @@ mod tests {
         let rows = all(&store);
         assert_eq!(rows.len(), 4);
         assert!(rows.iter().any(|r| r.session_id == "aaaa-1"));
+    }
+
+    #[test]
+    fn after_migration_14_the_next_sync_gives_the_days_their_hours() {
+        let dir = tempfile::tempdir().unwrap();
+        let projects = dir.path().join("projects");
+        write(
+            &projects.join("-w-a/aaaa-1.jsonl"),
+            &[
+                prompt("2026-12-07T09:00:00Z", "/w/a", "cli"),
+                answer("m1", "2026-12-07T09:00:30Z", 90, "/w/a", false),
+                answer("m2", "2026-12-07T14:10:00Z", 40, "/w/a", false),
+            ],
+        );
+        // A base of migration 13: this transcript's day as it read then, its signature (so
+        // that it would not be read again), and a session whose transcript is gone.
+        let path = dir.path().join("mirador.db");
+        let old = crate::store::base_at_version(&path, 13);
+        let mut bits = DayMinutes::default();
+        bits.set(9 * 60);
+        bits.set(14 * 60 + 10);
+        for (day, session, tokens) in [("2026-12-07", "aaaa-1", 150), ("2026-11-02", "gone", 70)] {
+            old.execute(
+                "INSERT INTO day_usage (day, session_id, cwd, tokens, cost, unpriced, answers,
+                    minutes) VALUES (?1, ?2, '/w/a', ?3, 0.0, 0, 2, ?4)",
+                rusqlite::params![day, session, tokens, bits.as_bytes()],
+            )
+            .unwrap();
+        }
+        let listed = list(&projects);
+        assert_eq!(listed.len(), 1);
+        old.execute(
+            "INSERT INTO usage_files (path, size, modified) VALUES (?1, ?2, ?3)",
+            rusqlite::params![
+                path_key(&listed[0].path),
+                listed[0].signature.size as i64,
+                listed[0].signature.modified
+            ],
+        )
+        .unwrap();
+        drop(old);
+
+        let store = Store::open(&path).unwrap();
+        let source = Source::new(projects, &[]);
+        let report = sync_utc(&store, &source);
+        assert_eq!((report.listed, report.read, report.changed), (1, 1, true));
+        let read = store.session_days("aaaa-1").unwrap();
+        assert_eq!(read.len(), 1);
+        assert_eq!(read[0].tokens, 150);
+        let hours = read[0].hours.unwrap();
+        assert_eq!((hours.get(9), hours.get(14)), (100, 50));
+        // The session gone keeps its day, without hours.
+        let gone = store.session_days("gone").unwrap();
+        assert_eq!((gone[0].tokens, gone[0].hours), (70, None));
+        // Once is enough.
+        assert_eq!(sync_utc(&store, &source).read, 0);
     }
 
     #[test]
@@ -837,6 +1063,31 @@ mod live {
                 NaiveDate::from_ymd_opt(2100, 1, 1).unwrap(),
             )
             .unwrap();
+        // What migration 14 costs: the days kept without hours, every transcript read again
+        // and merged with them.
+        rusqlite::Connection::open(dir.path().join("recap.db"))
+            .unwrap()
+            .execute_batch("UPDATE day_usage SET hour_tokens = NULL; DELETE FROM usage_files;")
+            .unwrap();
+        let start = Instant::now();
+        let reread = sync(&store, &source, &no_live, Pace::Full, &mut || {}).unwrap();
+        let third = start.elapsed();
+        let without_hours = store
+            .day_usage_between(
+                NaiveDate::from_ymd_opt(2000, 1, 1).unwrap(),
+                NaiveDate::from_ymd_opt(2100, 1, 1).unwrap(),
+            )
+            .unwrap()
+            .iter()
+            .filter(|r| r.hours.is_none())
+            .count();
+        println!(
+            "after migration 14: {} read, {} MB in {third:?}, changed {}, {without_hours} rows \
+             still without hours",
+            reread.read,
+            reread.bytes / 1_000_000,
+            reread.changed
+        );
         let size = std::fs::metadata(dir.path().join("recap.db")).map_or(0, |m| m.len());
         println!(
             "{} transcripts, {} read, {} MB in {first:?}; again: {} read in {second:?}; {} rows, \
@@ -849,15 +1100,15 @@ mod live {
             store.first_usage_day().unwrap(),
             size / 1000
         );
-        let today = chrono::Local::now().date_naive();
+        let now = chrono::Local::now().naive_local();
+        let today = now.date();
         for kind in [
             super::super::RecapKind::Week,
             super::super::RecapKind::Month,
         ] {
             let period = super::super::Period::of(kind, 0, today);
-            let data =
-                super::super::RecapData::read(&store, &period, today, &chrono::Local).unwrap();
-            let recap = super::super::recap(&period, &data, today, &chrono::Local, false);
+            let data = super::super::RecapData::read(&store, &period, now, &chrono::Local).unwrap();
+            let recap = super::super::recap(&period, &data, now, &chrono::Local, false);
             println!(
                 "{}: {} tokens, {}, active {}, {} sessions, {} answers, {} active days",
                 recap.label,
@@ -870,6 +1121,46 @@ mod live {
             );
             for day in recap.days.iter().filter(|d| d.tokens > 0) {
                 println!("  {} {}", day.label, day.summary);
+            }
+        }
+        for offset in [0, -1] {
+            let period = super::super::Period::of(super::super::RecapKind::Day, offset, today);
+            let data = super::super::RecapData::read(&store, &period, now, &chrono::Local).unwrap();
+            let recap = super::super::recap(&period, &data, now, &chrono::Local, false);
+            let figures: Vec<String> = recap
+                .figures
+                .iter()
+                .map(|f| {
+                    format!(
+                        "{} {} ({})",
+                        f.label,
+                        f.value,
+                        f.detail.as_deref().unwrap_or("")
+                    )
+                })
+                .collect();
+            println!(
+                "{}: {}; hour tokens {}",
+                recap.label,
+                figures.join(", "),
+                recap.has_hour_tokens
+            );
+            for hour in recap
+                .hours
+                .iter()
+                .filter(|h| h.tokens > 0 || h.active_minutes > 0)
+            {
+                println!("  {}", hour.summary);
+            }
+            for line in &recap.timeline {
+                let segments: Vec<&str> = line.segments.iter().map(|s| s.label.as_str()).collect();
+                println!(
+                    "  {} {} {}: {}",
+                    line.label,
+                    line.active_label,
+                    line.tokens_short,
+                    segments.join(", ")
+                );
             }
         }
     }

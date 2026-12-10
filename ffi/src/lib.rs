@@ -41,8 +41,8 @@ pub use i18n::{LanguageOption, interface_catalog, interface_language, interface_
 pub use keys::{ApiKeyKind, ApiKeyView};
 // « Activité » : the Tauri shell lays the recap out as JSON.
 pub use recap::{
-    RecapComparisonView, RecapDayView, RecapFigureView, RecapKind, RecapQuotaView,
-    RecapQuotaWindowView, RecapView, RecapWorkspaceView,
+    RecapComparisonView, RecapDayView, RecapFigureView, RecapHourView, RecapKind, RecapQuotaView,
+    RecapQuotaWindowView, RecapSegmentView, RecapTimelineRowView, RecapView, RecapWorkspaceView,
 };
 pub use reply_suggestion::ReplySuggestionSettingView;
 // « Sessions sans éditeur » : the Tauri shell answers a dialog by its kind.

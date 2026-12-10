@@ -5,7 +5,7 @@ use crate::model::{
     Channel, Request, RequestKind, RequestStatus, Session, SessionState, Snapshot, Workspace,
     WorkspaceStatus,
 };
-use crate::recap::history::{DayMinutes, DayUsage, SessionRead, Signature};
+use crate::recap::history::{DayMinutes, DayUsage, HourTokens, SessionRead, Signature};
 use crate::recap::quota::QuotaReading;
 use chrono::NaiveDate;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Row, params};
@@ -187,6 +187,14 @@ CREATE TABLE quota_readings (
     seven_day REAL,
     seven_day_resets INTEGER
 );
+"#,
+    // 14: « Activité » by day. Each day's tokens local hour by local hour (`hour_tokens`: 24 ×
+    // u64, little-endian; NULL for a day kept before). Every signature is forgotten, so the next
+    // sync reads each transcript still there once more and fills its days' hours; the days of
+    // the transcripts Claude Code already deleted stay as they are, without hours.
+    r#"
+ALTER TABLE day_usage ADD COLUMN hour_tokens BLOB;
+DELETE FROM usage_files;
 "#,
 ];
 
@@ -827,8 +835,8 @@ impl Store {
                 for day in &read.days {
                     tx.execute(
                         "INSERT OR REPLACE INTO day_usage (day, session_id, cwd, tokens, cost,
-                            unpriced, answers, minutes)
-                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                            unpriced, answers, minutes, hour_tokens)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
                         params![
                             day.day.format("%Y-%m-%d").to_string(),
                             day.session_id,
@@ -837,7 +845,8 @@ impl Store {
                             day.cost,
                             day.unpriced,
                             day.answers,
-                            day.minutes.as_bytes()
+                            day.minutes.as_bytes(),
+                            day.hours.map(|hours| hours.to_bytes())
                         ],
                     )?;
                 }
@@ -1087,8 +1096,8 @@ impl Store {
     }
 }
 
-const DAY_USAGE_SELECT: &str =
-    "SELECT day, session_id, cwd, tokens, cost, unpriced, answers, minutes FROM day_usage";
+const DAY_USAGE_SELECT: &str = "SELECT day, session_id, cwd, tokens, cost, unpriced, answers,
+    minutes, hour_tokens FROM day_usage";
 
 /// A row of `day_usage`; `None` for a day that does not read as a date.
 fn day_usage_from_row(row: &Row) -> rusqlite::Result<Option<DayUsage>> {
@@ -1105,6 +1114,9 @@ fn day_usage_from_row(row: &Row) -> rusqlite::Result<Option<DayUsage>> {
         unpriced: row.get(5)?,
         answers: row.get(6)?,
         minutes: DayMinutes::from_bytes(&row.get::<_, Vec<u8>>(7)?),
+        hours: row
+            .get::<_, Option<Vec<u8>>>(8)?
+            .map(|bytes| HourTokens::from_bytes(&bytes)),
     }))
 }
 
@@ -1457,6 +1469,18 @@ impl Store {
     }
 }
 
+/// A base at `path` as the first `version` migrations left it, to test those that follow.
+#[cfg(test)]
+pub(crate) fn base_at_version(path: &Path, version: usize) -> Connection {
+    let conn = Connection::open(path).expect("open the base");
+    for sql in &MIGRATIONS[..version] {
+        conn.execute_batch(sql).expect("migrate");
+    }
+    conn.pragma_update(None, "user_version", version as i64)
+        .expect("set the version");
+    conn
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1481,6 +1505,58 @@ mod tests {
         let store = Store::open(&path).unwrap();
         assert!(store.workspaces().unwrap().is_empty());
         Store::open_read_only(&path).unwrap();
+    }
+
+    #[test]
+    fn migration_14_adds_the_hours_and_forgets_the_signatures() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("mirador.db");
+        let old = base_at_version(&path, 13);
+        let minutes = DayMinutes::default();
+        old.execute(
+            "INSERT INTO day_usage (day, session_id, cwd, tokens, cost, unpriced, answers, minutes)
+             VALUES ('2026-11-02', 'gone', '/w', 900, 1.5, 0, 3, ?1)",
+            [minutes.as_bytes()],
+        )
+        .unwrap();
+        old.execute(
+            "INSERT INTO usage_files (path, size, modified) VALUES ('/p/gone.jsonl', 10, 20)",
+            [],
+        )
+        .unwrap();
+        drop(old);
+
+        let store = Store::open(&path).unwrap();
+        // The day kept reads as before, without hours; every transcript is to read again.
+        let kept = store.session_days("gone").unwrap();
+        assert_eq!(kept.len(), 1);
+        assert_eq!((kept[0].tokens, kept[0].answers), (900, 3));
+        assert_eq!(kept[0].hours, None);
+        assert!(store.usage_signatures().unwrap().is_empty());
+
+        // A day read with its hours keeps them.
+        let mut hours = HourTokens::default();
+        hours.add(9, 700);
+        hours.add(23, 200);
+        let day = DayUsage {
+            hours: Some(hours),
+            ..kept[0].clone()
+        };
+        let read = SessionRead {
+            path: "/p/gone.jsonl".into(),
+            signature: Signature::default(),
+            session_id: "gone".into(),
+            days: vec![day.clone()],
+        };
+        assert!(store.save_session_days(&[(read, true)]).unwrap());
+        let again = store.session_days("gone").unwrap();
+        assert_eq!(again, vec![day]);
+        assert_eq!(again[0].hours.unwrap().get(23), 200);
+        // Reopened: nothing migrates twice.
+        drop(store);
+        let store = Store::open(&path).unwrap();
+        assert_eq!(store.session_days("gone").unwrap()[0].hours, Some(hours));
+        assert_eq!(store.usage_signatures().unwrap().len(), 1);
     }
 
     #[test]

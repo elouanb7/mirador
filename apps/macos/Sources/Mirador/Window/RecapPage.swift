@@ -367,7 +367,7 @@ struct RecapDayChart: View {
     /// Wide enough to read in a month, never a block in a week.
     static func barWidth(slot: CGFloat, kind: RecapKind) -> CGFloat {
         switch kind {
-        case .week: min(max(slot * 0.4, 12), 40)
+        case .week, .day: min(max(slot * 0.4, 12), 40)
         case .month: min(max(slot * 0.58, 3), 18)
         }
     }
@@ -391,7 +391,7 @@ struct RecapDayChart: View {
     static func valued(_ days: [RecapDayView], kind: RecapKind) -> Set<Int> {
         let used = days.indices.filter { !days[$0].isFuture && days[$0].tokens > 0 }
         switch kind {
-        case .week:
+        case .week, .day:
             return Set(used)
         case .month:
             guard let busiest = used.max(by: { days[$0].tokens < days[$1].tokens }) else { return [] }

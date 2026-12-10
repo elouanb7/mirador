@@ -1,14 +1,17 @@
-//! « Activité », a week or a month of work, as Swift and the Tauri shell see it. The history,
-//! the figures and every word are in `mirador_core::recap`; this file only crosses the bridge.
+//! « Activité », a day, a week or a month of work, as Swift and the Tauri shell see it. The
+//! history, the figures and every word are in `mirador_core::recap`; this file only crosses the
+//! bridge.
 
 use super::{CoreError, MiradorCore, failed};
 use mirador_core::recap::{
-    self, Recap, RecapDay, RecapFigure, RecapQuota, RecapQuotaWindow, RecapWorkspace,
+    self, Recap, RecapDay, RecapFigure, RecapHour, RecapQuota, RecapQuotaWindow, RecapSegment,
+    RecapTimelineRow, RecapWorkspace,
 };
 
-/// A week (Monday to Sunday, local time) or a calendar month.
+/// A local day, a week (Monday to Sunday, local time) or a calendar month.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum RecapKind {
+    Day,
     Week,
     Month,
 }
@@ -16,6 +19,7 @@ pub enum RecapKind {
 impl From<RecapKind> for recap::RecapKind {
     fn from(kind: RecapKind) -> Self {
         match kind {
+            RecapKind::Day => Self::Day,
             RecapKind::Week => Self::Week,
             RecapKind::Month => Self::Month,
         }
@@ -25,6 +29,7 @@ impl From<RecapKind> for recap::RecapKind {
 impl From<recap::RecapKind> for RecapKind {
     fn from(kind: recap::RecapKind) -> Self {
         match kind {
+            recap::RecapKind::Day => Self::Day,
             recap::RecapKind::Week => Self::Week,
             recap::RecapKind::Month => Self::Month,
         }
@@ -34,12 +39,14 @@ impl From<recap::RecapKind> for RecapKind {
 /// One figure of the head of the page: « Temps actif », « 23 h 40 ».
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct RecapFigureView {
-    /// « Tokens », « Équivalent API », « Temps actif », « Sessions », « Jours actifs ».
+    /// « Tokens », « Équivalent API », « Temps actif », « Sessions », then « Jours actifs » (a
+    /// week, a month) or « Plage » (a day).
     pub label: String,
-    /// « 51,2 M », « ≈ 84,70 $ », « 23 h 40 », « 12 », « 5 ».
+    /// « 51,2 M », « ≈ 84,70 $ », « 23 h 40 », « 12 », « 5 », « 09:12 – 23:40 ».
     pub value: String,
     /// Under the value: « +12 % par rapport à la semaine précédente » (tokens), « 1 240
-    /// réponses » (sessions), « sur 7 » (active days); `None` for the others.
+    /// réponses » (sessions), « sur 7 » (active days), « 14 h 28 d'amplitude » (span); `None`
+    /// for the others.
     pub detail: Option<String>,
 }
 
@@ -82,6 +89,66 @@ pub struct RecapDayView {
     pub is_future: bool,
     /// « 4,2 M tokens · ≈ 7,40 $ · actif 2 h 10 », « Pas d'activité », « À venir ».
     pub summary: String,
+}
+
+/// One hour of a day: a bar of « Tokens par heure ».
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct RecapHourView {
+    /// 0 to 23, local time: stable, for the chart's identity.
+    pub hour: u32,
+    /// Under the bar: « 9 h » (English: "9:00").
+    pub label: String,
+    /// 0 when the day does not tell its hours (`RecapView::has_hour_tokens`).
+    pub tokens: u64,
+    /// « 1,2 M ».
+    pub tokens_short: String,
+    /// Minutes Claude was at work in it, every session together (0 to 60).
+    pub active_minutes: u32,
+    /// « 42 min ».
+    pub active_label: String,
+    /// Its tokens against the day's busiest hour, 0 to 1: the bar's height.
+    pub ratio: f64,
+    /// Its active time against the day's most active hour, 0 to 1: the bar's height when the
+    /// day does not tell its hours.
+    pub active_ratio: f64,
+    /// Today, the hour now.
+    pub is_now: bool,
+    /// Today, an hour still to come: shown, empty.
+    pub is_future: bool,
+    /// « 14 h – 15 h : 1,2 M tokens · actif 42 min », « 14 h – 15 h : à venir »: the bar's help.
+    pub summary: String,
+}
+
+/// A stretch of a day at work, in local minutes of the day.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct RecapSegmentView {
+    /// Its first minute, 0 to 1 439.
+    pub start_minute: u32,
+    /// The minute after its last one, 1 to 1 440.
+    pub end_minute: u32,
+    /// « 09:12 – 11:40 »: its help.
+    pub label: String,
+}
+
+/// A line of « Fil de la journée »: a workspace's stretches at work that day.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct RecapTimelineRowView {
+    /// `workspace-12`, `unsorted`: as in « Tokens par workspace ».
+    pub id: String,
+    /// « COO·TOURNÉES », « Non classé ».
+    pub label: String,
+    /// The workspace, to open its page; `None` for `unsorted`.
+    pub workspace_id: Option<i64>,
+    /// Its sessions' minutes together, the silences of 5 min or less filled, in order.
+    pub segments: Vec<RecapSegmentView>,
+    pub tokens: u64,
+    /// « 4,2 M ».
+    pub tokens_short: String,
+    /// Its sessions' minutes together (without the silences filled), as « Tokens par
+    /// workspace ».
+    pub active_minutes: u32,
+    /// « 2 h 10 ».
+    pub active_label: String,
 }
 
 /// A line of « Tokens par workspace », most tokens first.
@@ -133,7 +200,7 @@ pub struct RecapQuotaView {
     pub five_hour_title: String,
     /// « Quota hebdomadaire ».
     pub weekly_title: String,
-    /// 5-hour windows that started in the period.
+    /// 5-hour windows that started in the period; for a day, those that overlap it.
     pub windows_used: u32,
     /// Their average and highest peaks, 0 to 100; `None` without a window.
     pub average_peak: Option<f64>,
@@ -148,7 +215,7 @@ pub struct RecapQuotaView {
     pub limit_label: Option<String>,
     /// The 5-hour windows, oldest first (a strip of peaks).
     pub windows: Vec<RecapQuotaWindowView>,
-    /// The weekly windows overlapping the period, oldest first.
+    /// The weekly windows overlapping the period, oldest first (for a day, its week).
     pub weeks: Vec<RecapQuotaWindowView>,
     /// Instead of the 5-hour figures when there is no window: no reading yet, the history
     /// starting later, or no reading in this period.
@@ -159,7 +226,7 @@ pub struct RecapQuotaView {
     pub note: String,
 }
 
-/// « Activité » for one week or month, ready to show.
+/// « Activité » for one day, week or month, ready to show.
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct RecapView {
     pub kind: RecapKind,
@@ -167,19 +234,21 @@ pub struct RecapView {
     pub offset: i32,
     /// « Activité ».
     pub title: String,
-    /// « Semaine », « Mois »: the page's two choices.
+    /// « Jour », « Semaine », « Mois »: the page's choices.
+    pub day_label: String,
     pub week_label: String,
     pub month_label: String,
-    /// « Semaine du 1er au 7 décembre », « Décembre 2026 ».
+    /// « Aujourd’hui », « Hier », « Mardi 8 décembre », « Semaine du 1er au 7 décembre »,
+    /// « Décembre 2026 ».
     pub label: String,
-    /// The first and the last day: `2026-12-01`, `2026-12-07`.
+    /// The first and the last day: `2026-12-01`, `2026-12-07` (the same for a day).
     pub first_day: String,
     pub last_day: String,
     /// Something is kept before this period: the « previous » arrow is on.
     pub has_previous: bool,
     /// A later period exists: the « next » arrow is on.
     pub has_next: bool,
-    /// « Semaine précédente », « Mois suivant »: the arrows' help.
+    /// « Jour précédent », « Semaine précédente », « Mois suivant »: the arrows' help.
     pub previous_label: String,
     pub next_label: String,
     pub tokens: u64,
@@ -201,17 +270,35 @@ pub struct RecapView {
     pub active_days: u32,
     /// Days of the period up to today (all of them for a past period).
     pub elapsed_days: u32,
-    /// Days of the period: 7, or 28 to 31.
+    /// Days of the period: 1, 7, or 28 to 31.
     pub day_count: u32,
-    /// The head of the page, in order: tokens, API equivalent, active time, sessions, active
-    /// days.
+    /// The head of the page, in order: tokens, API equivalent, active time, sessions, then
+    /// active days (a week, a month) or span (a day).
     pub figures: Vec<RecapFigureView>,
-    /// `None` when the period before used no token.
+    /// `None` when the period before used no token. Today is set against the day before up to
+    /// the same hour.
     pub comparison: Option<RecapComparisonView>,
     /// « Tokens par jour ».
     pub days_title: String,
-    /// Every day of the period, in order, those to come included (`is_future`).
+    /// Every day of a week or month, in order, those to come included (`is_future`); empty for
+    /// a day.
     pub days: Vec<RecapDayView>,
+    /// « Tokens par heure ».
+    pub hours_title: String,
+    /// A day's 24 hours, in order, those to come included (`is_future`); empty for a week or
+    /// month.
+    pub hours: Vec<RecapHourView>,
+    /// Every session of the day tells its tokens hour by hour. False for a day kept before
+    /// Mirador counted them (its conversation since deleted): draw the hours' active minutes
+    /// (`active_ratio`) instead, their tokens are 0. False for a week or month.
+    pub has_hour_tokens: bool,
+    /// « Fil de la journée ».
+    pub timeline_title: String,
+    /// A day's workspaces at work, in the order they started; empty for a week or month.
+    pub timeline: Vec<RecapTimelineRowView>,
+    /// Today: the current local minute of the day (0 to 1 439), where « now » stands on the
+    /// thread. `None` for another day, a week or a month.
+    pub now_minute: Option<u32>,
     /// « Tokens par workspace ».
     pub workspaces_title: String,
     /// At most eight lines, the smallest together on the last one.
@@ -229,8 +316,8 @@ pub struct RecapView {
 
 #[uniffi::export]
 impl MiradorCore {
-    /// « Activité » for the week or month `offset` steps back (0: the current one; a positive
-    /// offset gives the current one). Reads Mirador's base only: quick enough to call when the
+    /// « Activité » for the day, week or month `offset` steps back (0: today, the current week
+    /// or month; a positive offset gives the current one). Reads Mirador's base only: quick enough to call when the
     /// page opens and at each arrow.
     pub fn recap(&self, kind: RecapKind, offset: i32) -> Result<RecapView, CoreError> {
         let recap = self.handle.recap(kind.into(), offset).map_err(failed)?;
@@ -250,6 +337,7 @@ fn view(recap: Recap) -> RecapView {
         kind: recap.kind.into(),
         offset: recap.offset,
         title: recap.title,
+        day_label: recap.day_label,
         week_label: recap.week_label,
         month_label: recap.month_label,
         label: recap.label,
@@ -278,6 +366,12 @@ fn view(recap: Recap) -> RecapView {
         }),
         days_title: recap.days_title,
         days: recap.days.into_iter().map(day_view).collect(),
+        hours_title: recap.hours_title,
+        hours: recap.hours.into_iter().map(hour_view).collect(),
+        has_hour_tokens: recap.has_hour_tokens,
+        timeline_title: recap.timeline_title,
+        timeline: recap.timeline.into_iter().map(timeline_view).collect(),
+        now_minute: recap.now_minute,
         workspaces_title: recap.workspaces_title,
         workspaces: recap.workspaces.into_iter().map(workspace_view).collect(),
         quota: quota_view(recap.quota),
@@ -312,6 +406,43 @@ fn day_view(day: RecapDay) -> RecapDayView {
         is_today: day.is_today,
         is_future: day.is_future,
         summary: day.summary,
+    }
+}
+
+fn hour_view(hour: RecapHour) -> RecapHourView {
+    RecapHourView {
+        hour: hour.hour,
+        label: hour.label,
+        tokens: hour.tokens,
+        tokens_short: hour.tokens_short,
+        active_minutes: hour.active_minutes,
+        active_label: hour.active_label,
+        ratio: hour.ratio,
+        active_ratio: hour.active_ratio,
+        is_now: hour.is_now,
+        is_future: hour.is_future,
+        summary: hour.summary,
+    }
+}
+
+fn segment_view(segment: RecapSegment) -> RecapSegmentView {
+    RecapSegmentView {
+        start_minute: segment.start_minute,
+        end_minute: segment.end_minute,
+        label: segment.label,
+    }
+}
+
+fn timeline_view(line: RecapTimelineRow) -> RecapTimelineRowView {
+    RecapTimelineRowView {
+        id: line.id,
+        label: line.label,
+        workspace_id: line.workspace_id,
+        segments: line.segments.into_iter().map(segment_view).collect(),
+        tokens: line.tokens,
+        tokens_short: line.tokens_short,
+        active_minutes: line.active_minutes,
+        active_label: line.active_label,
     }
 }
 

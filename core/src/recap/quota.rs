@@ -5,8 +5,8 @@
 //!   [`SAME_WINDOW_S`] belong to the same one (Claude Code's times wobble a little).
 //! - A 5-hour window starts at `resets_at` − 5 h, a weekly one at `resets_at` − 7 days. Its peak
 //!   is the highest use read in it; it reached the limit at [`LIMIT_PERCENT`].
-//! - A 5-hour window belongs to the period its start falls in; a weekly one to every period it
-//!   overlaps.
+//! - A 5-hour window belongs to the week or month its start falls in, and to every day it
+//!   overlaps; a weekly one to every period it overlaps.
 //! - A window Mirador got no reading in (Claude Code not running) is unknown, not empty.
 
 use crate::store::{Store, StoreError};
@@ -112,7 +112,18 @@ pub struct QuotaPeriod {
 }
 
 impl QuotaPeriod {
+    /// The 5-hour windows that started in `[from, to)` (a week, a month).
     pub fn of(readings: &[QuotaReading], from: i64, to: i64) -> Self {
+        Self::read(readings, from, to, |w| w.start >= from && w.start < to)
+    }
+
+    /// The 5-hour windows that overlap `[from, to)` (a day: one started the evening before
+    /// counts).
+    pub fn overlapping(readings: &[QuotaReading], from: i64, to: i64) -> Self {
+        Self::read(readings, from, to, |w| w.end > from && w.start < to)
+    }
+
+    fn read(readings: &[QuotaReading], from: i64, to: i64, kept: impl Fn(&Window) -> bool) -> Self {
         let five_hour = windows(
             readings
                 .iter()
@@ -121,7 +132,7 @@ impl QuotaPeriod {
             FIVE_HOURS_MS,
         )
         .into_iter()
-        .filter(|w| w.start >= from && w.start < to && w.peak > 0.0)
+        .filter(|w| kept(w) && w.peak > 0.0)
         .collect();
         let weeks = windows(
             readings
@@ -253,6 +264,27 @@ mod tests {
         assert!(later.is_empty());
         assert_eq!(later.average_peak(), None);
         assert_eq!(later.limit_reached(), 0);
+
+        // A day sees the window started the evening before too.
+        let overlapping = QuotaPeriod::overlapping(
+            &readings,
+            MIDNIGHT_S * 1000,
+            (MIDNIGHT_S + 24 * HOUR_S) * 1000,
+        );
+        assert_eq!(overlapping.five_hour.len(), 3);
+        assert_eq!(
+            overlapping.five_hour[0].start,
+            (MIDNIGHT_S - 2 * HOUR_S) * 1000
+        );
+        assert_eq!(overlapping.weeks, day.weeks);
+        // The day after: the windows ended.
+        let next_day = QuotaPeriod::overlapping(
+            &readings,
+            (MIDNIGHT_S + 24 * HOUR_S) * 1000,
+            (MIDNIGHT_S + 48 * HOUR_S) * 1000,
+        );
+        assert!(next_day.five_hour.is_empty());
+        assert_eq!(next_day.weeks.len(), 1);
     }
 
     #[test]
