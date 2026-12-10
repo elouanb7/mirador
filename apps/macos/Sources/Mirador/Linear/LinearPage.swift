@@ -31,36 +31,69 @@ struct LinearPage<Web: View>: View {
     var actions = LinearActions()
     @ViewBuilder var web: () -> Web
 
+    /// The issues scrolled under the header: the line that closes it shows.
+    @State private var isScrolled = false
+
     var body: some View {
-        if layout == .web {
-            VStack(alignment: .leading, spacing: 0) {
-                header
-                    .padding(.top, Theme.Space.s2)
-                    .padding(.horizontal, Theme.Space.s6)
-                    .padding(.bottom, Theme.Space.s3)
-                Rectangle().fill(Palette.line).frame(height: 0.5)
+        // One header for the three layouts, outside the branch below: a selector rebuilt along
+        // with the embedded Linear would show up already on « Linear » instead of sliding to it.
+        VStack(alignment: .leading, spacing: 0) {
+            headerBar
+            Rectangle()
+                .fill(Palette.line)
+                .frame(height: 0.5)
+                .opacity(layout == .web || isScrolled ? 1 : 0)
+            if layout == .web {
                 web()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-            .background(Palette.paper)
-        } else {
-            WindowPage {
-                header
-            } content: {
-                content
+            } else {
+                ScrollView {
+                    issues
+                }
+                .scrollContentBackground(.hidden)
+                .onScrollGeometryChange(for: Bool.self) { geometry in
+                    geometry.contentOffset.y + geometry.contentInsets.top > 1
+                } action: { _, scrolled in
+                    isScrolled = scrolled
+                }
+                .onDisappear { isScrolled = false }
             }
         }
+        .background(layout == .web ? Palette.paper : .clear)
     }
 
     /// The page without its scroll view, for the previews.
     var pageBody: some View {
-        WindowPage {
-            header
-        } content: {
+        VStack(alignment: .leading, spacing: 0) {
+            headerBar
+            issues
+        }
+    }
+
+    /// The header where `WindowPage` puts it, above what scrolls.
+    private var headerBar: some View {
+        header
+            .frame(maxWidth: Self.maxWidth, alignment: .leading)
+            .padding(.top, Theme.Space.s2)
+            .padding(.horizontal, Theme.Space.s6)
+            .padding(.bottom, Theme.Space.s3)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// The board or the list; the top padding completes the 22 pt of a page's sections.
+    private var issues: some View {
+        VStack(alignment: .leading, spacing: 22) {
             content
         }
-        .pageBody
+        .frame(maxWidth: Self.maxWidth, alignment: .leading)
+        .padding(.top, 22 - Theme.Space.s3)
+        .padding(.horizontal, Theme.Space.s6)
+        .padding(.bottom, 28)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
+
+    /// As `WindowPage`.
+    private static var maxWidth: CGFloat { 1600 }
 
     private var isConnected: Bool { board?.connected ?? false }
 
@@ -75,11 +108,7 @@ struct LinearPage<Web: View>: View {
                     .truncationMode(.tail)
             }
             Spacer(minLength: Theme.Space.s3)
-            SegmentedControl(
-                label: tr("Affichage"),
-                options: LinearLayout.allCases.map { ($0, $0.title) },
-                selection: layout
-            ) { layout = $0 }
+            // Before the selector: it comes and goes without moving it.
             if isConnected, layout != .web {
                 Button(action: actions.refresh) {
                     if board?.syncing == true {
@@ -94,6 +123,11 @@ struct LinearPage<Web: View>: View {
                 .help(tr("Relire les issues dans Linear."))
                 .accessibilityLabel(tr("Actualiser"))
             }
+            SegmentedControl(
+                label: tr("Affichage"),
+                options: LinearLayout.allCases.map { ($0, $0.title) },
+                selection: layout
+            ) { layout = $0 }
         }
         .frame(minHeight: 30)
     }
