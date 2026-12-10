@@ -1,9 +1,10 @@
 import MiradorCore
 import SwiftUI
 
-// « Activité » (core `recap`): a week or a month of Claude Code. Its figures, the tokens day by
-// day, by workspace, and how the plan's windows were used. The core counts, scales and words
-// everything (`RecapView`); this file only lays it out. Shapes only, nothing animates.
+// « Activité » (core `recap`): a day, a week or a month of Claude Code. Its figures, the tokens
+// hour by hour and the thread of the day's workspaces (a day) or day by day (a week, a month), by
+// workspace, and how the plan's windows were used. The core counts, scales and words everything
+// (`RecapView`); this file only lays it out. Shapes only, nothing animates.
 
 /// The page with its model: the reading starts when the page shows, and the period is read
 /// again at every change of the core (`AppModel.reloadRecap`).
@@ -24,11 +25,12 @@ struct RecapScreen: View {
     }
 }
 
-/// « Activité »: the period and its controls, the figures, « Tokens par jour », then « Tokens par
-/// workspace » beside « Forfait Claude » (under it when the page is narrow), and the notes.
+/// « Activité »: the period and its controls, the figures, « Tokens par heure » and « Fil de la
+/// journée » (a day) or « Tokens par jour » (a week, a month), then « Tokens par workspace » beside
+/// « Forfait Claude » (under it when the page is narrow), and the notes.
 struct RecapPage: View {
     let recap: RecapView?
-    /// « Semaine » / « Mois »: the current one of the other kind.
+    /// « Jour » / « Semaine » / « Mois »: the current one of that kind.
     var onKind: (RecapKind) -> Void = { _ in }
     /// The arrows: the offset asked for.
     var onOffset: (Int32) -> Void = { _ in }
@@ -47,6 +49,9 @@ struct RecapPage: View {
     private static let quotaWidth: CGFloat = 320
     /// « Forfait Claude » on its own row: no wider than this (its strip and gauges stay short).
     private static let quotaAloneWidth: CGFloat = 560
+    /// Below it, « Fil de la journée » leaves its active time to « Tokens par workspace »: the
+    /// day's track keeps the room.
+    private static let threadActiveWidth: CGFloat = 720
 
     var body: some View {
         WindowPage {
@@ -91,7 +96,14 @@ struct RecapPage: View {
                         }
                     } else {
                         RecapFigures(figures: recap.figures, costNote: recap.costNote, width: width)
-                        daysSection(recap)
+                        if recap.kind == .day {
+                            hoursSection(recap)
+                            if !recap.timeline.isEmpty {
+                                timelineSection(recap)
+                            }
+                        } else {
+                            daysSection(recap)
+                        }
                         workspacesAndQuota(recap)
                     }
                     if let note = recap.historyNote {
@@ -110,6 +122,38 @@ struct RecapPage: View {
                 .padding(.horizontal, 20)
                 .frame(maxWidth: .infinity)
                 .controlPanel()
+        }
+    }
+
+    private func hoursSection(_ recap: RecapView) -> some View {
+        ControlSection(title: recap.hoursTitle) {
+            VStack(alignment: .leading, spacing: Theme.Space.s3) {
+                RecapHourChart(hours: recap.hours, hasTokens: recap.hasHourTokens, title: recap.hoursTitle)
+                if !recap.hasHourTokens {
+                    // A day kept before Mirador counted its hours: the bars are its active time.
+                    Text(tr("Ce jour-là ne détaille pas ses tokens heure par heure : les barres montrent le temps actif."))
+                        .font(.system(size: 11))
+                        .foregroundStyle(Palette.ink3)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .padding(.top, Theme.Space.s4)
+            .padding(.bottom, 14)
+            .padding(.horizontal, 20)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .controlPanel()
+        }
+    }
+
+    private func timelineSection(_ recap: RecapView) -> some View {
+        ControlSection(title: recap.timelineTitle) {
+            RecapDayThread(
+                rows: recap.timeline,
+                hours: recap.hours,
+                nowMinute: recap.nowMinute,
+                showsActive: width >= Self.threadActiveWidth,
+                onOpenWorkspace: onOpenWorkspace
+            )
         }
     }
 
@@ -148,8 +192,8 @@ struct RecapPage: View {
 
 // MARK: - Header
 
-/// The period in words at the left, a quiet line while the history is read; « Semaine | Mois »
-/// and the arrows at the right.
+/// The period in words at the left, a quiet line while the history is read; « Jour | Semaine |
+/// Mois » and the arrows at the right.
 struct RecapHeader: View {
     let recap: RecapView
     let onKind: (RecapKind) -> Void
@@ -181,7 +225,11 @@ struct RecapHeader: View {
             Spacer(minLength: Theme.Space.s3)
             SegmentedControl(
                 label: tr("Période"),
-                options: [(RecapKind.week, recap.weekLabel), (RecapKind.month, recap.monthLabel)],
+                options: [
+                    (RecapKind.day, recap.dayLabel),
+                    (RecapKind.week, recap.weekLabel),
+                    (RecapKind.month, recap.monthLabel),
+                ],
                 selection: recap.kind,
                 onSelect: onKind
             )
@@ -409,6 +457,316 @@ private struct Overhanging<Content: View>: View {
             .fixedSize()
             .frame(width: 0)
             .frame(maxWidth: .infinity)
+    }
+}
+
+// MARK: - Tokens par heure
+
+/// A day's 24 hours, as « Tokens par jour » draws a week's days: a bar as tall as the hour's tokens
+/// against the busiest hour's (its active minutes when the day does not tell its tokens by the
+/// hour), on a faint track; the hour now in the accent, the hours to come an empty track. The
+/// hour under every third bar, the busiest hour's figure over its bar. Each hour tells its
+/// figures on hover.
+struct RecapHourChart: View {
+    let hours: [RecapHourView]
+    /// False for a day kept before Mirador counted its hours: the bars are the active minutes.
+    var hasTokens = true
+    /// « Tokens par heure », for the screen reader.
+    var title = ""
+
+    @State private var width: CGFloat = 800
+
+    private static let lineHeight: CGFloat = 14
+    private static let gap: CGFloat = 6
+    /// 0 h, 3 h, 6 h…
+    private static let labelStep: UInt32 = 3
+
+    var body: some View {
+        let slot = width / CGFloat(max(hours.count, 1))
+        let barWidth = min(max(slot * 0.58, 3), 18)
+        let busiest = busiestHour
+        HStack(alignment: .bottom, spacing: 0) {
+            ForEach(hours, id: \.hour) { hour in
+                column(hour, barWidth: barWidth, showsValue: hour.hour == busiest)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(title)
+    }
+
+    private func column(_ hour: RecapHourView, barWidth: CGFloat, showsValue: Bool) -> some View {
+        VStack(spacing: Self.gap) {
+            Overhanging {
+                Text(showsValue ? value(hour) : "")
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundStyle(hour.isNow ? Palette.ink : Palette.ink3)
+            }
+            .frame(height: Self.lineHeight)
+            track(hour, barWidth: barWidth)
+            Overhanging {
+                Text(hour.hour % Self.labelStep == 0 ? hour.label : "")
+                    .font(.system(size: 11, weight: hour.isNow ? .semibold : .regular))
+                    .monospacedDigit()
+                    .foregroundStyle(hour.isNow ? Palette.ink : Palette.ink3)
+                    .opacity(hour.isFuture ? 0.6 : 1)
+            }
+            .frame(height: Self.lineHeight)
+        }
+        .frame(maxWidth: .infinity)
+        .contentShape(Rectangle())
+        .help(hour.summary)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(hour.summary)
+    }
+
+    private func track(_ hour: RecapHourView, barWidth: CGFloat) -> some View {
+        let shape = RoundedRectangle(cornerRadius: min(barWidth / 2, 4), style: .continuous)
+        let height = hour.isFuture ? 0 : barHeight(hour)
+        return shape
+            .fill(Palette.grid)
+            .frame(width: barWidth, height: RecapDayChart.trackHeight)
+            .overlay(alignment: .bottom) {
+                if height > 0 {
+                    shape
+                        .fill(hour.isNow ? Palette.run : Palette.segmentLive)
+                        .frame(height: height)
+                }
+            }
+    }
+
+    /// The hour's share of the track; a sliver at least when it worked.
+    private func barHeight(_ hour: RecapHourView) -> CGFloat {
+        let (used, ratio) = hasTokens
+            ? (hour.tokens > 0, hour.ratio)
+            : (hour.activeMinutes > 0, hour.activeRatio)
+        guard used else { return 0 }
+        return max(RecapDayChart.trackHeight * CGFloat(min(max(ratio, 0), 1)), 3)
+    }
+
+    /// Over the busiest bar: its tokens, or its active time without them.
+    private func value(_ hour: RecapHourView) -> String {
+        hasTokens ? hour.tokensShort : hour.activeLabel
+    }
+
+    /// The tallest bar: the scale of the others.
+    private var busiestHour: UInt32? {
+        let past = hours.filter { !$0.isFuture }
+        let busiest = hasTokens
+            ? past.filter { $0.tokens > 0 }.max { $0.tokens < $1.tokens }
+            : past.filter { $0.activeMinutes > 0 }.max { $0.activeMinutes < $1.activeMinutes }
+        return busiest?.hour
+    }
+}
+
+// MARK: - Fil de la journée
+
+/// « Fil de la journée »: a line per workspace at work that day, in the order they started, laid
+/// out as « Tokens par workspace »: the callsign in the sunken column, the day's 24 hours as a
+/// track with the workspace's stretches at work (the overview's « Journée » segments), its active
+/// time and its tokens. The hours over the track, a faint line every six hours, and today the
+/// « now » line. A line with a workspace opens its page.
+struct RecapDayThread: View {
+    let rows: [RecapTimelineRowView]
+    /// The day's hours, for their labels on the axis.
+    let hours: [RecapHourView]
+    /// Today, the local minute now.
+    var nowMinute: UInt32?
+    /// False on a narrow page: the active time is in « Tokens par workspace » under it.
+    var showsActive = true
+    var onOpenWorkspace: (Int64) -> Void = { _ in }
+
+    static let labelWidth = RecapWorkspaceTable.labelWidth
+    static let activeWidth: CGFloat = RecapWorkspaceTable.activeWidth
+    static let tokensWidth: CGFloat = RecapWorkspaceTable.tokensWidth
+    static let rowHeight: CGFloat = 36
+    /// Between the track and the columns at its sides: 0 h and 24 h center on its ends.
+    static let trackInset: CGFloat = Theme.Space.s4
+    /// After the last column, as in « Tokens par workspace ».
+    static let trailing: CGFloat = Theme.Space.s1
+    static let minutesPerDay: CGFloat = 1440
+    /// The hours named on the axis, a faint line at those between.
+    static let axisHours: [UInt32] = [0, 6, 12, 18, 24]
+
+    /// The figures' columns after the track, and the room after them.
+    private var figuresWidth: CGFloat {
+        Self.tokensWidth + (showsActive ? Self.activeWidth : 0) + Self.trailing
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            axis
+            VStack(spacing: 0) {
+                ForEach(rows, id: \.id) { row in
+                    Rectangle().fill(Palette.line).frame(height: 1)
+                    RecapThreadRow(
+                        row: row,
+                        showsActive: showsActive,
+                        onOpen: row.workspaceId.map { id in { onOpenWorkspace(id) } }
+                    )
+                }
+            }
+            .background {
+                RecapThreadLines(minutes: Self.axisHours.dropFirst().dropLast().map { $0 * 60 }, figuresWidth: figuresWidth)
+                    .fill(Palette.grid)
+                    .accessibilityHidden(true)
+            }
+            .overlay {
+                if let nowMinute {
+                    RecapThreadLines(minutes: [nowMinute], figuresWidth: figuresWidth)
+                        .fill(Palette.ink.opacity(0.5))
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
+        }
+        .background(alignment: .leading) {
+            SunkenFill().frame(width: Self.labelWidth)
+        }
+        .controlPanel()
+    }
+
+    /// The hours over the track, « Temps actif » and « Tokens » over their columns.
+    private var axis: some View {
+        HStack(spacing: 0) {
+            Spacer(minLength: Self.labelWidth)
+            TimelineAxisLayout(inset: Self.trackInset) {
+                ForEach(Self.axisHours, id: \.self) { hour in
+                    Text(hourLabel(hour))
+                        .font(.system(size: 11))
+                        .monospacedDigit()
+                        .foregroundStyle(Palette.ink3)
+                        .fixedSize()
+                        .layoutValue(key: TimelineFraction.self, value: CGFloat(hour) / 24)
+                }
+            }
+            .frame(maxWidth: .infinity)
+            if showsActive {
+                title(tr("Temps actif"), width: Self.activeWidth)
+            }
+            title(tr("Tokens"), width: Self.tokensWidth)
+        }
+        .padding(.trailing, Self.trailing)
+        .frame(height: 30)
+        .accessibilityHidden(true)
+    }
+
+    /// « 6 h » as the core writes it; « 24 h », the end of the day, is not one of its hours.
+    private func hourLabel(_ hour: UInt32) -> String {
+        hours.first { $0.hour == hour }?.label ?? tr("\(hour) h", context: "heure du jour")
+    }
+
+    private func title(_ words: String, width: CGFloat) -> some View {
+        Text(words)
+            .font(.system(size: 11))
+            .foregroundStyle(Palette.ink3)
+            .lineLimit(1)
+            .padding(.horizontal, Theme.Space.s3)
+            .frame(width: width, alignment: .trailing)
+    }
+}
+
+private struct RecapThreadRow: View {
+    let row: RecapTimelineRowView
+    let showsActive: Bool
+    /// nil for « Non classé ».
+    let onOpen: (() -> Void)?
+
+    @State private var isHovered = false
+
+    private static let segmentHeight: CGFloat = 10
+    /// Narrower than this, a stretch is widened: a minute of work stays visible.
+    private static let shortestSegment: CGFloat = 2
+    /// The room a stretch's help answers in, however short it is.
+    private static let shortestTarget: CGFloat = 8
+
+    var body: some View {
+        HStack(spacing: 0) {
+            label
+                .padding(.horizontal, Theme.Space.s3)
+                .frame(width: RecapDayThread.labelWidth, alignment: .leading)
+            track
+                .padding(.horizontal, RecapDayThread.trackInset)
+                .frame(maxWidth: .infinity)
+            if showsActive {
+                figure(row.activeLabel, width: RecapDayThread.activeWidth, ink: Palette.ink3)
+            }
+            figure(row.tokensShort, width: RecapDayThread.tokensWidth, ink: Palette.ink)
+        }
+        .padding(.trailing, RecapDayThread.trailing)
+        .frame(height: RecapDayThread.rowHeight)
+        .background(isHovered && onOpen != nil ? Palette.hover : .clear)
+        .contentShape(Rectangle())
+        .onHover { isHovered = $0 }
+        .onTapGesture { onOpen?() }
+        .help(onOpen == nil ? "" : tr("Ouvrir la page du workspace"))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(tr("\(row.label), \(row.tokensShort) tokens, actif \(row.activeLabel) : \(row.segments.map(\.label).joined(separator: ", "))"))
+        .accessibilityAddTraits(onOpen == nil ? [] : .isButton)
+    }
+
+    /// A workspace by its callsign; « Non classé » in words.
+    @ViewBuilder
+    private var label: some View {
+        if row.workspaceId == nil {
+            Text(row.label)
+                .font(.system(size: 12))
+                .foregroundStyle(Palette.ink2)
+                .lineLimit(1)
+        } else {
+            CallsignText(row.label)
+                .foregroundStyle(Palette.ink2)
+                .truncationMode(.middle)
+        }
+    }
+
+    /// The stretches at work, placed on the day's minutes; each tells its hours on hover.
+    private var track: some View {
+        GeometryReader { geometry in
+            let scale = geometry.size.width / RecapDayThread.minutesPerDay
+            ForEach(row.segments, id: \.startMinute) { segment in
+                let left = CGFloat(segment.startMinute) * scale
+                let width = max(CGFloat(segment.endMinute - segment.startMinute) * scale, Self.shortestSegment)
+                let target = max(width, Self.shortestTarget)
+                RoundedRectangle(cornerRadius: 3, style: .continuous)
+                    .fill(Palette.segmentLive)
+                    .frame(width: width, height: Self.segmentHeight)
+                    .frame(width: target, height: geometry.size.height)
+                    .contentShape(Rectangle())
+                    .help(segment.label)
+                    .position(x: left + width / 2, y: geometry.size.height / 2)
+            }
+        }
+    }
+
+    private func figure(_ text: String, width: CGFloat, ink: Color) -> some View {
+        Text(text)
+            .font(.system(size: 12, design: .monospaced))
+            .foregroundStyle(ink)
+            .lineLimit(1)
+            .padding(.horizontal, Theme.Space.s3)
+            .frame(width: width, alignment: .trailing)
+    }
+}
+
+/// Vertical lines, 1 pt, at minutes of the day across the thread's track (the same span as its
+/// rows' tracks: after the label column, before the figures).
+private struct RecapThreadLines: Shape {
+    let minutes: [UInt32]
+    /// The figures' columns at the right, and the room after them.
+    let figuresWidth: CGFloat
+
+    func path(in rect: CGRect) -> Path {
+        let left = rect.minX + RecapDayThread.labelWidth + RecapDayThread.trackInset
+        let right = rect.maxX - figuresWidth - RecapDayThread.trackInset
+        guard right > left else { return Path() }
+        var path = Path()
+        for minute in minutes {
+            let x = left + (right - left) * CGFloat(min(minute, 1440)) / RecapDayThread.minutesPerDay
+            path.addRect(CGRect(x: x.rounded(.down), y: rect.minY, width: 1, height: rect.height))
+        }
+        return path
     }
 }
 

@@ -1,7 +1,8 @@
-// « Activité » (the Mac's ActivityView): a week or a month of Claude Code at a glance, and the ones
-// before. The core keeps the history, counts and words everything (core/src/recap,
-// src-tauri/src/recap.rs); this page only lays it out: the figures, « Tokens par jour », « Tokens
-// par workspace », « Forfait Claude », then the notes. The toolbar holds the period (MainWindow):
+// « Activité » (the Mac's ActivityView): a day, a week or a month of Claude Code at a glance, and
+// the ones before. The core keeps the history, counts and words everything (core/src/recap,
+// src-tauri/src/recap.rs); this page only lays it out: the figures, « Tokens par jour » (a week, a
+// month) or « Tokens par heure » and « Fil de la journée » (a day), « Tokens par workspace »,
+// « Forfait Claude », then the notes. The toolbar holds the period (MainWindow): « Jour »,
 // « Semaine » or « Mois », and the arrows to the ones before.
 //
 // Reading a period only reads Mirador's base: it is asked again at each arrow and with every new
@@ -9,13 +10,15 @@
 // history in the background; the core sends a new state when the history grew.
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { api, errorText } from "../api";
-import { t } from "../i18n";
+import { t, tc } from "../i18n";
 import type {
   AppState,
   RecapDayView,
+  RecapHourView,
   RecapKind,
   RecapQuotaView,
   RecapQuotaWindowView,
+  RecapTimelineRowView,
   RecapView,
   RecapWorkspaceView,
   WorkspaceView,
@@ -110,7 +113,7 @@ export function useRecap(open: boolean, state: AppState): Recap {
   };
 }
 
-/** The toolbar's controls: « Semaine | Mois », then the arrows to the period before and after. */
+/** The toolbar's controls: « Jour | Semaine | Mois », then the arrows to the period before and after. */
 export function RecapControls(props: { recap: Recap }) {
   const { recap } = props;
   const view = recap.view;
@@ -121,6 +124,7 @@ export function RecapControls(props: { recap: Recap }) {
         label={t("Période")}
         value={recap.kind}
         options={[
+          { value: "day", label: view.dayLabel },
           { value: "week", label: view.weekLabel },
           { value: "month", label: view.monthLabel },
         ]}
@@ -188,13 +192,36 @@ export function ActivityPage(props: {
             <Figures view={view} />
           </section>
 
-          <ControlSection
-            id="recap-days"
-            title={view.daysTitle}
-            trailing={syncLine ? <span role="status">{syncLine}</span> : null}
-          >
-            <DaysChart view={view} />
-          </ControlSection>
+          {view.kind === "day" ? (
+            <>
+              <ControlSection
+                id="recap-hours"
+                title={view.hoursTitle}
+                trailing={syncLine ? <span role="status">{syncLine}</span> : null}
+              >
+                <HoursChart view={view} />
+                {view.hasHourTokens ? null : (
+                  <p className="mi-recap-note">
+                    {t("Ce jour-là ne détaille pas ses tokens heure par heure : les barres montrent le temps actif.")}
+                  </p>
+                )}
+              </ControlSection>
+
+              {view.timeline.length > 0 ? (
+                <ControlSection id="recap-timeline" title={view.timelineTitle}>
+                  <DayTimeline view={view} openable={openable} onOpen={props.onOpenWorkspace} />
+                </ControlSection>
+              ) : null}
+            </>
+          ) : (
+            <ControlSection
+              id="recap-days"
+              title={view.daysTitle}
+              trailing={syncLine ? <span role="status">{syncLine}</span> : null}
+            >
+              <DaysChart view={view} />
+            </ControlSection>
+          )}
 
           {view.workspaces.length > 0 ? (
             <ControlSection id="recap-workspaces" title={view.workspacesTitle}>
@@ -224,7 +251,7 @@ function Figures(props: { view: RecapView }) {
   const { view } = props;
   return (
     <Panel>
-      <dl className="mi-recap-figures">
+      <dl className={cx("mi-recap-figures", view.kind === "day" && "is-day")}>
         {view.figures.map((figure, index) => (
           <div
             key={figure.label}
@@ -306,6 +333,160 @@ function DayBar(props: { day: RecapDayView; figureShown: boolean; className?: st
       </div>
       <span className="mi-recap-day-label">{day.label}</span>
     </div>
+  );
+}
+
+/**
+ * « Tokens par heure » (a day), drawn like « Tokens par jour »: a bar per hour against the day's
+ * busiest, the hour now in the accent, the hours to come an empty track, every third hour named,
+ * the busiest hour's figure over its bar. A day that does not tell its hours' tokens draws their
+ * active time instead; the note under the chart says so.
+ */
+function HoursChart(props: { view: RecapView }) {
+  const { view } = props;
+  const byTokens = view.hasHourTokens;
+  const amount = (hour: RecapHourView) => (byTokens ? hour.tokens : hour.activeMinutes);
+  const height = (hour: RecapHourView) => (byTokens ? hour.ratio : hour.activeRatio);
+  const peakIndex = view.hours.findIndex((hour) => !hour.isFuture && amount(hour) > 0 && height(hour) >= 1);
+  return (
+    <Panel className="mi-recap-chart-panel">
+      <div
+        className="mi-recap-chart is-day"
+        role="group"
+        aria-label={view.hoursTitle}
+        style={{ "--days": view.hours.length } as CSSProperties}
+      >
+        {view.hours.map((hour, index) => (
+          <div
+            key={hour.hour}
+            className={cx(
+              "mi-recap-day",
+              hour.isNow && "is-today",
+              hour.isFuture && "is-future",
+              !hour.isFuture && amount(hour) === 0 && "is-empty",
+              hour.hour % 3 === 0 && "is-tick",
+              hour.hour % 6 === 0 && "is-major",
+            )}
+            role="img"
+            aria-label={hour.summary}
+            title={hour.summary}
+          >
+            <div className="mi-recap-plot" style={{ "--ratio": unit(height(hour)) } as CSSProperties}>
+              <span className="mi-recap-day-track">
+                <span className="mi-recap-bar" />
+              </span>
+              {index === peakIndex ? (
+                <span className="mi-recap-bar-figure">{byTokens ? hour.tokensShort : hour.activeLabel}</span>
+              ) : null}
+            </div>
+            <span className="mi-recap-day-label">{hour.label}</span>
+          </div>
+        ))}
+      </div>
+    </Panel>
+  );
+}
+
+/** The minutes of a day: the thread runs from 0 h to 24 h. */
+const DAY_MINUTES = 1440;
+/** The hours named on the thread's axis; the ones between them rule the rows. */
+const AXIS_HOURS = [0, 6, 12, 18, 24];
+
+/**
+ * « Fil de la journée » (a day): a line per workspace, ruled like « Tokens par workspace »: its
+ * callsign, its stretches at work as rounded bars on a 0–24 h thread (the look of the Mac's
+ * « Journée »), its active time and its tokens. One hour axis heads the threads; today, a thin
+ * line stands at the minute now. A workspace's line opens its page.
+ */
+function DayTimeline(props: { view: RecapView; openable: Set<number>; onOpen: (id: number) => void }) {
+  const { view } = props;
+  const [tokens, , active] = view.figures;
+  const now = view.nowMinute;
+  return (
+    <Panel className="mi-table mi-recap-timeline">
+      <div className="mi-table-row mi-table-head" aria-hidden="true">
+        <span className="mi-cell">
+          <span className="mi-ellipsis">{t("Workspace")}</span>
+        </span>
+        <span className="mi-cell mi-recap-lane">
+          <span className="mi-recap-thread">
+            {AXIS_HOURS.map((hour) => (
+              <span key={hour} className="mi-recap-axis-hour" style={{ "--at": hour / 24 } as CSSProperties}>
+                {tc("heure du jour", "{0} h", hour)}
+              </span>
+            ))}
+          </span>
+        </span>
+        <span className="mi-cell is-num">
+          <span className="mi-ellipsis">{active?.label}</span>
+        </span>
+        <span className="mi-cell is-num is-end">
+          <span className="mi-ellipsis">{tokens?.label}</span>
+        </span>
+      </div>
+      {view.timeline.map((row) => {
+        const id = row.workspaceId;
+        return id !== null && props.openable.has(id) ? (
+          <button key={row.id} type="button" className="mi-table-row is-button" onClick={() => props.onOpen(id)}>
+            <TimelineCells row={row} />
+          </button>
+        ) : (
+          <div key={row.id} className="mi-table-row">
+            <TimelineCells row={row} />
+          </div>
+        );
+      })}
+      {/* Under the rows: the hours between the axis's, across every row. */}
+      <div className="mi-recap-timeline-layer" aria-hidden="true">
+        <span className="mi-recap-thread">
+          {AXIS_HOURS.slice(1, -1).map((hour) => (
+            <span key={hour} className="mi-recap-hour-rule" style={{ "--at": hour / 24 } as CSSProperties} />
+          ))}
+        </span>
+      </div>
+      {/* Over the rows: the minute now, today. */}
+      {now !== null ? (
+        <div className="mi-recap-timeline-layer is-over" aria-hidden="true">
+          <span className="mi-recap-thread">
+            <span className="mi-recap-now" style={{ "--at": unit(now / DAY_MINUTES) } as CSSProperties} />
+          </span>
+        </div>
+      ) : null}
+    </Panel>
+  );
+}
+
+function TimelineCells(props: { row: RecapTimelineRowView }) {
+  const { row } = props;
+  return (
+    <>
+      <span className={cx("mi-cell is-call", row.workspaceId === null && "is-state")} title={row.label}>
+        {row.workspaceId !== null ? <Callsign text={row.label} /> : <span className="mi-ellipsis">{row.label}</span>}
+      </span>
+      <span className="mi-cell mi-recap-lane">
+        <span
+          className="mi-recap-thread"
+          role="img"
+          aria-label={row.segments.map((segment) => segment.label).join(", ")}
+        >
+          {row.segments.map((segment) => (
+            <span
+              key={segment.startMinute}
+              className="mi-recap-segment"
+              title={segment.label}
+              style={
+                {
+                  "--at": unit(segment.startMinute / DAY_MINUTES),
+                  "--length": unit((segment.endMinute - segment.startMinute) / DAY_MINUTES),
+                } as CSSProperties
+              }
+            />
+          ))}
+        </span>
+      </span>
+      <span className="mi-cell is-num">{row.activeLabel}</span>
+      <span className="mi-cell is-num is-strong is-end">{row.tokensShort}</span>
+    </>
   );
 }
 
@@ -454,4 +635,9 @@ function WeekGauge(props: { week: RecapQuotaWindowView }) {
 
 function percent(value: number): number {
   return Math.min(Math.max(value, 0), 100);
+}
+
+/** `value` kept between 0 and 1. */
+function unit(value: number): number {
+  return Math.min(Math.max(value, 0), 1);
 }

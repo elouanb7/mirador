@@ -435,13 +435,17 @@ private struct DayCallsign: View {
 // MARK: - Drawing
 
 /// Where something falls on the axis, from 0 to 1.
-private struct TimelineFraction: LayoutValueKey {
+struct TimelineFraction: LayoutValueKey {
     static let defaultValue: CGFloat = 0
 }
 
 /// Places each label at its fraction of the width, centered on it, kept inside the width (the
 /// first hour then starts at the left edge, the last ends at the right one).
-private struct TimelineAxisLayout: Layout {
+struct TimelineAxisLayout: Layout {
+    /// The axis runs from `inset` to the width less `inset`: the labels at its ends center on
+    /// them when that leaves them room (« Activité »'s 0 h and 24 h).
+    var inset: CGFloat = 0
+
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let height = subviews.map { $0.sizeThatFits(.unspecified).height }.max() ?? 0
         return CGSize(width: proposal.width ?? 0, height: height)
@@ -450,7 +454,7 @@ private struct TimelineAxisLayout: Layout {
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         for subview in subviews {
             let size = subview.sizeThatFits(.unspecified)
-            let center = bounds.minX + bounds.width * subview[TimelineFraction.self]
+            let center = bounds.minX + inset + max(bounds.width - 2 * inset, 0) * subview[TimelineFraction.self]
             let x = min(max(center - size.width / 2, bounds.minX), max(bounds.maxX - size.width, bounds.minX))
             subview.place(at: CGPoint(x: x, y: bounds.minY), proposal: ProposedViewSize(size))
         }

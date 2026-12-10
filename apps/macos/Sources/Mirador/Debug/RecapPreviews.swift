@@ -6,7 +6,9 @@ extension WindowPreviews {
     /// « Activité » (RecapPage.swift): the current week (today and the days to come, a 5-hour
     /// window at the limit), a past month (30 bars, labels thinned when narrow), the first
     /// reading of the history (empty, syncing), a past week without activity but with quota
-    /// readings, the header while the history is read, and the week in a narrow window.
+    /// readings, the header while the history is read, and the week in a narrow window. Then a
+    /// day: today at 15:40 (its hours, the thread of three workspaces, a window at the limit), a
+    /// past day kept without its hours' tokens, a day without activity, and today narrow.
     @MainActor
     static func renderRecapPreviews(data: WindowSample, scheme: ColorScheme, suffix: String, to directory: URL) throws {
         try write("recap-week-\(suffix).png", scheme: scheme, to: directory) {
@@ -60,11 +62,36 @@ extension WindowPreviews {
                 .padding(Theme.Space.s6)
                 .background(Palette.paper)
         }
+
+        try write("recap-day-today-\(suffix).png", scheme: scheme, to: directory) {
+            WindowReplica(data: data, selection: .activity, title: "Activité", height: 1240) {
+                RecapPage(recap: RecapSamples.today).pageBody
+            }
+        }
+
+        try write("recap-day-past-\(suffix).png", scheme: scheme, to: directory) {
+            WindowReplica(data: data, selection: .activity, title: "Activité", height: 1260) {
+                RecapPage(recap: RecapSamples.pastDay).pageBody
+            }
+        }
+
+        try write("recap-day-empty-\(suffix).png", scheme: scheme, to: directory) {
+            WindowReplica(data: data, selection: .activity, title: "Activité", height: 760) {
+                RecapPage(recap: RecapSamples.quietDay).pageBody
+            }
+        }
+
+        // The narrowest page: the hours' labels and the thread's track at 512 pt.
+        try write("recap-day-narrow-\(suffix).png", scheme: scheme, to: directory) {
+            RecapPage(recap: RecapSamples.today, layoutWidth: 512).pageBody
+                .frame(width: 560)
+                .background(Palette.paper)
+        }
     }
 }
 
-/// Plausible weeks and months, in the core's words: the week of Monday 7 December 2026 (today
-/// Thursday 10), November 2026, and empty periods.
+/// Plausible days, weeks and months, in the core's words: the week of Monday 7 December 2026
+/// (today Thursday 10, 15:40), November 2026, days of both, and empty periods.
 @MainActor
 enum RecapSamples {
     static let costNote = "Ce que ces tokens coûteraient facturés par l'API d'Anthropic, aux tarifs publics du 1er décembre 2026. Un abonnement Claude (Pro, Max, Ultra) ne les facture pas ainsi : il compte en quotas."
@@ -202,11 +229,18 @@ enum RecapSamples {
 
     private static func view(
         kind: RecapKind, offset: Int32, label: String, first: String, last: String, hasPrevious: Bool,
-        figures: [RecapFigureView], millions: Double, minutes: Int, days: [RecapDayView],
+        figures: [RecapFigureView], millions: Double, minutes: Int, days: [RecapDayView] = [],
+        hours: [RecapHourView] = [], hasHourTokens: Bool = false, timeline: [RecapTimelineRowView] = [],
+        nowMinute: UInt32? = nil,
         workspaces: [RecapWorkspaceView], quota: RecapQuotaView, historyNote: String?, emptyLabel: String? = nil,
         syncing: Bool = false
     ) -> RecapView {
-        let isWeek = kind == .week
+        let (previous, next) = switch kind {
+        case .day: ("Jour précédent", "Jour suivant")
+        case .week: ("Semaine précédente", "Semaine suivante")
+        case .month: ("Mois précédent", "Mois suivant")
+        }
+        let isDay = kind == .day
         return RecapView(
             kind: kind,
             offset: offset,
@@ -219,8 +253,8 @@ enum RecapSamples {
             lastDay: last,
             hasPrevious: hasPrevious,
             hasNext: offset < 0,
-            previousLabel: isWeek ? "Semaine précédente" : "Mois précédent",
-            nextLabel: isWeek ? "Semaine suivante" : "Mois suivant",
+            previousLabel: previous,
+            nextLabel: next,
             tokens: UInt64(millions * 1_000_000),
             tokensShort: tokens(millions),
             cost: millions * dollarsPerMillion,
@@ -230,19 +264,19 @@ enum RecapSamples {
             activeLabel: active(minutes),
             sessions: 0,
             answers: 0,
-            activeDays: UInt32(days.count { $0.tokens > 0 }),
-            elapsedDays: UInt32(days.count { !$0.isFuture }),
-            dayCount: UInt32(days.count),
+            activeDays: isDay ? (millions > 0 ? 1 : 0) : UInt32(days.count { $0.tokens > 0 }),
+            elapsedDays: isDay ? 1 : UInt32(days.count { !$0.isFuture }),
+            dayCount: isDay ? 1 : UInt32(days.count),
             figures: figures,
             comparison: nil,
             daysTitle: "Tokens par jour",
             days: days,
             hoursTitle: "Tokens par heure",
-            hours: [],
-            hasHourTokens: false,
+            hours: hours,
+            hasHourTokens: hasHourTokens,
             timelineTitle: "Fil de la journée",
-            timeline: [],
-            nowMinute: nil,
+            timeline: timeline,
+            nowMinute: nowMinute,
             workspacesTitle: "Tokens par workspace",
             workspaces: workspaces,
             quota: quota,
@@ -383,6 +417,183 @@ enum RecapSamples {
                 emptyLabel: "Aucun relevé de quota sur cette période."),
             historyNote: historyNote,
             emptyLabel: "Aucune activité cette semaine-là."
+        )
+    }
+
+    // MARK: A day
+
+    /// « 42 min », « 1 h », « 5 h 23 »: a day's times, as the core writes them.
+    static func dayActive(_ minutes: Int) -> String {
+        if minutes < 60 { return "\(minutes) min" }
+        if minutes % 60 == 0 { return "\(minutes / 60) h" }
+        return "\(minutes / 60) h \(String(format: "%02d", minutes % 60))"
+    }
+
+    /// « 09:12 – 11:40 », minutes of the day.
+    private static func range(_ start: Int, _ end: Int) -> String {
+        String(format: "%02d:%02d – %02d:%02d", start / 60, start % 60, end / 60, end % 60)
+    }
+
+    /// The minutes of the day at work, every workspace together (two at once count once).
+    private static func worked(_ stretches: [(Int, Int)]) -> Set<Int> {
+        stretches.reduce(into: Set<Int>()) { minutes, stretch in minutes.formUnion(stretch.0..<stretch.1) }
+    }
+
+    /// The day's 24 hours: their active minutes from the stretches at work, their tokens from
+    /// `millions` (hour → millions; nil when the day does not tell them).
+    private static func hours(_ stretches: [(Int, Int)], millions: [Int: Double]?, nowMinute: Int?) -> [RecapHourView] {
+        let minutes = worked(stretches)
+        let active = (0..<24).map { hour in (hour * 60..<hour * 60 + 60).count { minutes.contains($0) } }
+        let mostActive = active.max() ?? 0
+        let mostTokens = millions?.values.max() ?? 0
+        let nowHour = nowMinute.map { $0 / 60 }
+        return (0..<24).map { hour in
+            let used = millions?[hour] ?? 0
+            let busy = active[hour]
+            let isFuture = nowHour.map { hour > $0 } ?? false
+            let span = "\(hour) h – \(hour + 1) h"
+            let summary = isFuture ? "\(span) : à venir"
+                : used == 0 && busy == 0 ? "\(span) : pas d'activité"
+                : millions != nil ? "\(span) : \(tokens(used)) tokens · actif \(dayActive(busy))"
+                : "\(span) : actif \(dayActive(busy))"
+            return RecapHourView(
+                hour: UInt32(hour), label: "\(hour) h",
+                tokens: UInt64(used * 1_000_000), tokensShort: used == 0 ? "0" : tokens(used),
+                activeMinutes: UInt32(busy), activeLabel: dayActive(busy),
+                ratio: mostTokens > 0 ? used / mostTokens : 0,
+                activeRatio: mostActive > 0 ? Double(busy) / Double(mostActive) : 0,
+                isNow: nowHour == hour, isFuture: isFuture, summary: summary)
+        }
+    }
+
+    /// A line of « Fil de la journée »: its stretches at work, in minutes of the day.
+    private static func threadRow(
+        _ id: String, _ label: String, _ workspaceId: Int64?, millions: Double, _ stretches: [(Int, Int)]
+    ) -> RecapTimelineRowView {
+        let minutes = worked(stretches).count
+        return RecapTimelineRowView(
+            id: id, label: label, workspaceId: workspaceId,
+            segments: stretches.map { RecapSegmentView(startMinute: UInt32($0.0), endMinute: UInt32($0.1), label: range($0.0, $0.1)) },
+            tokens: UInt64(millions * 1_000_000), tokensShort: tokens(millions),
+            activeMinutes: UInt32(minutes), activeLabel: dayActive(minutes))
+    }
+
+    /// « Tokens par workspace » of the same day: the thread's lines, most tokens first.
+    private static func ranking(_ rows: [RecapTimelineRowView]) -> [RecapWorkspaceView] {
+        let sorted = rows.sorted { $0.tokens > $1.tokens }
+        let most = Double(max(sorted.first?.tokens ?? 1, 1))
+        return sorted.map { row in
+            let millions = Double(row.tokens) / 1_000_000
+            return RecapWorkspaceView(
+                id: row.id, label: row.label, workspaceId: row.workspaceId,
+                tokens: row.tokens, tokensShort: row.tokensShort,
+                cost: millions * dollarsPerMillion, costShort: cost(millions * dollarsPerMillion),
+                activeMinutes: row.activeMinutes, activeLabel: row.activeLabel,
+                sessions: UInt32(max(1, row.segments.count)), share: Double(row.tokens) / most)
+        }
+    }
+
+    /// Tokens, API equivalent, active time, sessions, then « Plage » (`span`: the first minute at
+    /// work and the one after the last).
+    private static func dayFigures(
+        millions: Double, comparison: String?, minutes: Int, sessions: Int, answers: String?, span: (Int, Int)?
+    ) -> [RecapFigureView] {
+        [
+            RecapFigureView(label: "Tokens", value: tokens(millions), detail: comparison),
+            RecapFigureView(label: "Équivalent API", value: cost(millions * dollarsPerMillion), detail: nil),
+            RecapFigureView(label: "Temps actif", value: dayActive(minutes), detail: nil),
+            RecapFigureView(label: "Sessions", value: "\(sessions)", detail: answers),
+            RecapFigureView(
+                label: "Plage", value: span.map { range($0.0, $0.1) } ?? "—",
+                detail: span.map { "\(dayActive($0.1 - $0.0)) d'amplitude" }),
+        ]
+    }
+
+    /// Today, Thursday 10 December at 15:40: three workspaces at work since 09:12, the morning's
+    /// 5-hour window at the limit, the weekly quota reset at 09:00.
+    static var today: RecapView {
+        let thread = [
+            threadRow("workspace-8", "MIRADOR", 8, millions: 2.31, [(552, 700), (845, 940)]),
+            threadRow("workspace-1", "ATE·PORTAIL-CLIENT", 1, millions: 1.62, [(602, 648), (800, 895)]),
+            threadRow("workspace-3", "STU·COMMISSIONS", 3, millions: 0.57, [(715, 750), (910, 938)]),
+        ]
+        let stretches = [(552, 700), (845, 940), (602, 648), (800, 895), (715, 750), (910, 938)]
+        let millions: [Int: Double] = [9: 0.42, 10: 0.86, 11: 0.71, 12: 0.24, 13: 0.47, 14: 1.12, 15: 0.68]
+        let total = millions.values.reduce(0, +)
+        let minutes = worked(stretches).count
+        let day = 24 * hour
+        let start = weekStart + 3 * day
+        let windows = [
+            window(start + 9 * hour, peak: 100, label: "jeu. 10 · 09:00–14:00"),
+            window(start + 14 * hour, peak: 41, label: "jeu. 10 · 14:00–19:00"),
+        ]
+        let weeks = [
+            window(weekStart - 4 * day + 9 * hour, hours: 168, peak: 74, label: "Semaine du 3 déc."),
+            window(start + 9 * hour, hours: 168, peak: 9, label: "Semaine du 10 déc."),
+        ]
+        return view(
+            kind: .day, offset: 0, label: "Aujourd’hui", first: "2026-12-10", last: "2026-12-10",
+            hasPrevious: true,
+            figures: dayFigures(
+                millions: total, comparison: "+18 % par rapport à la veille", minutes: minutes,
+                sessions: 6, answers: "412 réponses", span: (552, 940)),
+            millions: total, minutes: minutes,
+            hours: hours(stretches, millions: millions, nowMinute: 940), hasHourTokens: true,
+            timeline: thread, nowMinute: 940,
+            workspaces: ranking(thread),
+            quota: quota(windows: windows, weeks: weeks),
+            historyNote: historyNote
+        )
+    }
+
+    /// Monday 16 November, kept before Mirador counted the hours (its conversations since
+    /// deleted): the bars are the active minutes. « Non classé » between two workspaces.
+    static var pastDay: RecapView {
+        let thread = [
+            threadRow("workspace-4", "ATE·GESTION-FLOTTE", 4, millions: 4.1, [(527, 620), (820, 965)]),
+            threadRow("unsorted", "Non classé", nil, millions: 0.5, [(635, 670)]),
+            threadRow("workspace-2", "ATE·BORNES", 2, millions: 2.3, [(690, 765), (1040, 1145)]),
+        ]
+        let stretches = [(527, 620), (820, 965), (635, 670), (690, 765), (1040, 1145)]
+        let total = 6.9
+        let minutes = worked(stretches).count
+        let day = 24 * hour
+        let start = monthStart + 15 * day
+        let windows = [
+            window(start + 9 * hour, peak: 58, label: "lun. 16 · 08:45–13:45"),
+            window(start + 14 * hour, peak: 72, label: "lun. 16 · 13:45–18:45"),
+            window(start + 19 * hour, peak: 6, label: "lun. 16 · 19:00–00:00"),
+        ]
+        let weeks = [window(monthStart + 11 * day + 9 * hour, hours: 168, peak: 92, label: "Semaine du 12 nov.")]
+        return view(
+            kind: .day, offset: -24, label: "Lundi 16 novembre", first: "2026-11-16", last: "2026-11-16",
+            hasPrevious: true,
+            figures: dayFigures(
+                millions: total, comparison: nil, minutes: minutes,
+                sessions: 5, answers: "318 réponses", span: (527, 1145)),
+            millions: total, minutes: minutes,
+            hours: hours(stretches, millions: nil, nowMinute: nil), hasHourTokens: false,
+            timeline: thread,
+            workspaces: ranking(thread),
+            quota: quota(windows: windows, weeks: weeks),
+            historyNote: historyNote
+        )
+    }
+
+    /// Saturday 5 December, without a token; the week's quota still shows.
+    static var quietDay: RecapView {
+        view(
+            kind: .day, offset: -5, label: "Samedi 5 décembre", first: "2026-12-05", last: "2026-12-05",
+            hasPrevious: true,
+            figures: dayFigures(millions: 0, comparison: nil, minutes: 0, sessions: 0, answers: nil, span: nil),
+            millions: 0, minutes: 0,
+            hours: hours([], millions: [:], nowMinute: nil), hasHourTokens: true,
+            workspaces: [],
+            quota: quota(
+                windows: [], weeks: [window(weekStart - 4 * 24 * hour + 9 * hour, hours: 168, peak: 74, label: "Semaine du 3 déc.")],
+                emptyLabel: "Aucun relevé de quota sur cette période."),
+            historyNote: historyNote,
+            emptyLabel: "Aucune activité ce jour-là."
         )
     }
 }

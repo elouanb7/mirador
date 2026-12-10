@@ -1,8 +1,8 @@
 import MiradorCore
 import Observation
 
-/// « Activité »'s state, owned by `AppModel` so the week or month shown outlives the window: the
-/// period asked for and the core's last reading of it.
+/// « Activité »'s state, owned by `AppModel` so the day, week or month shown outlives the window:
+/// the period asked for and the core's last reading of it.
 @MainActor
 @Observable
 final class RecapState {
@@ -24,7 +24,7 @@ protocol RecapModel: AnyObject {
     /// the listener when the history grew), and the period is read at once from the base.
     func openRecap()
     func closeRecap()
-    /// « Semaine » / « Mois », and the arrows.
+    /// « Jour » / « Semaine » / « Mois » (offset 0), and the arrows.
     func showRecap(kind: RecapKind, offset: Int32)
 }
 

@@ -85,6 +85,12 @@
   font-variant-numeric: tabular-nums;
   color: var(--ink-3);
 }
+/* A day's span (« 09:12 – 23:40 », 6.5 em) is the longest value: in five boxes, a day's values
+   shrink together with the section (a box holds a fifth of it, less 34px of edges) so it keeps
+   one line. */
+.mi-recap-figures.is-day .mi-recap-figure-value {
+  font-size: min(24px, calc((20cqi - 34px) / 6.6));
+}
 /* Narrower: three boxes, then two. */
 @container section (max-width: 760px) {
   .mi-recap-figures {
@@ -96,7 +102,8 @@
   .mi-recap-figure:nth-child(n + 4) {
     grid-column: span 3;
   }
-  .mi-recap-figure-value {
+  .mi-recap-figure-value,
+  .mi-recap-figures.is-day .mi-recap-figure-value {
     font-size: 20px;
     line-height: 26px;
   }
@@ -234,6 +241,126 @@
   .mi-recap-chart.is-month .mi-recap-day.is-today .mi-recap-day-label {
     visibility: visible;
   }
+}
+
+/* ---------- « Tokens par heure » (a day): the same chart, 24 narrow bars ---------- */
+.mi-recap-chart.is-day .mi-recap-day-track {
+  max-width: 20px;
+  border-radius: 2px 2px 0 0;
+}
+.mi-recap-chart.is-day .mi-recap-bar {
+  border-radius: 2px 2px 0 0;
+}
+/* Every third hour named, centered under its bar even when wider than it; every sixth when
+   narrow. */
+.mi-recap-chart.is-day .mi-recap-day-label {
+  max-width: none;
+}
+.mi-recap-chart.is-day .mi-recap-day:not(.is-tick) .mi-recap-day-label {
+  visibility: hidden;
+}
+@container recap-chart (max-width: 480px) {
+  .mi-recap-chart.is-day {
+    column-gap: 3px;
+  }
+  .mi-recap-chart.is-day .mi-recap-day:not(.is-major) .mi-recap-day-label {
+    visibility: hidden;
+  }
+}
+
+/* ---------- « Fil de la journée » (a day): a table, a 0–24 h thread in its second column ---------- */
+.mi-recap-timeline {
+  --timeline-columns: 136px minmax(120px, 1fr) 96px 88px;
+  /* Room on each side of the thread, so its ends stay clear of the columns around it. */
+  --timeline-inset: 12px;
+  position: relative;
+}
+.mi-recap-timeline .mi-table-row {
+  position: relative;
+  z-index: 1;
+  grid-template-columns: var(--timeline-columns);
+}
+@container section (max-width: 620px) {
+  .mi-recap-timeline {
+    --timeline-columns: 112px minmax(96px, 1fr) 84px 64px;
+    --timeline-inset: 8px;
+  }
+  .mi-recap-timeline .mi-cell {
+    padding: 0 8px;
+  }
+  .mi-recap-timeline .mi-cell.is-end {
+    padding-right: 12px;
+  }
+}
+.mi-recap-timeline .mi-cell.mi-recap-lane {
+  padding: 0 var(--timeline-inset);
+  overflow: visible;
+}
+/* The thread: 0 h at its left edge, 24 h at its right one. */
+.mi-recap-thread {
+  position: relative;
+  flex: 1;
+  align-self: stretch;
+  min-width: 0;
+}
+.mi-recap-axis-hour {
+  position: absolute;
+  top: 50%;
+  left: calc(var(--at) * 100%);
+  transform: translate(-50%, -50%);
+  font-variant-numeric: tabular-nums;
+}
+.mi-recap-axis-hour:first-child {
+  transform: translate(0, -50%);
+}
+.mi-recap-axis-hour:last-child {
+  transform: translate(-100%, -50%);
+}
+/* The layers under the rows (the hours' rules) and over them (the line of now), under the axis,
+   cut to the threads' column. */
+.mi-recap-timeline-layer {
+  position: absolute;
+  z-index: 0;
+  inset: 32px 0 0;
+  display: grid;
+  grid-template-columns: var(--timeline-columns);
+  pointer-events: none;
+}
+.mi-recap-timeline-layer.is-over {
+  z-index: 2;
+}
+.mi-recap-timeline-layer > .mi-recap-thread {
+  grid-column: 2;
+  margin: 0 var(--timeline-inset);
+}
+.mi-recap-hour-rule,
+.mi-recap-now {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: calc(var(--at) * 100%);
+  width: 1px;
+}
+.mi-recap-hour-rule {
+  background: var(--grid);
+}
+.mi-recap-now {
+  background: var(--ink);
+  opacity: 0.5;
+}
+/* A stretch at work: a rounded bar; a minute of work stays visible. */
+.mi-recap-segment {
+  position: absolute;
+  top: 50%;
+  left: calc(var(--at) * 100%);
+  width: max(2px, calc(var(--length) * 100%));
+  height: 10px;
+  margin-top: -5px;
+  border-radius: 3px;
+  background: var(--recap-bar);
+}
+.mi-table-row.is-button:hover .mi-recap-segment {
+  background: var(--recap-bar-hover);
 }
 
 /* ---------- « Tokens par workspace » ---------- */
