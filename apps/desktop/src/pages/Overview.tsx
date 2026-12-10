@@ -15,6 +15,7 @@ import { MenuButton } from "../components/Menu";
 import { Pager, usePaged } from "../components/Pager";
 import { RequestCard } from "../components/RequestCard";
 import { SessionMarks, useSessionNaming } from "../components/SessionNaming";
+import { Segmented } from "../components/Segmented";
 import { Select } from "../components/Select";
 import type { TodaySection } from "../components/Sidebar";
 import { StateGlyph, StateLabel } from "../components/StatusBadge";
@@ -379,22 +380,14 @@ function WorkspacesSection(props: {
         <div className="mi-stack">
           {props.workspaces.length > 4 ? (
             <div className="mi-filters">
-              <div className="mi-seg" role="radiogroup" aria-label={t("État")}>
-                {STATE_FILTERS.filter((f) => f.value === "all" || f.value === stateFilter || countOf(f) > 0).map(
-                  (f) => (
-                    <button
-                      key={f.value}
-                      type="button"
-                      role="radio"
-                      aria-checked={f.value === stateFilter}
-                      className={cx("mi-seg-item", f.value === stateFilter && "is-on")}
-                      onClick={() => pickState(f.value)}
-                    >
-                      {f.value === "all" ? t(f.word) : `${t(f.word)} ${countOf(f)}`}
-                    </button>
-                  ),
-                )}
-              </div>
+              <Segmented
+                label={t("État")}
+                value={stateFilter}
+                options={STATE_FILTERS.filter(
+                  (f) => f.value === "all" || f.value === stateFilter || countOf(f) > 0,
+                ).map((f) => ({ value: f.value, label: f.value === "all" ? t(f.word) : `${t(f.word)} ${countOf(f)}` }))}
+                onChange={pickState}
+              />
               {clients.length > 0 ? (
                 <Select
                   label={t("Client")}

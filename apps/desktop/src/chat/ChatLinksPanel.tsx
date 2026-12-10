@@ -10,6 +10,7 @@ import type { ChatLinkView, ConversationLinksView, LinkFilter } from "../types";
 import { cx } from "../components/cx";
 import { Busy } from "../components/Layout";
 import { t } from "../i18n";
+import { useRaisedSegment } from "../components/RaisedSegment";
 import { useImagePreview } from "./ChatImages";
 
 /** A file of this computer (`/…`, `C:\…`), not an address. */
@@ -57,6 +58,12 @@ export function ChatLinksPanel(props: {
     { value: "files", label: t("Images"), count: links?.files },
     { value: "links", label: t("Liens"), count: links?.links },
   ];
+  // The raised segment slides to the filter chosen; the panel's opening resizes the track.
+  const {
+    track: filterTrack,
+    raised,
+    hasRaised,
+  } = useRaisedSegment<HTMLDivElement>(`${filter}|${open ? "open" : "closed"}`);
 
   return (
     <aside className="mi-chat-links" aria-label={t("Images et liens")}>
@@ -76,7 +83,13 @@ export function ChatLinksPanel(props: {
             </svg>
           </button>
         </div>
-        <div className="mi-chat-links-filter" role="radiogroup" aria-label={t("Filtre")}>
+        <div
+          ref={filterTrack}
+          className={cx("mi-chat-links-filter", hasRaised && "has-raised")}
+          role="radiogroup"
+          aria-label={t("Filtre")}
+        >
+          {raised}
           {segments.map((segment) => (
             <button
               key={segment.value}

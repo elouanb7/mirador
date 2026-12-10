@@ -1413,6 +1413,41 @@ button.mi-strip-title:focus-visible {
   box-shadow: var(--seg-on-shadow);
   color: var(--ink);
 }
+/* The raised segment as one element that slides to the one chosen (RaisedSegment.tsx): the
+   segments sit above it and no longer raise themselves. */
+.mi-root .mi-seg,
+.mi-chat-links-filter {
+  position: relative;
+}
+.mi-seg-raised {
+  position: absolute;
+  top: 0;
+  left: 0;
+  border-radius: 6px;
+  background: var(--seg-on);
+  box-shadow: var(--seg-on-shadow);
+  pointer-events: none;
+}
+.mi-seg-raised.is-sliding {
+  transition:
+    transform 0.24s cubic-bezier(0.2, 0, 0, 1),
+    width 0.24s cubic-bezier(0.2, 0, 0, 1);
+}
+@media (prefers-reduced-motion: reduce) {
+  .mi-seg-raised.is-sliding {
+    transition: none;
+  }
+}
+.mi-root .mi-seg.has-raised > .mi-seg-item,
+.mi-chat-links-filter.has-raised > button {
+  position: relative;
+  z-index: 1;
+}
+.mi-root .mi-seg.has-raised > .mi-seg-item.is-on,
+.mi-chat-links-filter.has-raised > button.is-on {
+  background: transparent;
+  box-shadow: none;
+}
 .mi-root .mi-toggle {
   width: 34px;
   height: 20px;
@@ -1972,6 +2007,13 @@ button.mi-strip-title:focus-visible {
   background: rgba(255, 255, 255, 0.16);
   box-shadow: none;
   color: var(--notch-ink);
+}
+.mi-root .mi-strip--notch .mi-question-tabs.has-raised > .mi-seg-item.is-on {
+  background: transparent;
+}
+.mi-root .mi-strip--notch .mi-question-tabs .mi-seg-raised {
+  background: rgba(255, 255, 255, 0.16);
+  box-shadow: none;
 }
 .mi-strip--notch .mi-btn--primary {
   background: var(--notch-signal);

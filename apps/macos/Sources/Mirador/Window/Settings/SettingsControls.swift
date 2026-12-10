@@ -392,7 +392,7 @@ struct PermissionWarning: View {
 /// The segmented control of the mockups (`.mi-seg`): a `fill` track with corners of 8, the
 /// chosen segment raised (`--seg-on`, white in light) in `ink`, the others in `ink-2`. Also the
 /// tabs of a request's questions, in the window and in the notch: there, a check follows the
-/// questions answered.
+/// questions answered. The raised segment slides to the one chosen (not with Reduce Motion).
 struct SegmentedControl<Value: Hashable>: View {
     let label: String
     let options: [(value: Value, title: String)]
@@ -403,13 +403,16 @@ struct SegmentedControl<Value: Hashable>: View {
     var inNotch = false
     let onSelect: (Value) -> Void
 
+    /// The raised segment, one shape that moves from a segment to the next.
+    @Namespace private var raised
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var body: some View {
         Group {
             if inNotch {
-                ViewThatFits(in: .horizontal) {
-                    track.fixedSize()
-                    track
-                }
+                // Its ideal width when the card has room, else the titles shorten (one track:
+                // the raised segment must exist once).
+                track
             } else {
                 track.fixedSize()
             }
@@ -437,7 +440,7 @@ struct SegmentedControl<Value: Hashable>: View {
                         }
                     }
                 }
-                .buttonStyle(SegmentStyle(isOn: isOn, inNotch: inNotch))
+                .buttonStyle(SegmentStyle(isOn: isOn, inNotch: inNotch, raised: raised))
                 .accessibilityAddTraits(isOn ? .isSelected : [])
                 .accessibilityValue(isChecked ? tr("répondue") : "")
             }
@@ -447,21 +450,29 @@ struct SegmentedControl<Value: Hashable>: View {
             RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous)
                 .fill(inNotch ? NotchButtonColors.quietHover : Palette.controlFill)
         )
+        .animation(reduceMotion ? nil : Motion.segment, value: selection)
     }
+}
+
+/// How a raised segment slides to the one chosen: quick, without a bounce.
+enum Motion {
+    static let segment: Animation = .snappy(duration: 0.24)
 }
 
 private struct SegmentStyle: ButtonStyle {
     let isOn: Bool
     var inNotch = false
+    let raised: Namespace.ID
 
     func makeBody(configuration: Configuration) -> some View {
-        Segment(configuration: configuration, isOn: isOn, inNotch: inNotch)
+        Segment(configuration: configuration, isOn: isOn, inNotch: inNotch, raised: raised)
     }
 
     private struct Segment: View {
         let configuration: ButtonStyleConfiguration
         let isOn: Bool
         let inNotch: Bool
+        let raised: Namespace.ID
         @State private var isHovered = false
         @Environment(\.isEnabled) private var isEnabled
 
@@ -476,12 +487,15 @@ private struct SegmentStyle: ButtonStyle {
                 .background {
                     if isOn {
                         // In the notch, one step up from the track, without a shadow.
-                        if inNotch {
-                            shape.fill(NotchButtonColors.fillHover)
-                        } else {
-                            shape.fill(SettingsColors.segmentOn)
-                                .shadow(color: .black.opacity(0.12), radius: 1, y: 1)
+                        Group {
+                            if inNotch {
+                                shape.fill(NotchButtonColors.fillHover)
+                            } else {
+                                shape.fill(SettingsColors.segmentOn)
+                                    .shadow(color: .black.opacity(0.12), radius: 1, y: 1)
+                            }
                         }
+                        .matchedGeometryEffect(id: "raised", in: raised)
                     } else if isHovered && isEnabled {
                         shape.fill(inNotch ? NotchButtonColors.quietHover : Palette.hover)
                     }

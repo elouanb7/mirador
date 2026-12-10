@@ -109,11 +109,14 @@ struct ChatLinksPanel: View {
     }
 }
 
-/// Tout · Images · Liens, on `fill`; the chosen one raised.
+/// Tout · Images · Liens, on `fill`; the chosen one raised, sliding to the next one chosen.
 private struct LinkFilterControl: View {
     let filter: ChatLinkFilter
     let links: ConversationLinksView?
     let onFilter: (ChatLinkFilter) -> Void
+
+    @Namespace private var raised
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         HStack(spacing: 0) {
@@ -123,6 +126,7 @@ private struct LinkFilterControl: View {
         }
         .padding(2)
         .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Palette.controlFill))
+        .animation(reduceMotion ? nil : Motion.segment, value: filter)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(tr("Filtre"))
     }
@@ -142,6 +146,7 @@ private struct LinkFilterControl: View {
                         RoundedRectangle(cornerRadius: 6, style: .continuous)
                             .fill(Palette.panel)
                             .shadow(color: .black.opacity(0.08), radius: 1, y: 0.5)
+                            .matchedGeometryEffect(id: "raised", in: raised)
                     }
                 }
                 .contentShape(Rectangle())
