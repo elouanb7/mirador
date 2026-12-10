@@ -6,6 +6,8 @@ export type RequestKind = "permission" | "question" | "notice" | "terminal";
 export type SessionState = "running" | "waiting" | "review" | "idle" | "error";
 export type WorkspaceStatus = "suggested" | "validated" | "ignored";
 export type Appearance = "auto" | "light" | "dark";
+/** The floating window's: dark by default, whatever the app's; « app »: the same. */
+export type NotchAppearance = "dark" | "light" | "app";
 export type AllowButtonStyle = "color" | "ink";
 /** VS Code and its forks (the Claude Code extension), JetBrains IDEs, terminals. */
 export type EditorFamily = "vscode" | "jetbrains" | "terminal";
@@ -311,6 +313,7 @@ export interface SettingsView {
   /** « Langue » : `fr`, `en`; null follows the system. */
   language: string | null;
   appearance: Appearance;
+  notchAppearance: NotchAppearance;
   signalColor: string | null;
   /** « Couleur d’accent du système » : « Couleur » follows the system's accent; `signalColor` waits aside. */
   followSystemAccent: boolean;

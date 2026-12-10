@@ -1,4 +1,5 @@
 import AppKit
+import MiradorCore
 import SwiftUI
 
 // What a setting changes, drawn with the current choice (mockups Réglages › Général and
@@ -74,10 +75,14 @@ struct ColorIllustration: View {
 struct NotchIllustration: View {
     /// Cards shown.
     let cards: Int
+    /// « Thème de l’encoche ».
+    let appearance: NotchAppearance
     /// « S’ouvre après 0,4 s de survol », « S’ouvre d’un clic ».
     let opening: String
     /// « son Tink », « sans son ».
     let sound: String
+
+    @Environment(\.colorScheme) private var colorScheme
 
     /// One more than the most cards, so « + 1 dans Mirador » always has something to count.
     private static var requests: [(callsign: String, title: String)] {
@@ -168,7 +173,7 @@ struct NotchIllustration: View {
         .padding(.bottom, 10)
         .frame(maxWidth: 400)
         .background(UnevenRoundedRectangle(bottomLeadingRadius: 20, bottomTrailingRadius: 20, style: .continuous).fill(Palette.notchBg))
-        .environment(\.colorScheme, .dark)
+        .environment(\.colorScheme, ThemeState.notchScheme(appearance, app: colorScheme))
     }
 
     /// `desk-top`: the top of the desktop behind the window, a little lighter than `desktop`.

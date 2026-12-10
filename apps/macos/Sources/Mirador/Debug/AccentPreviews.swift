@@ -163,6 +163,7 @@ private struct MacAccent {
 private final class AccentSettingsModel: SettingsModel {
     var settings: SettingsView? = SettingsView(
         appearance: .auto,
+        notchAppearance: .dark,
         signalColor: "#9a5bd0",
         followSystemAccent: true,
         allowButtonStyle: .color,

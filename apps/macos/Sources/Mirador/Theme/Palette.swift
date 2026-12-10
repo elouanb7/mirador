@@ -82,18 +82,30 @@ enum Palette {
     static let dangerSoft = dynamic("danger-soft", light: (0.9725, 0.8824, 0.8824, 1.0), dark: (0.2275, 0.1098, 0.1137, 1.0))
     /// `focus-ring`: the chosen accent color, else the accent color of the Mac.
     static var focusRing: Color { chosenAccent?.run ?? Color.accentColor }
-    /// `notch-bg`: #000000 in both appearances.
-    static let notchBg = dynamic("notch-bg", light: (0.0, 0.0, 0.0, 1.0), dark: (0.0, 0.0, 0.0, 1.0))
-    /// `notch-surface`: #17171a in both appearances.
-    static let notchSurface = dynamic("notch-surface", light: (0.0902, 0.0902, 0.102, 1.0), dark: (0.0902, 0.0902, 0.102, 1.0))
-    /// `notch-line`: #2b2b30 in both appearances.
-    static let notchLine = dynamic("notch-line", light: (0.1686, 0.1686, 0.1882, 1.0), dark: (0.1686, 0.1686, 0.1882, 1.0))
-    /// `notch-ink`: #f2f0eb in both appearances.
-    static let notchInk = dynamic("notch-ink", light: (0.949, 0.9412, 0.9216, 1.0), dark: (0.949, 0.9412, 0.9216, 1.0))
-    /// `notch-ink-2`: #a3a19c in both appearances.
-    static let notchInk2 = dynamic("notch-ink-2", light: (0.6392, 0.6314, 0.6118, 1.0), dark: (0.6392, 0.6314, 0.6118, 1.0))
+    /// `notch-bg`: #f7f7f9 light, #000000 dark.
+    static let notchBg = dynamic("notch-bg", light: (0.9686, 0.9686, 0.9765, 1.0), dark: (0.0, 0.0, 0.0, 1.0))
+    /// `notch-surface`: #ffffff light, #17171a dark.
+    static let notchSurface = dynamic("notch-surface", light: (1.0, 1.0, 1.0, 1.0), dark: (0.0902, 0.0902, 0.102, 1.0))
+    /// `notch-line`: #dedee2 light, #2b2b30 dark.
+    static let notchLine = dynamic("notch-line", light: (0.8706, 0.8706, 0.8863, 1.0), dark: (0.1686, 0.1686, 0.1882, 1.0))
+    /// `notch-ink`: #1d1d1f light, #f2f0eb dark.
+    static let notchInk = dynamic("notch-ink", light: (0.1137, 0.1137, 0.1216, 1.0), dark: (0.949, 0.9412, 0.9216, 1.0))
+    /// `notch-ink-2`: #5e5e63 light, #a3a19c dark.
+    static let notchInk2 = dynamic("notch-ink-2", light: (0.3686, 0.3686, 0.3882, 1.0), dark: (0.6392, 0.6314, 0.6118, 1.0))
+    /// `notch-fill`: rgba(0,0,0,0.06) light, rgba(255,255,255,0.1) dark.
+    static let notchFill = dynamic("notch-fill", light: (0.0, 0.0, 0.0, 0.06), dark: (1.0, 1.0, 1.0, 0.1))
+    /// `notch-fill-hover`: rgba(0,0,0,0.1) light, rgba(255,255,255,0.16) dark.
+    static let notchFillHover = dynamic("notch-fill-hover", light: (0.0, 0.0, 0.0, 0.1), dark: (1.0, 1.0, 1.0, 0.16))
+    /// `notch-hover`: rgba(0,0,0,0.05) light, rgba(255,255,255,0.08) dark.
+    static let notchHover = dynamic("notch-hover", light: (0.0, 0.0, 0.0, 0.05), dark: (1.0, 1.0, 1.0, 0.08))
+    /// `notch-sunken`: #ebebee light, #0b0b0d dark.
+    static let notchSunken = dynamic("notch-sunken", light: (0.9216, 0.9216, 0.9333, 1.0), dark: (0.0431, 0.0431, 0.051, 1.0))
+    /// `notch-danger`: #a3262a light, #ff8a84 dark.
+    static let notchDanger = dynamic("notch-danger", light: (0.6392, 0.149, 0.1647, 1.0), dark: (1.0, 0.5412, 0.5176, 1.0))
     /// `notch-signal`: the chosen signal color's, else #e8772e in both appearances.
     static var notchSignal: Color { chosenSignal?.notchSignal ?? charterNotchSignal }
+    /// `notch-signal-text`: the chosen signal color's, else #b5561a light, #e8772e dark.
+    static var notchSignalText: Color { chosenSignal?.notchSignalText ?? charterNotchSignalText }
     /// `on-notch-signal`: the chosen signal color's, else #1d1d1f in both appearances.
     static var onNotchSignal: Color { chosenSignal?.onNotchSignal ?? charterOnNotchSignal }
 
@@ -112,6 +124,7 @@ enum Palette {
     private static let charterSignalText = dynamic("signal-text", light: (0.7098, 0.3373, 0.102, 1.0), dark: (0.9412, 0.6039, 0.3608, 1.0))
     private static let charterSignalSoft = dynamic("signal-soft", light: (0.9882, 0.9216, 0.8667, 1.0), dark: (0.2392, 0.1647, 0.1098, 1.0))
     private static let charterNotchSignal = dynamic("notch-signal", light: (0.9098, 0.4667, 0.1804, 1.0), dark: (0.9098, 0.4667, 0.1804, 1.0))
+    private static let charterNotchSignalText = dynamic("notch-signal-text", light: (0.7098, 0.3373, 0.102, 1.0), dark: (0.9098, 0.4667, 0.1804, 1.0))
     private static let charterOnNotchSignal = dynamic("on-notch-signal", light: (0.1137, 0.1137, 0.1216, 1.0), dark: (0.1137, 0.1137, 0.1216, 1.0))
 
     // MARK: Accent color

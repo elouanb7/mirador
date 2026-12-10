@@ -363,7 +363,7 @@ private struct CodeBlock: View {
         .padding(.horizontal, 10)
         .background(
             RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(NotchButtonColors.codeFill)
+                .fill(Palette.notchSunken)
         )
         .overlay(
             RoundedRectangle(cornerRadius: 8, style: .continuous)
@@ -586,7 +586,7 @@ private struct QuestionFlow<Head: View, Lead: View>: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 7)
         .frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
-        .background(shape.fill(isWritingOther ? NotchButtonColors.fillHover : NotchButtonColors.quietHover))
+        .background(shape.fill(isWritingOther ? Palette.notchFillHover : Palette.notchHover))
         .contentShape(shape)
         .onTapGesture {
             guard !isWritingOther else { return }
@@ -755,7 +755,7 @@ private struct NotchPreviewBox: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
             RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(NotchButtonColors.codeFill)
+                .fill(Palette.notchSunken)
         )
         .overlay(
             RoundedRectangle(cornerRadius: 8, style: .continuous)
@@ -802,8 +802,8 @@ private struct NotchOptionStyle: ButtonStyle {
         }
 
         private var fill: Color {
-            if isSelected { return NotchButtonColors.fillHover }
-            return isHovered && isEnabled ? NotchButtonColors.fillHover : NotchButtonColors.quietHover
+            if isSelected { return Palette.notchFillHover }
+            return isHovered && isEnabled ? Palette.notchFillHover : Palette.notchHover
         }
     }
 }

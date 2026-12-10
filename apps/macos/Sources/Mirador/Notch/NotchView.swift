@@ -33,7 +33,7 @@ enum NotchAction: Equatable, Sendable {
 /// square and the count while something waits), or expanded below it with the requests as strips
 /// (« Cartes affichées », 1 to 5), then a session at work and the way to the window. It sizes
 /// itself (fixed width per state, height of its content when expanded) and draws nothing outside
-/// its black shape but the shadow.
+/// its shape but the shadow. Its colors follow « Thème de l’encoche » (`scheme`).
 ///
 /// It never grows past `availableHeight`: when the strips no longer fit one under the other, they
 /// become a queue (« file »), with one request open (the oldest, or the one picked) and the others
@@ -116,7 +116,14 @@ struct NotchView: View {
         // One shadow for the whole notch, not one per card behind it.
         .compositingGroup()
         .shadow(isExpanded ? Theme.Shadow.notch(colorScheme) : .hidden)
-        .environment(\.colorScheme, .dark)
+        .environment(\.colorScheme, scheme)
+    }
+
+    /// « Thème de l’encoche ». Folded around the hardware notch it stays black whatever the
+    /// theme: its wings prolong the screen's own black.
+    private var scheme: ColorScheme {
+        if !isExpanded, geometry.hasHardwareNotch { return .dark }
+        return ThemeState.shared.notchScheme(app: colorScheme)
     }
 
     private var contentTransition: AnyTransition {
@@ -197,7 +204,7 @@ struct NotchView: View {
     private var count: some View {
         Text(requests.count > 9 ? "9+" : "\(requests.count)")
             .font(.system(size: 12, weight: .medium, design: .monospaced))
-            .foregroundStyle(Palette.notchSignal)
+            .foregroundStyle(Palette.notchSignalText)
             .fixedSize()
     }
 
@@ -473,7 +480,7 @@ private struct QueueRowStyle: ButtonStyle {
             let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
             configuration.label
                 .background(Palette.notchSurface)
-                .overlay { if isHovered { Rectangle().fill(NotchButtonColors.quietHover).allowsHitTesting(false) } }
+                .overlay { if isHovered { Rectangle().fill(Palette.notchHover).allowsHitTesting(false) } }
                 .clipShape(shape)
                 .overlay(shape.strokeBorder(Palette.notchLine, lineWidth: 1))
                 .opacity(configuration.isPressed ? 0.85 : 1)

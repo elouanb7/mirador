@@ -118,7 +118,55 @@ enum NotchPreviews {
             },
             to: directory
         )
-        try write("notch-buttons.png", buttonSheet, to: directory)
+        try write("notch-buttons.png", buttonSheet.environment(\.colorScheme, .dark), to: directory)
+        try renderLight(to: directory)
+    }
+
+    /// « Thème de l’encoche : Clair »: the open notch, the capsule of a Mac without notch, the
+    /// buttons; folded around the hardware notch, it stays black. « Comme l’app » in a light app
+    /// draws the same.
+    @MainActor
+    private static func renderLight(to directory: URL) throws {
+        ThemeState.shared.apply(settings: SampleSettingsModel.settings(notchAppearance: .light), light: nil, dark: nil)
+        defer { ThemeState.shared.apply(settings: SampleSettingsModel.settings(), light: nil, dark: nil) }
+        try write(
+            "notch-light-signal.png",
+            scene(geometry: notched, height: 90, scheme: .light) {
+                NotchView(pendingLabel: "2 demandes", requests: [Sample.permission, Sample.question], runningCount: 3,
+                          geometry: notched, isExpanded: false, onAction: { _ in })
+            },
+            to: directory
+        )
+        try write(
+            "notch-light-expanded.png",
+            scene(geometry: notched, scheme: .light) {
+                NotchView(pendingLabel: "5 demandes",
+                          requests: [Sample.permission, Sample.question, Sample.notice, Sample.extra(10), Sample.extra(11)],
+                          runningCount: 3, geometry: notched, isExpanded: true, sessions: Sample.sessions,
+                          fixedNow: Sample.now, availableHeight: 900, onAction: { _ in })
+            },
+            to: directory,
+            settles: true
+        )
+        try write(
+            "notch-light-queue.png",
+            scene(geometry: notched, height: Self.shortScreen + 40, scheme: .light) {
+                NotchView(pendingLabel: "3 demandes", requests: [Sample.multiQuestion, Sample.question, Sample.permission],
+                          runningCount: 2, geometry: notched, isExpanded: true, fixedNow: Sample.now,
+                          availableHeight: Self.shortScreen, onAction: { _ in })
+            },
+            to: directory,
+            settles: true
+        )
+        try write(
+            "capsule-light-no-notch.png",
+            scene(geometry: noNotch, height: 90, scheme: .light) {
+                NotchView(pendingLabel: "2 demandes", requests: [Sample.permission, Sample.question], runningCount: 3,
+                          geometry: noNotch, isExpanded: false, onAction: { _ in })
+            },
+            to: directory
+        )
+        try write("notch-light-buttons.png", buttonSheet.environment(\.colorScheme, .light), to: directory)
     }
 
     /// Every notch button, enabled, selected and disabled, on a notch card.
@@ -157,32 +205,44 @@ enum NotchPreviews {
         .background(RoundedRectangle(cornerRadius: 14).fill(Palette.notchSurface))
         .padding(20)
         .background(Palette.notchBg)
-        .environment(\.colorScheme, .dark)
     }
 
     // MARK: - Scene
 
-    /// A dark desktop with a menu bar, the notch hanging from the top center, like on screen.
+    /// A desktop with a menu bar, the notch hanging from the top center, like on screen. An open
+    /// light notch shows the screen's own black notch over it, as a screen does.
     @MainActor
     private static func scene<Content: View>(
         geometry: NotchGeometry,
         width: CGFloat = 760,
         height: CGFloat? = nil,
+        scheme: ColorScheme = .dark,
         @ViewBuilder content: () -> Content
     ) -> some View {
         content()
             .fixedSize()
+            .overlay(alignment: .top) {
+                if scheme == .light, geometry.hasHardwareNotch {
+                    UnevenRoundedRectangle(
+                        bottomLeadingRadius: Theme.Radius.notchCollapsed,
+                        bottomTrailingRadius: Theme.Radius.notchCollapsed,
+                        style: .continuous
+                    )
+                    .fill(.black)
+                    .frame(width: geometry.hardwareNotchWidth, height: geometry.notchHeight)
+                }
+            }
             .padding(.bottom, 80)
             .frame(width: width, height: height, alignment: .top)
             .background(alignment: .top) {
                 ZStack(alignment: .top) {
-                    Color(red: 0x0b / 255, green: 0x0b / 255, blue: 0x0d / 255)
+                    Palette.desktop
                     // The menu bar, so the silhouette of the notch reads against it.
-                    Color.white.opacity(0.07)
+                    (scheme == .dark ? Color.white.opacity(0.07) : .white.opacity(0.35))
                         .frame(height: geometry.hasHardwareNotch ? geometry.notchHeight : 24)
                 }
             }
-            .environment(\.colorScheme, .dark)
+            .environment(\.colorScheme, scheme)
             .environment(\.drawsScrollsAsClips, true)
     }
 

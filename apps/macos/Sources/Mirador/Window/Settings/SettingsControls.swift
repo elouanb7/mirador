@@ -467,7 +467,7 @@ struct SegmentedControl<Value: Hashable>: View {
         .padding(2)
         .background(
             RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous)
-                .fill(inNotch ? NotchButtonColors.quietHover : Palette.controlFill)
+                .fill(inNotch ? Palette.notchHover : Palette.controlFill)
         )
         .animation(reduceMotion ? nil : Motion.segment, value: selection)
     }
@@ -508,7 +508,7 @@ private struct SegmentStyle: ButtonStyle {
                         // In the notch, one step up from the track, without a shadow.
                         Group {
                             if inNotch {
-                                shape.fill(NotchButtonColors.fillHover)
+                                shape.fill(Palette.notchFillHover)
                             } else {
                                 shape.fill(SettingsColors.segmentOn)
                                     .shadow(color: .black.opacity(0.12), radius: 1, y: 1)
@@ -516,7 +516,7 @@ private struct SegmentStyle: ButtonStyle {
                         }
                         .matchedGeometryEffect(id: "raised", in: raised)
                     } else if isHovered && isEnabled {
-                        shape.fill(inNotch ? NotchButtonColors.quietHover : Palette.hover)
+                        shape.fill(inNotch ? Palette.notchHover : Palette.hover)
                     }
                 }
                 .contentShape(shape)

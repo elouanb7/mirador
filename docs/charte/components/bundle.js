@@ -201,6 +201,8 @@
     var o = useState(!!p.defaultOpen); var open = o[0], setOpen = o[1];
     var n = reqs.length;
     var label = n ? n + (n > 1 ? ' demandes' : ' demande') : 'Tout roule';
+    // « Thème de l'encoche » : sombre par défaut, quel que soit le thème de l'app.
+    var theme = p.theme || 'dark'; var reverse = theme === 'dark';
     useEffect(function () {
       if (!open) return undefined;
       function onKey(e) { if (e.key === 'Escape') setOpen(false); }
@@ -209,14 +211,14 @@
     }, [open]);
     function act(r, action, value) { if (p.onAction) p.onAction(r.id, action, value); }
     if (!open) {
-      return h('button', { type: 'button', className: cx('mi-notch', n && 'has-signal'), onClick: function () { setOpen(true); }, 'aria-label': 'Ouvrir l’encoche Mirador, ' + label },
-        h(Mark, { size: 18, reverse: true, tone: 'mono' }),
+      return h('button', { type: 'button', 'data-theme': theme, style: p.style, className: cx('mi-notch', n && 'has-signal'), onClick: function () { setOpen(true); }, 'aria-label': 'Ouvrir l’encoche Mirador, ' + label },
+        h(Mark, { size: 18, reverse: reverse, tone: 'mono' }),
         h('span', { className: 'mi-notch-label' }, label),
         n ? h('span', { className: 'mi-notch-dot' }) : h('span', { className: 'mi-notch-ring' }));
     }
-    return h('div', { className: 'mi-notch-open', role: 'dialog', 'aria-label': 'Encoche Mirador' },
+    return h('div', { className: 'mi-notch-open', 'data-theme': theme, style: p.style, role: 'dialog', 'aria-label': 'Encoche Mirador' },
       h('div', { className: 'mi-notch-head' },
-        h('span', { className: 'mi-notch-title' }, h(Mark, { size: 18, reverse: true, tone: 'mono' }), label),
+        h('span', { className: 'mi-notch-title' }, h(Mark, { size: 18, reverse: reverse, tone: 'mono' }), label),
         h('span', { className: 'mi-row mi-row--tight' },
           p.onOpenApp ? h('button', { type: 'button', className: 'mi-notch-link', onClick: function () { setOpen(false); p.onOpenApp(); } }, 'Ouvrir Mirador') : null,
           h('button', { type: 'button', className: 'mi-notch-link', onClick: function () { setOpen(false); } }, 'Réduire'))),
@@ -498,7 +500,7 @@
     return h('div', { className: cx('mi-root', 'mi-screen', btnStyle === 'ink' && 'is-ink-buttons'), 'data-theme': scheme, style: accStyle },
       h('div', { className: 'mi-menubar' },
         h('span', { className: 'mi-menubar-items' }, h('b', null, 'Mirador'), h('span', null, 'Fichier'), h('span', null, 'Présentation'), h('span', null, 'Fenêtre')),
-        h('div', { className: 'mi-menubar-notch' }, h(Notch, { requests: notchReqs, running: count(sessions, 'running'), defaultOpen: p.initialNotchOpen, onAction: onAction, onOpenApp: function () { setAppOpen(true); } })),
+        h('div', { className: 'mi-menubar-notch' }, h(Notch, { theme: p.notchTheme, style: accStyle, requests: notchReqs, running: count(sessions, 'running'), defaultOpen: p.initialNotchOpen, onAction: onAction, onOpenApp: function () { setAppOpen(true); } })),
         h('span', { className: 'mi-menubar-items' },
           h('button', { type: 'button', className: 'mi-menubar-btn', onClick: function () { setAppOpen(!appOpen); } }, appOpen ? 'Fermer la fenêtre' : 'Ouvrir Mirador'),
           h('span', null, 'mar. 1 déc. 12:04'))),

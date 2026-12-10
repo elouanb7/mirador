@@ -86,6 +86,10 @@ function capitalized(text: string): string {
 export const HOSTED_SESSIONS_TITLE = tk("Sessions sans éditeur (essai)");
 export const HOSTED_SESSIONS_SUBTITLE = tk("Le chat lance Claude Code dans Mirador, sans fenêtre d’éditeur");
 
+/** « Thème de la fenêtre flottante » (the Mac's « Thème de l’encoche »). */
+export const FLOAT_THEME_TITLE = tk("Thème de la fenêtre flottante");
+export const FLOAT_THEME_SUBTITLE = tk("Sombre par défaut ; « Comme l’app » suit le thème de Général");
+
 /** « Règles dans CLAUDE.md » (Intégrations): the section and its rows read their words from here. */
 export const CLAUDE_RULES_TITLE = tk("Règles dans CLAUDE.md");
 export const STATUS_RULE_TITLE = tk("Suivi des tâches dans STATUS.md");
@@ -271,6 +275,13 @@ const SETTINGS: SettingsEntry[] = [
     subtitle: UNINSTALL_SUBTITLE,
     keywords: [tk("supprimer"), tk("enlever"), tk("retirer"), tk("nettoyer"), tk("quitter"), "hooks", "claude.md"],
     anchor: { row: UNINSTALL_TITLE },
+  },
+  {
+    tab: "float",
+    title: FLOAT_THEME_TITLE,
+    subtitle: FLOAT_THEME_SUBTITLE,
+    keywords: [tk("apparence"), tk("clair"), tk("sombre"), "mode", tk("nuit"), tk("encoche")],
+    anchor: { row: FLOAT_THEME_TITLE },
   },
   {
     tab: "float",

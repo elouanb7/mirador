@@ -1205,6 +1205,16 @@ pub enum Appearance {
     Dark,
 }
 
+/// « Thème de l'encoche » (of the floating window on Windows and Linux): dark by default,
+/// whatever the app's theme.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum NotchAppearance {
+    Dark,
+    Light,
+    /// The app's own (`SettingsView.appearance`, the system's on Auto).
+    App,
+}
+
 /// « Bouton Autoriser » : in the signal color, or in ink.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum AllowButtonStyle {
@@ -1231,6 +1241,7 @@ pub struct SettingsView {
     #[uniffi(default = None)]
     pub language: Option<String>,
     pub appearance: Appearance,
+    pub notch_appearance: NotchAppearance,
     /// `#rrggbb`; `None` is the charter's orange (the first swatch).
     pub signal_color: Option<String>,
     /// « Couleur d'accent du Mac » (« du système » on Windows and Linux) : « Couleur » follows
@@ -1382,6 +1393,11 @@ fn settings_view(s: AppSettings) -> SettingsView {
             settings::Appearance::Light => Appearance::Light,
             settings::Appearance::Dark => Appearance::Dark,
         },
+        notch_appearance: match s.notch_appearance {
+            settings::NotchAppearance::Dark => NotchAppearance::Dark,
+            settings::NotchAppearance::Light => NotchAppearance::Light,
+            settings::NotchAppearance::App => NotchAppearance::App,
+        },
         signal_color: s.signal_color,
         follow_system_accent: s.follow_system_accent,
         allow_button_style: match s.allow_button {
@@ -1431,6 +1447,11 @@ fn app_settings(v: SettingsView) -> AppSettings {
             Appearance::Auto => settings::Appearance::Auto,
             Appearance::Light => settings::Appearance::Light,
             Appearance::Dark => settings::Appearance::Dark,
+        },
+        notch_appearance: match v.notch_appearance {
+            NotchAppearance::Dark => settings::NotchAppearance::Dark,
+            NotchAppearance::Light => settings::NotchAppearance::Light,
+            NotchAppearance::App => settings::NotchAppearance::App,
         },
         signal_color: v.signal_color,
         follow_system_accent: v.follow_system_accent,
@@ -2225,6 +2246,7 @@ mod tests {
         let core = AppSettings {
             language: Some(mirador_core::i18n::Language::En),
             appearance: settings::Appearance::Dark,
+            notch_appearance: settings::NotchAppearance::Light,
             signal_color: Some("#3f9a5c".into()),
             follow_system_accent: true,
             allow_button: settings::AllowButtonStyle::Ink,
@@ -2246,6 +2268,7 @@ mod tests {
         .sanitized();
         let view = settings_view(core.clone());
         assert_eq!(view.language.as_deref(), Some("en"));
+        assert_eq!(view.notch_appearance, NotchAppearance::Light);
         assert_eq!(view.notch_sound_name, "Glass");
         assert!(view.raise_editor_for_prompts);
         assert!(view.sidebar_hide_idle);
@@ -2262,6 +2285,7 @@ mod tests {
         assert_eq!(defaults.fallback_picker, FallbackPicker::Haiku);
         assert!(!defaults.picker_apple && defaults.picker_jev && defaults.picker_haiku);
         assert!(!defaults.picker_ollama);
+        assert_eq!(defaults.notch_appearance, NotchAppearance::Dark);
         assert_eq!(defaults.notch_sound_name, notch_sounds()[0]);
         assert!(!defaults.sidebar_hide_idle);
         assert!(!defaults.raise_editor_for_prompts);

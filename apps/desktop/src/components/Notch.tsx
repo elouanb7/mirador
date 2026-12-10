@@ -1,6 +1,6 @@
 // The open notch (the mockup « Encoche »), as the floating window shows it on Windows and Linux:
-// the notch's black, the signal square and the pending count, up to « Cartes affichées »
-// requests as black strips, then « + 2 dans Mirador ». It only shows the requests: each answer
+// the notch's black (or light, « Thème de la fenêtre flottante »), the signal square and the pending count, up to « Cartes affichées »
+// requests as strips, then « + 2 dans Mirador ». It only shows the requests: each answer
 // is a click on a strip. Those of the conversation the chat shows in the focused main window are
 // answered there: left out here, and from the count.
 //
@@ -20,6 +20,8 @@ const WINDOW_MARGINS = 2 * 8 + 22;
 
 export function Notch(props: {
   state: AppState;
+  /** « Thème de la fenêtre flottante », resolved. */
+  scheme: "light" | "dark";
   error: string | null;
   onAction: (request: RequestView, action: RequestAction) => void;
   onOpenApp: () => void;
@@ -64,7 +66,7 @@ export function Notch(props: {
         {pending.length > 0 ? (
           <span className="mi-notch-square" aria-hidden="true" />
         ) : (
-          <Mark size={18} reverse tone="mono" />
+          <Mark size={18} reverse={props.scheme === "dark"} tone="mono" />
         )}
         {props.state.notchPendingLabel}
       </span>

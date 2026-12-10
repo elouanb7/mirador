@@ -409,7 +409,7 @@ textarea,
 }
 
 /* ---------- Floating window ---------- */
-/* Transparent around the notch's black: only the panel and its shadow show. */
+/* Transparent around the notch: only the panel and its shadow show. */
 html.is-float-window,
 html.is-float-window body {
   background: transparent;
@@ -432,7 +432,7 @@ html.is-float-window body {
   cursor: default;
 }
 .mi-notch-error {
-  color: #ff8a84;
+  color: var(--notch-danger);
 }
 
 @media (prefers-reduced-motion: reduce) {

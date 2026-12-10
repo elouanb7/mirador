@@ -34,7 +34,7 @@ ACCENT_TOKEN = "run"
 ACCENT_FAMILY = ("run-soft", "on-run")
 
 # Tokens that follow the user's signal color (`ThemeState.signalColors`, same names).
-SIGNAL_TOKENS = ("signal", "on-signal", "signal-soft", "signal-text", "notch-signal", "on-notch-signal")
+SIGNAL_TOKENS = ("signal", "on-signal", "signal-soft", "signal-text", "notch-signal", "notch-signal-text", "on-notch-signal")
 
 HEX = re.compile(r"^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$")
 RGBA = re.compile(r"^rgba?\(\s*([^)]*)\)$")

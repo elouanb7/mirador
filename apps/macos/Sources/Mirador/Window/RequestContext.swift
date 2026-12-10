@@ -114,7 +114,7 @@ struct RequestContextBox: View {
     private var background: some View {
         let shape = RoundedRectangle(cornerRadius: inNotch ? 8 : Theme.Radius.md, style: .continuous)
         if inNotch {
-            shape.fill(NotchButtonColors.codeFill)
+            shape.fill(Palette.notchSunken)
                 .overlay(shape.strokeBorder(Palette.notchLine, lineWidth: 1))
         } else {
             SunkenFill().clipShape(shape)

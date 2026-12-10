@@ -4,7 +4,7 @@ use mirador_core::answer::questions;
 use mirador_core::model::{Request, RequestKind, Session, Snapshot, TerminalDialog, Workspace};
 use mirador_core::picker::cascade::Step;
 use mirador_core::present::{self, ago, pending_count, request_words, rule_label, tilde};
-use mirador_core::settings::{AllowButtonStyle, AppSettings, Appearance};
+use mirador_core::settings::{AllowButtonStyle, AppSettings, Appearance, NotchAppearance};
 use mirador_core::tr;
 use mirador_core::util::truncate;
 use std::fmt::Write;
@@ -230,6 +230,11 @@ pub fn settings(s: &AppSettings) -> String {
         Appearance::Light => tr!("Clair"),
         Appearance::Dark => tr!("Sombre"),
     };
+    let notch_appearance = match s.notch_appearance {
+        NotchAppearance::Dark => tr!("Sombre"),
+        NotchAppearance::Light => tr!("Clair"),
+        NotchAppearance::App => tr!("Comme l'app"),
+    };
     let signal = match &s.signal_color {
         _ if s.follow_system_accent => tr!("Couleur d'accent du système").to_string(),
         None => tr!("Orange (par défaut)").to_string(),
@@ -272,6 +277,7 @@ pub fn settings(s: &AppSettings) -> String {
     };
     let rows = [
         (tr!("Apparence"), appearance.to_string()),
+        (tr!("Thème de l'encoche"), notch_appearance.to_string()),
         (tr!("Couleur du signal"), signal),
         (tr!("Bouton Autoriser"), button.to_string()),
         (

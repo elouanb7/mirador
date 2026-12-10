@@ -702,7 +702,7 @@ private final class SampleModel: WindowModel {
 
 /// The settings behind the settings page: they change in memory, nothing is written.
 @MainActor
-private final class SampleSettingsModel: SettingsModel {
+final class SampleSettingsModel: SettingsModel {
     var settings: SettingsView?
     let swatches = signalSwatches()
     let integration: IntegrationStatus
@@ -784,11 +784,13 @@ private final class SampleSettingsModel: SettingsModel {
         allowButtonStyle: AllowButtonStyle = .color,
         notchCards: UInt32 = 3,
         notchOpenOnHover: Bool = true,
+        notchAppearance: NotchAppearance = .dark,
         fallbackPicker: FallbackPicker = .off,
         historyDays: UInt32 = 30
     ) -> SettingsView {
         SettingsView(
             appearance: .auto,
+            notchAppearance: notchAppearance,
             signalColor: signalColor,
             allowButtonStyle: allowButtonStyle,
             notchOpenOnHover: notchOpenOnHover,
@@ -1545,6 +1547,16 @@ extension WindowPreviews {
             state.tab = tab
             try writeSettings("window-settings-\(tab.rawValue)-\(suffix).png", state: state, height: heights[tab] ?? 800, data: data, scheme: scheme, to: directory)
         }
+
+        // « Thème de l’encoche : Clair »: the row and the picture under it.
+        var lightNotch = SettingsSamples.state
+        lightNotch.tab = .notch
+        try writeSettings(
+            "window-settings-notch-clear-\(suffix).png", state: lightNotch, height: heights[.notch] ?? 800, data: data,
+            scheme: scheme, to: directory,
+            model: SampleSettingsModel(
+                settings: SampleSettingsModel.settings(notchAppearance: .light),
+                integration: SampleSettingsModel.plain.integration, rules: []))
 
         if scheme == .light {
             // What a few searches find, to check the registry's words.

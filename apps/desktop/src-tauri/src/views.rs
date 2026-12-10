@@ -44,6 +44,16 @@ pub enum Appearance {
     Dark,
 }
 
+/// « Thème de la fenêtre flottante » (the Mac's « Thème de l'encoche »).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum NotchAppearance {
+    Dark,
+    Light,
+    /// The app's own.
+    App,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum AllowButtonStyle {
@@ -311,6 +321,7 @@ pub struct SettingsView {
     #[serde(default)]
     pub language: Option<String>,
     pub appearance: Appearance,
+    pub notch_appearance: NotchAppearance,
     pub signal_color: Option<String>,
     /// « Couleur d'accent du système » : « Couleur » follows the system's accent (read by
     /// `system_accent`); `signal_color` waits aside.
@@ -778,6 +789,11 @@ pub fn settings(view: ffi::SettingsView) -> SettingsView {
             ffi::Appearance::Light => Appearance::Light,
             ffi::Appearance::Dark => Appearance::Dark,
         },
+        notch_appearance: match view.notch_appearance {
+            ffi::NotchAppearance::Dark => NotchAppearance::Dark,
+            ffi::NotchAppearance::Light => NotchAppearance::Light,
+            ffi::NotchAppearance::App => NotchAppearance::App,
+        },
         signal_color: view.signal_color,
         follow_system_accent: view.follow_system_accent,
         allow_button_style: match view.allow_button_style {
@@ -821,6 +837,11 @@ pub fn apply_settings(target: &mut ffi::SettingsView, from: SettingsView) {
         Appearance::Auto => ffi::Appearance::Auto,
         Appearance::Light => ffi::Appearance::Light,
         Appearance::Dark => ffi::Appearance::Dark,
+    };
+    target.notch_appearance = match from.notch_appearance {
+        NotchAppearance::Dark => ffi::NotchAppearance::Dark,
+        NotchAppearance::Light => ffi::NotchAppearance::Light,
+        NotchAppearance::App => ffi::NotchAppearance::App,
     };
     target.signal_color = from.signal_color;
     target.follow_system_accent = from.follow_system_accent;

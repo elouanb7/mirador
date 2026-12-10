@@ -42,8 +42,12 @@ import { Select } from "../components/Select";
 import { compareNames, currentLanguage, t, tk } from "../i18n";
 import { isCommandKey, shortcutText } from "../state";
 import {
-  apiKeyAnchor,
+  FLOAT_THEME_SUBTITLE,
+  FLOAT_THEME_TITLE,
   HIDDEN_WORKSPACES_ANCHOR,
+  UNINSTALL_SUBTITLE,
+  UNINSTALL_TITLE,
+  apiKeyAnchor,
   revealAnchor,
   ruleGroups,
   rulesAnchor,
@@ -51,8 +55,6 @@ import {
   settingsEntries,
   SettingsSearchField,
   SettingsSearchResults,
-  UNINSTALL_SUBTITLE,
-  UNINSTALL_TITLE,
   workspaceAnchor,
   type SettingsAnchor,
   type SettingsEntry,
@@ -877,6 +879,19 @@ function FloatSection(props: { settings: SettingsView; change: (edit: Partial<Se
   return (
     <Section title={t("Fenêtre flottante")}>
       <Group>
+        <Row>
+          <RowText title={t(FLOAT_THEME_TITLE)} subtitle={t(FLOAT_THEME_SUBTITLE)} />
+          <Segmented
+            label={t(FLOAT_THEME_TITLE)}
+            value={props.settings.notchAppearance}
+            options={[
+              { value: "dark", label: t("Sombre") },
+              { value: "light", label: t("Clair") },
+              { value: "app", label: t("Comme l’app") },
+            ]}
+            onChange={(notchAppearance) => props.change({ notchAppearance })}
+          />
+        </Row>
         <Row>
           <RowText title={t("Son à l’arrivée d’une demande")} />
           <Toggle

@@ -9,13 +9,14 @@ extension WindowPreviews {
     @MainActor
     static func renderSurfacesPreviews(data: WindowSample, scheme: ColorScheme, suffix: String, to directory: URL) throws {
         // Réglages › Encoche: the preview follows « Cartes affichées », the delay and the sound.
-        let variants: [(name: String, cards: Int, opening: String, sound: String)] = [
-            ("1", 1, "S’ouvre d’un clic", "sans son"),
-            ("5", 5, "S’ouvre après 0,8 s de survol", "son Glass"),
+        // « Comme l’app » follows the window's theme.
+        let variants: [(name: String, cards: Int, appearance: NotchAppearance, opening: String, sound: String)] = [
+            ("1", 1, .app, "S’ouvre d’un clic", "sans son"),
+            ("5", 5, .dark, "S’ouvre après 0,8 s de survol", "son Glass"),
         ]
         for variant in variants {
             try write("surfaces-notch-preview-\(variant.name)-\(suffix).png", scheme: scheme, to: directory) {
-                NotchIllustration(cards: variant.cards, opening: variant.opening, sound: variant.sound)
+                NotchIllustration(cards: variant.cards, appearance: variant.appearance, opening: variant.opening, sound: variant.sound)
                     .padding(Theme.Space.s4)
                     .frame(width: 760)
                     .controlPanel()

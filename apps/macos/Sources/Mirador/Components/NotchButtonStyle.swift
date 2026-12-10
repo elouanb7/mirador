@@ -3,7 +3,8 @@ import SwiftUI
 /// Buttons of the notch, radius 8 like the window's (`.mi-go`, `.mi-notch-fill`,
 /// `.mi-notch-link`): primary (the one filled button of a card, Autoriser: signal, or light ink
 /// with « Bouton Autoriser : Encre »), secondary, deny (Refuser) and quiet (a text link,
-/// « Ouvrir dans Cursor »).
+/// « Ouvrir dans Cursor »). Their colors are the charter's `notch-*`, which follow « Thème de
+/// l’encoche ».
 struct NotchButtonStyle: ButtonStyle {
     enum Variant {
         case primary
@@ -21,7 +22,7 @@ struct NotchButtonStyle: ButtonStyle {
 
     var variant: Variant
     var size: Size = .sm
-    /// Shows a toggled option of a multiple-choice question: light fill, dark text. Same size as
+    /// Shows a toggled option of a multiple-choice question: filled with the ink. Same size as
     /// when off, so toggling never moves the other options.
     var isSelected = false
 
@@ -34,23 +35,6 @@ extension ButtonStyle where Self == NotchButtonStyle {
     static func notch(_ variant: NotchButtonStyle.Variant, size: NotchButtonStyle.Size = .sm, isSelected: Bool = false) -> NotchButtonStyle {
         NotchButtonStyle(variant: variant, size: size, isSelected: isSelected)
     }
-}
-
-/// Fills and inks of the notch buttons. They do not follow the theme: the notch stays black.
-enum NotchButtonColors {
-    /// `rgba(255,255,255,.1)`: secondary and deny buttons.
-    static let fill = Color.white.opacity(0.1)
-    /// `rgba(255,255,255,.16)`: secondary and deny buttons, hovered.
-    static let fillHover = Color.white.opacity(0.16)
-    /// `rgba(255,255,255,.08)`: the options of a question, and links, hovered.
-    static let quietHover = Color.white.opacity(0.08)
-    /// `#0b0b0d`: the code of a request, sunk in its card.
-    static let codeFill = Color(red: 0x0b / 255, green: 0x0b / 255, blue: 0x0d / 255)
-    /// `#ff8a84` (`danger`, dark): the text of Refuser in the notch.
-    static let deny = Color(red: 1, green: 0x8a / 255, blue: 0x84 / 255)
-    /// `#f5f5f7` on `#000`: Autoriser in ink (`.is-ink-buttons .mi-req--notch .mi-btn--primary`).
-    static let inkFill = Color(red: 0xf5 / 255, green: 0xf5 / 255, blue: 0xf7 / 255)
-    static let onInkFill = Color.black
 }
 
 private struct NotchButton: View {
@@ -97,9 +81,9 @@ private struct NotchButton: View {
 
     private var foreground: Color {
         switch variant {
-        case .primary: ThemeState.shared.inkButtons ? NotchButtonColors.onInkFill : Palette.onNotchSignal
+        case .primary: ThemeState.shared.inkButtons ? Palette.notchBg : Palette.onNotchSignal
         case .secondary: isSelected ? Palette.notchBg : Palette.notchInk
-        case .deny: NotchButtonColors.deny
+        case .deny: Palette.notchDanger
         case .quiet: isHovered && isEnabled ? Palette.notchInk : Palette.notchInk2
         }
     }
@@ -108,14 +92,14 @@ private struct NotchButton: View {
         let hovered = isHovered && isEnabled
         switch variant {
         case .primary:
-            return ThemeState.shared.inkButtons ? NotchButtonColors.inkFill : Palette.notchSignal
+            return ThemeState.shared.inkButtons ? Palette.ink : Palette.notchSignal
         case .secondary:
             if isSelected { return Palette.notchInk }
-            return hovered ? NotchButtonColors.fillHover : NotchButtonColors.fill
+            return hovered ? Palette.notchFillHover : Palette.notchFill
         case .deny:
-            return hovered ? NotchButtonColors.fillHover : NotchButtonColors.fill
+            return hovered ? Palette.notchFillHover : Palette.notchFill
         case .quiet:
-            return hovered ? NotchButtonColors.quietHover : .clear
+            return hovered ? Palette.notchHover : .clear
         }
     }
 }
@@ -143,7 +127,7 @@ private struct NotchLink: View {
             .foregroundStyle(isHovered ? Palette.notchInk : Palette.notchInk2)
             .padding(.horizontal, 8)
             .frame(height: 24)
-            .background(shape.fill(isHovered ? NotchButtonColors.quietHover : .clear))
+            .background(shape.fill(isHovered ? Palette.notchHover : .clear))
             .contentShape(shape)
             .opacity(configuration.isPressed ? 0.7 : 1)
             .onHover { isHovered = $0 }

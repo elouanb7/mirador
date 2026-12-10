@@ -4,7 +4,7 @@ Elle prend pour symbole un objectif, vu de face : une bague fine et une lentille
 
 ## Principes
 
-- **L'encoche est la porte d'entrée.** On répond depuis l'encoche ; la fenêtre n'est que le grand format. L'encoche garde la matière noire de l'écran (`notch-bg`) dans les deux thèmes : on ne la colore jamais, on n'y ajoute que du texte, une pastille et des boutons.
+- **L'encoche est la porte d'entrée.** On répond depuis l'encoche ; la fenêtre n'est que le grand format. L'encoche prend par défaut la matière noire de l'écran (`notch-bg`), quel que soit le thème de l'app ; l'utilisateur peut la vouloir claire, ou comme l'app (« Thème de l'encoche »). On ne la colore jamais, on n'y ajoute que du texte, une pastille et des boutons.
 - **L'orange, c'est ton tour.** `signal`, un orange moyen (#e8772e), marque ce qui t'attend : une pastille pleine qui pulse, le bouton Autoriser, le contour fin de la carte, le compteur. Rien d'autre n'est orange. Ce qui tourne prend l'accent du Mac (`run`), comme la sélection et les liens : c'est le système au travail ; ce qui se repose reste gris. L'utilisateur peut changer cette couleur dans Réglages › Apparence (nuancier de neuf teintes moyennes).
 - **Natif, pas déguisé.** Mirador ressemble à une app d'Apple sur macOS 26 : barre latérale en verre posée en panneau, boutons en capsule, listes groupées, gris et accent du système, police SF Pro, SF Symbols. Les tokens habillent seulement ce que le système ne donne pas : les demandes, les états, l'encoche.
 - **L'apparence du Mac décide.** Clair ou sombre suit le réglage du système, en direct ; l'accent (`run`) suit la couleur d'accentuation choisie. Un réglage Auto / Clair / Sombre existe, sur Auto par défaut.
@@ -66,7 +66,7 @@ Un état porte toujours son mot et sa forme : la couleur ne suffit jamais seule.
 
 ### Encoche
 
-`notch-*` ne changent pas avec le thème : `notch-bg` noir pur pour coller à l'écran, `notch-surface` pour une carte de demande, `notch-ink` et `notch-ink-2` pour le texte, `notch-signal` + `on-notch-signal` pour la pastille et le bouton Autoriser.
+`notch-*` suivent le thème de l'encoche, pas celui de l'app : sombre par défaut, clair ou « Comme l'app » au choix (Réglages › Encoche ; Réglages › Fenêtre flottante sous Windows et Linux). Dans le code, l'encoche pose son propre thème (`colorScheme`, `data-theme`) et ses couleurs en découlent. `notch-bg` pour le fond, noir pur en sombre pour coller à l'écran ; `notch-surface` pour une carte de demande ; `notch-ink` et `notch-ink-2` pour le texte ; `notch-sunken` pour la commande ; `notch-fill` et `notch-fill-hover` pour les boutons secondaires, `notch-hover` pour les options ; `notch-danger` pour Refuser ; `notch-signal` + `on-notch-signal` pour la pastille et le bouton Autoriser, `notch-signal-text` pour le nombre écrit sur le fond.
 
 ## Typographie
 
@@ -97,7 +97,7 @@ Chiffres tabulaires (`monospacedDigit()`) dans les compteurs.
 ## L'encoche
 
 - **Trois états.** Repos : symbole monochrome à gauche, anneau gris à droite, rien ne bouge. Signal : « 2 demandes » et la pastille orange `notch-signal` qui pulse, un son discret à l'arrivée. Déployée : au clic ou au survol prolongé, l'encoche descend et montre jusqu'à trois demandes, puis « + 2 dans Mirador ».
-- **Silhouette.** Repliée, elle épouse l'encoche matérielle et s'élargit de deux ailes de 64px au plus. Déployée, 560px au plus (`notch-width-max`), coins bas `radius-notch`.
+- **Silhouette.** Repliée, elle épouse l'encoche matérielle et s'élargit de deux ailes de 64px au plus ; elle reste alors noire, même en thème clair, pour se fondre avec elle. Sur un Mac sans encoche, la capsule suit le thème choisi. Déployée, 560px au plus (`notch-width-max`), coins bas `radius-notch`.
 - **Une carte de demande** : projet · session en `notch-ink-2`, la demande en `notch-ink`, la commande en `code`, puis Autoriser (`notch-signal`), Toujours, Refuser, et « Ouvrir dans Cursor ».
 - **Mac sans encoche** : la même chose dans la barre de menus, avec le symbole en image modèle (`mirador-menubar-template.svg`) et un menu à la place du panneau.
 

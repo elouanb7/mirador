@@ -57,7 +57,7 @@ enum SettingsRowID: Hashable {
     case language, appearance, signalColor, glass, allowButtonStyle
     case sidebarHideIdle
     case dockIcon, menuBarIcon, launchAtLogin, globalShortcut, uninstall
-    case notchHover, notchDelay, notchSound, notchCards, notchRaiseEditor
+    case notchAppearance, notchHover, notchDelay, notchSound, notchCards, notchRaiseEditor
     case workspacesShown, workspacesHidden, workspaceTags
     /// One workspace's row, shown or hidden.
     case workspace(Int64)
@@ -157,6 +157,10 @@ enum SettingsIndex {
         subtitle: tr("Ouvre les conversations depuis n’importe quelle app"),
         keywords: [tr("clavier, touche, barre de commande, conversations, chat")]) }
 
+    static var notchAppearance: SettingsEntry { SettingsEntry(
+        anchor: .notchAppearance, tab: .notch, title: tr("Thème de l’encoche"),
+        subtitle: tr("Sombre par défaut ; « Comme l’app » suit le thème de Général"),
+        keywords: [tr("apparence, clair, sombre, mode, nuit, couleur")]) }
     static var notchHover: SettingsEntry { SettingsEntry(
         anchor: .notchHover, tab: .notch, title: tr("Ouvrir au survol"),
         subtitle: tr("Sinon, un clic sur l’encoche l’ouvre"),
@@ -372,7 +376,7 @@ enum SettingsIndex {
             + [workspaceTags, Self.oneOffFolders, scratchFolder] + oneOffFolders.map(oneOffFolderEntry)
         let firstTabs: [SettingsEntry] = [
             language, appearance, signalColor, glass, allowButtonStyle, sidebarHideIdle, dockIcon, menuBarIcon, launchAtLogin, globalShortcut, uninstall,
-            notchHover, notchDelay, notchSound, notchCards, notchRaiseEditor,
+            notchAppearance, notchHover, notchDelay, notchSound, notchCards, notchRaiseEditor,
         ]
         let lastTabs: [SettingsEntry] = [
             editorList, defaultEditor, setupAgain, liveThumbnails, followUp, hostedSessions,

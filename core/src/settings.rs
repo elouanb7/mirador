@@ -33,6 +33,18 @@ pub enum Appearance {
     Dark,
 }
 
+/// « Thème de l'encoche » (of the floating window on Windows and Linux): black like the screen's
+/// edge whatever the app's theme, light, or the app's own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum NotchAppearance {
+    #[default]
+    Dark,
+    Light,
+    /// The app's: [`AppSettings::appearance`], the system's when it is on Auto.
+    App,
+}
+
 /// « Bouton Autoriser » : in the signal color, or in ink for a quieter app.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -49,6 +61,7 @@ pub struct AppSettings {
     /// system's is one Mirador does not speak). See [`crate::i18n`].
     pub language: Option<Language>,
     pub appearance: Appearance,
+    pub notch_appearance: NotchAppearance,
     /// « Couleur » : `#rrggbb`; `None` is the charter's orange (see [`palette::SWATCHES`]).
     /// It colors what waits for an answer and, through [`AppSettings::accent_palette`], the
     /// accent too (« En cours », selection, switches, focus).
@@ -143,6 +156,7 @@ impl Default for AppSettings {
         Self {
             language: None,
             appearance: Appearance::Auto,
+            notch_appearance: NotchAppearance::Dark,
             signal_color: None,
             follow_system_accent: false,
             allow_button: AllowButtonStyle::Color,
@@ -374,6 +388,7 @@ mod tests {
         let s = AppSettings::default();
         assert_eq!(s.language, None, "the system's");
         assert_eq!(s.appearance, Appearance::Auto);
+        assert_eq!(s.notch_appearance, NotchAppearance::Dark, "asked for");
         assert_eq!(s.signal_color, None);
         assert!(!s.follow_system_accent, "the charter's orange");
         assert_eq!(s.allow_button, AllowButtonStyle::Color);
@@ -480,6 +495,7 @@ mod tests {
         assert_eq!(load(&store).unwrap(), AppSettings::default());
         let settings = AppSettings {
             appearance: Appearance::Dark,
+            notch_appearance: NotchAppearance::App,
             signal_color: Some("#2F74C0".into()),
             allow_button: AllowButtonStyle::Ink,
             editor: "vscode".into(),
@@ -502,6 +518,7 @@ mod tests {
         assert_eq!(stored["picker_haiku"], false);
         assert_eq!(stored["picker_jev"], true);
         assert_eq!(stored["allow_button"], "ink");
+        assert_eq!(stored["notch_appearance"], "app");
     }
 
     #[test]

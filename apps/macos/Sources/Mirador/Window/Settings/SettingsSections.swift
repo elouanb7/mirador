@@ -322,8 +322,8 @@ private struct LanguagePicker: View {
 
 // MARK: - Encoche
 
-/// Encoche: open on hover and after how long, the sound, the cards shown; a picture of the
-/// open notch follows them.
+/// Encoche: its theme, open on hover and after how long, the sound, the cards shown; a picture
+/// of the open notch follows them.
 struct NotchTab: View {
     let settings: SettingsView
     let onChange: (SettingsView) -> Void
@@ -340,6 +340,15 @@ struct NotchTab: View {
     var body: some View {
         ControlSection(title: tr("Encoche")) {
             SettingsPanel {
+                SettingsRow {
+                    SettingText(SettingsIndex.notchAppearance)
+                    SegmentedControl(
+                        label: SettingsIndex.notchAppearance.title,
+                        options: [(.dark, tr("Sombre")), (.light, tr("Clair")), (.app, tr("Comme l’app"))],
+                        selection: settings.notchAppearance
+                    ) { value in edit { $0.notchAppearance = value } }
+                }
+                .settingsAnchor(.notchAppearance)
                 SettingsRow {
                     SettingText(SettingsIndex.notchHover)
                     SettingsSwitch(label: SettingsIndex.notchHover.title, isOn: settings.notchOpenOnHover) { isOn in
@@ -386,6 +395,7 @@ struct NotchTab: View {
                 .settingsAnchor(.notchCards)
                 NotchIllustration(
                     cards: cards,
+                    appearance: settings.notchAppearance,
                     opening: settings.notchOpenOnHover ? tr("S’ouvre après \(Self.seconds(delay)) de survol") : tr("S’ouvre d’un clic"),
                     sound: settings.notchSound ? tr("son \(settings.notchSoundName)") : tr("sans son")
                 )
