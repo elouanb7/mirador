@@ -32,6 +32,7 @@ fn start_with(dir: &tempfile::TempDir, on_change: Option<ChangeListener>) -> Ser
         },
         on_change,
         probe_usage: false,
+        fetch_rates: false,
     };
     let server = Server::bind(config).unwrap();
     let handle = server.handle();

@@ -14,6 +14,7 @@ import type {
   ComposerToken,
   ConversationLinksView,
   ConversationList,
+  CurrencyMenu,
   DictationReviewView,
   DictationSettingView,
   DictationSetupView,
@@ -117,6 +118,8 @@ export const api = {
   swatches: () => invoke<Swatch[]>("signal_swatches"),
   /** « Langue » : the languages after « Système » (`SettingsView.language` null). */
   languages: () => invoke<LanguageOption[]>("interface_languages"),
+  /** « Monnaie » : the currencies after « Système » (`SettingsView.currency` null), and the rate. */
+  currencyMenu: () => invoke<CurrencyMenu>("currency_menu"),
   editors: () => invoke<EditorView[]>("editors"),
   claudeIntegration: () => invoke<IntegrationStatus>("claude_integration"),
   connectClaudeCode: (replaceNotifications: boolean, removeOtherApps: boolean) =>

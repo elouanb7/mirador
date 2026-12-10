@@ -38,6 +38,8 @@ final class AppModel {
         let listener = ChangeListener { [weak self] in
             Task { @MainActor in self?.refresh() }
         }
+        // « Monnaie : Système » follows the Mac's region, whatever the language chosen.
+        setSystemCurrency(code: Locale.current.currency?.identifier)
         do {
             core = try MiradorCore.start(listener: listener)
             // « Réglages › Choix du projet » says whether Apple's model can run here.
@@ -61,6 +63,8 @@ final class AppModel {
             settings = (try? core.settings()) ?? settings
             // « Langue » changed: the views that show a text draw again in the new one.
             Localizer.shared.update(choice: settings?.language)
+            let currencies = currencyMenu()
+            if currencies != currency { currency = currencies }
             reloadLinear()
             reloadRecap()
             onSnapshot?(next)
@@ -234,6 +238,8 @@ final class AppModel {
 
     /// The nine swatches of « Couleur ».
     let swatches: [Swatch] = signalSwatches()
+    /// The « Monnaie » menu and the rate in use, which comes a moment after the choice.
+    private(set) var currency = currencyMenu()
 
     // MARK: « Brancher Claude Code » and the rules
 

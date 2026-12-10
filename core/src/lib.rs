@@ -15,6 +15,8 @@
 //!   build the settings screen on it.
 //! - [`i18n`] translates the interface (« Langue »): French texts are the keys of the shared
 //!   catalogs in `core/locales/`.
+//! - [`currency`] (« Monnaie ») words the API-equivalent costs in the user's currency, at the
+//!   European Central Bank's rate of the day.
 //! - [`settings`] holds the app's settings; [`palette`] derives the signal colors from them.
 //! - [`picker`] chooses the workspace of a new request (keywords, then the models switched on:
 //!   Apple's, Jev, Claude Haiku, Ollama).
@@ -49,6 +51,7 @@ pub mod claude_rules;
 pub mod claude_settings;
 pub mod client;
 pub mod conversation;
+pub mod currency;
 pub mod detect;
 pub mod dictation;
 pub mod editor_windows;

@@ -276,6 +276,12 @@ pub fn settings(s: &AppSettings) -> String {
         &s.global_shortcut
     };
     let rows = [
+        (
+            tr!("Monnaie"),
+            s.currency
+                .clone()
+                .unwrap_or_else(|| tr!("Système ({0})", mirador_core::currency::system().code)),
+        ),
         (tr!("Apparence"), appearance.to_string()),
         (tr!("Thème de l'encoche"), notch_appearance.to_string()),
         (tr!("Couleur du signal"), signal),

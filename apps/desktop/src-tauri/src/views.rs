@@ -320,6 +320,9 @@ pub struct SettingsView {
     /// « Langue » : `fr`, `en`; `None` follows the system.
     #[serde(default)]
     pub language: Option<String>,
+    /// « Monnaie » : `EUR`…; `None` follows the system's country.
+    #[serde(default)]
+    pub currency: Option<String>,
     pub appearance: Appearance,
     pub notch_appearance: NotchAppearance,
     pub signal_color: Option<String>,
@@ -393,6 +396,23 @@ pub struct Palettes {
 pub struct LanguageOption {
     pub code: String,
     pub name: String,
+}
+
+/// « Monnaie » : its menu, and the rate in use or why amounts are still in dollars.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CurrencyMenu {
+    /// « Système (EUR) ».
+    pub system_label: String,
+    pub options: Vec<CurrencyOption>,
+    pub status: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct CurrencyOption {
+    pub code: String,
+    /// « Euro (EUR) ».
+    pub label: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -817,6 +837,7 @@ pub fn empty_snapshot() -> CoreSnapshot {
 pub fn settings(view: ffi::SettingsView) -> SettingsView {
     SettingsView {
         language: view.language,
+        currency: view.currency,
         appearance: match view.appearance {
             ffi::Appearance::Auto => Appearance::Auto,
             ffi::Appearance::Light => Appearance::Light,
@@ -866,6 +887,7 @@ pub fn settings(view: ffi::SettingsView) -> SettingsView {
 /// added since (and this interface does not know) keep their value.
 pub fn apply_settings(target: &mut ffi::SettingsView, from: SettingsView) {
     target.language = from.language;
+    target.currency = from.currency;
     target.appearance = match from.appearance {
         Appearance::Auto => ffi::Appearance::Auto,
         Appearance::Light => ffi::Appearance::Light,

@@ -54,6 +54,8 @@ enum Theme {
         static let markSmall: CGFloat = 18
         /// The signal dot and the rest ring of the notch.
         static let notchDot: CGFloat = 8
+        /// Mirador's symbol beside the notch, while something waits.
+        static let notchMark: CGFloat = 14
     }
 
     /// Extra spacing between lines to reach the charter's line heights (SwiftUI has none).

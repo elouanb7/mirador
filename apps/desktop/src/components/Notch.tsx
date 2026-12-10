@@ -1,5 +1,5 @@
 // The open notch (the mockup « Encoche »), as the floating window shows it on Windows and Linux:
-// the notch's black (or light, « Thème de la fenêtre flottante »), the signal square and the pending count, up to « Cartes affichées »
+// the notch's black (or light, « Thème de la fenêtre flottante »), Mirador's symbol in the signal color and the pending count, up to « Cartes affichées »
 // requests as strips, then « + 2 dans Mirador ». It only shows the requests: each answer
 // is a click on a strip. Those of the conversation the chat shows in the focused main window are
 // answered there: left out here, and from the count.
@@ -12,7 +12,7 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { t, tn } from "../i18n";
 import type { AppState, RequestAction, RequestView } from "../types";
 import { cx } from "./cx";
-import { Mark } from "./Mark";
+import { Mark, MarkGlyph } from "./Mark";
 import { kindLabel, RequestCard } from "./RequestCard";
 
 /** The window's margins on its screen (`FLOAT_TOP`, above and below) and the frame's bottom padding. */
@@ -64,7 +64,7 @@ export function Notch(props: {
     <div className="mi-notch-head" data-tauri-drag-region>
       <span className="mi-notch-title">
         {pending.length > 0 ? (
-          <span className="mi-notch-square" aria-hidden="true" />
+          <MarkGlyph className="mi-notch-waiting" size={12} />
         ) : (
           <Mark size={18} reverse={props.scheme === "dark"} tone="mono" />
         )}

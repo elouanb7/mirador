@@ -199,6 +199,14 @@ const SETTINGS: SettingsEntry[] = [
   },
   {
     tab: "general",
+    title: tk("Monnaie"),
+    subtitle: tk("Pour l’équivalent API des tokens. Système : celle du pays du système."),
+    // In both languages, as for « Langue ».
+    keywords: ["monnaie", "devise", "currency", "euro", "dollar", "conversion", "taux", "change", "exchange", "prix"],
+    anchor: { row: tk("Monnaie") },
+  },
+  {
+    tab: "general",
     title: tk("Thème"),
     subtitle: tk("Auto suit le réglage du système"),
     keywords: [tk("apparence"), tk("clair"), tk("sombre"), "mode", tk("nuit"), "auto"],

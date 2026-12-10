@@ -943,6 +943,10 @@ private final class SampleModel: WindowModel {
 final class SampleSettingsModel: SettingsModel {
     var settings: SettingsView?
     let swatches = signalSwatches()
+    /// In euros, at a made-up rate.
+    let currency = CurrencyMenu(
+        systemLabel: tr("Système (\("EUR"))"), options: currencyMenu().options,
+        status: "Cours de la Banque centrale européenne : 1 $ = 0,919 € le 9 décembre 2026.")
     let integration: IntegrationStatus
     let rules: [AllowRuleView]
 

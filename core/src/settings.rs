@@ -3,6 +3,7 @@
 //! `settings` table; a missing or unreadable field falls back to its default alone, so a value
 //! written by a newer Mirador never resets the others.
 
+use crate::currency::Currency;
 use crate::dictation;
 use crate::i18n::Language;
 use crate::palette;
@@ -62,6 +63,9 @@ pub struct AppSettings {
     /// « Langue » : the interface's language; `None` follows the system (English when the
     /// system's is one Mirador does not speak). See [`crate::i18n`].
     pub language: Option<Language>,
+    /// « Monnaie » : the currency the « équivalent API » shows in (`EUR`); `None` follows the
+    /// system's country. See [`crate::currency`].
+    pub currency: Option<String>,
     pub appearance: Appearance,
     pub notch_appearance: NotchAppearance,
     /// « Couleur » : `#rrggbb`; `None` is the charter's orange (see [`palette::SWATCHES`]).
@@ -162,6 +166,7 @@ impl Default for AppSettings {
     fn default() -> Self {
         Self {
             language: None,
+            currency: None,
             appearance: Appearance::Auto,
             notch_appearance: NotchAppearance::Dark,
             signal_color: None,
@@ -283,6 +288,11 @@ impl AppSettings {
     /// Values back into range; the charter's orange, or an unreadable color, stored as none.
     pub fn sanitized(mut self) -> Self {
         let defaults = Self::default();
+        self.currency = self
+            .currency
+            .as_deref()
+            .and_then(Currency::from_code)
+            .map(|currency| currency.code.to_string());
         self.signal_color = self
             .signal_color
             .as_deref()
@@ -439,6 +449,14 @@ mod tests {
         assert_eq!(s.dictation_engine, dictation::Engine::Apple, "on the Mac");
         assert!(s.dictation_review, "runs once an Anthropic key is saved");
         assert_eq!(s.signal_palette(false), palette::charter_palette(false));
+    }
+
+    #[test]
+    fn the_currency_is_kept_and_an_unknown_one_is_the_system() {
+        let read = |text: &str| AppSettings::from_json(text).currency;
+        assert_eq!(read("{}"), None);
+        assert_eq!(read(r#"{"currency": "eur"}"#).as_deref(), Some("EUR"));
+        assert_eq!(read(r#"{"currency": "DOGE"}"#), None);
     }
 
     #[test]

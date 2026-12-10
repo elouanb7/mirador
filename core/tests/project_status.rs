@@ -69,6 +69,7 @@ fn the_gauge_follows_the_boxes_claude_ticks() {
             counter.fetch_add(1, Ordering::SeqCst);
         })),
         probe_usage: false,
+        fetch_rates: false,
     })
     .unwrap();
     let handle = server.handle();

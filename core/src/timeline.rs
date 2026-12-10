@@ -16,11 +16,11 @@
 //!
 //! Every word and figure is made here, so the Windows and Linux interface draws the same.
 
+use crate::currency;
 use crate::model::{
     Request, RequestKind, RequestStatus, Session, SessionGroup, SessionState, Snapshot,
 };
 use crate::present;
-use crate::pricing;
 use crate::server::ServerHandle;
 use crate::transcript::tokens::{ActivityMinute, short_count};
 use chrono::{NaiveDate, TimeZone, Timelike};
@@ -93,7 +93,7 @@ impl Figures {
 
     /// « ≈ 68,50 $ », « ≈ 68,50 $ + ? » when a model's prices are unknown.
     pub fn cost_short(&self) -> String {
-        let total = pricing::dollars(self.cost);
+        let total = currency::words(self.cost);
         if self.unpriced {
             format!("≈ {total} + ?")
         } else {

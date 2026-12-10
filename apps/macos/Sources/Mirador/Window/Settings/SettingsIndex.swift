@@ -54,7 +54,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
 
 /// What a search result scrolls to and lights up: one row, or one list.
 enum SettingsRowID: Hashable {
-    case language, appearance, signalColor, glass, allowButtonStyle
+    case language, currency, appearance, signalColor, glass, allowButtonStyle
     case sidebarHideIdle
     case dockIcon, menuBarIcon, launchAtLogin, globalShortcut, uninstall
     case notchAppearance, notchHover, notchDelay, notchClose, notchCloseDelay, notchSound, notchCards, notchRaiseEditor
@@ -118,6 +118,10 @@ enum SettingsIndex {
         anchor: .language, tab: .general, title: tr("Langue de l’interface"),
         subtitle: tr("Système : la langue du Mac, l’anglais si Mirador ne la parle pas."),
         keywords: [tr("langue, langage, français, anglais, english, traduction, système")]) }
+    static var currency: SettingsEntry { SettingsEntry(
+        anchor: .currency, tab: .general, title: tr("Monnaie"),
+        subtitle: tr("Pour l’équivalent API des tokens. Système : celle de la région réglée sur le Mac."),
+        keywords: [tr("monnaie, devise, euro, dollar, livre, franc, conversion, taux, change, coût, prix, API")]) }
     static var appearance: SettingsEntry { SettingsEntry(
         anchor: .appearance, tab: .general, title: tr("Thème"), subtitle: tr("Auto suit le réglage du Mac"),
         keywords: [tr("apparence, clair, sombre, mode, nuit, auto")]) }
@@ -383,7 +387,7 @@ enum SettingsIndex {
             + workspaceEntries(workspaces, hidden: false) + workspaceEntries(setAside, hidden: true)
             + [workspaceTags, Self.oneOffFolders, scratchFolder] + oneOffFolders.map(oneOffFolderEntry)
         let firstTabs: [SettingsEntry] = [
-            language, appearance, signalColor, glass, allowButtonStyle, sidebarHideIdle, dockIcon, menuBarIcon, launchAtLogin, globalShortcut, uninstall,
+            language, currency, appearance, signalColor, glass, allowButtonStyle, sidebarHideIdle, dockIcon, menuBarIcon, launchAtLogin, globalShortcut, uninstall,
             notchAppearance, notchHover, notchDelay, notchClose, notchCloseDelay, notchSound, notchCards, notchRaiseEditor,
         ]
         let lastTabs: [SettingsEntry] = [

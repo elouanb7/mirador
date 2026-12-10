@@ -408,6 +408,24 @@ pub fn interface_languages() -> Vec<views::LanguageOption> {
         .collect()
 }
 
+/// « Monnaie » : the currencies after « Système » (`SettingsView.currency` null), and the rate.
+#[tauri::command]
+pub fn currency_menu() -> views::CurrencyMenu {
+    let menu = ffi::currency_menu();
+    views::CurrencyMenu {
+        system_label: menu.system_label,
+        options: menu
+            .options
+            .into_iter()
+            .map(|option| views::CurrencyOption {
+                code: option.code,
+                label: option.label,
+            })
+            .collect(),
+        status: menu.status,
+    }
+}
+
 fn hook_path_text() -> Option<String> {
     hook::hook_path().map(|p| p.to_string_lossy().into_owned())
 }

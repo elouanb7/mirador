@@ -117,6 +117,7 @@ pub fn run() {
             commands::normalize_shortcut,
             commands::signal_swatches,
             commands::interface_languages,
+            commands::currency_menu,
             commands::editors,
             commands::claude_integration,
             commands::connect_claude_code,

@@ -11,6 +11,7 @@
 //! - The answers' times are kept minute by minute ([`ActivityMinute`]): when Claude worked, when
 //!   a turn ended, and the tokens of each minute, for the day's timeline (`crate::timeline`).
 
+use crate::currency;
 use crate::pricing::{self, AnswerUsage, Cost};
 use serde::Deserialize;
 use std::collections::{BTreeMap, HashMap};
@@ -179,7 +180,7 @@ impl SessionTokens {
 
     /// « ≈ 31,20 $ », « ≈ 31,20 $ + ? » when a model's prices are unknown.
     pub fn cost_short(&self) -> String {
-        let total = pricing::dollars(self.cost().total());
+        let total = currency::words(self.cost().total());
         if self.by_model.iter().any(|m| m.cost.is_none()) {
             format!("≈ {total} + ?")
         } else {
@@ -197,7 +198,7 @@ impl SessionTokens {
     /// « ≈ 412,30 $ au tarif de l'API ».
     pub fn cost_label(&self) -> String {
         let unknown = self.by_model.iter().any(|m| m.cost.is_none());
-        let total = pricing::dollars(self.cost().total());
+        let total = currency::words(self.cost().total());
         if unknown {
             tr!(
                 "≈ {0} au tarif de l'API (hors modèles au tarif inconnu)",
@@ -238,7 +239,7 @@ impl SessionTokens {
                 lines.push(CostLine {
                     label: format!("{name} · {kind}"),
                     amount: short_count(count),
-                    cost: cost.map_or_else(|| tr!("tarif inconnu").to_string(), pricing::dollars),
+                    cost: cost.map_or_else(|| tr!("tarif inconnu").to_string(), currency::words),
                 });
             }
             if let Some(cost) = &model.cost {
@@ -249,7 +250,7 @@ impl SessionTokens {
             lines.push(CostLine {
                 label: tr!("Recherches web").into(),
                 amount: searches.to_string(),
-                cost: pricing::dollars(search_cost),
+                cost: currency::words(search_cost),
             });
         }
         lines
@@ -294,10 +295,14 @@ impl SessionTokens {
 
 /// What the « équivalent API » means.
 pub fn cost_note() -> String {
-    tr!(
+    let meaning = tr!(
         "Ce que ces tokens coûteraient facturés par l'API d'Anthropic, aux tarifs publics du {0}. Un abonnement Claude (Pro, Max, Ultra) ne les facture pas ainsi : il compte en quotas.",
         crate::i18n::translate(pricing::PRICES_DATE)
-    )
+    );
+    match currency::status() {
+        Some(status) => format!("{meaning} {status}"),
+        None => meaning,
+    }
 }
 
 /// « 950 », « 84 k », « 1,2 M », « 12 M », « 1,8 Md »: three significant figures at most,

@@ -19,8 +19,8 @@ enum NotchAction: Equatable, Sendable {
     case openWindow
 }
 
-/// The notch (`Encoche`): collapsed around the hardware notch (nothing at rest, the waiting
-/// square and the count while something waits), or expanded below it with the requests as strips
+/// The notch (`Encoche`): collapsed around the hardware notch (nothing at rest,
+/// Mirador's symbol and the count while something waits), or expanded below it with the requests as strips
 /// (« Cartes affichées », 1 to 5), then a session at work and the way to the window. It sizes
 /// itself (fixed width per state, height of its content when expanded) and draws nothing outside
 /// its shape but the shadow. Its colors follow « Thème de l’encoche » (`scheme`).
@@ -194,7 +194,7 @@ struct NotchView: View {
         .accessibilityLabel(tr("Ouvrir l’encoche Mirador, \(pendingLabel)"))
     }
 
-    /// At rest, nothing beside the hardware notch. While something waits: the waiting square
+    /// At rest, nothing beside the hardware notch. While something waits: Mirador's symbol
     /// (pulsing) on the left wing, the count in the signal color on the right one.
     @ViewBuilder
     private var wings: some View {
@@ -202,7 +202,7 @@ struct NotchView: View {
             Color.clear
         } else {
             HStack(spacing: 0) {
-                PulsingDot(isSquare: true)
+                PulsingMark()
                     .frame(width: wingWidth)
                     .padding(.leading, 2)
                 Spacer(minLength: geometry.clearWidth - 4)
@@ -221,12 +221,12 @@ struct NotchView: View {
             .fixedSize()
     }
 
-    /// On a Mac without notch: the state's shape at the left (waiting square, running ring, rest
+    /// On a Mac without notch: the state's shape at the left (Mirador's symbol, running ring, rest
     /// ring), the count at the right: requests in the signal color, sessions at work in grey.
     private var capsule: some View {
         HStack(spacing: 0) {
             if !requests.isEmpty {
-                PulsingDot(isSquare: true)
+                PulsingMark()
                 Spacer(minLength: 12)
                 count
             } else if runningCount > 0 {
@@ -278,14 +278,11 @@ struct NotchView: View {
         geometry.hasHardwareNotch ? geometry.notchHeight - geometry.islandTop + 8 : 12
     }
 
-    /// « ■ 2 demandes · 3 en cours », and « Réduire ».
+    /// Mirador's symbol, « 2 demandes · 3 en cours », and « Réduire ».
     private var header: some View {
         HStack(spacing: Theme.Space.s2) {
             if !requests.isEmpty {
-                RoundedRectangle(cornerRadius: 2, style: .continuous)
-                    .fill(Palette.notchSignal)
-                    .frame(width: 8, height: 8)
-                    .accessibilityHidden(true)
+                MarkGlyph(size: 12, ink: Palette.notchSignal)
             }
             (Text(pendingLabel).fontWeight(.medium).foregroundStyle(Palette.notchInk)
                 + Text(runningCount > 0 ? " · " + stateCountLabel(state: .running, count: runningCount) : "")

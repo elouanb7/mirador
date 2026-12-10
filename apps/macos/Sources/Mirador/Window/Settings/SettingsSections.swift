@@ -12,12 +12,13 @@ private func change(_ settings: SettingsView, _ onChange: (SettingsView) -> Void
 
 // MARK: - Général
 
-/// Général: the look (theme, glass, « Couleur », Autoriser's style, and what they change), then
+/// Général: the language and the currency, the look (theme, glass, « Couleur », Autoriser's style, and what they change), then
 /// how Mirador lives on the Mac (Dock, menu bar, login, global shortcut), and last « Désinstaller
 /// Mirador ».
 struct GeneralTab: View {
     let settings: SettingsView
     let swatches: [Swatch]
+    let currency: CurrencyMenu
     let onChange: (SettingsView) -> Void
     /// What Mirador left in Claude Code's files, in the core's words.
     var uninstall: UninstallView?
@@ -35,13 +36,20 @@ struct GeneralTab: View {
     @FocusState private var isShortcutFocused: Bool
 
     var body: some View {
-        ControlSection(title: tr("Langue")) {
+        ControlSection(title: tr("Langue et monnaie")) {
             SettingsPanel {
                 SettingsRow {
                     SettingText(SettingsIndex.language)
                     LanguagePicker(selection: settings.language) { code in edit { $0.language = code } }
                 }
                 .settingsAnchor(.language)
+                SettingsRow {
+                    SettingText(
+                        SettingsIndex.currency,
+                        subtitle: [SettingsIndex.currency.subtitle, currency.status].compactMap { $0 }.joined(separator: " "))
+                    CurrencyPicker(menu: currency, selection: settings.currency) { code in edit { $0.currency = code } }
+                }
+                .settingsAnchor(.currency)
             }
         }
         ControlSection(title: tr("Apparence")) {
@@ -311,6 +319,39 @@ private struct LanguagePicker: View {
             Picker(SettingsIndex.language.title, selection: Binding(get: { selection }, set: { onSelect($0) })) {
                 ForEach(options.indices, id: \.self) { index in
                     Text(options[index].title).tag(options[index].value)
+                }
+            }
+            .labelsHidden()
+            .pickerStyle(.menu)
+            .fixedSize()
+        }
+    }
+}
+
+/// « Monnaie » : « Système (EUR) » (`currency` nil: the Mac's region), then the currencies the
+/// core converts to, by name.
+private struct CurrencyPicker: View {
+    let menu: CurrencyMenu
+    let selection: String?
+    let onSelect: (String?) -> Void
+
+    @Environment(\.drawsFieldsAsText) private var drawsFieldsAsText
+
+    var body: some View {
+        if drawsFieldsAsText {
+            // Previews: the menu control cannot be drawn there.
+            Text(menu.options.first { $0.code == selection }?.label ?? menu.systemLabel)
+                .font(.system(size: 12))
+                .foregroundStyle(Palette.ink)
+                .padding(.horizontal, 10)
+                .frame(height: 26)
+                .background(RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous).fill(Palette.controlFill))
+        } else {
+            Picker(SettingsIndex.currency.title, selection: Binding(get: { selection }, set: { onSelect($0) })) {
+                Text(menu.systemLabel).tag(String?.none)
+                Divider()
+                ForEach(menu.options, id: \.code) { option in
+                    Text(option.label).tag(Optional(option.code))
                 }
             }
             .labelsHidden()

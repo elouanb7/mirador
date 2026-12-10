@@ -1,5 +1,6 @@
 //! What tokens would cost billed by the Claude API, for the « équivalent API » of a
 //! conversation. A Pro, Max or Ultra subscription does not pay this: it is a yardstick.
+//! [`crate::currency`] puts the amounts into words, in the currency of the settings.
 //!
 //! Prices in US dollars per million tokens, from platform.claude.com/docs/en/about-claude/pricing
 //! (read on 2026-12-07). To update when Anthropic changes them: [`PRICES_DATE`] and the table.
@@ -142,44 +143,6 @@ pub fn answer_cost(model: &str, usage: &AnswerUsage) -> Option<Cost> {
     })
 }
 
-/// « 412,30 $ », « 0,04 $ », « < 0,01 $ », « 12 480 $ »; in English "$412.30", "$0.04",
-/// "< $0.01", "$12,480".
-pub fn dollars(amount: f64) -> String {
-    let english = crate::i18n::current() == crate::i18n::Language::En;
-    if amount > 0.0 && amount < 0.005 {
-        return if english { "< $0.01" } else { "< 0,01\u{a0}$" }.to_string();
-    }
-    let cents = (amount * 100.0).round() as i64;
-    let (units, cents) = (cents / 100, cents % 100);
-    if units >= 1_000 {
-        let units = units + i64::from(cents >= 50);
-        return if english {
-            format!("${}", group_thousands(units, ','))
-        } else {
-            format!("{}\u{a0}$", group_thousands(units, '\u{202f}'))
-        };
-    }
-    if english {
-        format!("${units}.{cents:02}")
-    } else {
-        format!("{units},{cents:02}\u{a0}$")
-    }
-}
-
-/// « 12 480 » with a narrow no-break space, as French writes it (`separator`); "12,480" in
-/// English.
-fn group_thousands(n: i64, separator: char) -> String {
-    let digits = n.to_string();
-    let mut out = String::new();
-    for (i, c) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i) % 3 == 0 {
-            out.push(separator);
-        }
-        out.push(c);
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -225,25 +188,5 @@ mod tests {
         );
         assert!((cost.web_search - 0.03).abs() < 1e-9);
         assert_eq!(answer_cost("claude-unknown-9", &usage), None);
-    }
-
-    #[test]
-    fn words_dollars_the_french_way() {
-        assert_eq!(dollars(412.3), "412,30\u{a0}$");
-        assert_eq!(dollars(0.04), "0,04\u{a0}$");
-        assert_eq!(dollars(0.001), "< 0,01\u{a0}$");
-        assert_eq!(dollars(0.0), "0,00\u{a0}$");
-        assert_eq!(dollars(12_480.2), "12\u{202f}480\u{a0}$");
-    }
-
-    #[test]
-    fn words_dollars_the_english_way() {
-        use crate::i18n::{Language, with_language};
-        with_language(Language::En, || {
-            assert_eq!(dollars(412.3), "$412.30");
-            assert_eq!(dollars(0.04), "$0.04");
-            assert_eq!(dollars(0.001), "< $0.01");
-            assert_eq!(dollars(12_480.2), "$12,480");
-        });
     }
 }

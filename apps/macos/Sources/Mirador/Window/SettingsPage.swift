@@ -13,6 +13,8 @@ protocol SettingsModel: AnyObject {
     var settings: SettingsView? { get }
     /// The nine swatches of « Couleur », the charter’s orange first.
     var swatches: [Swatch] { get }
+    /// The « Monnaie » menu and the rate in use.
+    var currency: CurrencyMenu { get }
     func updateSettings(_ settings: SettingsView)
 
     /// Reads `~/.claude/settings.json`.
@@ -423,7 +425,7 @@ private struct SettingsContent: View {
             switch tab {
             case .general:
                 GeneralTab(
-                    settings: settings, swatches: model.swatches, onChange: onChange,
+                    settings: settings, swatches: model.swatches, currency: model.currency, onChange: onChange,
                     uninstall: uninstallView ?? model.uninstallView(),
                     uninstallError: uninstallError,
                     onUninstall: { confirmation = $0 }

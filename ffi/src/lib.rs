@@ -7,6 +7,7 @@ uniffi::setup_scaffolding!();
 
 mod chat_tools;
 mod conversation;
+mod currency;
 mod dictation;
 mod editor_windows;
 mod hosted;
@@ -38,6 +39,9 @@ pub use dictation::{
     DictationEngine, DictationEngineView, DictationReviewView, DictationSettingView,
 };
 // « Langue » : the Tauri shell hands the language to its windows, which carry the catalogs.
+pub use currency::{
+    CurrencyMenu, CurrencyOption, currency_menu, set_system_currency, shown_currency,
+};
 pub use i18n::{LanguageOption, interface_catalog, interface_language, interface_languages};
 pub use keys::{ApiKeyKind, ApiKeyView};
 // « Activité » : the Tauri shell lays the recap out as JSON.
@@ -1325,6 +1329,9 @@ pub struct SettingsView {
     /// « Langue » : `fr`, `en` (`interface_languages`); `None` follows the system.
     #[uniffi(default = None)]
     pub language: Option<String>,
+    /// « Monnaie » : `EUR`, `USD`… (`currency_menu`); `None` follows the system's country.
+    #[uniffi(default = None)]
+    pub currency: Option<String>,
     pub appearance: Appearance,
     pub notch_appearance: NotchAppearance,
     /// `#rrggbb`; `None` is the charter's orange (the first swatch).
@@ -1572,6 +1579,7 @@ fn rule_draft_view(draft: allow_rules::Draft) -> RuleDraftView {
 fn settings_view(s: AppSettings) -> SettingsView {
     SettingsView {
         language: i18n::choice_code(s.language),
+        currency: s.currency,
         appearance: match s.appearance {
             settings::Appearance::Auto => Appearance::Auto,
             settings::Appearance::Light => Appearance::Light,
@@ -1629,6 +1637,7 @@ fn settings_view(s: AppSettings) -> SettingsView {
 fn app_settings(v: SettingsView) -> AppSettings {
     AppSettings {
         language: i18n::choice(v.language.as_deref()),
+        currency: v.currency,
         appearance: match v.appearance {
             Appearance::Auto => settings::Appearance::Auto,
             Appearance::Light => settings::Appearance::Light,
@@ -2433,6 +2442,7 @@ mod tests {
     fn settings_cross_the_bridge_unchanged() {
         let core = AppSettings {
             language: Some(mirador_core::i18n::Language::En),
+            currency: Some("EUR".into()),
             appearance: settings::Appearance::Dark,
             notch_appearance: settings::NotchAppearance::Light,
             signal_color: Some("#3f9a5c".into()),
@@ -2456,6 +2466,7 @@ mod tests {
         .sanitized();
         let view = settings_view(core.clone());
         assert_eq!(view.language.as_deref(), Some("en"));
+        assert_eq!(view.currency.as_deref(), Some("EUR"));
         assert_eq!(view.notch_appearance, NotchAppearance::Light);
         assert_eq!(view.notch_sound_name, "Glass");
         assert!(view.raise_editor_for_prompts);

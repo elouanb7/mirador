@@ -6,7 +6,7 @@ import SwiftUI
 /// waits for the user; a deliberate exception to the charter's monochrome logo), « En cours » a
 /// ring with one gap in the accent, « À relire » a check, « Au repos » a dash, « Erreur » a
 /// triangle. Always next to its word in lists: the color never speaks alone. Nothing moves: the
-/// notch's pulsing dot is `PulsingDot`.
+/// notch's pulsing symbol is `PulsingMark`.
 struct StateGlyph: View {
     let state: SessionState
     /// Point size of the text it goes with.

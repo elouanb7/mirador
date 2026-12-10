@@ -210,7 +210,7 @@ enum NotchPreviews {
                 Button("Autoriser") {}.buttonStyle(.notch(.primary, size: .md))
                 Button("Toujours") {}.buttonStyle(.notch(.secondary, size: .md))
                 Button("Refuser") {}.buttonStyle(.notch(.deny, size: .md))
-                PulsingDot(isSquare: true)
+                PulsingMark()
             }
             HStack(spacing: Theme.Space.s2) {
                 Button("Linear") {}.buttonStyle(.notch(.secondary, isSelected: true))
@@ -224,7 +224,7 @@ enum NotchPreviews {
                 Button("Toujours autoriser") {}.buttonStyle(.notch(.secondary, size: .md))
                 Button("Refuser") {}.buttonStyle(.notch(.deny, size: .md))
                 Mark(size: 18, tone: .monoReverse)
-                PulsingDot()
+                MarkGlyph(size: 12, ink: Palette.notchSignal)
                 RestRing()
             }
         }

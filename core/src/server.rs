@@ -25,7 +25,8 @@ use crate::transcript::{feed, scan::Scanner};
 use crate::transport::{self, ListenError, LocalStream};
 use crate::util::now_ms;
 use crate::{
-    chat_tools, conversation, editors, hosted, live_sessions, one_off, recap, usage, usage_probe,
+    chat_tools, conversation, currency, editors, hosted, live_sessions, one_off, recap, usage,
+    usage_probe,
 };
 use interprocess::local_socket::Listener;
 use interprocess::local_socket::traits::{ListenerExt, Stream as _};
@@ -58,6 +59,8 @@ const HOLDERS_INTERVAL: Duration = Duration::from_secs(2);
 /// new request is due.
 const USAGE_FIRST_DELAY: Duration = Duration::from_secs(5);
 const USAGE_TICK: Duration = Duration::from_secs(20);
+/// How often the exchange rates' age is looked at (`currency`).
+const RATES_TICK: Duration = Duration::from_secs(10 * 60);
 const USAGE_ACTIVE_EVERY_MS: i64 = 2 * 60 * 1000;
 const USAGE_IDLE_EVERY_MS: i64 = 20 * 60 * 1000;
 /// A session active this recently keeps the requests frequent.
@@ -87,6 +90,9 @@ pub struct ServerConfig {
     /// Asks Claude Code for the plan's usage limits now and then (`usage_probe`), when the
     /// setting allows it. Off in tests: it starts the real Claude Code.
     pub probe_usage: bool,
+    /// Asks the European Central Bank for the day's exchange rates, when the amounts show in
+    /// another currency than the dollar (`currency`). Off in tests: it uses the network.
+    pub fetch_rates: bool,
 }
 
 impl ServerConfig {
@@ -97,6 +103,7 @@ impl ServerConfig {
             detect: DetectConfig::for_current_user(Vec::new()),
             on_change: None,
             probe_usage: true,
+            fetch_rates: true,
         }
     }
 }
@@ -133,6 +140,9 @@ struct Shared {
     probe_usage: bool,
     /// The last time Claude Code was asked for the usage limits, and how it went.
     usage_probe: Mutex<UsageProbe>,
+    fetch_rates: bool,
+    /// A reading of the exchange rates runs.
+    fetching_rates: AtomicBool,
     /// The editors and apps Mirador knows, those of this machine with their app (read at start
     /// and with each detection).
     editors: Mutex<Vec<editors::Editor>>,
@@ -217,6 +227,7 @@ impl Server {
         store.expire_all_pending(now)?;
         let stored = settings::load(&store)?;
         crate::i18n::apply(stored.language);
+        currency::apply(stored.currency.as_deref(), currency::load(&store)?.as_ref());
         let history_days = stored.history_days;
         store.purge_closed_requests(now - i64::from(history_days) * 24 * 3600 * 1000)?;
         let listener = transport::listen(&config.address)?;
@@ -239,6 +250,8 @@ impl Server {
             picker: Mutex::new(None),
             probe_usage: config.probe_usage,
             usage_probe: Mutex::new(UsageProbe::default()),
+            fetch_rates: config.fetch_rates,
+            fetching_rates: AtomicBool::new(false),
             editors: Mutex::new(editors::all(&config.detect.home)),
             token_meter: Mutex::new(TokenMeter::default()),
             tokens: Mutex::new(HashMap::new()),
@@ -285,6 +298,9 @@ impl Server {
         }
         if self.shared.probe_usage {
             self.shared.watch_usage();
+        }
+        if self.shared.fetch_rates {
+            self.shared.watch_rates();
         }
         for connection in self.listener.incoming() {
             let stream = match connection {
@@ -794,6 +810,12 @@ impl ServerHandle {
         let new = new.validated()?;
         settings::save(self.shared.lock().engine.store(), &new).map_err(internal)?;
         crate::i18n::apply(new.language);
+        self.shared.apply_currency();
+        if self.shared.fetch_rates {
+            // Another currency than the dollar, chosen for the first time: its rate at once.
+            let shared = Arc::clone(&self.shared);
+            thread::spawn(move || shared.fetch_rates_if_older(currency::RATES_MAX_AGE_MS));
+        }
         if new.usage_from_claude_code {
             // Switched on: ask at the next round rather than after the full delay.
             lock(&self.shared.usage_probe).asked_at = None;
@@ -1390,6 +1412,69 @@ impl Shared {
         if changed {
             self.notify();
         }
+    }
+
+    /// Reads the day's exchange rates when Mirador starts, then when they are 6 h old, in its own
+    /// thread. A failure (no network yet) is tried again at the next round.
+    fn watch_rates(self: &Arc<Self>) {
+        let shared = Arc::downgrade(self);
+        let spawned = thread::Builder::new()
+            .name("mirador-rates".into())
+            .spawn(move || {
+                let mut max_age = 0;
+                while let Some(shared) = shared.upgrade() {
+                    if shared.fetch_rates_if_older(max_age) {
+                        max_age = currency::RATES_MAX_AGE_MS;
+                    }
+                    drop(shared);
+                    thread::sleep(RATES_TICK);
+                }
+            });
+        if let Err(error) = spawned {
+            eprintln!("mirador: cannot watch the exchange rates: {error}");
+        }
+    }
+
+    /// Asks for the rates when the setting needs some and the last ones are older than
+    /// `max_age` (milliseconds). Returns whether new ones were read.
+    fn fetch_rates_if_older(&self, max_age: i64) -> bool {
+        let due = {
+            let state = self.lock();
+            let store = state.engine.store();
+            let choice = settings::load(store).unwrap_or_default().currency;
+            let read_at = currency::load(store).ok().flatten().map(|r| r.read_at);
+            currency::needs_rates(choice.as_deref())
+                && read_at.is_none_or(|at| !(0..max_age).contains(&(now_ms() - at)))
+        };
+        if !due || self.fetching_rates.swap(true, Ordering::AcqRel) {
+            return false;
+        }
+        let result = currency::download(now_ms()).and_then(|rates| {
+            currency::save(self.lock().engine.store(), &rates).map_err(|e| e.to_string())
+        });
+        self.fetching_rates.store(false, Ordering::Release);
+        match result {
+            Ok(()) => {
+                if self.apply_currency() {
+                    self.notify();
+                }
+                true
+            }
+            Err(error) => {
+                eprintln!("mirador: exchange rates: {error}");
+                false
+            }
+        }
+    }
+
+    /// Applies the « Monnaie » setting with the last rates read. Returns whether the amounts
+    /// change.
+    fn apply_currency(&self) -> bool {
+        let state = self.lock();
+        let store = state.engine.store();
+        let choice = settings::load(store).unwrap_or_default().currency;
+        let rates = currency::load(store).ok().flatten();
+        currency::apply(choice.as_deref(), rates.as_ref())
     }
 
     /// Puts « Au repos » the sessions « À relire » for a day (`review`). Returns whether one

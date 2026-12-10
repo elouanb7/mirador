@@ -1925,11 +1925,9 @@ button.mi-strip-title:focus-visible {
 .mi-float .mi-notch-open {
   gap: 10px;
 }
-.mi-notch-square {
-  width: 8px;
-  height: 8px;
-  border-radius: 2px;
-  background: var(--notch-signal);
+.mi-notch-waiting {
+  flex: none;
+  color: var(--notch-signal);
 }
 .mi-strip--notch {
   border-radius: 14px;

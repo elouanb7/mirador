@@ -312,6 +312,8 @@ export interface CoreSnapshot {
 export interface SettingsView {
   /** « Langue » : `fr`, `en`; null follows the system. */
   language: string | null;
+  /** « Monnaie » : `EUR`, `USD`…; null follows the system's country. */
+  currency: string | null;
   appearance: Appearance;
   notchAppearance: NotchAppearance;
   signalColor: string | null;
@@ -413,6 +415,15 @@ export interface SignalPalette {
   onSignal: string;
   signalSoft: string;
   signalText: string;
+}
+
+/** « Monnaie » : its menu, and the rate in use or why amounts are still in dollars. */
+export interface CurrencyMenu {
+  /** « Système (EUR) ». */
+  systemLabel: string;
+  /** « Euro (EUR) », by name. */
+  options: { code: string; label: string }[];
+  status: string | null;
 }
 
 /** A language of « Langue » : `fr`, and its name in itself (« Français »). */

@@ -43,6 +43,7 @@ fn start() -> TestServer {
         },
         on_change: None,
         probe_usage: false,
+        fetch_rates: false,
     };
     let server = Server::bind(config).unwrap();
     std::thread::spawn(move || server.run());
@@ -304,6 +305,7 @@ fn a_permission_shown_in_the_editor_brings_the_editor_up_only_when_asked() {
         },
         on_change: None,
         probe_usage: false,
+        fetch_rates: false,
     })
     .unwrap();
     let handle = server.handle();
@@ -422,6 +424,7 @@ fn the_app_answers_in_process_and_hears_every_change() {
             counter.fetch_add(1, Ordering::SeqCst);
         })),
         probe_usage: false,
+        fetch_rates: false,
     })
     .unwrap();
     let handle = server.handle();
@@ -484,6 +487,7 @@ fn the_app_lists_set_aside_workspaces_and_brings_them_back() {
         detect: DetectConfig::default(),
         on_change: None,
         probe_usage: false,
+        fetch_rates: false,
     })
     .unwrap();
     let handle = server.handle();
@@ -540,6 +544,7 @@ fn the_app_renames_and_deletes_tags_everywhere() {
             counter.fetch_add(1, Ordering::SeqCst);
         })),
         probe_usage: false,
+        fetch_rates: false,
     })
     .unwrap();
     let handle = server.handle();
@@ -614,6 +619,7 @@ fn a_one_off_session_leaves_unsorted_and_still_asks() {
             counter.fetch_add(1, Ordering::SeqCst);
         })),
         probe_usage: false,
+        fetch_rates: false,
     })
     .unwrap();
     let handle = server.handle();

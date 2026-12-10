@@ -94,6 +94,8 @@ struct OverviewView: View {
             content
         }
         .pageBody
+        // As tall as in the scroll view: the list's `minHeight` would let the window squeeze it.
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     @ViewBuilder

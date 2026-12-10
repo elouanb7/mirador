@@ -58,6 +58,7 @@ fn start(dir: &Path) -> (ServerHandle, String, Arc<AtomicUsize>) {
             counter.fetch_add(1, Ordering::SeqCst);
         })),
         probe_usage: false,
+        fetch_rates: false,
     })
     .unwrap();
     let handle = server.handle();

@@ -16,6 +16,7 @@ import type {
   AllowRuleView,
   ApiKeyKind,
   AppState,
+  CurrencyMenu,
   EditorView,
   IntegrationStatus,
   LanguageOption,
@@ -459,7 +460,7 @@ function GeneralSection(props: {
   const selectedName = followsSystem ? t(SYSTEM_ACCENT) : selected?.name;
   return (
     <>
-      <LanguageSection settings={settings} change={change} />
+      <LanguageSection settings={settings} state={props.state} change={change} />
       <Section title={t("Apparence")}>
         <Group>
           <Row>
@@ -662,9 +663,30 @@ function UninstallSection(props: { view: UninstallView | null; onConfirm: (confi
 /**
  * « Langue » : « Système » (`language` null: the system's, English when Mirador does not speak
  * it), then the languages the core has a catalog for, each by its name in itself. The window
- * speaks the new one as soon as the core sends its state.
+ * speaks the new one as soon as the core sends its state. Then « Monnaie » : « Système (EUR) »
+ * (`currency` null: the system's country), then the currencies the core converts to.
  */
-function LanguageSection(props: { settings: SettingsView; change: (edit: Partial<SettingsView>) => void }) {
+function LanguageSection(props: {
+  settings: SettingsView;
+  state: AppState;
+  change: (edit: Partial<SettingsView>) => void;
+}) {
+  // Read again with each state: the rate comes a moment after the choice.
+  const [currencies, setCurrencies] = useState<CurrencyMenu | null>(null);
+  useEffect(() => {
+    api
+      .currencyMenu()
+      .then(setCurrencies)
+      .catch(() => undefined);
+  }, [props.state]);
+  const currency = props.settings.currency ?? "";
+  const currencyOptions = [
+    { value: "", label: currencies?.systemLabel ?? t("Système") },
+    ...(currencies?.options ?? []).map((option) => ({ value: option.code, label: option.label })),
+  ];
+  if (!currencyOptions.some((option) => option.value === currency)) {
+    currencyOptions.push({ value: currency, label: currency });
+  }
   const [languages, setLanguages] = useState<LanguageOption[]>([]);
   useEffect(() => {
     api
@@ -680,7 +702,7 @@ function LanguageSection(props: { settings: SettingsView; change: (edit: Partial
   // Until the list arrives, the language chosen stays the one shown.
   if (!options.some((option) => option.value === value)) options.push({ value, label: value });
   return (
-    <Section title={t("Langue")}>
+    <Section title={t("Langue et monnaie")}>
       <Group>
         <Row>
           <RowText
@@ -692,6 +714,20 @@ function LanguageSection(props: { settings: SettingsView; change: (edit: Partial
             value={value}
             options={options}
             onChange={(code) => props.change({ language: code === "" ? null : code })}
+          />
+        </Row>
+        <Row>
+          <RowText
+            title={t("Monnaie")}
+            subtitle={[t("Pour l’équivalent API des tokens. Système : celle du pays du système."), currencies?.status]
+              .filter(Boolean)
+              .join(" ")}
+          />
+          <Select
+            label={t("Monnaie")}
+            value={currency}
+            options={currencyOptions}
+            onChange={(code) => props.change({ currency: code === "" ? null : code })}
           />
         </Row>
       </Group>

@@ -182,6 +182,7 @@ private final class AccentSettingsModel: SettingsModel {
         dictationEngine: .apple
     )
     let swatches = signalSwatches()
+    let currency = currencyMenu()
 
     func updateSettings(_ settings: SettingsView) { self.settings = settings }
     func claudeIntegration() -> IntegrationStatus? { nil }
