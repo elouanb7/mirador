@@ -242,8 +242,10 @@ private struct SettingsContent: View {
                     }
                 } else {
                     // The column of tabs and the panels, as one block: it grows with the window
-                    // up to the panels' widest, then stays centered.
-                    HStack(alignment: .top, spacing: Theme.Space.s8) {
+                    // up to the panels' widest, then stays centered. The gap between them is in
+                    // the scroll view (`content`): the panels' shadow fades there instead of
+                    // being cut by its edge.
+                    HStack(alignment: .top, spacing: 0) {
                         navigation
                             .frame(width: Self.navigationWidth)
                             .padding(.top, Theme.Space.s6)
@@ -354,7 +356,7 @@ private struct SettingsContent: View {
         }
         .frame(maxWidth: Self.contentMaxWidth, alignment: .leading)
         .padding(.top, Theme.Space.s6)
-        .padding(.leading, isCompact ? Theme.Space.s6 : 0)
+        .padding(.leading, isCompact ? Theme.Space.s6 : Theme.Space.s8)
         .padding(.trailing, Theme.Space.s6)
         .padding(.bottom, 48)
         .frame(maxWidth: .infinity, alignment: .leading)
