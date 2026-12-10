@@ -460,6 +460,42 @@ pub async fn remove_allow_rule(
     off_main(&mirador, move |core| core.remove_allow_rule(file, rule)).await
 }
 
+#[tauri::command]
+pub async fn allow_rule_targets(
+    mirador: State<'_, Mirador>,
+) -> CommandResult<Vec<views::RuleTargetView>> {
+    off_main(&mirador, |core| core.allow_rule_targets())
+        .await
+        .map(|list| list.into_iter().map(views::rule_target).collect())
+}
+
+/// What `text` would add to `file`: nothing is written.
+#[tauri::command]
+pub async fn draft_allow_rules(
+    mirador: State<'_, Mirador>,
+    file: String,
+    text: String,
+) -> CommandResult<views::RuleDraftView> {
+    off_main(&mirador, move |core| core.draft_allow_rules(file, text))
+        .await
+        .map(views::rule_draft)
+}
+
+/// « Ajouter … règles », on its click: written after a copy of the file.
+#[tauri::command]
+pub async fn add_allow_rules(
+    mirador: State<'_, Mirador>,
+    file: String,
+    text: String,
+) -> CommandResult<views::AddedRulesView> {
+    off_main(&mirador, move |core| core.add_allow_rules(file, text))
+        .await
+        .map(|added| views::AddedRulesView {
+            message: added.message,
+            left: added.left,
+        })
+}
+
 // MARK: Windows
 
 #[tauri::command]

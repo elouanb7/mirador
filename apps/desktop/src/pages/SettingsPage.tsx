@@ -59,6 +59,7 @@ import {
   type SettingsAnchor,
   type SettingsEntry,
 } from "./SettingsSearch";
+import { AddRulesForm } from "./settings/AddRulesForm";
 import { ApiKeysSection, type ApiKeyEditRequest } from "./settings/ApiKeysSection";
 import { DictationSection, KeyButton } from "./settings/DictationSection";
 import { HostedSessionsSection } from "./settings/HostedSessionsSection";
@@ -369,6 +370,7 @@ export function SettingsPage(props: {
     content = (
       <RulesSection
         rules={rules ?? []}
+        onAdded={reload}
         onRemove={(rule) => {
           const file = rule.file.split(/[\\/]/).pop() ?? rule.file;
           props.onConfirm({
@@ -1384,12 +1386,54 @@ function CheckRow(props: {
 
 // MARK: - Toujours autorisé
 
-function RulesSection(props: { rules: AllowRuleView[]; onRemove: (rule: AllowRuleView) => void }) {
+function RulesSection(props: {
+  rules: AllowRuleView[];
+  onRemove: (rule: AllowRuleView) => void;
+  /** Some were just written: reads them again. */
+  onAdded: () => void;
+}) {
   // Every project first, then each project by name; the core's order inside a group.
   const groups = ruleGroups(props.rules);
+  const [adding, setAdding] = useState(false);
+  /** « 3 règles ajoutées · Portail client », until the next opening of the form. */
+  const [added, setAdded] = useState<string | null>(null);
 
   return (
-    <Section title={t("Toujours autorisé")}>
+    <Section
+      title={t("Toujours autorisé")}
+      trailing={
+        adding ? null : (
+          <Button
+            size="sm"
+            variant="secondary"
+            title={t("Ajouter des règles")}
+            onClick={() => {
+              setAdded(null);
+              setAdding(true);
+            }}
+          >
+            <Icon name="plus" size={12} w={1.8} />
+            {t("Ajouter")}
+          </Button>
+        )
+      }
+    >
+      {adding ? (
+        <AddRulesForm
+          onAdded={(message, done) => {
+            setAdded(message);
+            if (done) setAdding(false);
+            props.onAdded();
+          }}
+          onCancel={() => setAdding(false)}
+        />
+      ) : null}
+      {added ? (
+        <div className="mi-group-sub mi-rules-added" role="status">
+          <StateGlyph state="review" />
+          {added}
+        </div>
+      ) : null}
       {groups.length === 0 ? (
         <Group>
           <Row>

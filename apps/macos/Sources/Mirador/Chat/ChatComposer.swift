@@ -725,6 +725,17 @@ final class ComposerNSTextView: NSTextView {
         return super.readablePasteboardTypes + [.fileURL, .png, .tiff]
     }
 
+    /// Takes the keyboard focus as soon as it is in a window, once: a field opened by a click.
+    var focusesOnAppear = false
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard focusesOnAppear, window != nil else { return }
+        focusesOnAppear = false
+        // SwiftUI is still laying the window out.
+        DispatchQueue.main.async { [weak self] in self?.window?.makeFirstResponder(self) }
+    }
+
     override func becomeFirstResponder() -> Bool {
         let accepted = super.becomeFirstResponder()
         if accepted { onFocusChange?(true) }

@@ -17,6 +17,8 @@ pub const SETTINGS_KEY: &str = "app_settings";
 pub const DEFAULT_HISTORY_DAYS: u32 = 30;
 pub const DEFAULT_SHORTCUT: &str = "⌃⌥Space";
 pub const MAX_HOVER_DELAY_MS: u32 = 3000;
+/// « Délai avant fermeture » : under half a second the answer would seem to slam the notch shut.
+pub const CLOSE_DELAY_RANGE_MS: std::ops::RangeInclusive<u32> = 500..=10_000;
 pub const MAX_NOTCH_CARDS: u32 = 5;
 pub const MAX_HISTORY_DAYS: u32 = 365;
 /// The sounds « Son à l'arrivée d'une demande » offers, by their macOS name (the Windows and
@@ -78,6 +80,11 @@ pub struct AppSettings {
     pub notch_open_on_hover: bool,
     /// ...for this long.
     pub notch_hover_delay_ms: u32,
+    /// The open notch closes by itself once nothing is left to answer, even with the pointer on
+    /// it... (On Windows and Linux the floating window always hides then.)
+    pub notch_close_after_answer: bool,
+    /// ...after this long.
+    pub notch_close_delay_ms: u32,
     /// A discreet sound when a request arrives...
     pub notch_sound: bool,
     /// ...this one, one of [`NOTCH_SOUNDS`] (« Aucun » is `notch_sound` off).
@@ -163,6 +170,8 @@ impl Default for AppSettings {
             glass_content: true,
             notch_open_on_hover: true,
             notch_hover_delay_ms: 400,
+            notch_close_after_answer: true,
+            notch_close_delay_ms: 1000,
             notch_sound: true,
             notch_sound_name: NOTCH_SOUNDS[0].to_string(),
             notch_cards: 3,
@@ -280,6 +289,9 @@ impl AppSettings {
             .and_then(palette::normalize_hex)
             .filter(|hex| hex != palette::DEFAULT_SIGNAL);
         self.notch_hover_delay_ms = self.notch_hover_delay_ms.min(MAX_HOVER_DELAY_MS);
+        self.notch_close_delay_ms = self
+            .notch_close_delay_ms
+            .clamp(*CLOSE_DELAY_RANGE_MS.start(), *CLOSE_DELAY_RANGE_MS.end());
         self.notch_cards = self.notch_cards.clamp(1, MAX_NOTCH_CARDS);
         self.notch_sound_name = NOTCH_SOUNDS
             .iter()
@@ -394,6 +406,8 @@ mod tests {
         assert_eq!(s.allow_button, AllowButtonStyle::Color);
         assert!(s.notch_open_on_hover);
         assert_eq!(s.notch_hover_delay_ms, 400);
+        assert!(s.notch_close_after_answer);
+        assert_eq!(s.notch_close_delay_ms, 1000);
         assert!(s.notch_sound);
         assert_eq!(s.notch_sound_name, "Tink");
         assert_eq!(s.notch_cards, 3);
@@ -710,6 +724,7 @@ mod tests {
             signal_color: Some("#E8772E".into()),
             notch_cards: 0,
             notch_hover_delay_ms: 60_000,
+            notch_close_delay_ms: 0,
             history_days: 0,
             global_shortcut: "  ⌘⇧M ".into(),
             ollama_model: " ".into(),
@@ -734,6 +749,7 @@ mod tests {
         );
         assert_eq!(settings.notch_cards, 1);
         assert_eq!(settings.notch_hover_delay_ms, MAX_HOVER_DELAY_MS);
+        assert_eq!(settings.notch_close_delay_ms, 500);
         assert_eq!(settings.history_days, 1);
         assert_eq!(settings.global_shortcut, "⌘⇧M");
         assert_eq!(settings.ollama_model, DEFAULT_OLLAMA_MODEL);

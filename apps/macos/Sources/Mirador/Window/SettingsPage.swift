@@ -41,6 +41,9 @@ protocol SettingsModel: AnyObject {
     /// « Usage du forfait : relevé par la ligne d’état. », or why not. Reads the file.
     func claudeUsageLabel() -> String?
     func removeAllowRule(_ rule: AllowRuleView)
+    /// Règles › « Ajouter »: where it can write, what a text would add, then the writing itself
+    /// (after a copy of the file, only on a click). All off the main thread.
+    var addRules: AddRulesActions? { get }
 
     /// Linear's connection, for Intégrations: the core's last reading, no network.
     var linearConnection: LinearKeyStatus? { get }
@@ -96,6 +99,7 @@ extension SettingsModel {
     func setScratchFolder(_ path: String?) -> String? { nil }
     func loadAllowRules() async -> [AllowRuleView] { allowRules() }
     func claudeUsageLabel() -> String? { nil }
+    var addRules: AddRulesActions? { nil }
     func retryApiKey(_ kind: ApiKeyKind) async {}
     func loadEditors() async -> [EditorView] { [] }
     func replySuggestionSetting() async -> ReplySuggestionSettingView? { nil }
@@ -124,6 +128,8 @@ struct SettingsPreviewState {
     /// « Règles dans CLAUDE.md », their text unfolded or not.
     var statusRule: StatusRuleView?
     var showsRuleText = false
+    /// Règles: « Ajouter » open.
+    var addRules: AddRulesPreview?
     /// « Désinstaller Mirador » (Général).
     var uninstall: UninstallView?
     /// « Stockage », as measured.
@@ -498,7 +504,10 @@ private struct SettingsContent: View {
                 AllowRulesTab(
                     // The previews draw without `onAppear`: they read their samples here.
                     rules: rules ?? (page.preview != nil ? model.allowRules() : nil),
-                    onRemove: { confirmation = .removeRule($0) }
+                    onRemove: { confirmation = .removeRule($0) },
+                    adding: model.addRules,
+                    onAdded: reloadRules,
+                    addPreview: page.preview?.addRules
                 )
             case .workspaces:
                 EmptyView()

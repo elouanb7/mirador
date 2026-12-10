@@ -2,6 +2,7 @@
 // press: nothing here answers a request on its own.
 import { invoke } from "@tauri-apps/api/core";
 import type {
+  AddedRulesView,
   AllowRuleView,
   ApiKeyKind,
   ApiKeyView,
@@ -25,6 +26,8 @@ import type {
   PageSlice,
   ProjectSuggestion,
   ReplySuggestionSettingView,
+  RuleDraftView,
+  RuleTargetView,
   RequestAction,
   RequestView,
   SessionView,
@@ -130,6 +133,11 @@ export const api = {
   uninstall: () => invoke<void>("uninstall"),
   allowRules: () => invoke<AllowRuleView[]>("allow_rules"),
   removeAllowRule: (file: string, rule: string) => invoke<void>("remove_allow_rule", { file, rule }),
+  allowRuleTargets: () => invoke<RuleTargetView[]>("allow_rule_targets"),
+  /** What `text` would add to `file`: nothing is written. */
+  draftAllowRules: (file: string, text: string) => invoke<RuleDraftView>("draft_allow_rules", { file, text }),
+  /** Writes the new rules of `text` (after a copy of the file): only on a click. */
+  addAllowRules: (file: string, text: string) => invoke<AddedRulesView>("add_allow_rules", { file, text }),
   replySuggestionSetting: () => invoke<ReplySuggestionSettingView>("reply_suggestion_setting"),
   // « Clés API » : a key goes to the core once, to be checked and saved; it never comes back.
   apiKeys: () => invoke<ApiKeyView[]>("api_keys"),

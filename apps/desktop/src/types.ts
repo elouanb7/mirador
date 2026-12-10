@@ -820,6 +820,43 @@ export interface AllowRuleView {
   file: string;
 }
 
+/** Where « Ajouter des règles » can write: « Tous les projets », then each workspace. */
+export interface RuleTargetView {
+  title: string;
+  /** To give back to the core. */
+  file: string;
+  /** The same, for the eye: `~/.claude/settings.json`. */
+  fileLabel: string;
+}
+
+export interface RuleDraftLine {
+  /** The rule as it will be written; the line as typed when invalid. */
+  rule: string;
+  /** New, already allowed, or ignored by Claude Code (then not written). */
+  state: "new" | "present" | "invalid";
+  /** Why it is invalid, where it is already, or how far it opens. */
+  note: string | null;
+}
+
+/** What a typed or pasted text would add. */
+export interface RuleDraftView {
+  rules: RuleDraftLine[];
+  /** How many of them show at first. */
+  shown: number;
+  newCount: number;
+  /** « Ajouter 3 règles ». */
+  addLabel: string;
+  /** About the whole text: the lists of a settings file that are left out. */
+  note: string | null;
+}
+
+export interface AddedRulesView {
+  /** « 3 règles ajoutées · Portail client »; null when there was nothing to write. */
+  message: string | null;
+  /** The lines not written, to correct; empty when there is none. */
+  left: string;
+}
+
 /** What the user asked for on a request card. Mirador never answers without one of these. */
 export type RequestAction =
   | { type: "allow" }

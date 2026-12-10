@@ -15,12 +15,19 @@ final class NotchController {
     private let panel = NotchPanel()
     private var hoverTask: Task<Void, Never>?
     private var shrinkTask: Task<Void, Never>?
+    private var closeTask: Task<Void, Never>?
+    /// Where the pointer rested when the notch closed by itself: until it moves, it does not
+    /// open the notch again.
+    private var pointerAtClosing: NSPoint?
     private var keyMonitor: Any?
     private var screenObserver: NSObjectProtocol?
 
     /// Réglages › Encoche: open on hover, and after how long.
     var openOnHover = true
     var hoverDelay: Duration = .milliseconds(400)
+    /// « Refermer après une réponse » : how long after the last answer; nil: the notch stays
+    /// open until the pointer leaves it.
+    var closeDelay: Duration? = .seconds(1)
     /// « Ouvrir Mirador », at the bottom of the open notch.
     var onOpenWindow: (() -> Void)?
     /// Delay before leaving the open notch closes it.
@@ -28,14 +35,20 @@ final class NotchController {
     /// Room for the open notch's shadow (drawn outside the view's size).
     private static let shadow = NotchView.shadowInsets
 
-    init(model: AppModel) {
+    /// The checks: a made-up screen, far from the real ones, instead of the notch's.
+    private let sampleScreen: NSRect?
+
+    init(model: AppModel, sampleScreen: NSRect? = nil) {
         self.model = model
+        self.sampleScreen = sampleScreen
         let root = NotchRoot(model: model, state: state) { [weak self] action in
             self?.handle(action)
         } onHover: { [weak self] hovering in
             self?.hoverChanged(hovering)
         } onSize: { [weak self] size in
             self?.contentSizeChanged(size)
+        } onAnswerable: { [weak self] isAnswerable in
+            self?.answerableChanged(isAnswerable)
         }
         let host = FirstClickHostingView(rootView: root)
         host.sizingOptions = []
@@ -55,7 +68,10 @@ final class NotchController {
         }
     }
 
-    private func handle(_ action: NotchAction) {
+    var isExpanded: Bool { state.isExpanded }
+    var window: NSWindow { panel }
+
+    func handle(_ action: NotchAction) {
         switch action {
         case .expand: expand()
         case .collapse: collapse()
@@ -75,12 +91,31 @@ final class NotchController {
 
     private func hoverChanged(_ hovering: Bool) {
         hoverTask?.cancel()
+        if hovering, let pointerAtClosing {
+            let pointer = NSEvent.mouseLocation
+            if hypot(pointer.x - pointerAtClosing.x, pointer.y - pointerAtClosing.y) < 3 { return }
+            self.pointerAtClosing = nil
+        }
         if hovering && !openOnHover { return }
         let delay = hovering ? hoverDelay : Self.leaveDelay
         hoverTask = Task { [weak self] in
             try? await Task.sleep(for: delay)
             guard !Task.isCancelled, let self else { return }
             if hovering { self.expand() } else { self.collapse() }
+        }
+    }
+
+    /// The last request was answered (here, in the chat or in the editor) with the notch open:
+    /// it goes back in after `closeDelay`, wherever the pointer is. A new request keeps it open.
+    private func answerableChanged(_ isAnswerable: Bool) {
+        closeTask?.cancel()
+        guard !isAnswerable, state.isExpanded, let closeDelay else { return }
+        closeTask = Task { [weak self] in
+            try? await Task.sleep(for: closeDelay)
+            guard !Task.isCancelled, let self else { return }
+            self.hoverTask?.cancel()
+            self.pointerAtClosing = NSEvent.mouseLocation
+            self.collapse()
         }
     }
 
@@ -100,6 +135,8 @@ final class NotchController {
 
     private func collapse() {
         guard state.isExpanded else { return }
+        // Opened again before the delay is over, the notch stays open.
+        closeTask?.cancel()
         state.isExpanded = false
     }
 
@@ -130,6 +167,12 @@ final class NotchController {
     }
 
     private func updateGeometry() {
+        if let sampleScreen {
+            state.geometry = NotchGeometry(hardwareNotchWidth: 185, notchHeight: 32)
+            state.availableHeight = sampleScreen.height - 90
+            setPanelSize(CGSize(width: 300, height: 40))
+            return
+        }
         let screen = NotchController.notchScreen()
         state.geometry = NotchController.geometry(of: screen)
         state.availableHeight = NotchController.availableHeight(on: screen)
@@ -138,7 +181,7 @@ final class NotchController {
 
     /// Keeps the panel top-centered on its screen.
     private func setPanelSize(_ size: CGSize) {
-        let screen = NotchController.notchScreen().frame
+        let screen = sampleScreen ?? NotchController.notchScreen().frame
         let frame = NSRect(x: screen.midX - size.width / 2, y: screen.maxY - size.height,
                            width: size.width, height: size.height)
         panel.setFrame(frame.integral, display: true)
@@ -187,9 +230,13 @@ struct NotchRoot: View {
     let onAction: (NotchAction) -> Void
     let onHover: (Bool) -> Void
     let onSize: (CGSize) -> Void
+    /// Whether something is left to answer from the notch, when it changes.
+    let onAnswerable: (Bool) -> Void
 
     /// Those of the conversation open in the chat are answered there.
     private var requests: [RequestView] { model.notchRequests }
+    /// A notice (« Claude attend un retour ») is answered in the editor: it does not count.
+    private var isAnswerable: Bool { requests.contains { $0.kind != .notice } }
 
     var body: some View {
         NotchView(
@@ -207,6 +254,7 @@ struct NotchRoot: View {
         .environment(\.requestContext, model.requestContextLoader)
         .onHover(perform: onHover)
         .onGeometryChange(for: CGSize.self) { $0.size } action: { onSize($0) }
+        .onChange(of: isAnswerable) { _, isAnswerable in onAnswerable(isAnswerable) }
         .contextMenu {
             Button(tr("Quitter Mirador")) { NSApp.terminate(nil) }
         }

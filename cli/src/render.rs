@@ -288,6 +288,14 @@ pub fn settings(s: &AppSettings) -> String {
                 s.notch_hover_delay_ms
             ),
         ),
+        (
+            tr!("Refermer l'encoche après une réponse"),
+            tr!(
+                "{0} (après {1} ms)",
+                yes_no(s.notch_close_after_answer),
+                s.notch_close_delay_ms
+            ),
+        ),
         (tr!("Son à l'arrivée"), yes_no(s.notch_sound).to_string()),
         (tr!("Demandes affichées"), s.notch_cards.to_string()),
         (tr!("Raccourci global"), shortcut.to_string()),

@@ -147,6 +147,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         MainWindowController.updateMainMenuLanguage()
         notch?.openOnHover = settings.notchOpenOnHover
         notch?.hoverDelay = .milliseconds(Int(settings.notchHoverDelayMs))
+        notch?.closeDelay = settings.notchCloseAfterAnswer ? .milliseconds(Int(settings.notchCloseDelayMs)) : nil
 
         if settings.globalShortcut != registeredShortcut,
            let keys = GlobalShortcut.parse(settings.globalShortcut) {

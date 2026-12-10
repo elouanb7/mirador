@@ -503,7 +503,15 @@ const SETTINGS: SettingsEntry[] = [
     tab: "rules",
     title: tk("Toujours autorisé"),
     subtitle: tk("Les commandes que Claude Code ne fait plus valider"),
-    keywords: [tk("règles"), tk("autorisations"), "permissions", tk("commandes"), "allow", "settings.local.json"],
+    keywords: [
+      tk("règles"),
+      tk("autorisations"),
+      "permissions",
+      tk("commandes"),
+      "allow",
+      "settings.local.json",
+      tk("ajouter, règle"),
+    ],
     anchor: { section: tk("Toujours autorisé") },
   },
 ];

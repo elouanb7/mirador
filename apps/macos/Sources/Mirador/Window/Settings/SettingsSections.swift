@@ -322,7 +322,7 @@ private struct LanguagePicker: View {
 
 // MARK: - Encoche
 
-/// Encoche: its theme, open on hover and after how long, the sound, the cards shown; a picture
+/// Encoche: its theme, open on hover and after how long, closed after an answer, the sound, the cards shown; a picture
 /// of the open notch follows them.
 struct NotchTab: View {
     let settings: SettingsView
@@ -333,6 +333,7 @@ struct NotchTab: View {
     @Environment(\.drawsFieldsAsText) private var isPreview
 
     private static let delayRange = 200...1000
+    private static let closeDelayRange = 500...5000
     private static let cardRange = 1...5
     /// The core's sounds, « Tink » first.
     private static let sounds = notchSounds()
@@ -369,6 +370,26 @@ struct NotchTab: View {
                 .opacity(settings.notchOpenOnHover ? 1 : 0.5)
                 .disabled(!settings.notchOpenOnHover)
                 .settingsAnchor(.notchDelay)
+                SettingsRow {
+                    SettingText(SettingsIndex.notchClose)
+                    SettingsSwitch(label: SettingsIndex.notchClose.title, isOn: settings.notchCloseAfterAnswer) { isOn in
+                        edit { $0.notchCloseAfterAnswer = isOn }
+                    }
+                }
+                .settingsAnchor(.notchClose)
+                SettingsRow {
+                    SettingText(SettingsIndex.notchCloseDelay)
+                    SettingsSlider(
+                        label: SettingsIndex.notchCloseDelay.title,
+                        value: closeDelay,
+                        range: Self.closeDelayRange,
+                        step: 500,
+                        format: Self.seconds
+                    ) { value in edit { $0.notchCloseDelayMs = UInt32(value) } }
+                }
+                .opacity(settings.notchCloseAfterAnswer ? 1 : 0.5)
+                .disabled(!settings.notchCloseAfterAnswer)
+                .settingsAnchor(.notchCloseDelay)
                 SettingsRow {
                     SettingText(SettingsIndex.notchSound)
                     SegmentedControl(
@@ -421,6 +442,7 @@ struct NotchTab: View {
     }
 
     private var delay: Int { Int(settings.notchHoverDelayMs).clamped(to: Self.delayRange) }
+    private var closeDelay: Int { Int(settings.notchCloseDelayMs).clamped(to: Self.closeDelayRange) }
     private var cards: Int { Int(settings.notchCards).clamped(to: Self.cardRange) }
 
     /// 400 → « 0,4 s » (« 0.4 s » in English).
@@ -934,7 +956,8 @@ struct IntegrationsTab: View {
 
 // MARK: - Règles
 
-/// « Toujours autorisé » : the rules Claude Code no longer asks about. Hundreds of them (every
+/// « Toujours autorisé » : the rules Claude Code no longer asks about, and « Ajouter » to write
+/// some, one or twenty at once (`AddRulesForm`). Hundreds of them (every
 /// « Toujours autoriser » clicked adds one), so each file is a folded card with its count, a
 /// filter opens the cards on what matches, and an open card draws its rows lazily, the first
 /// `pageSize` first.
@@ -942,7 +965,15 @@ struct AllowRulesTab: View {
     /// nil while the files are being read.
     let rules: [AllowRuleView]?
     let onRemove: (AllowRuleView) -> Void
+    /// nil without a core: « Ajouter » is not offered.
+    var adding: AddRulesActions?
+    var onAdded: () -> Void = {}
+    /// Previews: the form open.
+    var addPreview: AddRulesPreview?
 
+    @State private var isAdding = false
+    /// « 3 règles ajoutées · Portail client », until the next opening of the form.
+    @State private var addedMessage: String?
     @State private var filter = ""
     @State private var expanded: Set<String> = []
     /// Group title → rows shown, for « Afficher les … autres ».
@@ -954,12 +985,46 @@ struct AllowRulesTab: View {
 
     var body: some View {
         ControlSection(title: SettingsIndex.allowRules.title, count: rules.flatMap { $0.isEmpty ? nil : $0.count }) {
-            if let rules, !rules.isEmpty {
-                let files = Set(rules.map(\.file)).count
-                Text(tr(files, one: "\(files) fichier", other: "\(files) fichiers"))
+            HStack(spacing: Theme.Space.s3) {
+                if let rules, !rules.isEmpty {
+                    let files = Set(rules.map(\.file)).count
+                    Text(tr(files, one: "\(files) fichier", other: "\(files) fichiers"))
+                }
+                if adding != nil, !showsForm {
+                    Button {
+                        addedMessage = nil
+                        isAdding = true
+                    } label: {
+                        Label(tr("Ajouter"), systemImage: "plus")
+                    }
+                    .buttonStyle(.window(.secondary, size: .sm))
+                    .help(tr("Ajouter des règles"))
+                }
             }
         } content: {
             VStack(alignment: .leading, spacing: Theme.Space.s3) {
+                if let adding, showsForm {
+                    AddRulesForm(
+                        actions: adding,
+                        preview: addPreview,
+                        onAdded: { message, isDone in
+                            addedMessage = message
+                            if isDone { isAdding = false }
+                            onAdded()
+                        },
+                        onCancel: { isAdding = false }
+                    )
+                }
+                if let addedMessage {
+                    HStack(spacing: 6) {
+                        StateGlyph(state: .review, size: 11)
+                        Text(addedMessage)
+                            .font(.system(size: 12))
+                            .foregroundStyle(Palette.ink2)
+                    }
+                    .padding(.horizontal, 4)
+                    .accessibilityElement(children: .combine)
+                }
                 if let rules {
                     if rules.isEmpty {
                         SettingsPanel {
@@ -989,6 +1054,8 @@ struct AllowRulesTab: View {
             }
         }
     }
+
+    private var showsForm: Bool { isAdding || addPreview != nil }
 
     // MARK: Filter
 

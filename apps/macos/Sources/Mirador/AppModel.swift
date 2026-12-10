@@ -30,6 +30,9 @@ final class AppModel {
     /// « Activité »'s state (Window/RecapModel.swift).
     let recap = RecapState()
 
+    /// The checks (`--render-window-previews`): a state to show without a core.
+    func showSample(_ snapshot: CoreSnapshot) { self.snapshot = snapshot }
+
     /// Starts the core. Returns the sentence to show when it cannot start.
     func start() -> String? {
         let listener = ChangeListener { [weak self] in
@@ -311,6 +314,15 @@ final class AppModel {
 
     func removeAllowRule(_ rule: AllowRuleView) {
         send { try $0.removeAllowRule(file: rule.file, rule: rule.rule) }
+    }
+
+    var addRules: AddRulesActions? {
+        guard let core else { return nil }
+        return AddRulesActions(
+            targets: { try await Task.detached { try core.allowRuleTargets() }.value },
+            draft: { file, text in try await Task.detached { try core.draftAllowRules(file: file, text: text) }.value },
+            add: { file, text in try await Task.detached { try core.addAllowRules(file: file, text: text) }.value }
+        )
     }
 
     // MARK: Editor window

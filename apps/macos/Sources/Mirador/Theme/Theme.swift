@@ -78,12 +78,6 @@ enum Theme {
     }
 }
 
-extension View {
-    func shadow(_ shadow: Theme.Shadow) -> some View {
-        self.shadow(color: shadow.color, radius: shadow.radius, x: 0, y: shadow.y)
-    }
-}
-
 /// Type styles of the charter. SF Pro for the interface, SF Pro Rounded for the name and the
 /// notch, SF Mono for code. SwiftUI already names `body`, `callout`, `caption` and `headline`
 /// (system text styles with other sizes), so the charter's versions carry a `Text` suffix.

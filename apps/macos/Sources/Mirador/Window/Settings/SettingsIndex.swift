@@ -57,7 +57,7 @@ enum SettingsRowID: Hashable {
     case language, appearance, signalColor, glass, allowButtonStyle
     case sidebarHideIdle
     case dockIcon, menuBarIcon, launchAtLogin, globalShortcut, uninstall
-    case notchAppearance, notchHover, notchDelay, notchSound, notchCards, notchRaiseEditor
+    case notchAppearance, notchHover, notchDelay, notchClose, notchCloseDelay, notchSound, notchCards, notchRaiseEditor
     case workspacesShown, workspacesHidden, workspaceTags
     /// One workspace's row, shown or hidden.
     case workspace(Int64)
@@ -169,6 +169,14 @@ enum SettingsIndex {
         anchor: .notchDelay, tab: .notch, title: tr("Délai avant ouverture"),
         subtitle: tr("Le temps que le pointeur reste sur l’encoche"),
         keywords: [tr("survol, secondes, attente")]) }
+    static var notchClose: SettingsEntry { SettingsEntry(
+        anchor: .notchClose, tab: .notch, title: tr("Refermer après une réponse"),
+        subtitle: tr("Quand il ne reste rien à répondre, même si le pointeur est encore dessus"),
+        keywords: [tr("fermer, fermeture, replier, rentrer, autoriser, accepter")]) }
+    static var notchCloseDelay: SettingsEntry { SettingsEntry(
+        anchor: .notchCloseDelay, tab: .notch, title: tr("Délai avant fermeture"),
+        subtitle: tr("Le temps entre la dernière réponse et la fermeture"),
+        keywords: [tr("fermer, replier, secondes, attente")]) }
     static var notchSound: SettingsEntry { SettingsEntry(
         anchor: .notchSound, tab: .notch, title: tr("Son à l’arrivée d’une demande"),
         subtitle: tr("Joué une fois, même si l’encoche est déjà ouverte"),
@@ -298,7 +306,7 @@ enum SettingsIndex {
     static var allowRules: SettingsEntry { SettingsEntry(
         anchor: .allowRules, tab: .rules, title: tr("Toujours autorisé"),
         subtitle: tr("Les commandes que Claude Code ne fait plus valider"),
-        keywords: [tr("règles, autorisations, permissions, commandes, allow, settings.local.json")]) }
+        keywords: [tr("règles, autorisations, permissions, commandes, allow, settings.local.json"), tr("ajouter, règle")]) }
 
     /// Words that find a key besides its name and purpose.
     static func keywords(for kind: ApiKeyKind) -> [String] {
@@ -376,7 +384,7 @@ enum SettingsIndex {
             + [workspaceTags, Self.oneOffFolders, scratchFolder] + oneOffFolders.map(oneOffFolderEntry)
         let firstTabs: [SettingsEntry] = [
             language, appearance, signalColor, glass, allowButtonStyle, sidebarHideIdle, dockIcon, menuBarIcon, launchAtLogin, globalShortcut, uninstall,
-            notchAppearance, notchHover, notchDelay, notchSound, notchCards, notchRaiseEditor,
+            notchAppearance, notchHover, notchDelay, notchClose, notchCloseDelay, notchSound, notchCards, notchRaiseEditor,
         ]
         let lastTabs: [SettingsEntry] = [
             editorList, defaultEditor, setupAgain, liveThumbnails, followUp, hostedSessions,

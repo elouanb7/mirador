@@ -439,6 +439,39 @@ pub struct AllowRuleView {
     pub file: String,
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RuleTargetView {
+    pub title: String,
+    pub file: String,
+    pub file_label: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RuleDraftLine {
+    pub rule: String,
+    pub state: &'static str,
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RuleDraftView {
+    pub rules: Vec<RuleDraftLine>,
+    pub shown: u32,
+    pub new_count: u32,
+    pub add_label: String,
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AddedRulesView {
+    pub message: Option<String>,
+    pub left: String,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Platform {
@@ -963,6 +996,36 @@ pub fn allow_rule(r: ffi::AllowRuleView) -> AllowRuleView {
         scope_label: r.scope_label,
         project: r.project,
         file: r.file,
+    }
+}
+
+pub fn rule_target(t: ffi::RuleTargetView) -> RuleTargetView {
+    RuleTargetView {
+        title: t.title,
+        file: t.file,
+        file_label: t.file_label,
+    }
+}
+
+pub fn rule_draft(d: ffi::RuleDraftView) -> RuleDraftView {
+    RuleDraftView {
+        rules: d
+            .rules
+            .into_iter()
+            .map(|line| RuleDraftLine {
+                rule: line.rule,
+                state: match line.state {
+                    ffi::RuleDraftState::New => "new",
+                    ffi::RuleDraftState::Present => "present",
+                    ffi::RuleDraftState::Invalid => "invalid",
+                },
+                note: line.note,
+            })
+            .collect(),
+        shown: d.shown,
+        new_count: d.new_count,
+        add_label: d.add_label,
+        note: d.note,
     }
 }
 

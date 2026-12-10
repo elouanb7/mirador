@@ -66,7 +66,7 @@ use mirador_core::server::{ChangeListener, Server, ServerConfig, ServerError, Se
 use mirador_core::settings::{self, AppSettings};
 use mirador_core::transport::ListenError;
 use mirador_core::{allow_rules, claude_settings, integration, palette, paths, picker};
-use mirador_core::{editors, launcher, tr};
+use mirador_core::{editors, launcher, tr, trn};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -873,6 +873,63 @@ impl MiradorCore {
         Ok(())
     }
 
+    /// Where « Ajouter des règles » can write: every project first, then each workspace by name.
+    pub fn allow_rule_targets(&self) -> Result<Vec<RuleTargetView>, CoreError> {
+        let mut projects = self.rule_projects()?;
+        projects.retain(|(_, folder)| folder.is_dir());
+        projects.sort_by_key(|(name, _)| name.to_lowercase());
+        let mut targets = vec![rule_target(
+            tr!("Tous les projets").to_string(),
+            &paths::claude_user_settings(),
+        )];
+        for (name, folder) in projects {
+            let target = rule_target(name, &allow_rules::project_settings_file(&folder));
+            if !targets.iter().any(|known| known.file == target.file) {
+                targets.push(target);
+            }
+        }
+        Ok(targets)
+    }
+
+    /// What `text`, typed or pasted, would add to `file` (one of `allow_rule_targets`): shown
+    /// before anything is written. Reads files.
+    pub fn draft_allow_rules(
+        &self,
+        file: String,
+        text: String,
+    ) -> Result<RuleDraftView, CoreError> {
+        let target = self.rule_target_of(&file)?;
+        Ok(rule_draft_view(read_rule_draft(
+            Path::new(&target.file),
+            &text,
+        )?))
+    }
+
+    /// « Ajouter » : writes the new rules of `text` in `file`, at once, after a copy to
+    /// `<file>.bak`. Call it only on the user's click. What Claude Code would ignore is not
+    /// written and comes back in `left`. The listener is told.
+    pub fn add_allow_rules(&self, file: String, text: String) -> Result<AddedRulesView, CoreError> {
+        let target = self.rule_target_of(&file)?;
+        let file = Path::new(&target.file);
+        let draft = read_rule_draft(file, &text)?;
+        let added =
+            allow_rules::add(file, &draft.new_rules()).map_err(|e| settings_file_error(file, e))?;
+        if added > 0 {
+            self.handle.notify_change();
+        }
+        Ok(AddedRulesView {
+            message: (added > 0).then(|| {
+                trn!(
+                    added,
+                    "{0} règle ajoutée · {1}",
+                    "{0} règles ajoutées · {1}",
+                    target.title
+                )
+            }),
+            left: draft.invalid_lines().join("\n"),
+        })
+    }
+
     /// Before `pick_project`: the cascade's pick without Apple's model (Jev, Claude Haiku,
     /// Ollama, as switched on in Réglages), as an identifier such as `w3` to hand to
     /// `settle_project`; `None` when no model answered. Waits on the network: call it off the
@@ -1096,15 +1153,43 @@ impl MiradorCore {
     }
 
     fn allow_rule_list(&self) -> Result<Vec<allow_rules::AllowRule>, CoreError> {
+        Ok(allow_rules::list(
+            &paths::claude_user_settings(),
+            &self.rule_projects()?,
+        ))
+    }
+
+    /// The workspaces whose rules are listed: name, first folder.
+    fn rule_projects(&self) -> Result<Vec<(String, PathBuf)>, CoreError> {
         let snapshot = self.handle.snapshot().map_err(failed)?;
-        let projects: Vec<(String, PathBuf)> = snapshot
+        Ok(snapshot
             .workspaces
             .iter()
             .filter(|w| w.status != model::WorkspaceStatus::Ignored)
             .filter_map(|w| w.folders.first().map(|f| (w.name.clone(), f.clone())))
-            .collect();
-        Ok(allow_rules::list(&paths::claude_user_settings(), &projects))
+            .collect())
     }
+
+    /// The target `file` names; an error for any other file, which is never written.
+    fn rule_target_of(&self, file: &str) -> Result<RuleTargetView, CoreError> {
+        self.allow_rule_targets()?
+            .into_iter()
+            .find(|target| target.file == file)
+            .ok_or_else(|| {
+                failed(tr!(
+                    "{0} n'est pas un fichier de règles de Claude Code.",
+                    present::tilde(file)
+                ))
+            })
+    }
+}
+
+/// `text` against the rules of `file` and those of every project.
+fn read_rule_draft(file: &Path, text: &str) -> Result<allow_rules::Draft, CoreError> {
+    let here = allow_rules::read_allow(file).map_err(|e| settings_file_error(file, e))?;
+    // Unreadable, it only misses « Déjà autorisée pour tous les projets ».
+    let everywhere = allow_rules::read_allow(&paths::claude_user_settings()).unwrap_or_default();
+    Ok(allow_rules::draft(text, &here, &everywhere))
 }
 
 /// The link goes to the window in front: open (or bring back) the workspace first, give the
@@ -1255,6 +1340,11 @@ pub struct SettingsView {
     pub glass_content: bool,
     pub notch_open_on_hover: bool,
     pub notch_hover_delay_ms: u32,
+    /// The open notch closes by itself once nothing is left to answer, after this long.
+    #[uniffi(default = true)]
+    pub notch_close_after_answer: bool,
+    #[uniffi(default = 1000)]
+    pub notch_close_delay_ms: u32,
     /// A discreet sound when a request arrives.
     pub notch_sound: bool,
     /// Which one: one of `notch_sounds()`, « Tink » by default.
@@ -1385,6 +1475,100 @@ pub struct AllowRuleView {
     pub file: String,
 }
 
+/// Where « Ajouter des règles » can write.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct RuleTargetView {
+    /// « Tous les projets », or the workspace's name.
+    pub title: String,
+    /// To give back to `draft_allow_rules` and `add_allow_rules`.
+    pub file: String,
+    /// The same, for the eye: `~/.claude/settings.json`.
+    pub file_label: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum RuleDraftState {
+    New,
+    /// Already allowed, here or for every project.
+    Present,
+    /// Claude Code would ignore it: not written.
+    Invalid,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct RuleDraftLine {
+    /// The rule as it will be written; the line as typed when invalid.
+    pub rule: String,
+    pub state: RuleDraftState,
+    /// Why it is invalid, where it is already, or how far it opens.
+    pub note: Option<String>,
+}
+
+/// What a typed or pasted text would add.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct RuleDraftView {
+    pub rules: Vec<RuleDraftLine>,
+    /// How many of them show at first, the others behind « Afficher les … autres règles ».
+    pub shown: u32,
+    /// How many « Ajouter » writes.
+    pub new_count: u32,
+    /// « Ajouter 3 règles »; « Ajouter » when there is none.
+    pub add_label: String,
+    /// About the whole text: the lists of a settings file that are left out.
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct AddedRulesView {
+    /// « 3 règles ajoutées · Portail client »; `None` when there was nothing to write.
+    pub message: Option<String>,
+    /// The lines not written, to correct: one per line; empty when there is none.
+    pub left: String,
+}
+
+fn rule_target(title: String, file: &Path) -> RuleTargetView {
+    let file = file.to_string_lossy().into_owned();
+    RuleTargetView {
+        title,
+        file_label: present::tilde(&file),
+        file,
+    }
+}
+
+/// Past this many rules, the forms fold the rest.
+const DRAFT_ROWS: usize = 12;
+
+fn rule_draft_view(draft: allow_rules::Draft) -> RuleDraftView {
+    let new_count = draft.new_rules().len();
+    let mut rules = draft.rules;
+    if rules.len() > DRAFT_ROWS {
+        // What has to be corrected is never in the folded part.
+        rules.sort_by_key(|r| r.state != allow_rules::DraftState::Invalid);
+    }
+    RuleDraftView {
+        shown: rules.len().min(DRAFT_ROWS) as u32,
+        rules: rules
+            .into_iter()
+            .map(|r| RuleDraftLine {
+                rule: r.rule,
+                state: match r.state {
+                    allow_rules::DraftState::New => RuleDraftState::New,
+                    allow_rules::DraftState::Present => RuleDraftState::Present,
+                    allow_rules::DraftState::Invalid => RuleDraftState::Invalid,
+                },
+                note: r.note,
+            })
+            .collect(),
+        new_count: new_count as u32,
+        add_label: if new_count == 0 {
+            tr!("Ajouter").to_string()
+        } else {
+            trn!(new_count, "Ajouter {0} règle", "Ajouter {0} règles")
+        },
+        note: draft.note,
+    }
+}
+
 fn settings_view(s: AppSettings) -> SettingsView {
     SettingsView {
         language: i18n::choice_code(s.language),
@@ -1407,6 +1591,8 @@ fn settings_view(s: AppSettings) -> SettingsView {
         glass_content: s.glass_content,
         notch_open_on_hover: s.notch_open_on_hover,
         notch_hover_delay_ms: s.notch_hover_delay_ms,
+        notch_close_after_answer: s.notch_close_after_answer,
+        notch_close_delay_ms: s.notch_close_delay_ms,
         notch_sound: s.notch_sound,
         notch_sound_name: s.notch_sound_name,
         notch_cards: s.notch_cards,
@@ -1462,6 +1648,8 @@ fn app_settings(v: SettingsView) -> AppSettings {
         glass_content: v.glass_content,
         notch_open_on_hover: v.notch_open_on_hover,
         notch_hover_delay_ms: v.notch_hover_delay_ms,
+        notch_close_after_answer: v.notch_close_after_answer,
+        notch_close_delay_ms: v.notch_close_delay_ms,
         notch_sound: v.notch_sound,
         notch_sound_name: v.notch_sound_name,
         notch_cards: v.notch_cards,
@@ -2335,6 +2523,20 @@ mod tests {
         });
         assert_eq!(rule.scope_label, "ce projet");
         assert_eq!(rule.file, "/code/portail/.claude/settings.local.json");
+
+        let draft = |text: &str| rule_draft_view(allow_rules::draft(text, &[], &[]));
+        let three = draft("pnpm *\nnpm test\nWebSearch\nBash(");
+        assert_eq!((three.new_count, three.rules.len()), (3, 4));
+        assert_eq!(three.add_label, "Ajouter 3 règles");
+        assert_eq!(three.rules[3].state, RuleDraftState::Invalid);
+        assert_eq!(draft("ls").add_label, "Ajouter 1 règle");
+        assert_eq!(draft("").add_label, "Ajouter");
+        // A long list is folded, what has to be corrected first.
+        let many: String = (0..20).map(|n| format!("make t{n}\n")).collect();
+        let many = draft(&format!("{many}Bash("));
+        assert_eq!((many.rules.len(), many.shown), (21, 12));
+        assert_eq!(many.rules[0].state, RuleDraftState::Invalid);
+        assert_eq!(many.rules[1].rule, "Bash(make t0)");
     }
 
     #[test]

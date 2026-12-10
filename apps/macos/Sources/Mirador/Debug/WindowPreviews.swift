@@ -263,6 +263,139 @@ enum WindowPreviews {
         print("Toolbar items (\(items.count)): \(items)")
         checkChat(window: window, state: state)
         window.orderOut(nil)
+        checkAddRules()
+        checkNotch()
+    }
+
+    /// The real notch's panel on a made-up screen: its shadow never reaches the panel's edge
+    /// (it would be cut straight there), open, after an answer and while it closes; and it
+    /// closes by itself after the last answer.
+    @MainActor
+    private static func checkNotch() {
+        func wait(_ seconds: Double) { RunLoop.main.run(until: Date().addingTimeInterval(seconds)) }
+        func snapshot(_ pending: [RequestView]) -> CoreSnapshot {
+            CoreSnapshot(pending: pending, sessions: [], pendingLabel: "\(pending.count) demandes", runningCount: 3)
+        }
+        let directory = ProcessInfo.processInfo.environment["MIRADOR_CHECK_NOTCH_DIR"].map { URL(fileURLWithPath: $0) }
+        let model = AppModel()
+        let notch = NotchController(
+            model: model, sampleScreen: NSRect(x: -30_000, y: -30_000, width: 1512, height: 982))
+        notch.closeDelay = .seconds(1)
+        var step = 0
+        func look(_ name: String) {
+            step += 1
+            guard let image = capture(notch.window) else { return print("Notch, \(name): no capture") }
+            let edge = edgeOpacity(of: image)
+            print("Notch, \(name): panel \(Int(notch.window.frame.width)) × \(Int(notch.window.frame.height)), open: \(notch.isExpanded), darkest at the sides \(edge.sides), at the bottom \(edge.bottom)")
+            if let directory {
+                try? NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?
+                    .write(to: directory.appendingPathComponent(String(format: "notch-%02d.png", step)))
+            }
+        }
+        model.showSample(snapshot([WindowSample.permission, WindowSample.question]))
+        wait(0.5)
+        notch.handle(.expand)
+        for moment in [0.08, 0.08, 0.1, 0.2] { wait(moment); look("opening") }
+        wait(0.6)
+        look("open")
+        model.showSample(snapshot([WindowSample.permission]))
+        for moment in [0.08, 0.1, 0.4] { wait(moment); look("one answered") }
+        wait(1.5)
+        look("one left to answer")
+        model.showSample(snapshot([]))
+        for moment in [0.08, 0.1, 0.4] { wait(moment); look("all answered") }
+        wait(0.55)
+        for _ in 0..<6 { look("closing"); wait(0.06) }
+        wait(0.8)
+        look("closed")
+        notch.window.orderOut(nil)
+    }
+
+    /// The picture of one of Mirador's own windows, its transparency kept. (macOS hides the
+    /// function from Swift; ScreenCaptureKit would ask for the screen recording permission.)
+    @MainActor
+    private static func capture(_ window: NSWindow) -> CGImage? {
+        typealias Create = @convention(c) (CGRect, UInt32, UInt32, UInt32) -> Unmanaged<CGImage>?
+        guard let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGWindowListCreateImage") else { return nil }
+        // kCGWindowListOptionIncludingWindow; kCGWindowImageBoundsIgnoreFraming | NominalResolution.
+        return unsafeBitCast(symbol, to: Create.self)(.null, 8, UInt32(window.windowNumber), 1 | 16)?.takeRetainedValue()
+    }
+
+    /// The highest opacity (0 to 255) on the left and right edges, below the notch's own height,
+    /// and on the bottom edge.
+    private static func edgeOpacity(of image: CGImage) -> (sides: Int, bottom: Int) {
+        let bitmap = NSBitmapImageRep(cgImage: image)
+        func alpha(_ x: Int, _ y: Int) -> Int { Int(((bitmap.colorAt(x: x, y: y)?.alphaComponent ?? 0) * 255).rounded()) }
+        let rows = min(40, image.height)..<image.height
+        let sides = rows.map { max(alpha(0, $0), alpha(image.width - 1, $0)) }.max() ?? 0
+        let bottom = (0..<image.width).map { alpha($0, image.height - 1) }.max() ?? 0
+        return (sides, bottom)
+    }
+
+    /// Règles › « Ajouter », alive in an offscreen window: the field takes the focus, what is
+    /// typed is read for its file, and « Ajouter » sends exactly that; the lines to correct
+    /// come back in the field.
+    @MainActor
+    private static func checkAddRules() {
+        func wait(_ seconds: Double) { RunLoop.main.run(until: Date().addingTimeInterval(seconds)) }
+        func field(in view: NSView?) -> ComposerNSTextView? {
+            guard let view else { return nil }
+            if let found = view as? ComposerNSTextView { return found }
+            return view.subviews.lazy.compactMap { field(in: $0) }.first
+        }
+        let sample = SettingsSamples.addRules
+        final class Calls { var lines: [String] = [] }
+        let calls = Calls()
+        let form = AddRulesForm(
+            actions: AddRulesActions(
+                targets: { sample.targets },
+                draft: { file, text in
+                    calls.lines.append("read \(file) \(text.debugDescription)")
+                    return sample.draft!
+                },
+                add: { file, text in
+                    calls.lines.append("write \(file) \(text.debugDescription)")
+                    return AddedRulesView(message: "3 règles ajoutées · Tous les projets", left: "Write(docs/**)")
+                }),
+            onAdded: { message, isDone in calls.lines.append("added « \(message) », done: \(isDone)") },
+            onCancel: { calls.lines.append("cancelled") })
+        let window = NSWindow(
+            contentRect: NSRect(x: -30_000, y: -30_000, width: 640, height: 480),
+            styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let host = NSHostingView(rootView: form.frame(width: 640))
+        window.contentView = host
+        /// A click on « Ajouter », in the form's bottom right corner.
+        func clickAdd() {
+            window.setContentSize(NSSize(width: 640, height: host.fittingSize.height))
+            wait(0.3)
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                guard let event = NSEvent.mouseEvent(
+                    with: type, location: NSPoint(x: 590, y: 28), modifierFlags: [],
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                    context: nil, eventNumber: 0, clickCount: 1, pressure: 1) else { continue }
+                window.sendEvent(event)
+                wait(0.1)
+            }
+        }
+        window.orderFrontRegardless()
+        wait(1)
+        guard let text = field(in: window.contentView) else {
+            print("Add rules: no field found")
+            return
+        }
+        print("Add rules, field focused: \(window.firstResponder === text)")
+        text.insertText("echo \"a\" -- b", replacementRange: NSRange(location: NSNotFound, length: 0))
+        text.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        text.insertText("Write(docs/**)", replacementRange: NSRange(location: NSNotFound, length: 0))
+        wait(0.6)
+        clickAdd()
+        wait(0.6)
+        print("Add rules, left in the field: \(text.string.debugDescription)")
+        text.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+        wait(0.2)
+        calls.lines.forEach { print("Add rules, \($0)") }
+        window.orderOut(nil)
     }
 
     /// The ⌘K chat in the real window, with the sample model (its launch does nothing): the
@@ -732,6 +865,13 @@ final class SampleSettingsModel: SettingsModel {
     func disconnectClaudeCode() {}
     func allowRules() -> [AllowRuleView] { rules }
     func removeAllowRule(_ rule: AllowRuleView) {}
+    /// The button shows; nothing is asked to a core.
+    var addRules: AddRulesActions? {
+        AddRulesActions(
+            targets: { SettingsSamples.addRules.targets },
+            draft: { _, _ in throw CancellationError() },
+            add: { _, _ in throw CancellationError() })
+    }
 
     var linearConnection: LinearKeyStatus? { LinearSamples.keyPresent }
     func apiKeys() async -> [ApiKeyView] { SettingsSamples.keys }
@@ -1539,7 +1679,7 @@ extension WindowPreviews {
         data: WindowSample, scheme: ColorScheme, suffix: String, to directory: URL
     ) throws {
         let heights: [SettingsTab: CGFloat] = [
-            .general: 1400, .notch: 1120, .workspaces: 1320, .cursor: 1120,
+            .general: 1400, .notch: 1240, .workspaces: 1320, .cursor: 1120,
             .integrations: 1240, .apiKeys: 1100, .picker: 760, .dictation: 820, .storage: 760, .rules: 640,
         ]
         for tab in SettingsTab.allCases {
@@ -1570,6 +1710,16 @@ extension WindowPreviews {
                 print("Search « \(query) » → \(titles.isEmpty ? "nothing" : titles.joined(separator: ", "))")
             }
         }
+
+        // Règles, « Ajouter » open: empty, then a pasted list.
+        var adding = SettingsSamples.state
+        adding.tab = .rules
+        adding.addRules = SettingsSamples.addRules
+        adding.addRules?.text = ""
+        adding.addRules?.draft = nil
+        try writeSettings("window-settings-rules-add-empty-\(suffix).png", state: adding, height: 900, data: data, scheme: scheme, to: directory)
+        adding.addRules = SettingsSamples.addRules
+        try writeSettings("window-settings-rules-add-\(suffix).png", state: adding, height: 1040, data: data, scheme: scheme, to: directory)
 
         // « Suivi des tâches dans STATUS.md » : its text unfolded; a rule of the user's own.
         var rule = SettingsSamples.state
@@ -1691,6 +1841,25 @@ extension WindowPreviews {
 /// The core's words for the keys and the cascade, as `ffi/src/keys.rs` sends them.
 @MainActor
 enum SettingsSamples {
+    /// « Ajouter des règles », in the core's words: a list pasted for every project.
+    static let addRules = AddRulesPreview(
+        text: "pnpm *\ncargo test\nBash(git commit *)\nWebFetch(domain:docs.rs)\nWrite(docs/**)",
+        targets: [
+            RuleTargetView(
+                title: "Tous les projets", file: "~/.claude/settings.json", fileLabel: "~/.claude/settings.json"),
+        ],
+        draft: RuleDraftView(
+            rules: [
+                RuleDraftLine(rule: "Bash(pnpm *)", state: .new, note: nil),
+                RuleDraftLine(rule: "Bash(cargo test)", state: .new, note: "Cette commande exacte, sans autre option"),
+                RuleDraftLine(rule: "Bash(git commit *)", state: .present, note: "Déjà là"),
+                RuleDraftLine(rule: "WebFetch(domain:docs.rs)", state: .new, note: nil),
+                RuleDraftLine(
+                    rule: "Write(docs/**)", state: .invalid,
+                    note: "Sans effet dans Claude Code : écrire Edit(docs/**)"),
+            ],
+            shown: 5, newCount: 3, addLabel: "Ajouter 3 règles", note: nil))
+
     static let keys: [ApiKeyView] = [
         ApiKeyView(
             kind: .linear, name: "Linear", purpose: "Issues au label claude.",

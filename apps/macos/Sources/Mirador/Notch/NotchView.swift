@@ -101,6 +101,7 @@ struct NotchView: View {
             bottomTrailingRadius: bottomRadius,
             style: .continuous
         )
+        let shadow = Theme.Shadow.notch(colorScheme)
         return ZStack(alignment: .top) {
             if isExpanded {
                 expandedContent
@@ -111,11 +112,12 @@ struct NotchView: View {
             }
         }
         .frame(width: width, height: isExpanded ? nil : collapsedHeight, alignment: .top)
-        .background(shape.fill(Palette.notchBg))
         .clipShape(shape)
-        // One shadow for the whole notch, not one per card behind it.
-        .compositingGroup()
-        .shadow(isExpanded ? Theme.Shadow.notch(colorScheme) : .hidden)
+        // The shadow is the background's own: one for the whole notch, not one per card, and
+        // what moves inside (the ring of a session at work, a text) does not make the screen
+        // compute it again. As the group's shadow it was, and it sometimes showed cut straight.
+        .background(shape.fill(Palette.notchBg.shadow(.drop(
+            color: shadow.color.opacity(isExpanded ? 1 : 0), radius: shadow.radius, x: 0, y: shadow.y))))
         .environment(\.colorScheme, scheme)
     }
 
@@ -487,8 +489,4 @@ private struct QueueRowStyle: ButtonStyle {
                 .onHover { isHovered = $0 }
         }
     }
-}
-
-private extension Theme.Shadow {
-    static let hidden = Theme.Shadow(color: .clear, radius: 0, y: 0)
 }
