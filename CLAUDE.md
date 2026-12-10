@@ -29,4 +29,5 @@ Lire `STATUS.md` en début de session. Une étape du plan par session ; en fin d
 - Code et identifiants en anglais ; textes de l'interface, docs et commits en français.
 - Tout texte affiché passe par `tr` (Swift), `t` (TypeScript) ou `tr!` (Rust), avec sa traduction dans `core/locales/en.json` : voir `core/locales/README.md` ; `cargo test -p mirador-core --test i18n_catalog` le vérifie.
 - Tout ce qui ne dépend pas de l'écran va dans le cœur Rust, jamais dans l'app Swift : la version Windows/Linux ne doit avoir que son interface à écrire.
+- `README.md` est la vitrine du projet, en anglais. À chaque mise à jour visible (écran, réglage, compatibilité, installation), vérifier qu'il dit encore vrai et que ses captures (`docs/images/`) montrent l'app telle qu'elle est ; les refaire avec `scripts/readme-images/run.sh` si un écran montré a changé.
 - Dépôt public à terme : aucun secret, aucun chemin personnel en dur dans le code (les chemins de l'utilisateur viennent des réglages).
