@@ -21,6 +21,12 @@ final class NotchController {
     private var pointerAtClosing: NSPoint?
     private var keyMonitor: Any?
     private var screenObserver: NSObjectProtocol?
+    /// Around an island only: the pointer's moves and clicks outside Mirador's windows. macOS's
+    /// island is above the notch and may receive them in its place.
+    private var pointerMonitor: Any?
+    private var isPointerInside = false
+    /// What the notch shows, its shadow left out.
+    private var contentSize: CGSize = .zero
 
     /// Réglages › Encoche: open on hover, and after how long.
     var openOnHover = true
@@ -35,16 +41,24 @@ final class NotchController {
     /// Room for the open notch's shadow (drawn outside the view's size).
     private static let shadow = NotchView.shadowInsets
 
-    /// The checks: a made-up screen, far from the real ones, instead of the notch's.
-    private let sampleScreen: NSRect?
+    /// The checks: a made-up screen, far from the real ones, instead of the notch's, and a
+    /// made-up pointer.
+    struct SampleScreen {
+        var frame: NSRect
+        var geometry = NotchGeometry(hardwareNotchWidth: 185, notchHeight: 32)
+        var pointer: NSPoint
+    }
 
-    init(model: AppModel, sampleScreen: NSRect? = nil) {
+    private(set) var sample: SampleScreen?
+
+    init(model: AppModel, sample: SampleScreen? = nil) {
         self.model = model
-        self.sampleScreen = sampleScreen
+        self.sample = sample
         let root = NotchRoot(model: model, state: state) { [weak self] action in
             self?.handle(action)
         } onHover: { [weak self] hovering in
-            self?.hoverChanged(hovering)
+            guard let self else { return }
+            if self.state.geometry.isIsland { self.pointerMoved() } else { self.hoverChanged(hovering) }
         } onSize: { [weak self] size in
             self?.contentSizeChanged(size)
         } onAnswerable: { [weak self] isAnswerable in
@@ -89,10 +103,58 @@ final class NotchController {
         }
     }
 
+    private var pointer: NSPoint { sample?.pointer ?? NSEvent.mouseLocation }
+
+    /// The checks move their pointer.
+    func movePointer(to point: NSPoint, clicks: Bool = false) {
+        sample?.pointer = point
+        if clicks { pointerClicked() } else { pointerMoved() }
+    }
+
+    /// Around an island, the pointer's place says whether it is over the notch: going onto
+    /// macOS's island, in the middle of it, does not leave it.
+    private func pointerMoved() {
+        guard state.geometry.isIsland else { return }
+        let isInside = isOverNotch(pointer)
+        guard isInside != isPointerInside else { return }
+        isPointerInside = isInside
+        // It did move: coming back to the same point opens the notch again.
+        if !isInside { pointerAtClosing = nil }
+        hoverChanged(isInside)
+    }
+
+    /// A click on macOS's island opens the notch, as one on a notch does.
+    private func pointerClicked() {
+        guard state.geometry.isIsland, !state.isExpanded, isOverNotch(pointer) else { return }
+        expand()
+    }
+
+    private func isOverNotch(_ point: NSPoint) -> Bool {
+        // One point more at the top: the pointer stops on the screen's very edge.
+        NSRect(x: screenFrame.midX - contentSize.width / 2, y: screenFrame.maxY - contentSize.height,
+               width: contentSize.width, height: contentSize.height + 1)
+            .contains(point)
+    }
+
+    private func watchPointer(_ watches: Bool) {
+        if watches, pointerMonitor == nil, sample == nil {
+            pointerMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved, .leftMouseDown]) { [weak self] event in
+                let isClick = event.type == .leftMouseDown
+                MainActor.assumeIsolated {
+                    if isClick { self?.pointerClicked() } else { self?.pointerMoved() }
+                }
+            }
+        } else if !watches, let monitor = pointerMonitor {
+            NSEvent.removeMonitor(monitor)
+            pointerMonitor = nil
+            isPointerInside = false
+        }
+    }
+
     private func hoverChanged(_ hovering: Bool) {
         hoverTask?.cancel()
         if hovering, let pointerAtClosing {
-            let pointer = NSEvent.mouseLocation
+            let pointer = pointer
             if hypot(pointer.x - pointerAtClosing.x, pointer.y - pointerAtClosing.y) < 3 { return }
             self.pointerAtClosing = nil
         }
@@ -114,7 +176,7 @@ final class NotchController {
             try? await Task.sleep(for: closeDelay)
             guard !Task.isCancelled, let self else { return }
             self.hoverTask?.cancel()
-            self.pointerAtClosing = NSEvent.mouseLocation
+            self.pointerAtClosing = self.pointer
             self.collapse()
         }
     }
@@ -142,6 +204,7 @@ final class NotchController {
 
     /// The view's size for the current state: grow at once, shrink once the animation is over.
     private func contentSizeChanged(_ size: CGSize) {
+        contentSize = size
         let shadow = state.isExpanded ? Self.shadow : EdgeInsets()
         let wanted = CGSize(width: size.width + shadow.leading + shadow.trailing,
                             height: size.height + shadow.bottom)
@@ -167,25 +230,28 @@ final class NotchController {
     }
 
     private func updateGeometry() {
-        if let sampleScreen {
-            state.geometry = NotchGeometry(hardwareNotchWidth: 185, notchHeight: 32)
-            state.availableHeight = sampleScreen.height - 90
+        if let sample {
+            state.geometry = sample.geometry
+            state.availableHeight = sample.frame.height - 90
             setPanelSize(CGSize(width: 300, height: 40))
             return
         }
         let screen = NotchController.notchScreen()
         state.geometry = NotchController.geometry(of: screen)
+        watchPointer(state.geometry.isIsland)
         state.availableHeight = NotchController.availableHeight(on: screen)
         setPanelSize(panel.frame.size == .zero ? CGSize(width: 300, height: 40) : panel.frame.size)
     }
 
     /// Keeps the panel top-centered on its screen.
     private func setPanelSize(_ size: CGSize) {
-        let screen = sampleScreen ?? NotchController.notchScreen().frame
+        let screen = screenFrame
         let frame = NSRect(x: screen.midX - size.width / 2, y: screen.maxY - size.height,
                            width: size.width, height: size.height)
         panel.setFrame(frame.integral, display: true)
     }
+
+    private var screenFrame: NSRect { sample?.frame ?? NotchController.notchScreen().frame }
 
     /// The built-in screen when it has a notch, else the main screen.
     static func notchScreen() -> NSScreen {

@@ -12,6 +12,8 @@ enum NotchPreviews {
     /// A 14-inch MacBook Pro notch, in points.
     private static let notched = NotchGeometry(hardwareNotchWidth: 185, notchHeight: 32)
     private static let noNotch = NotchGeometry(hardwareNotchWidth: 0, notchHeight: 24)
+    /// The 2026 OLED MacBook Pro: a hole in the screen, macOS's island over it.
+    private static let island = NotchGeometry(hardwareNotchWidth: 59, notchHeight: 40)
 
     @MainActor
     static func render(to directory: URL) throws {
@@ -119,7 +121,32 @@ enum NotchPreviews {
             to: directory
         )
         try write("notch-buttons.png", buttonSheet.environment(\.colorScheme, .dark), to: directory)
+        try renderIsland(to: directory)
         try renderLight(to: directory)
+    }
+
+    /// Around an island, macOS's own drawn over Mirador as the screen does: at rest, with
+    /// requests (macOS's as it is, then widened by the microphone), open, and open in light.
+    @MainActor
+    private static func renderIsland(to directory: URL) throws {
+        let two = [Sample.permission, Sample.question]
+        func notch(_ requests: [RequestView], isExpanded: Bool = false) -> NotchView {
+            NotchView(pendingLabel: requests.isEmpty ? "Aucune demande" : "2 demandes", requests: requests, runningCount: 3,
+                      geometry: island, isExpanded: isExpanded, sessions: Sample.sessions, fixedNow: Sample.now,
+                      availableHeight: 900, onAction: { _ in })
+        }
+        try write("island-rest.png", scene(geometry: island, height: 90, scheme: .light) { notch([]) }, to: directory)
+        try write("island-signal.png", scene(geometry: island, height: 90, scheme: .light) { notch(two) }, to: directory)
+        try write(
+            "island-signal-microphone.png",
+            scene(geometry: island, height: 90, scheme: .light, islandWidth: 140) { notch(two) }, to: directory)
+        try write(
+            "island-expanded.png", scene(geometry: island) { notch(two, isExpanded: true) }, to: directory, settles: true)
+        ThemeState.shared.apply(settings: SampleSettingsModel.settings(notchAppearance: .light), light: nil, dark: nil)
+        defer { ThemeState.shared.apply(settings: SampleSettingsModel.settings(), light: nil, dark: nil) }
+        try write(
+            "island-light-expanded.png",
+            scene(geometry: island, scheme: .light) { notch(two, isExpanded: true) }, to: directory, settles: true)
     }
 
     /// « Thème de l’encoche : Clair »: the open notch, the capsule of a Mac without notch, the
@@ -217,12 +244,18 @@ enum NotchPreviews {
         width: CGFloat = 760,
         height: CGFloat? = nil,
         scheme: ColorScheme = .dark,
+        islandWidth: CGFloat = 60,
         @ViewBuilder content: () -> Content
     ) -> some View {
         content()
             .fixedSize()
             .overlay(alignment: .top) {
-                if scheme == .light, geometry.hasHardwareNotch {
+                if geometry.isIsland {
+                    // Outlined, as macOS does on a dark screen: where it is must be seen here.
+                    Capsule().fill(.black).strokeBorder(Color.blue.opacity(0.5), lineWidth: 0.5)
+                        .frame(width: islandWidth, height: 33)
+                        .padding(.top, 6)
+                } else if scheme == .light, geometry.hasHardwareNotch {
                     UnevenRoundedRectangle(
                         bottomLeadingRadius: Theme.Radius.notchCollapsed,
                         bottomTrailingRadius: Theme.Radius.notchCollapsed,

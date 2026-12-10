@@ -265,6 +265,7 @@ enum WindowPreviews {
         window.orderOut(nil)
         checkAddRules()
         checkNotch()
+        checkIsland()
     }
 
     /// The real notch's panel on a made-up screen: its shadow never reaches the panel's edge
@@ -279,7 +280,9 @@ enum WindowPreviews {
         let directory = ProcessInfo.processInfo.environment["MIRADOR_CHECK_NOTCH_DIR"].map { URL(fileURLWithPath: $0) }
         let model = AppModel()
         let notch = NotchController(
-            model: model, sampleScreen: NSRect(x: -30_000, y: -30_000, width: 1512, height: 982))
+            model: model,
+            sample: .init(
+                frame: NSRect(x: -30_000, y: -30_000, width: 1512, height: 982), pointer: NSPoint(x: -30_000, y: -30_000)))
         notch.closeDelay = .seconds(1)
         var step = 0
         func look(_ name: String) {
@@ -308,6 +311,108 @@ enum WindowPreviews {
         for _ in 0..<6 { look("closing"); wait(0.06) }
         wait(0.8)
         look("closed")
+        notch.window.orderOut(nil)
+    }
+
+    /// The same panel on a made-up screen with an island (the 2026 OLED MacBook Pro's, as its
+    /// owners measured it): unseen at rest, its signs clear of macOS's island even widened, and
+    /// opened by a pointer that macOS's island keeps for itself.
+    @MainActor
+    private static func checkIsland() {
+        func wait(_ seconds: Double) { RunLoop.main.run(until: Date().addingTimeInterval(seconds)) }
+        func say(_ name: String, _ isRight: Bool, _ detail: String = "") {
+            print("Island, \(name): \(isRight ? "ok" : "WRONG") \(detail)")
+        }
+        func snapshot(_ pending: [RequestView]) -> CoreSnapshot {
+            CoreSnapshot(pending: pending, sessions: [], pendingLabel: "\(pending.count) demandes", runningCount: 3)
+        }
+        let screens: [(CGFloat, CGFloat, Bool)] = [
+            (59, 40, true), (70, 47.5, true), (35, 24, true),
+            (185, 32, false), (110, 19, false), (220, 38, false), (0, 24, false),
+        ]
+        for (width, height, isIsland) in screens {
+            let geometry = NotchGeometry(hardwareNotchWidth: width, notchHeight: height)
+            say("\(width) × \(height)", geometry.isIsland == isIsland, "top \(geometry.islandTop), clear \(geometry.clearWidth)")
+        }
+
+        let screen = NSRect(x: -30_000, y: -30_000, width: 1512, height: 993)
+        let onIsland = NSPoint(x: screen.midX, y: screen.maxY - 22)
+        let away = NSPoint(x: screen.midX + 600, y: screen.midY)
+        let model = AppModel()
+        let notch = NotchController(
+            model: model,
+            sample: .init(frame: screen, geometry: .init(hardwareNotchWidth: 59, notchHeight: 40), pointer: away))
+        notch.closeDelay = .milliseconds(500)
+        notch.hoverDelay = .milliseconds(100)
+        let directory = ProcessInfo.processInfo.environment["MIRADOR_CHECK_NOTCH_DIR"].map { URL(fileURLWithPath: $0) }
+        /// What the panel draws, from the middle of the screen and its top edge; `lit`: only what
+        /// is not black.
+        func drawn(_ name: String, lit: Bool = false) -> [CGRect] {
+            guard let image = capture(notch.window) else { return [] }
+            let bitmap = NSBitmapImageRep(cgImage: image)
+            if let directory {
+                try? bitmap.representation(using: .png, properties: [:])?
+                    .write(to: directory.appendingPathComponent("island-\(name).png"))
+            }
+            var halves: [CGRect] = [.null, .null]
+            for y in 0..<image.height {
+                for x in 0..<image.width {
+                    guard let color = bitmap.colorAt(x: x, y: y), color.alphaComponent > 0.02 else { continue }
+                    if lit, max(color.redComponent, color.greenComponent, color.blueComponent) < 0.15 { continue }
+                    let place = CGRect(x: CGFloat(x) - CGFloat(image.width) / 2, y: CGFloat(y), width: 1, height: 1)
+                    halves[place.midX < 0 ? 0 : 1] = halves[place.midX < 0 ? 0 : 1].union(place)
+                }
+            }
+            return halves
+        }
+
+        model.showSample(snapshot([]))
+        wait(0.6)
+        let rest = drawn("rest").reduce(CGRect.null) { $0.union($1) }
+        say("at rest, under macOS's", CGRect(x: -30, y: 6, width: 60, height: 33).contains(rest), "\(rest)")
+
+        notch.movePointer(to: onIsland)
+        wait(0.8)
+        say("opens under the pointer", notch.isExpanded)
+        notch.movePointer(to: NSPoint(x: screen.midX, y: screen.maxY))
+        wait(0.6)
+        say("stays open at the very edge", notch.isExpanded)
+        let open = drawn("open-empty").reduce(CGRect.null) { $0.union($1) }
+        say("the panel holds the shadow", open.width > 600, "\(open)")
+        notch.movePointer(to: away)
+        wait(1)
+        say("closes when the pointer leaves", !notch.isExpanded)
+
+        notch.openOnHover = false
+        notch.movePointer(to: onIsland)
+        wait(0.6)
+        say("« Ouvrir au survol » off: stays closed", !notch.isExpanded)
+        notch.movePointer(to: onIsland, clicks: true)
+        wait(0.6)
+        say("opens on a click", notch.isExpanded)
+        notch.movePointer(to: away)
+        wait(1)
+        notch.openOnHover = true
+
+        model.showSample(snapshot([WindowSample.permission, WindowSample.question]))
+        wait(0.8)
+        let signs = drawn("signal", lit: true)
+        say("square and count clear of a 140 pt island", signs.count == 2 && !signs[0].isNull && !signs[1].isNull
+            && signs[0].maxX < -70 && signs[1].minX > 70, "\(signs)")
+        notch.movePointer(to: onIsland)
+        wait(1)
+        say("opens with two requests", notch.isExpanded)
+        _ = drawn("open")
+        model.showSample(snapshot([]))
+        wait(1.4)
+        say("closes by itself, the pointer still there", !notch.isExpanded)
+        notch.movePointer(to: onIsland)
+        wait(0.6)
+        say("does not open again until the pointer moves", !notch.isExpanded)
+        notch.movePointer(to: away)
+        notch.movePointer(to: onIsland)
+        wait(0.6)
+        say("opens again when the pointer comes back", notch.isExpanded)
         notch.window.orderOut(nil)
     }
 

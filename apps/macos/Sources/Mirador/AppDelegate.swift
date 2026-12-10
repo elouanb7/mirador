@@ -54,7 +54,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// Réglages › « Icône dans le Dock » and « Icône dans la barre des menus ». A Mac without a
-    /// notch keeps the menu bar item when both are off: Mirador would have no visible door.
+    /// notch keeps the menu bar item when both are off: Mirador would have no visible door. Nor
+    /// would it around an island, where nothing shows at rest and macOS may keep the click.
     private func applyPresence(_ settings: SettingsView) {
         if settings.showInDock {
             MainWindowController.becomeRegularApp()
@@ -62,7 +63,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             NSApp.setActivationPolicy(.accessory)
         }
 
-        let hasNotch = NotchController.geometry(of: NotchController.notchScreen()).hardwareNotchWidth > 0
+        let geometry = NotchController.geometry(of: NotchController.notchScreen())
+        let hasNotch = geometry.hasHardwareNotch && !geometry.isIsland
         let wantsMenuBar = settings.showInMenuBar || (!hasNotch && !settings.showInDock)
         if wantsMenuBar, menuBar == nil {
             menuBar = MenuBarItem(
