@@ -45,6 +45,9 @@ struct OverviewView: View {
     @AppStorage(WorkspaceTagFilter.key) private var tagFilter = ""
     @State private var textFilter = ""
     @State private var width: CGFloat = 1100
+    /// The tallest the list of workspaces has been since the page opened. It keeps that room under
+    /// a filter that shortens it: a page suddenly shorter would scroll on its own.
+    @State private var tallestList: CGFloat = 0
     @State private var ownPages = ListPages()
     /// « Renommer… » and « Épingler » on a session (core `session_names`, `pins`).
     @Environment(\.sessionNaming) private var naming
@@ -280,9 +283,11 @@ struct OverviewView: View {
 
     // MARK: Workspaces
 
+    /// The editor windows, the filters, then the list. The filters act on the list alone, under
+    /// them: nothing above them moves, they stay under the pointer from one choice to the next.
     private var workspacesSection: some View {
         let page = listPages.wrappedValue.slice(shownWorkspaces, list: "workspaces", size: PageSize.workspaces)
-        let pageTiles = tiles(of: page.items)
+        let windows = tiles(of: Array(orderedWorkspaces.prefix(Int(PageSize.workspaces))))
         return ControlSection(title: tr("Workspaces"), count: workspaces.isEmpty ? nil : workspaces.count) {
             HStack(spacing: Theme.Space.s3) {
                 if let onShowThumbnails, !workspaces.isEmpty {
@@ -291,25 +296,32 @@ struct OverviewView: View {
                     }
                     .buttonStyle(.window(.quiet, size: .sm))
                     .help(tr("Une vignette de la fenêtre de l’éditeur de chaque workspace, rafraîchie quand Mirador est visible. Demande l’autorisation d’enregistrer l’écran."))
-                } else if !pageTiles.isEmpty {
+                } else if !windows.isEmpty {
                     Text(tr("Vignettes en direct des fenêtres ouvertes"))
                 }
                 pageControl(page.slice, list: "workspaces")
             }
+            // The pages' arrows come and go with the filters: the header keeps their height.
+            .frame(minHeight: Theme.Size.controlSm)
         } content: {
             if workspaces.isEmpty {
                 emptyWorkspaces
             } else {
                 VStack(alignment: .leading, spacing: Theme.Space.s4) {
-                    if !pageTiles.isEmpty {
-                        tileGrid(pageTiles)
+                    if !windows.isEmpty {
+                        tileGrid(windows)
                     }
                     filterBar
-                    if shownWorkspaces.isEmpty {
-                        noMatch
-                    } else {
-                        workspaceTable(page.items)
+                    VStack(spacing: 0) {
+                        if page.items.isEmpty {
+                            noMatch
+                        } else {
+                            workspaceTable(page.items)
+                        }
                     }
+                    .fixedSize(horizontal: false, vertical: true)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { tallestList = max(tallestList, $0) }
+                    .frame(minHeight: tallestList, alignment: .top)
                 }
             }
         }
@@ -361,11 +373,11 @@ struct OverviewView: View {
         .controlPanel()
     }
 
-    /// The workspaces of the page whose editor window has a live picture, in the list's order.
-    private func tiles(of page: [WorkspaceView]) -> [WorkspaceView] {
+    /// Among these workspaces, those whose editor window has a live picture, in the same order.
+    private func tiles(of workspaces: [WorkspaceView]) -> [WorkspaceView] {
         let service = ThumbnailService.shared
         guard service.isEnabled else { return [] }
-        return page.filter { service.thumbnails[$0.id] != nil }
+        return workspaces.filter { service.thumbnails[$0.id] != nil }
     }
 
     private func tileGrid(_ tiles: [WorkspaceView]) -> some View {
@@ -490,10 +502,14 @@ struct OverviewView: View {
     private var filterBar: some View {
         if workspaces.count > 4 {
             HStack(spacing: Theme.Space.s2) {
+                // The states some workspace is in, whatever the other filters: « En cours 0 » under
+                // a client, rather than a segment less and the others moved.
                 SegmentedControl(
                     label: tr("État"),
                     options: OverviewStateFilter.allCases
-                        .filter { $0 == .all || $0 == stateFilter || count(of: $0) > 0 }
+                        .filter { filter in
+                            filter == stateFilter || workspaces.contains { filter.matches($0.state) }
+                        }
                         .map { filter in (filter, filter.title(count: filter == .all ? nil : count(of: filter))) },
                     selection: stateFilter
                 ) { stateFilter = $0 }

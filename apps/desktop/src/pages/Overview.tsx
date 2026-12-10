@@ -3,7 +3,7 @@
 // compact list with its filters, and the sessions no workspace covers (« Non classé »; the
 // one-off ones are not there). Each list has pages, so the page keeps its length with forty
 // workspaces.
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api";
 import { compareNames, currentLanguage, t, tk, tn } from "../i18n";
 import type { AppState, RequestAction, RequestView, SessionState, SessionView, WorkspaceView } from "../types";
@@ -354,6 +354,7 @@ function WorkspacesSection(props: {
   const filter = STATE_FILTERS.find((f) => f.value === stateFilter) ?? STATE_FILTERS[0];
   const shown = ordered.filter((w) => filter.matches(w.state) && matchesClient(w) && matchesTag(w) && matchesText(w));
   const paged = usePaged("today.workspaces", shown, WORKSPACES_PER_PAGE);
+  const list = useTallest();
   const countOf = (f: (typeof STATE_FILTERS)[number]) =>
     props.workspaces.filter((w) => f.matches(w.state) && matchesClient(w) && matchesTag(w)).length;
   const pickState = (value: StateFilter) => {
@@ -400,11 +401,13 @@ function WorkspacesSection(props: {
         <div className="mi-stack">
           {props.workspaces.length > 4 ? (
             <div className="mi-filters">
+              {/* The states some workspace is in, whatever the other filters: « En cours 0 » under a
+                  client, rather than a segment less and the others moved. */}
               <Segmented
                 label={t("État")}
                 value={stateFilter}
                 options={STATE_FILTERS.filter(
-                  (f) => f.value === "all" || f.value === stateFilter || countOf(f) > 0,
+                  (f) => f.value === stateFilter || props.workspaces.some((w) => f.matches(w.state)),
                 ).map((f) => ({ value: f.value, label: f.value === "all" ? t(f.word) : `${t(f.word)} ${countOf(f)}` }))}
                 onChange={pickState}
               />
@@ -449,32 +452,50 @@ function WorkspacesSection(props: {
               </label>
             </div>
           ) : null}
-          {shown.length === 0 ? (
-            <Panel className="mi-panel-row">
-              <div className="mi-panel-text">
-                <div className="mi-panel-sub">{t("Les filtres cachent tous les workspaces.")}</div>
-              </div>
-              <Button size="sm" variant="secondary" onClick={clear}>
-                {t("Effacer les filtres")}
-              </Button>
-            </Panel>
-          ) : (
-            <Panel className="mi-table mi-table--workspaces">
-              {paged.items.map((workspace) => (
-                <WorkspaceRow
-                  key={workspace.id}
-                  workspace={workspace}
-                  sessions={props.sessions.filter((s) => s.workspaceId === workspace.id)}
-                  onOpen={() => props.onOpenWorkspace(workspace.id)}
-                  onOpenInEditor={() => props.onOpenInEditor(workspace.id)}
-                />
-              ))}
-            </Panel>
-          )}
+          <div style={{ minHeight: list.tallest }}>
+            <div ref={list.ref}>
+              {shown.length === 0 ? (
+                <Panel className="mi-panel-row">
+                  <div className="mi-panel-text">
+                    <div className="mi-panel-sub">{t("Les filtres cachent tous les workspaces.")}</div>
+                  </div>
+                  <Button size="sm" variant="secondary" onClick={clear}>
+                    {t("Effacer les filtres")}
+                  </Button>
+                </Panel>
+              ) : (
+                <Panel className="mi-table mi-table--workspaces">
+                  {paged.items.map((workspace) => (
+                    <WorkspaceRow
+                      key={workspace.id}
+                      workspace={workspace}
+                      sessions={props.sessions.filter((s) => s.workspaceId === workspace.id)}
+                      onOpen={() => props.onOpenWorkspace(workspace.id)}
+                      onOpenInEditor={() => props.onOpenInEditor(workspace.id)}
+                    />
+                  ))}
+                </Panel>
+              )}
+            </div>
+          </div>
         </div>
       )}
     </ControlSection>
   );
+}
+
+/**
+ * The tallest the list has been since the page opened. It keeps that room under a filter that
+ * shortens it: a page suddenly shorter would scroll on its own.
+ */
+function useTallest() {
+  const ref = useRef<HTMLDivElement>(null);
+  const [tallest, setTallest] = useState(0);
+  useLayoutEffect(() => {
+    const height = ref.current?.offsetHeight ?? 0;
+    setTallest((known) => Math.max(known, height));
+  });
+  return { ref, tallest };
 }
 
 /** The workspaces in the core's « Vue d’ensemble » order; as the core listed them until it answers. */
