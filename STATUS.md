@@ -16,6 +16,6 @@
 - Langue et CLAUDE.md : en English, relire le ton ; Réglages › Intégrations › « Règles dans CLAUDE.md » doit proposer de réécrire en anglais, et chez toi « Lignes de fin des réponses » dire « Règle personnelle détectée » ; « Désinstaller… » (Général) : lire la confirmation puis Annuler ; « Réponse proposée » en français pour toi.
 ## Prochaine étape
 - Tout est commité sur `progress-2026-12-09` (un commit par sujet, chacun testé), rien n'est poussé. CI en échec sur GitHub au dernier push (8 décembre) : tests sous Linux, clippy et contrôles de l'interface sous Windows. À réparer avant d'ajouter un badge ou une première release.
-- MacBook Pro 2026 à îlot : trouver quelqu'un qui en a un pour l'essai réel (alignement, survol, musique en cours). Essai réel d'une session sans éditeur (écrans bloquants) ; Tauri sous Windows et Linux ; entrées « Activité » et « Tags » à ajouter dans docs/decisions.md.
+- MacBook Pro 2026 à îlot : trouver quelqu'un qui en a un pour l'essai réel (alignement, survol, musique en cours). Essai réel d'une session sans éditeur (écrans bloquants) ; Tauri sous Windows et Linux.
 ## Bloquants
 - Pas de machine Windows ni Linux pour l'essai réel.
