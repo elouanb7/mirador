@@ -385,7 +385,7 @@ struct OverviewView: View {
     @ViewBuilder
     private func workspaceCells(_ workspace: WorkspaceView) -> some View {
         CallsignCell(text: workspace.callsign, isWaiting: workspace.state == .waiting)
-            .contextMenu { WorkspaceContextMenu(workspace: workspace, actions: workspaceActions) }
+            .workspaceMenu(workspace, actions: workspaceActions)
         VStack(alignment: .leading, spacing: 1) {
             HStack(spacing: Theme.Space.s2) {
                 Text(workspace.name)

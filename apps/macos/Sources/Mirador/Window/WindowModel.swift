@@ -73,12 +73,23 @@ extension WindowModel {
     func restoreWorkspace(_ id: Int64) {}
     func setWorkspacePinned(_ id: Int64, _ pinned: Bool) {}
     func setWorkspaceTags(_ id: Int64, _ tags: [String]) {}
-    /// The previews: the tags of the sample workspaces.
+    /// The previews: the tags of the sample workspaces, each with its workspaces.
     var workspaceTags: [TagView] {
-        var counts: [String: UInt32] = [:]
-        for tag in workspaces.flatMap(\.tags) { counts[tag, default: 0] += 1 }
-        return counts.map { TagView(name: $0.key, count: $0.value) }
-            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        var carriers: [String: [WorkspaceView]] = [:]
+        for workspace in workspaces {
+            for tag in workspace.tags { carriers[tag, default: []].append(workspace) }
+        }
+        return carriers.map { name, list in
+            TagView(
+                name: name,
+                count: UInt32(list.count),
+                countLabel: tr(list.count, one: "\(list.count) workspace", other: "\(list.count) workspaces"),
+                workspaces: list
+                    .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+                    .map { TagWorkspaceView(id: $0.id, name: $0.name, callsign: $0.callsign) }
+            )
+        }
+        .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
     func createWorkspace(forSession sessionId: String) async -> Int64? { nil }
     func setAsideWorkspaces() async -> [WorkspaceView] { [] }

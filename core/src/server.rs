@@ -701,6 +701,22 @@ impl ServerHandle {
         self.shared.set_workspace_tags(id, &tags)
     }
 
+    /// Renames the tag `from` to `to` on every workspace carrying it (see
+    /// [`Store::rename_tag`]). A name that cleans to nothing is refused with a sentence. Returns
+    /// how many workspaces changed; the app is told when one did.
+    pub fn rename_tag(&self, from: &str, to: &str) -> Result<usize, String> {
+        if crate::tags::clean(to).is_none() {
+            return Err(tr!("Le nom ne peut pas être vide.").to_string());
+        }
+        self.shared.change_tags(|store| store.rename_tag(from, to))
+    }
+
+    /// Takes the tag `name` off every workspace. Returns how many changed; the app is told when
+    /// one did.
+    pub fn delete_tag(&self, name: &str) -> Result<usize, String> {
+        self.shared.change_tags(|store| store.delete_tag(name))
+    }
+
     /// Every workspace of the registry, the ignored ones too (the snapshot leaves them out).
     pub fn all_workspaces(&self) -> Result<Vec<Workspace>, String> {
         self.shared.workspaces()
@@ -1913,6 +1929,26 @@ impl Shared {
 
     fn set_workspace_tags(&self, id: i64, tags: &[String]) -> Result<(), String> {
         self.change_workspace(id, |store| store.set_workspace_tags(id, tags))
+    }
+
+    /// Applies a change to the tags of every workspace, then, when one changed, reloads the
+    /// workspaces and tells the app. How many changed.
+    fn change_tags(
+        &self,
+        change: impl FnOnce(&Store) -> Result<usize, StoreError>,
+    ) -> Result<usize, String> {
+        let changed = {
+            let mut state = self.lock();
+            let changed = change(state.engine.store()).map_err(internal)?;
+            if changed > 0 {
+                state.engine.reload_workspaces().map_err(internal)?;
+            }
+            changed
+        };
+        if changed > 0 {
+            self.notify();
+        }
+        Ok(changed)
     }
 
     /// Applies a change to one workspace, then attaches the sessions again and tells the app.

@@ -17,6 +17,7 @@ mod shortcut;
 mod status_rule;
 mod storage;
 mod system_accent;
+mod tags;
 mod task_progress;
 mod tray_icon;
 mod views;
@@ -98,6 +99,11 @@ pub fn run() {
             commands::set_scratch_folder,
             commands::launch_without_workspace,
             commands::pin_workspace,
+            tags::workspace_tags,
+            tags::set_workspace_tags,
+            tags::rename_tag,
+            tags::delete_tag,
+            tags::tag_query,
             commands::open_workspace,
             commands::detect_workspaces,
             commands::reveal_folder,

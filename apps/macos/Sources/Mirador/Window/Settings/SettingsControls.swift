@@ -96,14 +96,12 @@ struct SettingsSearchField: View {
     /// ↑ / ↓ : the previous or next result; false when there is none.
     let onMove: (Int) -> Bool
 
-    @State private var isHovered = false
     @Environment(\.drawsFieldsAsText) private var drawsFieldsAsText
 
     private static var prompt: String { tr("Rechercher") }
 
     var body: some View {
         let focused = isFocused.wrappedValue
-        let shape = RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous)
         HStack(spacing: Theme.Space.s2) {
             Image(systemName: "magnifyingglass")
                 .font(.system(size: 13))
@@ -147,20 +145,41 @@ struct SettingsSearchField: View {
         .padding(.trailing, 6)
         .frame(maxWidth: .infinity)
         .frame(height: 30)
-        .background(shape.fill(focused ? Palette.card : (isHovered ? Palette.controlFillHover : Palette.controlFill)))
-        .overlay {
-            if focused {
-                // `0 0 0 1px focus-ring, 0 0 0 4px run-soft`.
-                shape.strokeBorder(Palette.focusRing, lineWidth: 1)
-                RoundedRectangle(cornerRadius: Theme.Radius.md + 2, style: .continuous)
-                    .stroke(Palette.runSoft, lineWidth: 3)
-                    .padding(-2)
-            }
-        }
-        .contentShape(shape)
+        .fieldChrome(isFocused: focused)
         .onTapGesture { isFocused.wrappedValue = true }
-        .onHover { isHovered = $0 }
-        .animation(.easeOut(duration: 0.12), value: focused)
+    }
+}
+
+/// The look of the window's text fields (« Rechercher », a key to paste): `fill`, corners of 8,
+/// no border; `card` with the focus ring while typing.
+struct FieldChrome: ViewModifier {
+    let isFocused: Bool
+
+    @State private var isHovered = false
+    @Environment(\.isEnabled) private var isEnabled
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous)
+        content
+            .background(shape.fill(isFocused ? Palette.card : (isHovered && isEnabled ? Palette.controlFillHover : Palette.controlFill)))
+            .overlay {
+                if isFocused {
+                    // `0 0 0 1px focus-ring, 0 0 0 4px run-soft`.
+                    shape.strokeBorder(Palette.focusRing, lineWidth: 1)
+                    RoundedRectangle(cornerRadius: Theme.Radius.md + 2, style: .continuous)
+                        .stroke(Palette.runSoft, lineWidth: 3)
+                        .padding(-2)
+                }
+            }
+            .contentShape(shape)
+            .onHover { isHovered = $0 }
+            .animation(.easeOut(duration: 0.12), value: isFocused)
+    }
+}
+
+extension View {
+    func fieldChrome(isFocused: Bool) -> some View {
+        modifier(FieldChrome(isFocused: isFocused))
     }
 }
 

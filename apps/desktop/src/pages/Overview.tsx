@@ -19,6 +19,7 @@ import { Segmented } from "../components/Segmented";
 import { Select } from "../components/Select";
 import type { TodaySection } from "../components/Sidebar";
 import { StateGlyph, StateLabel } from "../components/StatusBadge";
+import { hasTag, mergedTags, sameTag } from "../components/TagPicker";
 import { compactTask, TaskProgressButton } from "../components/TaskProgress";
 import { Callsign, ControlSection, Panel, rowAction, stopRow, Strip } from "../components/Tower";
 
@@ -287,7 +288,9 @@ const STATE_FILTERS: Array<{ value: StateFilter; word: string; matches: (state: 
 
 /** A client's name; "" for every client, NO_CLIENT for those without one. */
 const NO_CLIENT = "\u0000none";
-const FILTER_KEY = { state: "overview.filter.state", client: "overview.filter.client" };
+/** A tag; "" for every workspace, NO_TAG for those without one. */
+const NO_TAG = "\u0000none";
+const FILTER_KEY = { state: "overview.filter.state", client: "overview.filter.client", tag: "overview.filter.tag" };
 
 /** A filter kept between launches (the text is not). */
 function useStoredFilter<T extends string>(key: string, fallback: T): [T, (value: T) => void] {
@@ -302,7 +305,8 @@ function useStoredFilter<T extends string>(key: string, fallback: T): [T, (value
 /**
  * « Workspaces » : every workspace in a compact table (callsign, name and client, folders,
  * state, sessions, last activity, the editor's button), in the core's order, twelve by
- * page. Filters (state, client, text) past four workspaces; a filter brings back the first page.
+ * page. Filters (state, tag, client, text) past four workspaces; a filter brings back the first
+ * page.
  */
 function WorkspacesSection(props: {
   workspaces: WorkspaceView[];
@@ -314,6 +318,7 @@ function WorkspacesSection(props: {
 }) {
   const [stateFilter, setStateFilter] = useStoredFilter<StateFilter>(FILTER_KEY.state, "all");
   const [clientFilter, setClientFilter] = useStoredFilter<string>(FILTER_KEY.client, "");
+  const [storedTag, setTagFilter] = useStoredFilter<string>(FILTER_KEY.tag, "");
   const [text, setText] = useState("");
 
   // The core's order: what waits, then what runs, then what has an editor window open (not
@@ -330,6 +335,16 @@ function WorkspacesSection(props: {
   );
   const matchesClient = (w: WorkspaceView) =>
     clientFilter === "" || (clientFilter === NO_CLIENT ? clientName(w) === null : clientName(w) === clientFilter);
+  // The tags in use, by name; a tag kept from before that no workspace carries any more filters nothing.
+  const tags = useMemo(
+    () => mergedTags(...props.workspaces.map((w) => w.tags)).sort((a, b) => compareNames(a, b)),
+    [props.workspaces, language],
+  );
+  const tagFilter =
+    storedTag === "" || storedTag === NO_TAG ? storedTag : (tags.find((tag) => sameTag(tag, storedTag)) ?? "");
+  const untagged = props.workspaces.some((w) => w.tags.length === 0);
+  const matchesTag = (w: WorkspaceView) =>
+    tagFilter === "" || (tagFilter === NO_TAG ? w.tags.length === 0 : hasTag(w.tags, tagFilter));
   const words = fold(text).split(/\s+/).filter(Boolean);
   const matchesText = (w: WorkspaceView) => {
     if (words.length === 0) return true;
@@ -337,16 +352,20 @@ function WorkspacesSection(props: {
     return words.every((word) => haystack.includes(word));
   };
   const filter = STATE_FILTERS.find((f) => f.value === stateFilter) ?? STATE_FILTERS[0];
-  const shown = ordered.filter((w) => filter.matches(w.state) && matchesClient(w) && matchesText(w));
+  const shown = ordered.filter((w) => filter.matches(w.state) && matchesClient(w) && matchesTag(w) && matchesText(w));
   const paged = usePaged("today.workspaces", shown, WORKSPACES_PER_PAGE);
   const countOf = (f: (typeof STATE_FILTERS)[number]) =>
-    props.workspaces.filter((w) => f.matches(w.state) && matchesClient(w)).length;
+    props.workspaces.filter((w) => f.matches(w.state) && matchesClient(w) && matchesTag(w)).length;
   const pickState = (value: StateFilter) => {
     setStateFilter(value);
     paged.first();
   };
   const pickClient = (value: string) => {
     setClientFilter(value);
+    paged.first();
+  };
+  const pickTag = (value: string) => {
+    setTagFilter(value);
     paged.first();
   };
   const type = (value: string) => {
@@ -356,6 +375,7 @@ function WorkspacesSection(props: {
   const clear = () => {
     pickState("all");
     pickClient("");
+    pickTag("");
     type("");
   };
 
@@ -388,6 +408,18 @@ function WorkspacesSection(props: {
                 ).map((f) => ({ value: f.value, label: f.value === "all" ? t(f.word) : `${t(f.word)} ${countOf(f)}` }))}
                 onChange={pickState}
               />
+              {tags.length > 0 ? (
+                <Select
+                  label={t("Filtrer par tag")}
+                  value={tagFilter}
+                  options={[
+                    { value: "", label: t("Tous les tags") },
+                    ...tags.map((tag) => ({ value: tag, label: tag })),
+                    ...(untagged || tagFilter === NO_TAG ? [{ value: NO_TAG, label: t("Sans tag") }] : []),
+                  ]}
+                  onChange={pickTag}
+                />
+              ) : null}
               {clients.length > 0 ? (
                 <Select
                   label={t("Client")}

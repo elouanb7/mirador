@@ -257,6 +257,44 @@ export interface WorkspaceView {
   tasksInProgress: TaskProgressView[];
 }
 
+/** A tag in use (src-tauri/src/tags.rs; the Mac's `TagView`), with the workspaces carrying it. */
+export interface TagView {
+  name: string;
+  /** Workspaces carrying it. */
+  count: number;
+  /** « 1 workspace », « 3 workspaces ». */
+  countLabel: string;
+  /** The workspaces carrying it (hidden ones aside), by name. */
+  workspaces: TagWorkspaceView[];
+}
+
+export interface TagWorkspaceView {
+  id: number;
+  name: string;
+  /** « COO·TOURNÉES ». */
+  callsign: string;
+}
+
+/** The tag picker's list for what is typed in it (core `tags::query`). */
+export interface TagQueryView {
+  /** The tags matching, those starting with the text first; every tag when nothing is typed. */
+  items: TagChoiceView[];
+  /** The tag « Créer » would add (the text cleaned), when no tag is the same. */
+  create: string | null;
+  /** « Créer « Chez moi » », with `create`. */
+  createLabel: string | null;
+  /** The workspace has the most tags it can have: `create` stays, greyed out. */
+  full: boolean;
+  /** « 8 tags au plus par workspace », with `full`. */
+  fullLabel: string | null;
+}
+
+export interface TagChoiceView {
+  name: string;
+  /** The workspace carries it already: ticked. */
+  chosen: boolean;
+}
+
 export interface CoreSnapshot {
   pending: RequestView[];
   sessions: SessionView[];

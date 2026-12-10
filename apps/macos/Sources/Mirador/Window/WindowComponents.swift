@@ -273,11 +273,13 @@ struct KeyCap: View {
 /// Work in progress: `progress.indicator`, its bars lighting up in turn.
 struct BusyIndicator: View {
     var size: CGFloat = 11
+    /// `on-run` inside an accent button.
+    var color: Color = Palette.ink2
 
     var body: some View {
         Image(systemName: "progress.indicator")
             .font(.system(size: size, weight: .medium))
-            .foregroundStyle(Palette.ink2)
+            .foregroundStyle(color)
             .symbolEffect(.variableColor.iterative.dimInactiveLayers.nonReversing, options: .repeat(.continuous))
             .accessibilityLabel(tr("En cours"))
     }

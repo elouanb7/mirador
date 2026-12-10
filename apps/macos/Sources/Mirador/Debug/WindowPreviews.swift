@@ -242,6 +242,7 @@ enum WindowPreviews {
             try renderAccentPreviews(data: data, scheme: scheme, suffix: suffix, to: directory)
             try renderEditorPromptPreviews(data: data, scheme: scheme, suffix: suffix, to: directory)
             try renderTerminalDialogPreviews(data: data, scheme: scheme, suffix: suffix, to: directory)
+            try renderTagPreviews(data: data, scheme: scheme, suffix: suffix, to: directory)
         }
     }
 
@@ -1595,12 +1596,26 @@ extension WindowPreviews {
             try writeSettings("window-settings-storage-narrow-\(suffix).png", state: narrow, height: 1180, width: 800, data: data, scheme: scheme, to: directory)
         }
 
-        // « Enregistrer la clé » on Jev: the TypeSafe key lit up; an Anthropic key refused.
+        // « Enregistrer la clé » on Jev: the TypeSafe key lit up; an Anthropic key refused, kept
+        // in its field; « Remplacer » on Linear.
         var lit = SettingsSamples.state
         lit.tab = .apiKeys
         lit.highlight = .apiKey(.typeSafe)
         lit.keyErrors = [.anthropic: "Clé refusée par Anthropic : la clé n'est pas enregistrée."]
-        try writeSettings("window-settings-apikeys-lit-\(suffix).png", state: lit, height: 1100, data: data, scheme: scheme, to: directory)
+        lit.keyEditors = [
+            .anthropic: ApiKeyEditorPreview(text: "sk-ant-exemple-0000"),
+            .linear: ApiKeyEditorPreview(isFocused: false),
+        ]
+        try writeSettings("window-settings-apikeys-lit-\(suffix).png", state: lit, height: 1180, data: data, scheme: scheme, to: directory)
+
+        // « Ajouter la clé » on Anthropic, its field focused; ElevenLabs checked by the core.
+        var editing = SettingsSamples.state
+        editing.tab = .apiKeys
+        editing.keyEditors = [
+            .anthropic: ApiKeyEditorPreview(),
+            .elevenLabs: ApiKeyEditorPreview(text: "sk_9f2c0e7a1b3d4f5a6b7c8d9e", isChecking: true),
+        ]
+        try writeSettings("window-settings-apikeys-editing-\(suffix).png", state: editing, height: 1180, data: data, scheme: scheme, to: directory)
 
         // « Stockage » : measuring the first time; then a period saved before these choices
         // (14 days), the images emptied, and a search result lit up.
@@ -1618,12 +1633,13 @@ extension WindowPreviews {
                 settings: SampleSettingsModel.settings(historyDays: 14),
                 integration: SampleSettingsModel.plain.integration, rules: []))
 
-        // « Enregistrer la clé » on ElevenLabs Scribe: its key lit up in Clés API.
+        // « Enregistrer la clé » on ElevenLabs Scribe: its key lit up in Clés API, its editor open.
         if scheme == .light {
             var dictationKey = SettingsSamples.state
             dictationKey.tab = .apiKeys
             dictationKey.highlight = .apiKey(.elevenLabs)
-            try writeSettings("window-settings-dictation-key-lit-\(suffix).png", state: dictationKey, height: 1100, data: data, scheme: scheme, to: directory)
+            dictationKey.keyEditors = [.elevenLabs: ApiKeyEditorPreview()]
+            try writeSettings("window-settings-dictation-key-lit-\(suffix).png", state: dictationKey, height: 1180, data: data, scheme: scheme, to: directory)
         }
     }
 

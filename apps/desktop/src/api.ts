@@ -40,6 +40,8 @@ import type {
   StorageReport,
   RecapKind,
   RecapView,
+  TagQueryView,
+  TagView,
 } from "./types";
 
 export const api = {
@@ -76,6 +78,18 @@ export const api = {
   openWorkspace: (workspaceId: number) => invoke<void>("open_workspace", { workspaceId }),
   detectWorkspaces: () => invoke<void>("detect_workspaces"),
   revealFolder: (folder: string) => invoke<void>("reveal_folder", { folder }),
+  // Tags (src-tauri/src/tags.rs): each write after a click or ↩.
+  /** Every tag on a workspace not hidden, by name, with the workspaces carrying it. */
+  workspaceTags: () => invoke<TagView[]>("workspace_tags"),
+  /** Cleaned by the core (8 at most); tagging a hidden workspace shows it again. */
+  setWorkspaceTags: (id: number, tags: string[]) => invoke<void>("set_workspace_tags", { id, tags }),
+  /** On every workspace carrying it; an empty name rejects with the core's sentence. */
+  renameTag: (from: string, to: string) => invoke<void>("rename_tag", { from, to }),
+  /** Off every workspace, which stay. */
+  deleteTag: (name: string) => invoke<void>("delete_tag", { name }),
+  /** The tag picker's list: `all` the tags known, `chosen` the workspace's own. Quick: call it at each key. */
+  tagQuery: (query: string, all: string[], chosen: string[]) =>
+    invoke<TagQueryView>("tag_query", { query, all, chosen }),
   // « Renommer… » and « Épingler » (src-tauri/src/session_naming.rs): each after a click or ↩.
   /** The name goes into the transcript as Claude Code writes it; the name as written, or the refusal's sentence. */
   renameSession: (sessionId: string, name: string) => invoke<string>("rename_session", { sessionId, name }),

@@ -37,6 +37,8 @@ struct WorkspacePage: View {
     @State private var renaming = SessionRenaming()
     /// The previews' session in « Renommer… ».
     var previewRenaming: String? = nil
+    /// The tag picker, under « Ajouter un tag » (or « + ») in the fiche; « ··· » opens it too.
+    @State private var isPickingTags = false
 
     /// Sessions a page of the table holds.
     private static let sessionsPerPage: UInt32 = 10
@@ -114,7 +116,7 @@ struct WorkspacePage: View {
         Menu {
             Button(workspace.pinned ? tr("Désépingler") : tr("Épingler"), systemImage: workspace.pinned ? "pin.slash" : "pin", action: onTogglePin)
             Menu(tr("Tags"), systemImage: "tag") {
-                WorkspaceTagItems(workspace: workspace, actions: actions)
+                WorkspaceTagItems(workspace: workspace, actions: actions) { isPickingTags = true }
             }
             Divider()
             Button(tr("Masquer"), systemImage: "eye.slash", action: onHide)
@@ -303,27 +305,19 @@ struct WorkspacePage: View {
         }
     }
 
-    /// The tags, each with its « × », and the menu that adds one.
+    /// The tags, each with its « × », wrapping when there are many; then the button of the tag
+    /// picker (« Ajouter un tag » alone, « + » after them).
     private var tags: some View {
-        HStack(spacing: 6) {
-            if !workspace.tags.isEmpty {
-                TagChips(tags: workspace.tags) { tag in
+        FlowLayout(spacing: 6, lineSpacing: 6) {
+            ForEach(workspace.tags, id: \.self) { tag in
+                TagChip(tag: tag) {
                     actions.setTags(workspace.id, workspace.tags.filter { !WorkspaceTags.same($0, tag) })
                 }
             }
-            Menu {
-                WorkspaceTagItems(workspace: workspace, actions: actions)
-            } label: {
-                Image(systemName: "plus")
-                    .font(.system(size: 10, weight: .semibold))
-            }
-            .menuStyle(.button)
-            .menuIndicator(.hidden)
-            .buttonStyle(.window(.quiet, size: .sm))
-            .fixedSize()
-            .help(tr("Les tags rangent les workspaces par usage (Freelance, Perso…) et filtrent la vue d’ensemble et la barre latérale."))
-            .accessibilityLabel(workspace.tags.isEmpty ? tr("Ajouter un tag") : tr("Tags"))
+            TagPickerButton(workspace: workspace, actions: actions, isPresented: $isPickingTags)
         }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(workspace.tags.isEmpty ? tr("Tags") : tr("Tags : \(workspace.tags.joined(separator: ", "))"))
     }
 
     /// « 24 M · ≈ 41,00 $ », the core's figures of the day.

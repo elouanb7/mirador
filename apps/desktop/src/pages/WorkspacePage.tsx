@@ -3,7 +3,7 @@
 // STATUS.md. The toolbar holds « Nouvelle session », « Ouvrir dans… » and « ⋯ » (MainWindow).
 // No window thumbnails here: the desktop app does not capture the editors' windows.
 import { useEffect, useState } from "react";
-import { api } from "../api";
+import { api, errorText } from "../api";
 import { t, tn } from "../i18n";
 import type { AppState, Platform, RequestAction, RequestView, SessionView, WorkspaceView } from "../types";
 import { Button } from "../components/Button";
@@ -13,6 +13,7 @@ import { Pager, usePaged } from "../components/Pager";
 import { SessionMarks, useSessionNaming } from "../components/SessionNaming";
 import { SessionTokens } from "../components/SessionTokens";
 import { StateGlyph } from "../components/StatusBadge";
+import { TagChips, TagPickerButton, withoutTag } from "../components/TagPicker";
 import { Callsign, ControlSection, Panel, rowAction, stopRow } from "../components/Tower";
 import { PendingSection } from "./Overview";
 import { ProjectStatusSection } from "./ProjectStatusSection";
@@ -55,6 +56,7 @@ export function WorkspacePage(props: {
           sessions={sessions}
           platform={state.platform}
           onRevealFolder={props.onRevealFolder}
+          onError={props.onError}
         />
       </section>
 
@@ -88,20 +90,24 @@ export function WorkspacePage(props: {
 
 /**
  * The workspace's card, ruled like a strip: its callsign, its folders (a click shows one in the
- * file manager), its tags, its editor, its sessions.
+ * file manager), its tags (each with its « × », and the picker that adds one), its editor, its
+ * sessions.
  */
 function WorkspaceCard(props: {
   workspace: WorkspaceView;
   sessions: SessionView[];
   platform: Platform;
   onRevealFolder: (folder: string) => void;
+  onError: (message: string) => void;
 }) {
-  const { workspace } = props;
+  const { workspace, onError } = props;
   const live = props.sessions.filter((s) => s.state === "running" || s.state === "waiting").length;
   const reveal = revealLabel(props.platform);
-  const cells = workspace.tags.length > 0 ? 4 : 3;
+  const removeTag = (tag: string) => {
+    api.setWorkspaceTags(workspace.id, withoutTag(workspace.tags, tag)).catch((error) => onError(errorText(error)));
+  };
   return (
-    <dl className="mi-panel mi-fiche" style={{ ["--cells" as string]: cells }}>
+    <dl className="mi-panel mi-fiche" style={{ ["--cells" as string]: 4 }}>
       <div className="mi-fiche-call">
         <dt className={cx("mi-fiche-callsign", workspace.state === "waiting" && "is-waiting")}>
           <Callsign text={workspace.callsign} />
@@ -128,12 +134,34 @@ function WorkspaceCard(props: {
           )}
         </dd>
       </div>
-      {workspace.tags.length > 0 ? (
-        <div className="mi-fiche-cell">
-          <dt>{t("Tags")}</dt>
-          <dd>{workspace.tags.join(", ")}</dd>
-        </div>
-      ) : null}
+      <div className="mi-fiche-cell">
+        <dt>{t("Tags")}</dt>
+        <dd className="mi-fiche-tags">
+          <TagChips tags={workspace.tags} onRemove={removeTag} />
+          <TagPickerButton
+            workspace={workspace}
+            onError={onError}
+            trigger={(open, toggle) => {
+              const label = workspace.tags.length === 0 ? t("Ajouter un tag") : t("Tags");
+              return (
+                <Button
+                  size="sm"
+                  variant="quiet"
+                  className={cx("mi-tag-add", workspace.tags.length > 0 && "is-icon", open && "is-open")}
+                  title={t(
+                    "Les tags rangent les workspaces par usage (Freelance, Perso…) et filtrent la vue d’ensemble.",
+                  )}
+                  ariaLabel={label}
+                  onClick={toggle}
+                >
+                  <Icon name="plus" size={11} w={1.8} />
+                  {workspace.tags.length === 0 ? label : null}
+                </Button>
+              );
+            }}
+          />
+        </dd>
+      </div>
       <div className="mi-fiche-cell">
         <dt>{t("Éditeur")}</dt>
         <dd>{workspace.editorName}</dd>

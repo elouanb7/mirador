@@ -109,6 +109,8 @@ struct SettingsPreviewState {
     var editors: [EditorView]?
     var highlight: SettingsRowID?
     var keyErrors: [ApiKeyKind: String] = [:]
+    /// « Clés API » : editors already open.
+    var keyEditors: [ApiKeyKind: ApiKeyEditorPreview] = [:]
     /// « Dossiers ponctuels ».
     var oneOff: OneOffSettingsView?
     /// « Suivi des tâches dans STATUS.md », its text unfolded or not.
@@ -434,7 +436,8 @@ private struct SettingsContent: View {
                         await model.retryApiKey(kind)
                         await reloadCore()
                     },
-                    previewErrors: page.preview?.keyErrors ?? [:]
+                    previewErrors: page.preview?.keyErrors ?? [:],
+                    previewEditors: page.preview?.keyEditors ?? [:]
                 )
             case .picker:
                 PickerTab(

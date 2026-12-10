@@ -131,7 +131,7 @@ struct SidebarView: View {
     private func row(_ workspace: WorkspaceView, showsClient: Bool) -> some View {
         SidebarWorkspaceRow(workspace: workspace, showsClient: showsClient)
             .tag(WindowDestination.workspace(workspace.id))
-            .contextMenu { WorkspaceContextMenu(workspace: workspace, actions: actions) }
+            .workspaceMenu(workspace, actions: actions)
     }
 
     /// One list in the core's sidebar order: by activity (waiting, running, review, error,
@@ -155,21 +155,23 @@ struct WorkspaceActions {
     var hide: (Int64) -> Void = { _ in }
     /// Replaces the workspace's tags.
     var setTags: (Int64, [String]) -> Void = { _, _ in }
-    /// Every tag in use, offered in the tag menus.
-    var allTags: [String] = []
+    /// Every tag in use, with its count: the tag menus and the tag picker.
+    var tags: [TagView] = []
 }
 
 /// Épingler · Tags · Ouvrir dans Cursor · Masquer.
 struct WorkspaceContextMenu: View {
     let workspace: WorkspaceView
     let actions: WorkspaceActions
+    /// « Tags › Gérer les tags… » : the tag picker, on the row the menu came from.
+    var onManageTags: () -> Void = {}
 
     var body: some View {
         Button(workspace.pinned ? tr("Désépingler") : tr("Épingler"), systemImage: workspace.pinned ? "pin.slash" : "pin") {
             actions.setPinned(workspace.id, !workspace.pinned)
         }
         Menu(tr("Tags"), systemImage: "tag") {
-            WorkspaceTagItems(workspace: workspace, actions: actions)
+            WorkspaceTagItems(workspace: workspace, actions: actions, onManage: onManageTags)
         }
         Button(tr("Ouvrir dans \(workspace.editorName)"), systemImage: "arrow.up.forward.app") {
             actions.open(workspace.id)

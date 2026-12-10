@@ -16,6 +16,8 @@ struct ApiKeysTab: View {
     var onRetry: (ApiKeyKind) async -> Void = { _ in }
     /// Previews only: an error already under a row.
     var previewErrors: [ApiKeyKind: String] = [:]
+    /// Previews only: editors already open.
+    var previewEditors: [ApiKeyKind: ApiKeyEditorPreview] = [:]
 
     var body: some View {
         ControlSection(title: tr("Clés API")) {
@@ -28,7 +30,8 @@ struct ApiKeysTab: View {
                                 onSave: { await onSave(key.kind, $0) },
                                 onRemove: { await onRemove(key.kind) },
                                 onRetry: { await onRetry(key.kind) },
-                                initialError: previewErrors[key.kind]
+                                initialError: previewErrors[key.kind],
+                                previewEditor: previewEditors[key.kind]
                             )
                             .settingsAnchor(.apiKey(key.kind))
                         }
@@ -42,9 +45,21 @@ struct ApiKeysTab: View {
     }
 }
 
-/// A key: name and purpose, its state, then the field to paste one (« Enregistrer ») or
-/// « Retirer » once saved. « Créer une clé » (« Demander l’accès » for Wispr Flow) opens the page
-/// of the service that gives it.
+/// Previews only: an editor of « Clés API » already open, and how far it went.
+struct ApiKeyEditorPreview {
+    /// What was pasted: drawn as dots.
+    var text = ""
+    /// The core checks the key with its service.
+    var isChecking = false
+    /// Its focus ring drawn (never while checking).
+    var isFocused = true
+}
+
+/// A key: name and purpose, its state; at its right « Ajouter la clé » (with « Créer une clé ↗ »,
+/// « Demander l’accès ↗ » for Wispr Flow, which opens the page of the service that gives it), or
+/// « Remplacer » and « Retirer » once saved, or « Réessayer » when macOS keeps it locked.
+/// « Ajouter la clé » and « Remplacer » open the editor under the words: a field to paste the
+/// key, « Annuler » and « Enregistrer ». A jump from another screen to a key not saved opens it too.
 struct ApiKeyRow: View {
     let key: ApiKeyView
     /// Returns the error to show, nil when saved.
@@ -54,24 +69,35 @@ struct ApiKeyRow: View {
     /// macOS refused the keychain: asks it again.
     let onRetry: () async -> Void
 
-    @State private var text = ""
-    @State private var isBusy = false
+    @State private var isEditing: Bool
+    @State private var text: String
+    @State private var isBusy: Bool
     @State private var error: String?
     @State private var isConfirmingRemoval = false
+    @FocusState private var isFieldFocused: Bool
+    /// Previews only: ImageRenderer has no focus, the field draws its ring anyway.
+    private let drawsFocus: Bool
     @Environment(\.drawsFieldsAsText) private var drawsFieldsAsText
+    @Environment(\.settingsHighlight) private var highlight
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init(
         key: ApiKeyView,
         onSave: @escaping (String) async -> String?,
         onRemove: @escaping () async -> String?,
         onRetry: @escaping () async -> Void = {},
-        initialError: String? = nil
+        initialError: String? = nil,
+        previewEditor: ApiKeyEditorPreview? = nil
     ) {
         self.key = key
         self.onSave = onSave
         self.onRemove = onRemove
         self.onRetry = onRetry
         _error = State(initialValue: initialError)
+        _isEditing = State(initialValue: previewEditor != nil)
+        _text = State(initialValue: previewEditor?.text ?? "")
+        _isBusy = State(initialValue: previewEditor?.isChecking ?? false)
+        drawsFocus = previewEditor.map { $0.isFocused && !$0.isChecking } ?? false
     }
 
     var body: some View {
@@ -79,8 +105,10 @@ struct ApiKeyRow: View {
             VStack(alignment: .leading, spacing: 8) {
                 SettingsRowText(title: key.name, subtitle: key.purpose, subtitleLines: 3)
                 status
-                if !key.saved && !key.locked {
-                    field
+                if isEditing {
+                    editor
+                        .padding(.top, 4)
+                        .transition(.opacity)
                 }
                 if let error {
                     InlineError(text: error)
@@ -88,6 +116,10 @@ struct ApiKeyRow: View {
             }
             trailing
                 .padding(.top, 1)
+        }
+        // « Enregistrer la clé » elsewhere, or a search result: the field, ready to paste.
+        .onChange(of: highlight, initial: true) { _, lit in
+            if lit == .apiKey(key.kind), !key.saved { edit() }
         }
         .alert(tr("Retirer la clé \(key.name) ?"), isPresented: $isConfirmingRemoval) {
             Button(tr("Retirer"), role: .destructive, action: remove)
@@ -111,40 +143,79 @@ struct ApiKeyRow: View {
         .accessibilityElement(children: .combine)
     }
 
-    private var field: some View {
+    // MARK: Editor
+
+    private var prompt: String { tr("Coller la clé \(key.name)") }
+
+    /// The field, the width of the words, then « Annuler » and « Enregistrer ».
+    private var editor: some View {
         HStack(spacing: Theme.Space.s2) {
-            Group {
-                if drawsFieldsAsText {
-                    Text(tr("Saisir la clé \(key.name)"))
-                        .foregroundStyle(Palette.ink3)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                } else {
-                    SecureField(tr("Clé \(key.name)"), text: $text, prompt: Text(tr("Saisir la clé \(key.name)")).foregroundStyle(Palette.ink3))
-                        .textFieldStyle(.plain)
-                        .foregroundStyle(Palette.ink)
-                        .onSubmit(save)
-                        .disabled(isBusy)
-                        .accessibilityLabel(tr("Clé \(key.name)"))
-                }
-            }
-            .font(.system(size: 12, design: .monospaced))
-            .padding(.horizontal, 10)
-            .frame(maxWidth: 320, minHeight: Theme.Size.controlMd)
-            .background(SunkenFill().clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous)))
-            .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Palette.line, lineWidth: 1))
+            field
+            Button(tr("Annuler"), action: cancel)
+                .buttonStyle(.window(.quiet, size: .sm))
+                .disabled(isBusy)
+                .fixedSize()
             Button(action: save) {
-                if isBusy {
-                    Label { Text(tr("Vérification…")) } icon: { BusyIndicator(size: 11) }
-                } else {
+                // Both labels laid out: the button keeps its width while the core checks.
+                ZStack {
                     Text(tr("Enregistrer"))
+                        .opacity(isBusy ? 0 : 1)
+                        .accessibilityHidden(isBusy)
+                    Label {
+                        Text(tr("Vérification…"))
+                    } icon: {
+                        BusyIndicator(size: 11, color: Palette.onRun)
+                    }
+                    .opacity(isBusy ? 1 : 0)
+                    .accessibilityHidden(!isBusy)
                 }
             }
-            .buttonStyle(.window(.secondary, size: .sm))
-            .disabled(trimmed.isEmpty || isBusy)
+            .buttonStyle(.window(.accent, size: .sm))
+            // Full strength while the core checks; a second click does nothing.
+            .disabled(trimmed.isEmpty)
+            .allowsHitTesting(!isBusy)
             .fixedSize()
         }
     }
 
+    /// A key icon, then the key as dots, in the look of « Rechercher ». Return saves, Escape cancels.
+    private var field: some View {
+        HStack(spacing: Theme.Space.s2) {
+            Image(systemName: "key")
+                .font(.system(size: 12))
+                .foregroundStyle(Palette.ink3)
+                .accessibilityHidden(true)
+            Group {
+                if drawsFieldsAsText {
+                    Text(text.isEmpty ? prompt : String(repeating: "•", count: min(text.count, 40)))
+                        .foregroundStyle(text.isEmpty ? Palette.ink3 : Palette.ink)
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                } else {
+                    SecureField(tr("Clé \(key.name)"), text: $text, prompt: Text(prompt).foregroundStyle(Palette.ink3))
+                        .textFieldStyle(.plain)
+                        .foregroundStyle(Palette.ink)
+                        .focused($isFieldFocused)
+                        .onSubmit(save)
+                        .onExitCommand(perform: cancel)
+                        .accessibilityLabel(tr("Clé \(key.name)"))
+                }
+            }
+            .font(.system(size: 13))
+        }
+        .opacity(isBusy ? 0.5 : 1)
+        .padding(.horizontal, 10)
+        .frame(maxWidth: .infinity)
+        .frame(height: Theme.Size.controlMd)
+        .fieldChrome(isFocused: (isFieldFocused || drawsFocus) && !isBusy)
+        .onTapGesture { isFieldFocused = true }
+        .disabled(isBusy)
+    }
+
+    // MARK: Actions at the right
+
+    /// Locked: « Réessayer ». Otherwise the actions at rest, kept in the layout while the editor
+    /// is open (hidden) so the words keep their width; only « Créer une clé ↗ » shows then.
     @ViewBuilder
     private var trailing: some View {
         if key.locked {
@@ -159,12 +230,46 @@ struct ApiKeyRow: View {
             .buttonStyle(.window(.secondary, size: .sm))
             .disabled(isBusy)
             .fixedSize()
-        } else if key.saved {
-            Button(tr("Retirer")) { isConfirmingRemoval = true }
+        } else {
+            ZStack(alignment: .topTrailing) {
+                restActions
+                    .opacity(isEditing ? 0 : 1)
+                    .allowsHitTesting(!isEditing)
+                    .accessibilityHidden(isEditing)
+                if isEditing {
+                    getKeyLink
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var restActions: some View {
+        HStack(spacing: Theme.Space.s2) {
+            if key.saved {
+                Button(tr("Remplacer"), action: edit)
+                    .buttonStyle(.window(.secondary, size: .sm))
+                    .disabled(isBusy)
+                    .fixedSize()
+                Button(tr("Retirer")) { isConfirmingRemoval = true }
+                    .buttonStyle(.window(.quiet, size: .sm))
+                    .disabled(isBusy)
+                    .fixedSize()
+            } else {
+                getKeyLink
+                Button(action: edit) {
+                    Label(tr("Ajouter la clé"), systemImage: "key")
+                }
                 .buttonStyle(.window(.secondary, size: .sm))
-                .disabled(isBusy)
                 .fixedSize()
-        } else if let url = URL(string: key.whereToGet), url.scheme == "https" {
+            }
+        }
+    }
+
+    /// « Créer une clé ↗ » : the service's page, in the browser.
+    @ViewBuilder
+    private var getKeyLink: some View {
+        if let url = URL(string: key.whereToGet), url.scheme == "https" {
             Button {
                 NSWorkspace.shared.open(url)
             } label: {
@@ -176,11 +281,38 @@ struct ApiKeyRow: View {
         }
     }
 
+    // MARK: Doing
+
     private var trimmed: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
 
+    private var editorAnimation: Animation? { reduceMotion ? nil : .easeOut(duration: 0.15) }
+
+    /// « Ajouter la clé », « Remplacer », or a jump here: the editor, its field focused.
+    private func edit() {
+        guard !key.locked, !isBusy else { return }
+        error = nil
+        if !isEditing {
+            withAnimation(editorAnimation) { isEditing = true }
+        }
+        // Once the field exists.
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(50))
+            isFieldFocused = true
+        }
+    }
+
+    /// « Annuler », Escape: the editor closes, what was pasted goes.
+    private func cancel() {
+        guard !isBusy else { return }
+        text = ""
+        error = nil
+        isFieldFocused = false
+        withAnimation(editorAnimation) { isEditing = false }
+    }
+
     /// The core checks the key with its service (network) before saving it: the caller runs it
-    /// off the main thread. The field is emptied once the key is saved; on failure it keeps the
-    /// key so a typo can be fixed.
+    /// off the main thread. Saved: the editor closes, the state above says so. Refused: the
+    /// error under the field, the key kept so a typo can be fixed.
     private func save() {
         let candidate = trimmed
         guard !candidate.isEmpty, !isBusy else { return }
@@ -189,8 +321,14 @@ struct ApiKeyRow: View {
         Task {
             let failure = await onSave(candidate)
             isBusy = false
-            error = failure
-            if failure == nil { text = "" }
+            if let failure {
+                error = failure
+                try? await Task.sleep(for: .milliseconds(30))
+                isFieldFocused = true
+            } else {
+                text = ""
+                withAnimation(editorAnimation) { isEditing = false }
+            }
         }
     }
 

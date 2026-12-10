@@ -1,11 +1,10 @@
 // « Clés API » (the Mac's `ApiKeysTab`): one row per key the core offers on this platform
 // (Anthropic for Claude Haiku, TypeSafe for Jev, ElevenLabs and Wispr Flow for the dictation), in
 // its words. The core checks a key with its service before it saves it in the system's keychain;
-// it is never shown again, never written to a file: a saved key can only be removed (then a new
-// one pasted).
-import { useState } from "react";
+// it is never shown again, never written to a file: a saved key can only be replaced or removed.
+import { useEffect, useRef, useState } from "react";
 import { api, errorText } from "../../api";
-import type { ApiKeyView } from "../../types";
+import type { ApiKeyKind, ApiKeyView } from "../../types";
 import { Button } from "../../components/Button";
 import type { Confirmation } from "../../components/Dialog";
 import { Icon } from "../../components/Icon";
@@ -16,19 +15,33 @@ import { t } from "../../i18n";
 import { apiKeyAnchor } from "../SettingsSearch";
 import "../../styles/settings.css";
 
+/** A jump to a key's row (« Enregistrer la clé » elsewhere, a search result); a new serial each time. */
+export interface ApiKeyEditRequest {
+  kind: ApiKeyKind;
+  serial: number;
+}
+
 export function ApiKeysSection(props: {
   /** null while the core is read. */
   keys: ApiKeyView[] | null;
+  /** The row a jump leads to: its editor opens when it has no key. */
+  editRequest: ApiKeyEditRequest | null;
   onConfirm: (confirmation: Confirmation) => void;
   /** After a save, a removal or a new try: reads the keys again. */
-  onChanged: () => void;
+  onChanged: () => Promise<void>;
 }) {
   return (
     <Section title={t("Clés API")}>
       <Group>
         {props.keys ? (
           props.keys.map((view) => (
-            <ApiKeyRow key={view.kind} view={view} onConfirm={props.onConfirm} onChanged={props.onChanged} />
+            <ApiKeyRow
+              key={view.kind}
+              view={view}
+              editRequest={props.editRequest?.kind === view.kind ? props.editRequest.serial : null}
+              onConfirm={props.onConfirm}
+              onChanged={props.onChanged}
+            />
           ))
         ) : (
           <Row>
@@ -58,35 +71,65 @@ function hostOf(page: string): string {
 }
 
 /**
- * A key: name and purpose, its state, then the field to paste one (« Enregistrer ») or « Retirer »
- * once saved. « Créer une clé » (« Demander l’accès » for Wispr Flow) opens the page of the service
- * that gives it. A key the system keeps locked gets « Réessayer » rather than a new field.
+ * A key: name and purpose, its state; at its right « Ajouter la clé » (with « Créer une clé ↗ »,
+ * « Demander l’accès ↗ » for Wispr Flow, which opens the page of the service that gives it), or
+ * « Remplacer » and « Retirer » once saved, or « Réessayer » when the system keeps it locked.
+ * « Ajouter la clé » and « Remplacer » open the editor under the words: a field to paste the key,
+ * « Annuler » and « Enregistrer ». A jump to a key not saved opens it too.
  */
 function ApiKeyRow(props: {
   view: ApiKeyView;
+  /** The serial of a jump to this row, or null. */
+  editRequest: number | null;
   onConfirm: (confirmation: Confirmation) => void;
-  onChanged: () => void;
+  onChanged: () => Promise<void>;
 }) {
   const { view } = props;
+  const [editing, setEditing] = useState(false);
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const field = useRef<HTMLInputElement>(null);
   const candidate = text.trim();
 
-  // The core checks the key with its service (network) before saving it. The field is emptied
-  // once the key is saved; on failure it keeps the key so a typo can be fixed.
+  const edit = () => {
+    if (view.locked || busy) return;
+    setError(null);
+    setEditing(true);
+  };
+  // « Enregistrer la clé » elsewhere, or a search result: the field, ready to paste.
+  useEffect(() => {
+    if (props.editRequest !== null && !view.saved) edit();
+  }, [props.editRequest]);
+  // Open, and again after a refusal (the field was disabled during the check).
+  useEffect(() => {
+    if (editing && !busy) field.current?.focus({ preventScroll: true });
+  }, [editing, busy]);
+
+  /** « Annuler », Escape: the editor closes, what was pasted goes. */
+  const cancel = () => {
+    if (busy) return;
+    setText("");
+    setError(null);
+    setEditing(false);
+  };
+  // The core checks the key with its service (network) before saving it. Saved: the keys are read
+  // again, then the editor closes. Refused: the error under the field, the key kept so a typo can
+  // be fixed.
   const save = () => {
     if (candidate === "" || busy) return;
     setBusy(true);
     setError(null);
     api
       .saveApiKey(view.kind, candidate)
-      .then(() => setText(""))
+      .then(() =>
+        props.onChanged().finally(() => {
+          setText("");
+          setEditing(false);
+        }),
+      )
       .catch((failure) => setError(errorText(failure)))
-      .finally(() => {
-        setBusy(false);
-        props.onChanged();
-      });
+      .finally(() => setBusy(false));
   };
   const retry = () => {
     if (busy) return;
@@ -97,7 +140,7 @@ function ApiKeyRow(props: {
       .catch((failure) => setError(errorText(failure)))
       .finally(() => {
         setBusy(false);
-        props.onChanged();
+        void props.onChanged();
       });
   };
   const remove = () => {
@@ -108,7 +151,7 @@ function ApiKeyRow(props: {
       .catch((failure) => setError(errorText(failure)))
       .finally(() => {
         setBusy(false);
-        props.onChanged();
+        void props.onChanged();
       });
   };
   const confirmRemoval = () =>
@@ -120,33 +163,57 @@ function ApiKeyRow(props: {
       run: remove,
     });
 
-  let trailing = null;
+  const page = view.whereToGet;
+  const getKeyLink = page ? (
+    <Button
+      size="sm"
+      variant="quiet"
+      title={hostOf(page)}
+      onClick={() => void api.openLink(page).catch((failure) => setError(errorText(failure)))}
+    >
+      {view.getKeyLabel}
+      <Icon name="out" size={10} w={1.8} />
+    </Button>
+  ) : null;
+
+  let actions;
   if (view.locked) {
     // The key is there: asking the system again beats typing it again.
-    trailing = (
-      <Button size="sm" variant="secondary" disabled={busy} onClick={retry}>
-        {busy ? <Busy /> : null}
-        {t("Réessayer")}
-      </Button>
+    actions = (
+      <span className="mi-row mi-row--nowrap">
+        <Button size="sm" variant="secondary" disabled={busy} onClick={retry}>
+          {busy ? <Busy /> : null}
+          {t("Réessayer")}
+        </Button>
+      </span>
     );
-  } else if (view.saved) {
-    trailing = (
-      <Button size="sm" variant="secondary" disabled={busy} onClick={confirmRemoval}>
-        {t("Retirer")}
-      </Button>
-    );
-  } else if (view.whereToGet) {
-    const page = view.whereToGet;
-    trailing = (
-      <Button
-        size="sm"
-        variant="quiet"
-        title={hostOf(page)}
-        onClick={() => void api.openLink(page).catch((failure) => setError(errorText(failure)))}
-      >
-        {view.getKeyLabel}
-        <Icon name="out" size={10} w={1.8} />
-      </Button>
+  } else {
+    // The actions at rest stay in the layout while the editor is open (hidden), so the words
+    // keep their width; only « Créer une clé ↗ » shows then.
+    actions = (
+      <span className="mi-key-actions">
+        <span className={cx("mi-row mi-row--nowrap", editing && "is-hidden")}>
+          {view.saved ? (
+            <>
+              <Button size="sm" variant="secondary" disabled={busy} onClick={edit}>
+                {t("Remplacer")}
+              </Button>
+              <Button size="sm" variant="quiet" disabled={busy} onClick={confirmRemoval}>
+                {t("Retirer")}
+              </Button>
+            </>
+          ) : (
+            <>
+              {getKeyLink}
+              <Button size="sm" variant="secondary" onClick={edit}>
+                <Icon name="key" size={12} />
+                {t("Ajouter la clé")}
+              </Button>
+            </>
+          )}
+        </span>
+        {editing ? <span className="mi-row mi-row--nowrap">{getKeyLink}</span> : null}
+      </span>
     );
   }
 
@@ -161,27 +228,47 @@ function ApiKeyRow(props: {
           <StateGlyph state={view.saved ? "review" : view.locked ? "error" : "idle"} />
           <span>{view.status}</span>
         </div>
-        {!view.saved && !view.locked ? (
-          <div className="mi-key-entry">
-            <input
-              className="mi-field mi-key-field"
-              type="password"
-              value={text}
-              placeholder={t("Saisir la clé {0}", view.name)}
-              aria-label={t("Clé {0}", view.name)}
-              autoComplete="off"
-              autoCorrect="off"
-              autoCapitalize="off"
-              spellCheck={false}
-              disabled={busy}
-              onChange={(event) => setText(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === "Enter") save();
-              }}
-            />
-            <Button size="sm" variant="secondary" disabled={candidate === "" || busy} onClick={save}>
-              {busy ? <Busy /> : null}
-              {busy ? t("Vérification…") : t("Enregistrer")}
+        {editing ? (
+          <div className="mi-key-editor">
+            {/* The look of « Rechercher »: a key icon, then the key as dots. */}
+            <label className={cx("mi-key-field", busy && "is-busy")}>
+              <Icon name="key" size={13} />
+              <input
+                ref={field}
+                type="password"
+                value={text}
+                placeholder={t("Coller la clé {0}", view.name)}
+                aria-label={t("Clé {0}", view.name)}
+                autoComplete="off"
+                autoCorrect="off"
+                autoCapitalize="off"
+                spellCheck={false}
+                disabled={busy}
+                onChange={(event) => setText(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.nativeEvent.isComposing) return;
+                  if (event.key === "Enter") {
+                    event.preventDefault();
+                    save();
+                  } else if (event.key === "Escape") {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    cancel();
+                  }
+                }}
+              />
+            </label>
+            <Button size="sm" variant="quiet" disabled={busy} onClick={cancel}>
+              {t("Annuler")}
+            </Button>
+            {/* Both labels laid out: the button keeps its width while the core checks; full
+                strength meanwhile, a second click does nothing. */}
+            <Button size="sm" variant="accent" className="mi-key-save" disabled={candidate === ""} onClick={save}>
+              <span className={cx(busy && "is-hidden")}>{t("Enregistrer")}</span>
+              <span className={cx(!busy && "is-hidden")}>
+                <Busy />
+                {t("Vérification…")}
+              </span>
             </Button>
           </div>
         ) : null}
@@ -192,7 +279,7 @@ function ApiKeyRow(props: {
           </div>
         ) : null}
       </div>
-      {trailing ? <span className="mi-row mi-row--nowrap">{trailing}</span> : null}
+      {actions}
     </Row>
   );
 }

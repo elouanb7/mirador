@@ -513,6 +513,82 @@ fn the_app_lists_set_aside_workspaces_and_brings_them_back() {
 }
 
 #[test]
+fn the_app_renames_and_deletes_tags_everywhere() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("tags.db");
+    let candidate = |n: usize| Candidate {
+        key: format!("/w/app{n}").into(),
+        name: format!("app{n}"),
+        folders: vec![format!("/w/app{n}").into()],
+        ..Candidate::default()
+    };
+    Store::open(&db_path)
+        .unwrap()
+        .upsert_candidates(&[candidate(1), candidate(2)], 1)
+        .unwrap();
+    let changes = std::sync::Arc::new(AtomicUsize::new(0));
+    let counter = std::sync::Arc::clone(&changes);
+    let server = Server::bind(ServerConfig {
+        address: if cfg!(windows) {
+            format!("mirador-bridge-tags-{}", std::process::id())
+        } else {
+            dir.path().join("tags.sock").to_string_lossy().into_owned()
+        },
+        db_path,
+        detect: DetectConfig::default(),
+        on_change: Some(std::sync::Arc::new(move || {
+            counter.fetch_add(1, Ordering::SeqCst);
+        })),
+        probe_usage: false,
+    })
+    .unwrap();
+    let handle = server.handle();
+    let ids: Vec<i64> = handle
+        .all_workspaces()
+        .unwrap()
+        .iter()
+        .map(|w| w.id)
+        .collect();
+    handle
+        .set_workspace_tags(ids[0], vec!["Maison".into(), "Freelance".into()])
+        .unwrap();
+    handle
+        .set_workspace_tags(ids[1], vec!["maison".into()])
+        .unwrap();
+    let tags_of = |id: i64| {
+        handle
+            .snapshot()
+            .unwrap()
+            .workspaces
+            .into_iter()
+            .find(|w| w.id == id)
+            .unwrap()
+            .tags
+    };
+
+    let before = changes.load(Ordering::SeqCst);
+    assert_eq!(handle.rename_tag("maison", "Perso"), Ok(2));
+    assert!(changes.load(Ordering::SeqCst) > before, "the apps are told");
+    assert_eq!(tags_of(ids[0]), ["Perso", "Freelance"]);
+    assert_eq!(tags_of(ids[1]), ["Perso"]);
+
+    // An empty name is refused; a tag nobody carries changes nothing and tells nobody.
+    assert_eq!(
+        handle.rename_tag("Perso", "  "),
+        Err("Le nom ne peut pas être vide.".to_string())
+    );
+    let before = changes.load(Ordering::SeqCst);
+    assert_eq!(handle.rename_tag("Absent", "Autre"), Ok(0));
+    assert_eq!(handle.delete_tag("Absent"), Ok(0));
+    assert_eq!(changes.load(Ordering::SeqCst), before);
+
+    assert_eq!(handle.delete_tag("PERSO"), Ok(2));
+    assert!(changes.load(Ordering::SeqCst) > before, "the apps are told");
+    assert_eq!(tags_of(ids[0]), ["Freelance"]);
+    assert!(tags_of(ids[1]).is_empty());
+}
+
+#[test]
 fn a_one_off_session_leaves_unsorted_and_still_asks() {
     let dir = tempfile::tempdir().unwrap();
     let address = if cfg!(windows) {

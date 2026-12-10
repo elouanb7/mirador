@@ -24,6 +24,7 @@ mod session_names;
 mod status_rule;
 mod storage;
 mod system_accent;
+mod tags;
 mod task_progress;
 mod timeline;
 
@@ -48,6 +49,8 @@ pub use reply_suggestion::ReplySuggestionSettingView;
 pub use hosted::{HostedSessionView, TerminalDialogKind, TerminalDialogView};
 // « En cours » of a STATUS.md: the Tauri shell words its own view from it.
 pub use status_rule::{StatusRuleState, StatusRuleView, status_rule_at};
+// Tags: the Tauri shell lays the tag views out as JSON.
+pub use tags::{TagChoiceView, TagQueryView, TagView, TagWorkspaceView, tag_query};
 pub use task_progress::{FolderStatusView, TaskProgressView, TaskStepView, tasks_for_session};
 
 use mirador_core::answer::{self, Answer};
@@ -596,30 +599,6 @@ impl MiradorCore {
     /// going back to its old place.
     pub fn mark_workspaces_seen_open(&self, ids: Vec<i64>) -> Result<(), CoreError> {
         self.handle.mark_workspaces_seen_open(&ids).map_err(failed)
-    }
-
-    /// Replaces a workspace's tags: spaces trimmed, one spelling per tag (case and accents
-    /// aside), at most 8. Tagging a hidden workspace shows it again.
-    pub fn set_workspace_tags(&self, id: i64, tags: Vec<String>) -> Result<(), CoreError> {
-        self.handle.set_workspace_tags(id, tags).map_err(failed)
-    }
-
-    /// Every tag on a workspace not hidden, with how many carry it, by name.
-    pub fn workspace_tags(&self) -> Result<Vec<TagView>, CoreError> {
-        let workspaces: Vec<_> = self
-            .handle
-            .all_workspaces()
-            .map_err(failed)?
-            .into_iter()
-            .filter(|w| w.status != model::WorkspaceStatus::Ignored)
-            .collect();
-        Ok(mirador_core::tags::in_use(&workspaces)
-            .into_iter()
-            .map(|(name, count)| TagView {
-                name,
-                count: count as u32,
-            })
-            .collect())
     }
 
     /// « Ouvrir dans Cursor » on a workspace: its `.code-workspace`, else its first folder, in
@@ -1375,14 +1354,6 @@ pub struct IntegrationStatus {
     pub foreign_notifications: Vec<String>,
     /// One sentence: « Claude Code est connecté à Mirador. »…
     pub label: String,
-}
-
-/// A tag in use, for the filters and the tag menus.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
-pub struct TagView {
-    pub name: String,
-    /// Workspaces carrying it.
-    pub count: u32,
 }
 
 /// A « Toujours autorisé » rule.

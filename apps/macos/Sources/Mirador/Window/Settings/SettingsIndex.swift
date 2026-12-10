@@ -58,7 +58,7 @@ enum SettingsRowID: Hashable {
     case sidebarHideIdle
     case dockIcon, menuBarIcon, launchAtLogin, globalShortcut
     case notchHover, notchDelay, notchSound, notchCards, notchRaiseEditor
-    case workspacesShown, workspacesHidden
+    case workspacesShown, workspacesHidden, workspaceTags
     /// One workspace's row, shown or hidden.
     case workspace(Int64)
     case oneOffFolders, scratchFolder
@@ -190,6 +190,10 @@ enum SettingsIndex {
         anchor: .workspacesHidden, tab: .workspaces, title: tr("Workspaces masqués"),
         subtitle: tr("Un workspace affiché de nouveau reprend les sessions de ses dossiers"),
         keywords: [tr("afficher, rétablir")]) }
+    static var workspaceTags: SettingsEntry { SettingsEntry(
+        anchor: .workspaceTags, tab: .workspaces, title: tr("Tags des workspaces"),
+        subtitle: tr("Renommer un tag, le supprimer, l’ajouter à un workspace ou l’en retirer"),
+        keywords: [tr("tag, étiquettes, catégories, ranger, trier, filtrer, freelance, perso")]) }
     static var oneOffFolders: SettingsEntry { SettingsEntry(
         anchor: .oneOffFolders, tab: .workspaces, title: tr("Dossiers ponctuels"),
         subtitle: tr("Les sessions lancées dans ces dossiers quittent « Non classé » sans workspace"),
@@ -357,7 +361,7 @@ enum SettingsIndex {
         }
         let workspacesTab: [SettingsEntry] = [detectWorkspaces, pinWorkspace, hideWorkspace, hiddenWorkspaces]
             + workspaceEntries(workspaces, hidden: false) + workspaceEntries(setAside, hidden: true)
-            + [Self.oneOffFolders, scratchFolder] + oneOffFolders.map(oneOffFolderEntry)
+            + [workspaceTags, Self.oneOffFolders, scratchFolder] + oneOffFolders.map(oneOffFolderEntry)
         let firstTabs: [SettingsEntry] = [
             language, appearance, signalColor, glass, allowButtonStyle, sidebarHideIdle, dockIcon, menuBarIcon, launchAtLogin, globalShortcut,
             notchHover, notchDelay, notchSound, notchCards, notchRaiseEditor,

@@ -318,6 +318,13 @@ const SETTINGS: SettingsEntry[] = [
     anchor: { id: HIDDEN_WORKSPACES_ANCHOR },
   },
   {
+    tab: "workspaces",
+    title: tk("Tags"),
+    subtitle: tk("Renommer, supprimer, ajouter à un workspace"),
+    keywords: [tk("étiquettes"), tk("catégories"), tk("fusionner")],
+    anchor: { section: tk("Tags") },
+  },
+  {
     tab: "editors",
     title: tk("Éditeur des nouvelles sessions"),
     subtitle: tk("Un workspace déjà ouvert ailleurs garde son éditeur"),

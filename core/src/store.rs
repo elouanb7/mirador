@@ -447,6 +447,83 @@ impl Store {
         Ok(changed > 0)
     }
 
+    /// Renames the tag `from` to `to` (cleaned) on every workspace carrying it, the hidden ones
+    /// too, in one transaction (see [`crate::tags::rename`]): in its place, kept once where the
+    /// workspace had `to` already. The tag takes the new spelling everywhere, also on the
+    /// workspaces that carried `to` spelled otherwise (« perso » then reads « Perso »). Renaming
+    /// only the case or accents works. Returns how many workspaces changed. Does nothing (0)
+    /// when no workspace carries `from` or when `to` cleans to nothing: the server refuses an
+    /// empty name before.
+    pub fn rename_tag(&self, from: &str, to: &str) -> Result<usize> {
+        let (Some(from), Some(to)) = (crate::tags::clean(from), crate::tags::clean(to)) else {
+            return Ok(0);
+        };
+        self.rewrite_tags(|all| {
+            let in_use = all
+                .iter()
+                .flatten()
+                .any(|tag| crate::tags::same(tag, &from));
+            all.iter()
+                .map(|tags| {
+                    if in_use {
+                        crate::tags::rename(tags, &from, &to)
+                    } else {
+                        tags.clone()
+                    }
+                })
+                .collect()
+        })
+    }
+
+    /// Takes the tag `name` (any spelling) off every workspace, the hidden ones too, in one
+    /// transaction. Returns how many workspaces changed.
+    pub fn delete_tag(&self, name: &str) -> Result<usize> {
+        self.rewrite_tags(|all| {
+            all.iter()
+                .map(|tags| crate::tags::remove(tags, name))
+                .collect()
+        })
+    }
+
+    /// Every workspace's tags through `change` (given them all, in one order; returning the
+    /// new lists in that order), in one transaction. The status stays. How many changed.
+    fn rewrite_tags(
+        &self,
+        change: impl FnOnce(&[Vec<String>]) -> Vec<Vec<String>>,
+    ) -> Result<usize> {
+        let tx = self.conn.unchecked_transaction()?;
+        let (ids, before): (Vec<i64>, Vec<Vec<String>>) = {
+            let mut statement = tx.prepare("SELECT id, tags FROM workspaces ORDER BY id")?;
+            let rows = statement.query_map([], |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    parse_json_list::<String>(&row.get::<_, String>(1)?),
+                ))
+            })?;
+            rows.collect::<rusqlite::Result<Vec<_>>>()?
+                .into_iter()
+                .unzip()
+        };
+        let after = change(&before);
+        let now = crate::util::now_ms();
+        let mut changed = 0;
+        for ((id, old), new) in ids.iter().zip(&before).zip(after) {
+            if *old != new {
+                tx.execute(
+                    "UPDATE workspaces SET tags = ?2, updated_at = ?3 WHERE id = ?1",
+                    params![
+                        id,
+                        serde_json::to_string(&new).unwrap_or_else(|_| "[]".into()),
+                        now
+                    ],
+                )?;
+                changed += 1;
+            }
+        }
+        tx.commit()?;
+        Ok(changed)
+    }
+
     // Sessions
 
     /// The app a session runs in, once known: kept, never replaced. True when saved now.
@@ -1530,6 +1607,89 @@ mod tests {
         assert!(store.set_workspace_tags(id, &[]).unwrap());
         assert!(store.workspace(id).unwrap().unwrap().tags.is_empty());
         assert!(!store.set_workspace_tags(999, &tags).unwrap());
+    }
+
+    fn tagged_store(tags: &[&[&str]]) -> (Store, Vec<i64>) {
+        let store = Store::open_in_memory().unwrap();
+        let candidates: Vec<Candidate> = (0..tags.len())
+            .map(|n| candidate(&format!("/w/{n}"), &format!("w{n}")))
+            .collect();
+        store.upsert_candidates(&candidates, 1).unwrap();
+        let mut ids = Vec::new();
+        for (n, list) in tags.iter().enumerate() {
+            let id = store
+                .workspaces()
+                .unwrap()
+                .into_iter()
+                .find(|w| w.name == format!("w{n}"))
+                .unwrap()
+                .id;
+            let list: Vec<String> = list.iter().map(|t| t.to_string()).collect();
+            store.set_workspace_tags(id, &list).unwrap();
+            ids.push(id);
+        }
+        (store, ids)
+    }
+
+    fn tags_of(store: &Store, id: i64) -> Vec<String> {
+        store.workspace(id).unwrap().unwrap().tags
+    }
+
+    #[test]
+    fn a_tag_is_renamed_on_every_workspace() {
+        let (store, ids) = tagged_store(&[
+            &["Freelance", "Maison", "Client"],
+            &["maison"],
+            &["perso", "Maison"],
+            &["Perso"],
+            &[],
+        ]);
+        // A hidden workspace is renamed too, and stays hidden.
+        store
+            .set_workspace_status(ids[1], WorkspaceStatus::Ignored)
+            .unwrap();
+        assert_eq!(store.rename_tag("MAISON", " Chez  moi ").unwrap(), 3);
+        assert_eq!(tags_of(&store, ids[0]), ["Freelance", "Chez moi", "Client"]);
+        assert_eq!(tags_of(&store, ids[1]), ["Chez moi"]);
+        assert_eq!(
+            store.workspace(ids[1]).unwrap().unwrap().status,
+            WorkspaceStatus::Ignored
+        );
+        assert_eq!(tags_of(&store, ids[2]), ["perso", "Chez moi"]);
+        assert_eq!(tags_of(&store, ids[3]), ["Perso"]);
+
+        // Into a tag in use: kept once, and spelled as typed everywhere.
+        assert_eq!(store.rename_tag("chez moi", "Perso").unwrap(), 3);
+        assert_eq!(tags_of(&store, ids[0]), ["Freelance", "Perso", "Client"]);
+        assert_eq!(tags_of(&store, ids[1]), ["Perso"]);
+        assert_eq!(tags_of(&store, ids[2]), ["Perso"]);
+        assert_eq!(tags_of(&store, ids[3]), ["Perso"]);
+
+        // Only the case or accents.
+        assert_eq!(store.rename_tag("Perso", "PERSO").unwrap(), 4);
+        assert_eq!(tags_of(&store, ids[2]), ["PERSO"]);
+
+        // Nothing carries it, the same name again, or an empty name: nothing changes.
+        assert_eq!(store.rename_tag("Absent", "Freelance").unwrap(), 0);
+        assert_eq!(store.rename_tag("PERSO", "PERSO").unwrap(), 0);
+        assert_eq!(store.rename_tag("PERSO", "   ").unwrap(), 0);
+        assert_eq!(tags_of(&store, ids[3]), ["PERSO"]);
+    }
+
+    #[test]
+    fn a_tag_is_deleted_from_every_workspace() {
+        let (store, ids) = tagged_store(&[&["Été", "Freelance"], &["ete"], &["Freelance"]]);
+        assert_eq!(store.delete_tag(" ÉTÉ ").unwrap(), 2);
+        assert_eq!(tags_of(&store, ids[0]), ["Freelance"]);
+        assert!(tags_of(&store, ids[1]).is_empty());
+        // Still validated: only the tags change.
+        assert_eq!(
+            store.workspace(ids[1]).unwrap().unwrap().status,
+            WorkspaceStatus::Validated
+        );
+        assert_eq!(tags_of(&store, ids[2]), ["Freelance"]);
+        assert_eq!(store.delete_tag("Été").unwrap(), 0);
+        assert_eq!(store.delete_tag("").unwrap(), 0);
     }
 
     #[test]

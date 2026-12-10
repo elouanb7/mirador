@@ -494,7 +494,7 @@ struct CursorTab: View {
 // MARK: - Workspaces
 
 /// The workspaces shown (pin, hide) and the hidden ones (show again), each with its callsign in
-/// a sunken column, like the tables of « Vue d’ensemble ».
+/// a sunken column, like the tables of « Vue d’ensemble »; then the tags (WorkspaceTagsSection.swift).
 struct WorkspacesTab: View {
     let workspaces: [WorkspaceView]
     let setAside: [WorkspaceView]
@@ -548,6 +548,7 @@ struct WorkspacesTab: View {
                 HelpText(SettingsIndex.hiddenWorkspaces.subtitle.map { $0 + "." } ?? "")
             }
         }
+        WorkspaceTagsSection(workspaces: workspaces)
         if let oneOff {
             OneOffFoldersSection(settings: oneOff, scratchError: scratchError, actions: oneOffActions)
         }

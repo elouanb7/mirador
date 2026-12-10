@@ -15,7 +15,7 @@
   gap: 8px;
 }
 
-/* A key: name and purpose, its state, then the field to paste one. */
+/* A key: name and purpose, its state, then the editor to paste one. */
 .mi-key {
   display: flex;
   flex-direction: column;
@@ -32,20 +32,86 @@
 .mi-key-status.is-saved {
   color: var(--ink-2);
 }
-.mi-key-entry {
+/* At the right: the actions at rest and, while the editor is open, « Créer une clé ↗ » alone, in
+   the same cell; the hidden ones keep their room so the words keep their width. */
+.mi-key-actions {
+  flex: none;
+  display: grid;
+  justify-items: end;
+  align-items: start;
+}
+.mi-key-actions > * {
+  grid-area: 1 / 1;
+}
+.mi-key-actions .is-hidden,
+.mi-key-save .is-hidden {
+  visibility: hidden;
+}
+/* The field, the width of the words, then « Annuler » and « Enregistrer ». */
+.mi-key-editor {
   display: flex;
   align-items: center;
   gap: 8px;
+  margin-top: 4px;
 }
-.mi-field.mi-key-field {
+/* The look of « Rechercher » (.mi-settings-search) at the height of the buttons beside it. */
+.mi-key-field {
+  box-sizing: border-box;
   flex: 1 1 auto;
-  width: auto;
   min-width: 0;
-  max-width: 320px;
-  font-family: var(--font-mono);
+  height: var(--control-md);
+  padding: 0 10px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border-radius: var(--radius-md);
+  background: var(--control-fill);
+  color: var(--ink-3);
+  cursor: text;
 }
-.mi-field.mi-key-field:disabled {
-  opacity: 0.6;
+.mi-key-field:hover {
+  background: var(--control-fill-hover);
+}
+.mi-key-field:focus-within {
+  background: var(--card);
+  box-shadow:
+    0 0 0 1px var(--focus-ring),
+    0 0 0 4px var(--run-soft);
+}
+.mi-key-field input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  padding: 0;
+  outline: none;
+  background: transparent;
+  font: 13px/18px var(--font-sans);
+  color: var(--ink);
+}
+.mi-key-field input::placeholder {
+  color: var(--ink-3);
+}
+.mi-key-field.is-busy {
+  cursor: default;
+  background: var(--control-fill);
+}
+.mi-key-field.is-busy > * {
+  opacity: 0.5;
+}
+/* « Enregistrer » and « Vérification… » in the same cell: the button keeps its width. */
+.mi-root .mi-key-save {
+  display: inline-grid;
+  place-items: center;
+}
+.mi-key-save > span {
+  grid-area: 1 / 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.mi-key-save .mi-busy {
+  border-color: color-mix(in srgb, var(--on-run) 35%, transparent);
+  border-top-color: var(--on-run);
 }
 
 /* An engine of « Dictée » : a round mark (one engine at a time), its name and what it sends. */

@@ -70,6 +70,19 @@ struct MainWindowView<Model: WindowModel>: View {
         }
         // « Renommer… » and « Épingler » on every row of a session, the chat's too.
         .environment(\.sessionNaming, sessionNaming)
+        // « Tags » in Réglages › Workspaces.
+        .environment(\.tagSettings, tagSettings)
+    }
+
+    /// The core renames or deletes a tag everywhere; a refused name shows under its field.
+    private var tagSettings: TagSettingsActions {
+        let tagModel = model as? any TagModel
+        return TagSettingsActions(
+            tags: model.workspaceTags,
+            setTags: { id, tags in model.setWorkspaceTags(id, tags) },
+            rename: { name, newName in tagModel?.renameTag(name, to: newName) },
+            delete: { name in tagModel?.deleteTag(name) }
+        )
     }
 
     /// The core writes the name as Claude Code does; its refusal shows as a toast (`lastError`).
@@ -299,7 +312,7 @@ struct MainWindowView<Model: WindowModel>: View {
             setPinned: { id, pinned in withAnimation(.easeOut(duration: 0.2)) { model.setWorkspacePinned(id, pinned) } },
             hide: { hideWorkspace($0) },
             setTags: { id, tags in model.setWorkspaceTags(id, tags) },
-            allTags: model.workspaceTags.map(\.name)
+            tags: model.workspaceTags
         )
     }
 

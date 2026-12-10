@@ -54,11 +54,12 @@ import {
   type SettingsAnchor,
   type SettingsEntry,
 } from "./SettingsSearch";
-import { ApiKeysSection } from "./settings/ApiKeysSection";
+import { ApiKeysSection, type ApiKeyEditRequest } from "./settings/ApiKeysSection";
 import { DictationSection, KeyButton } from "./settings/DictationSection";
 import { HostedSessionsSection } from "./settings/HostedSessionsSection";
 import { StatusRuleSection } from "./settings/StatusRuleSection";
 import { StorageSection } from "./settings/StorageSection";
+import { TagsSection } from "./settings/TagsSection";
 import { useKeysAndDictation } from "./settings/useKeysAndDictation";
 
 export type SettingsTab =
@@ -124,10 +125,15 @@ export function SettingsPage(props: {
   const [oneOff, setOneOff] = useState<OneOffSettingsView | null>(null);
   const [replySuggestion, setReplySuggestion] = useState<ReplySuggestionSettingView | null>(null);
   const { keys, dictation, reload: reloadKeys } = useKeysAndDictation(state);
+  /** « Clés API » : the key a jump leads to, whose editor opens when it has no key. */
+  const [keyEditRequest, setKeyEditRequest] = useState<ApiKeyEditRequest | null>(null);
+  const keyEditSerial = useRef(0);
 
   const pick = (next: SettingsTab) => {
     setTab(next);
     localStorage.setItem(TAB_KEY, next);
+    // Handled once: coming back to the tab later does not open the editor again.
+    setKeyEditRequest(null);
   };
   useEffect(() => {
     if (props.target) pick(props.target.tab);
@@ -162,6 +168,9 @@ export function SettingsPage(props: {
     searchField.current?.blur();
     pick(entry.tab);
     setJump((current) => ({ anchor: entry.anchor, serial: (current?.serial ?? 0) + 1 }));
+    const anchor = entry.anchor;
+    const key = "id" in anchor ? keys?.find((view) => apiKeyAnchor(view.kind) === anchor.id) : undefined;
+    if (key) setKeyEditRequest({ kind: key.kind, serial: ++keyEditSerial.current });
   };
   const selectTab = (next: SettingsTab) => {
     search("");
@@ -254,18 +263,21 @@ export function SettingsPage(props: {
   let content;
   if (tab === "workspaces") {
     content = (
-      <WorkspacesSection
-        workspaces={state.workspaces}
-        hidden={hidden}
-        detecting={props.detecting}
-        onDetect={props.onDetect}
-        onPin={(id, pinned) => run(api.pinWorkspace(id, pinned))}
-        onHide={(id) => run(api.ignoreWorkspace(id))}
-        onShow={(id) => run(api.restoreWorkspace(id))}
-        oneOff={oneOff}
-        onRemoveOneOff={(path) => run(api.removeOneOffFolder(path))}
-        onSetScratch={(path) => api.setScratchFolder(path).finally(reload)}
-      />
+      <>
+        <WorkspacesSection
+          workspaces={state.workspaces}
+          hidden={hidden}
+          detecting={props.detecting}
+          onDetect={props.onDetect}
+          onPin={(id, pinned) => run(api.pinWorkspace(id, pinned))}
+          onHide={(id) => run(api.ignoreWorkspace(id))}
+          onShow={(id) => run(api.restoreWorkspace(id))}
+          oneOff={oneOff}
+          onRemoveOneOff={(path) => run(api.removeOneOffFolder(path))}
+          onSetScratch={(path) => api.setScratchFolder(path).finally(reload)}
+        />
+        <TagsSection state={state} onConfirm={props.onConfirm} onError={props.onError} />
+      </>
     );
   } else if (!settings) {
     content = (
@@ -319,7 +331,9 @@ export function SettingsPage(props: {
       </>
     );
   } else if (tab === "keys") {
-    content = <ApiKeysSection keys={keys} onConfirm={props.onConfirm} onChanged={reloadKeys} />;
+    content = (
+      <ApiKeysSection keys={keys} editRequest={keyEditRequest} onConfirm={props.onConfirm} onChanged={reloadKeys} />
+    );
   } else if (tab === "picker") {
     content = (
       <>

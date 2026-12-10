@@ -72,6 +72,10 @@ textarea,
   gap: 4px;
   color: var(--danger);
 }
+/* Under a row's words as well, where `.mi-root .mi-group-sub` sets ink-3. */
+.mi-root .mi-group-sub.mi-error {
+  color: var(--danger);
+}
 .mi-row--nowrap {
   flex-wrap: nowrap;
   flex: none;
