@@ -107,9 +107,7 @@ export function SetupScreen(props: {
           </ul>
         </div>
 
-        {statusRule ? (
-          <StatusRuleSetupStep rule={statusRule} error={statusRuleError} onInstall={installRules} />
-        ) : null}
+        {statusRule ? <StatusRuleSetupStep rule={statusRule} error={statusRuleError} onInstall={installRules} /> : null}
 
         <p className="mi-welcome-note">
           {t("Les sessions lancées dans un terminal ou un IDE JetBrains sont reconnues aussi.")}
