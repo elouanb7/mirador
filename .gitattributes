@@ -1,0 +1,11 @@
+# Text files keep LF line endings on every system: on Windows, Git would otherwise check them out
+# with CRLF, and Prettier, the token check and the tests that compare text would see every line
+# changed.
+* text=auto eol=lf
+
+*.png binary
+*.webp binary
+*.jpg binary
+*.icns binary
+*.ico binary
+*.car binary

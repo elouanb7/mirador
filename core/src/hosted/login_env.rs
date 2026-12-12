@@ -44,9 +44,19 @@ fn read() -> Vec<(String, String)> {
 
 /// The shell's environment, `None` when it fails or takes too long.
 fn from_shell(shell: &str) -> Option<Vec<(String, String)>> {
-    let script = format!("printf '%s' {MARKER}; /usr/bin/env -0; printf '%s' {MARKER}");
-    let mut child = Command::new(shell)
-        .args(["-l", "-i", "-c", &script])
+    let mut command = Command::new(shell);
+    command.args(["-l", "-i", "-c", &dump_script()]);
+    dump(command)
+}
+
+/// Prints the environment between the two markers.
+fn dump_script() -> String {
+    format!("printf '%s' {MARKER}; /usr/bin/env -0; printf '%s' {MARKER}")
+}
+
+/// Runs `command` (a shell running `dump_script`) and reads what it prints.
+fn dump(mut command: Command) -> Option<Vec<(String, String)>> {
+    let mut child = command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -107,11 +117,16 @@ mod tests {
         assert_eq!(parse_dump(format!("{MARKER}{MARKER}").as_bytes()), None);
     }
 
-    /// The shell of this machine, without Claude: `/bin/sh` (no start files to wait for).
+    /// A real shell, without its start files: they belong to the machine (a CI runner's
+    /// login shell came back without `PATH`), the test checks the markers and the reading.
     #[cfg(unix)]
     #[test]
     fn a_shell_gives_its_environment() {
-        let vars = from_shell("/bin/sh").expect("environment");
-        assert!(vars.iter().any(|(k, _)| k == "PATH"));
+        let mut command = Command::new("/bin/sh");
+        command
+            .args(["-c", &dump_script()])
+            .env("MIRADOR_TEST_VAR", "a b");
+        let vars = dump(command).expect("environment");
+        assert!(vars.contains(&("MIRADOR_TEST_VAR".to_string(), "a b".to_string())));
     }
 }
