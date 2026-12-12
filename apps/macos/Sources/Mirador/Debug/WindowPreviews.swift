@@ -1307,6 +1307,24 @@ struct WindowSample {
         state: .idle, label: "Au repos", lastLine: "Aucune session ouverte.", workspaceStatus: .suggested
     )
 
+    /// A long list for the pages of Réglages › Workspaces: 24 workspaces, two pinned.
+    static let manyWorkspaces: [WorkspaceView] = {
+        let names = [
+            "Portail client", "Bornes interactives", "Commissions", "Gestion de flotte", "Refonte du site",
+            "Référencement", "Recettes", "Application mobile", "API publique", "Back-office", "Catalogue",
+            "Facturation", "Newsletter", "Paiements", "Planning", "Réservations", "Statistiques", "Support",
+            "Tableau de bord", "Traductions", "Vitrine", "Wiki interne", "Zones de livraison", "Mirador",
+        ]
+        return names.enumerated().map { index, name in
+            let folder = name.lowercased().folding(options: .diacriticInsensitive, locale: nil)
+                .replacingOccurrences(of: " ", with: "-")
+            return workspace(
+                Int64(100 + index), name, index % 3 == 0 ? "Atelier Nord" : nil, folder,
+                state: .idle, label: "Au repos", lastLine: "Aucune session ouverte.",
+                pinned: name == "Mirador" || name == "Portail client")
+        }
+    }()
+
     /// « Écartés » in Réglages.
     static let setAside = [
         workspace(
@@ -1916,6 +1934,18 @@ extension WindowPreviews {
                 settings: SampleSettingsModel.settings(historyDays: 14),
                 integration: SampleSettingsModel.plain.integration, rules: []))
 
+        // « Workspaces » with a long list: ten a page, « 1–10 sur 24 ‹ › » in the header; then a
+        // search result on the third page, which that page shows lit up.
+        var paged = SettingsSamples.state
+        paged.tab = .workspaces
+        try writeSettings(
+            "window-settings-workspaces-paged-\(suffix).png", state: paged, height: 1320, data: data, scheme: scheme,
+            to: directory, workspaces: WindowSample.manyWorkspaces)
+        paged.highlight = .workspace(WindowSample.manyWorkspaces[22].id)
+        try writeSettings(
+            "window-settings-workspaces-paged-lit-\(suffix).png", state: paged, height: 900, data: data, scheme: scheme,
+            to: directory, workspaces: WindowSample.manyWorkspaces)
+
         // « Enregistrer la clé » on ElevenLabs Scribe: its key lit up in Clés API, its editor open.
         if scheme == .light {
             var dictationKey = SettingsSamples.state
@@ -1929,13 +1959,14 @@ extension WindowPreviews {
     @MainActor
     private static func writeSettings(
         _ name: String, state: SettingsPreviewState, height: CGFloat, width: CGFloat = 1180,
-        data: WindowSample, scheme: ColorScheme, to directory: URL, model: SampleSettingsModel = .plain
+        data: WindowSample, scheme: ColorScheme, to directory: URL, model: SampleSettingsModel = .plain,
+        workspaces: [WorkspaceView]? = nil
     ) throws {
         try write(name, scheme: scheme, to: directory) {
             WindowReplica(data: data, selection: .settings, title: "Réglages", width: width, height: height) {
                 SettingsPage(
                     model: model,
-                    workspaces: data.workspaces + [WindowSample.suggested],
+                    workspaces: workspaces ?? data.workspaces + [WindowSample.suggested],
                     setAside: WindowSample.setAside,
                     onValidate: { _ in },
                     onIgnore: { _ in },

@@ -770,9 +770,10 @@ function anchorElement(body: HTMLElement, anchor: SettingsAnchor): HTMLElement |
  * Scrolls the result's row to the middle and lights it up a moment: a row in `run-soft`, a list
  * with a `run-soft` halo (as a card that waits gets its `signal-soft` one).
  */
-export function revealAnchor(body: HTMLElement, anchor: SettingsAnchor): void {
+/** Scrolls to the anchor and lights it up; false when it is not on screen (yet). */
+export function revealAnchor(body: HTMLElement, anchor: SettingsAnchor): boolean {
   const target = anchorElement(body, anchor);
-  if (!target) return;
+  if (!target) return false;
   const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   target.scrollIntoView({ block: "center", behavior: reduce ? "auto" : "smooth" });
   const isRow = target.classList.contains("mi-group-row");
@@ -783,4 +784,5 @@ export function revealAnchor(body: HTMLElement, anchor: SettingsAnchor): void {
   void lit.offsetWidth;
   lit.classList.add(className);
   lit.addEventListener("animationend", () => lit.classList.remove(className), { once: true });
+  return true;
 }

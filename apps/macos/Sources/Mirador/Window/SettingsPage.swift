@@ -418,7 +418,10 @@ private struct SettingsContent: View {
                         scratchError = model.setScratchFolder(path)
                         oneOff = model.oneOffSettings()
                     }
-                )
+                ),
+                // The previews light a row without a search: its page is shown all the same.
+                revealing: jump?.anchor ?? highlight,
+                revealID: jump?.id
             )
         } else if let model, let settings = model.settings {
             let onChange: (SettingsView) -> Void = { model.updateSettings($0) }

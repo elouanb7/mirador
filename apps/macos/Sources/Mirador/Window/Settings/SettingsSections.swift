@@ -604,6 +604,8 @@ struct CursorTab: View {
 
 /// The workspaces shown (pin, hide) and the hidden ones (show again), each with its callsign in
 /// a sunken column, like the tables of « Vue d’ensemble »; then the tags (WorkspaceTagsSection.swift).
+/// Both lists go by pages of `pageSize`, « 1–10 sur 43 ‹ › » in their header: a long list no
+/// longer pushes « Masqués » and the tags out of reach.
 struct WorkspacesTab: View {
     let workspaces: [WorkspaceView]
     let setAside: [WorkspaceView]
@@ -617,17 +619,30 @@ struct WorkspacesTab: View {
     /// Why the last folder for « Sans workspace » was refused.
     var scratchError: String?
     var oneOffActions = OneOffSettingsActions()
+    /// The row a search result is bringing into view, and that search (a new one for the same
+    /// row turns the page again): a workspace's page is shown first.
+    var revealing: SettingsRowID?
+    var revealID: UUID?
+
+    /// Rows a page: ten fit a laptop's window with the header.
+    static let pageSize: UInt32 = 10
+    @State private var pages = ListPages()
 
     var body: some View {
+        let shown = pages.slice(sortedWorkspaces, list: Self.shownList, size: Self.pageSize)
+        let hidden = pages.slice(setAside, list: Self.hiddenList, size: Self.pageSize)
         ControlSection(title: tr("Affichés"), count: workspaces.isEmpty ? nil : workspaces.count) {
-            SettingsDetectButton(isDetecting: isDetecting, action: onDetect)
+            HStack(spacing: Theme.Space.s3) {
+                pageControl(shown.slice, list: Self.shownList)
+                SettingsDetectButton(isDetecting: isDetecting, action: onDetect)
+            }
         } content: {
             VStack(alignment: .leading, spacing: Theme.Space.s3) {
                 SettingsPanel {
                     if workspaces.isEmpty {
                         SettingsPanelNote(text: tr("Aucun workspace détecté. Une nouvelle détection peut en trouver."))
                     } else {
-                        ForEach(sortedWorkspaces, id: \.id) { workspace in
+                        ForEach(shown.items, id: \.id) { workspace in
                             workspaceRow(workspace)
                                 .settingsAnchor(.workspace(workspace.id))
                         }
@@ -637,13 +652,17 @@ struct WorkspacesTab: View {
                 HelpText(tr("Mirador lit les dossiers récents de Cursor et de Claude Code, et les fichiers .code-workspace. Un workspace épinglé reste en tête de la barre latérale ; un workspace masqué disparaît des listes et ses sessions vont au workspace qui le contient."))
             }
         }
+        .onAppear { showPage(of: revealing) }
+        .onChange(of: revealID) { showPage(of: revealing) }
         ControlSection(title: tr("Masqués"), count: setAside.isEmpty ? nil : setAside.count) {
+            pageControl(hidden.slice, list: Self.hiddenList)
+        } content: {
             VStack(alignment: .leading, spacing: Theme.Space.s3) {
                 SettingsPanel {
                     if setAside.isEmpty {
                         SettingsPanelNote(text: tr("Aucun workspace masqué."))
                     } else {
-                        ForEach(setAside, id: \.id) { workspace in
+                        ForEach(hidden.items, id: \.id) { workspace in
                             WorkspaceSettingsRow(workspace: workspace) {
                                 Button(tr("Afficher")) { onRestore(workspace.id) }
                                     .buttonStyle(.window(.secondary, size: .sm))
@@ -660,6 +679,26 @@ struct WorkspacesTab: View {
         WorkspaceTagsSection(workspaces: workspaces)
         if let oneOff {
             OneOffFoldersSection(settings: oneOff, scratchError: scratchError, actions: oneOffActions)
+        }
+    }
+
+    private static let shownList = "shown"
+    private static let hiddenList = "hidden"
+
+    private func pageControl(_ slice: PageSlice, list: String) -> some View {
+        PageControl(slice: slice) { page in
+            withAnimation(.easeOut(duration: 0.15)) { pages.show(page, of: list) }
+        }
+    }
+
+    /// The page that holds the workspace a search result points at.
+    private func showPage(of anchor: SettingsRowID?) {
+        guard case .workspace(let id) = anchor else { return }
+        let size = Int(Self.pageSize)
+        if let index = sortedWorkspaces.firstIndex(where: { $0.id == id }) {
+            pages.show(index / size, of: Self.shownList)
+        } else if let index = setAside.firstIndex(where: { $0.id == id }) {
+            pages.show(index / size, of: Self.hiddenList)
         }
     }
 

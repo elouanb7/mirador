@@ -33,6 +33,7 @@ import { Check } from "../components/Check";
 import { cx } from "../components/cx";
 import { DefaultEditorRow, EditorRows, followedEditors, useEditors, withDefault } from "../components/Editors";
 import { Icon } from "../components/Icon";
+import { Pager, usePaged } from "../components/Pager";
 import { Segmented } from "../components/Segmented";
 import { StateGlyph } from "../components/StatusBadge";
 import { Toggle } from "../components/Toggle";
@@ -187,11 +188,17 @@ export function SettingsPage(props: {
   /** « Enregistrer la clé » elsewhere: « Clés API », that key's row lit up. */
   const openKey = (kind: ApiKeyKind) => openResult({ tab: "keys", title: "", anchor: { id: apiKeyAnchor(kind) } });
 
+  // A row on another page of its list shows up once the core cut that page: tried again for a
+  // moment, on each frame.
   useEffect(() => {
     if (!jump) return undefined;
-    const frame = window.requestAnimationFrame(() => {
-      if (body.current) revealAnchor(body.current, jump.anchor);
-    });
+    let frame = 0;
+    let tries = 0;
+    const attempt = () => {
+      const found = body.current ? revealAnchor(body.current, jump.anchor) : false;
+      if (!found && ++tries < REVEAL_TRIES) frame = window.requestAnimationFrame(attempt);
+    };
+    frame = window.requestAnimationFrame(attempt);
     return () => window.cancelAnimationFrame(frame);
   }, [jump]);
 
@@ -287,6 +294,7 @@ export function SettingsPage(props: {
           oneOff={oneOff}
           onRemoveOneOff={(path) => run(api.removeOneOffFolder(path))}
           onSetScratch={(path) => api.setScratchFolder(path).finally(reload)}
+          revealing={jump}
         />
         <TagsSection state={state} onConfirm={props.onConfirm} onError={props.onError} />
       </>
@@ -1052,6 +1060,11 @@ function ReplySuggestionSection(props: {
 
 // MARK: - Workspaces
 
+/** Rows a page in the lists of workspaces: ten fit the window with the header. */
+const WORKSPACES_PER_PAGE = 10;
+/** Frames a search result may wait for its row (a page the core is still cutting). */
+const REVEAL_TRIES = 30;
+
 function WorkspacesSection(props: {
   workspaces: WorkspaceView[];
   hidden: WorkspaceView[];
@@ -1065,20 +1078,45 @@ function WorkspacesSection(props: {
   onRemoveOneOff: (path: string) => void;
   /** The folder of « Sans workspace »; null for the default one. Rejects with the reason. */
   onSetScratch: (path: string | null) => Promise<void>;
+  /** The search result being shown: a workspace's page comes first. */
+  revealing: { anchor: SettingsAnchor; serial: number } | null;
 }) {
   // Pinned first, then by name.
   const sorted = [...props.workspaces].sort((a, b) =>
     a.pinned !== b.pinned ? (a.pinned ? -1 : 1) : compareNames(a.name, b.name),
   );
+  // By pages: a long list no longer pushes « Masqués » and the folders out of reach.
+  const shown = usePaged("settings.workspaces", sorted, WORKSPACES_PER_PAGE);
+  const hidden = usePaged("settings.hiddenWorkspaces", props.hidden, WORKSPACES_PER_PAGE);
+  const { revealing } = props;
+  const showShown = shown.show;
+  const showHidden = hidden.show;
+  useEffect(() => {
+    if (!revealing || !("id" in revealing.anchor)) return;
+    const id = revealing.anchor.id;
+    const inShown = sorted.findIndex((workspace) => workspaceAnchor(workspace.id) === id);
+    const inHidden = props.hidden.findIndex((workspace) => workspaceAnchor(workspace.id) === id);
+    if (inShown >= 0) showShown(Math.floor(inShown / WORKSPACES_PER_PAGE));
+    else if (inHidden >= 0) showHidden(Math.floor(inHidden / WORKSPACES_PER_PAGE));
+    // Only a new search turns the page: the lists changing under it do not.
+  }, [revealing]);
   return (
-    <Section title={t("Workspaces")} trailing={<DetectButton detecting={props.detecting} onClick={props.onDetect} />}>
+    <Section
+      title={t("Workspaces")}
+      trailing={
+        <span className="mi-row mi-row--nowrap">
+          <Pager paged={shown} label={t("Pages des workspaces")} />
+          <DetectButton detecting={props.detecting} onClick={props.onDetect} />
+        </span>
+      }
+    >
       <Group>
         {sorted.length === 0 ? (
           <Row>
             <div className="mi-group-sub">{t("Aucun workspace détecté. Une nouvelle détection peut en trouver.")}</div>
           </Row>
         ) : (
-          sorted.map((workspace) => (
+          shown.items.map((workspace) => (
             <Row key={workspace.id} anchor={workspaceAnchor(workspace.id)}>
               <RowText title={workspace.name} subtitle={workspace.reposLabel} />
               <span className="mi-row mi-row--nowrap">
@@ -1107,9 +1145,12 @@ function WorkspacesSection(props: {
       {props.hidden.length > 0 ? (
         <>
           <div className="mi-rule-group" data-settings-anchor={HIDDEN_WORKSPACES_ANCHOR}>
-            <h3 className="mi-subsection-title">{t("Masqués")}</h3>
+            <div className="mi-subsection-head">
+              <h3 className="mi-subsection-title">{t("Masqués")}</h3>
+              <Pager paged={hidden} label={t("Pages des workspaces masqués")} />
+            </div>
             <Group>
-              {props.hidden.map((workspace) => (
+              {hidden.items.map((workspace) => (
                 <Row key={workspace.id} anchor={workspaceAnchor(workspace.id)}>
                   <RowText title={workspace.name} subtitle={workspace.reposLabel} />
                   <Button size="sm" variant="secondary" onClick={() => props.onShow(workspace.id)}>

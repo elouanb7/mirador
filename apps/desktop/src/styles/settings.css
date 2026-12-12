@@ -397,3 +397,11 @@
 .mi-root .mi-rules-added {
   color: var(--ink-2);
 }
+
+/* « Masqués » in Réglages › Workspaces: the title, its pages at the right. */
+.mi-subsection-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}

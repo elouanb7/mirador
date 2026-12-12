@@ -911,6 +911,7 @@
   "Pages des sessions": "Session pages",
   "Pages des sessions non classées": "Unsorted session pages",
   "Pages des workspaces": "Workspace pages",
+  "Pages des workspaces masqués": "Hidden workspace pages",
   "Pages et images déjà affichées ; il se reconstruit tout seul": "Pages and images already shown; it rebuilds itself",
   "Par défaut": "Default",
   "Par l'API Anthropic, avec la clé enregistrée : la demande et la liste des workspaces partent chez Anthropic. Présélection quand il rejoint les mots-clés ou Jev.": "Through the Anthropic API, with the saved key: the request and the list of workspaces are sent to Anthropic. Preselected when it agrees with the keywords or Jev.",

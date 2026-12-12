@@ -19,6 +19,8 @@ export interface Paged<T> {
   next: () => void;
   /** Back to the first page (a filter changed). */
   first: () => void;
+  /** A given page, from 0 (the one holding a search result). */
+  show: (page: number) => void;
 }
 
 /** The core's answers, by « total/size/page »: the same question is asked once. */
@@ -79,6 +81,7 @@ export function usePaged<T>(key: string, all: T[], perPage: number): Paged<T> {
     previous: () => go((slice?.page ?? page) - 1),
     next: () => go((slice?.page ?? page) + 1),
     first: () => go(0),
+    show: go,
   };
 }
 
