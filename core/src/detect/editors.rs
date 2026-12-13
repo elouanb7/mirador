@@ -137,15 +137,23 @@ fn file_uri_to_path(uri: &str) -> Option<PathBuf> {
 mod tests {
     use super::*;
 
+    /// The editor writes Windows folders as `file:///c%3A/…`: a URI without a drive letter is
+    /// no path there.
+    #[cfg(windows)]
+    const HOME_URI: &str = "file:///c%3A/Users/me";
+    #[cfg(not(windows))]
+    const HOME_URI: &str = "file:///Users/me";
+
     #[test]
     fn parses_folders_workspaces_and_skips_the_rest() {
         let json = r#"{"entries": [
-            {"folderUri": "file:///Users/me/Code/app%20one"},
-            {"workspace": {"id": "x", "configPath": "file:///Users/me/Code/w.code-workspace"}, "label": "W"},
-            {"fileUri": "file:///Users/me/notes.md"},
+            {"folderUri": "{home}/Code/app%20one"},
+            {"workspace": {"id": "x", "configPath": "{home}/Code/w.code-workspace"}, "label": "W"},
+            {"fileUri": "{home}/notes.md"},
             {"folderUri": "vscode-remote://ssh-remote+host/srv/app"}
-        ]}"#;
-        let parsed = parse_recents(json);
+        ]}"#
+        .replace("{home}", HOME_URI);
+        let parsed = parse_recents(&json);
         assert_eq!(parsed.len(), 2);
         assert_eq!(parsed[0].0, SightingKind::Folder);
         assert!(parsed[0].1.ends_with("app one"));
