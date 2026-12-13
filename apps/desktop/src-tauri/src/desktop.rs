@@ -305,7 +305,7 @@ fn show_editors(mirador: &Mirador) {
 
 fn apply_settings(app: &AppHandle, mirador: &Mirador, settings: &views::SettingsView) {
     // Each lock is taken alone, never inside another: the tray's click handler reads `applied`.
-    let (appearance_changed, shortcut_changed, login_changed) = {
+    let (appearance_changed, shortcut_changed, login_changed, language_changed) = {
         let mut applied = mirador.applied.lock().unwrap_or_else(|e| e.into_inner());
         let appearance = applied.appearance != Some(settings.appearance);
         let shortcut = applied.shortcut.as_deref() != Some(settings.global_shortcut.as_str());
@@ -317,8 +317,15 @@ fn apply_settings(app: &AppHandle, mirador: &Mirador, settings: &views::Settings
         applied.language = Some(i18n::current());
         // An error is written again in the new language.
         let rewrite = language && applied.shortcut_error.is_some();
-        (appearance, shortcut || rewrite, login)
+        (appearance, shortcut || rewrite, login, language)
     };
+
+    if language_changed {
+        // Its title is read by screen readers: in the language of the moment.
+        if let Some(float) = app.get_webview_window(FLOAT) {
+            let _ = float.set_title(tr!("Mirador · demandes"));
+        }
+    }
 
     if appearance_changed {
         let theme = match settings.appearance {

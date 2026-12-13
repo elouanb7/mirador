@@ -174,8 +174,8 @@ struct Shared {
 struct UsageProbe {
     /// Milliseconds; `None`: to ask at the next round.
     asked_at: Option<i64>,
-    /// Why the last attempt gave nothing, in words for the interface.
-    error: Option<String>,
+    /// Why the last attempt gave nothing; worded when shown, in the language of the moment.
+    error: Option<usage_probe::ProbeError>,
 }
 
 /// Each workspace's editor and each session's app ([`ServerHandle::editor_map`]).
@@ -982,7 +982,10 @@ impl ServerHandle {
     /// Why the last request to Claude Code for the usage limits gave nothing; `None` when it
     /// worked or was not made.
     pub fn usage_probe_error(&self) -> Option<String> {
-        lock(&self.shared.usage_probe).error.clone()
+        lock(&self.shared.usage_probe)
+            .error
+            .as_ref()
+            .map(ToString::to_string)
     }
 
     /// The chat's list: the sessions of the last 7 days, most recent first.
@@ -1403,7 +1406,7 @@ impl Shared {
                 false
             }
         };
-        let error = result.err().map(|error| error.to_string());
+        let error = result.err();
         {
             let mut probe = lock(&self.usage_probe);
             changed |= probe.error != error;

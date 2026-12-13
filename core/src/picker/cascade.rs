@@ -509,10 +509,9 @@ impl PickerService {
                 _ => continue,
             };
             let report = match result {
-                StepOutcome::Failed(StepError::KeyRefused) => Some(Some(tr!(
-                    "Clé refusée par {0} au dernier choix du projet.",
-                    provider.name()
-                ))),
+                StepOutcome::Failed(StepError::KeyRefused) => {
+                    Some(Some(crate::api_keys::KeyError::RefusedForProject))
+                }
                 StepOutcome::Answered { .. } => Some(None),
                 _ => None,
             };

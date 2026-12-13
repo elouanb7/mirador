@@ -15,8 +15,8 @@ use serde::{Deserialize, Serialize};
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::fmt::Display;
-use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::{Mutex, OnceLock};
 
 /// Stands in for the system's language when set (`fr`, `en`): the tests set it to French, the
 /// language they are written in (`.cargo/config.toml`), and screenshots to the one they show. A
@@ -98,12 +98,53 @@ pub fn resolve(choice: Option<Language>, preferred: &[String]) -> Language {
         .unwrap_or(Language::En)
 }
 
-/// The system's preferred languages, the most preferred first; [`LANGUAGE_ENV`] instead when
-/// set.
+/// The system's preferred languages, the most preferred first: [`LANGUAGE_ENV`] when set, else
+/// the ones the app gave ([`set_system_languages`]), else the system's call.
 pub fn system_languages() -> Vec<String> {
-    match std::env::var(LANGUAGE_ENV) {
-        Ok(code) if !code.trim().is_empty() => vec![code.trim().to_string()],
-        _ => sys_locale::get_locales().collect(),
+    let given = SYSTEM_LANGUAGES
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone();
+    pick_system_languages(std::env::var(LANGUAGE_ENV).ok(), given, || {
+        sys_locale::get_locales().collect()
+    })
+}
+
+/// The system's languages as the app reads them, the most preferred first. On the Mac, the
+/// system's call returns the app's own languages, and the Mac app writes the language chosen in
+/// Mirador there (for what macOS draws for it): back on « Système », the core would still read
+/// that language instead of the Mac's.
+///
+/// On « Système » (or before the setting is applied), the language follows at once: the Mac's
+/// changed while Mirador runs. Returns whether the interface's language changed.
+pub fn set_system_languages(languages: Vec<String>) -> bool {
+    *SYSTEM_LANGUAGES
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(languages);
+    let chosen = Language::from_index(CHOICE.load(Ordering::Relaxed));
+    chosen.is_none() && set_current(resolve(None, &system_languages()))
+}
+
+/// The « Langue » setting last applied: a language's index; [`UNSET`] for « Système » or
+/// before it is applied.
+static CHOICE: AtomicU8 = AtomicU8::new(UNSET);
+
+static SYSTEM_LANGUAGES: Mutex<Option<Vec<String>>> = Mutex::new(None);
+
+fn pick_system_languages(
+    env: Option<String>,
+    given: Option<Vec<String>>,
+    system: impl FnOnce() -> Vec<String>,
+) -> Vec<String> {
+    if let Some(code) = env
+        .map(|code| code.trim().to_string())
+        .filter(|c| !c.is_empty())
+    {
+        return vec![code];
+    }
+    match given {
+        Some(languages) if !languages.is_empty() => languages,
+        _ => system(),
     }
 }
 
@@ -143,6 +184,7 @@ pub fn with_language<T>(language: Language, f: impl FnOnce() -> T) -> T {
 
 /// Applies a « Langue » setting (`None`: the system's). Returns whether the language changed.
 pub fn apply(choice: Option<Language>) -> bool {
+    CHOICE.store(choice.map_or(UNSET, Language::index), Ordering::Relaxed);
     set_current(resolve(choice, &system_languages()))
 }
 
@@ -312,6 +354,31 @@ mod tests {
         );
         assert_eq!(resolve(None, &system(&["de-DE", "ja"])), Language::En);
         assert_eq!(resolve(None, &[]), Language::En);
+    }
+
+    #[test]
+    fn the_languages_the_app_gives_count_over_the_system_call() {
+        let codes = |codes: &[&str]| codes.iter().map(|c| c.to_string()).collect::<Vec<_>>();
+        let os = || codes(&["en"]);
+        // The Mac app gives the Mac's languages: the system's call would return Mirador's own.
+        assert_eq!(
+            pick_system_languages(None, Some(codes(&["fr-FR", "en-FR"])), os),
+            codes(&["fr-FR", "en-FR"])
+        );
+        assert_eq!(pick_system_languages(None, None, os), codes(&["en"]));
+        assert_eq!(
+            pick_system_languages(None, Some(vec![]), os),
+            codes(&["en"])
+        );
+        // MIRADOR_LANGUAGE still stands in for both (tests, screenshots).
+        assert_eq!(
+            pick_system_languages(Some(" en ".into()), Some(codes(&["fr-FR"])), os),
+            codes(&["en"])
+        );
+        assert_eq!(
+            pick_system_languages(Some(" ".into()), Some(codes(&["fr-FR"])), os),
+            codes(&["fr-FR"])
+        );
     }
 
     #[test]

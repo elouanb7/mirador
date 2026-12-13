@@ -138,6 +138,8 @@ pub struct ConversationLinks {
 #[derive(Default)]
 pub struct LinkReader {
     files: Vec<CachedFile>,
+    /// The interface's language when `files` were decoded: the pasted images' names are in it.
+    language: Option<crate::i18n::Language>,
 }
 
 struct CachedFile {
@@ -184,6 +186,11 @@ impl LinkReader {
         cwd: Option<&Path>,
         filter: LinkFilter,
     ) -> io::Result<ConversationLinks> {
+        // « Langue » changed since: what was decoded is read again in the new one.
+        let language = crate::i18n::current();
+        if self.language.replace(language) != Some(language) {
+            self.files.clear();
+        }
         let meta = std::fs::metadata(path)?;
         let size = meta.len();
         let modified_at = meta

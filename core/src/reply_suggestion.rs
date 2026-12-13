@@ -675,6 +675,8 @@ struct CacheKey {
     lines: ClosingLines,
     typesafe: bool,
     anthropic: bool,
+    /// Mirador's: the replies written without Haiku (« Vas-y ») are in it.
+    language: crate::i18n::Language,
 }
 
 type Slot = Arc<OnceLock<Option<String>>>;
@@ -725,6 +727,7 @@ impl ReplySuggester {
             lines,
             typesafe: typesafe.is_some(),
             anthropic: anthropic.is_some(),
+            language: crate::i18n::current(),
         };
         let slot = {
             let mut cache = self.lock();

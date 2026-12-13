@@ -189,7 +189,7 @@ impl Recording {
                 let _ = stopped.recv();
                 drop(stream);
             })
-            .map_err(|e| format!("Micro indisponible : {e}"))?;
+            .map_err(|e| tr!("Micro indisponible : {0}", e))?;
         match ready_rx.recv_timeout(OPEN_TIMEOUT) {
             Ok(Ok(())) => Ok(Self {
                 stop,

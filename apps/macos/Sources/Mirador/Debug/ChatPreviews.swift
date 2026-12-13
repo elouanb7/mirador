@@ -88,11 +88,13 @@ enum ChatSamples {
         ]
     }
 
+    /// Its names in the interface's language, as the core writes them: the language check sees
+    /// them follow a change.
     static func usage(now: Int64) -> UsageView {
         UsageView(
             windows: [
-                UsageWindowView(name: "5 heures", usedPercent: 42, resetsAt: now + 90 * minute, detail: "42 % · reprise à 16:00"),
-                UsageWindowView(name: "Semaine", usedPercent: 18, resetsAt: now + 4 * 24 * 60 * minute, detail: "18 % · reprise lundi"),
+                UsageWindowView(name: tr("5 heures"), usedPercent: 42, resetsAt: now + 90 * minute, detail: "42 % · reprise à 16:00"),
+                UsageWindowView(name: tr("Semaine"), usedPercent: 18, resetsAt: now + 4 * 24 * 60 * minute, detail: "18 % · reprise lundi"),
             ],
             updatedAt: now
         )

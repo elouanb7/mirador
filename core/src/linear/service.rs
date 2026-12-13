@@ -110,7 +110,7 @@ fn take_reading(state: &mut State, reading: Reading, now: i64) -> bool {
         }
         Err(error) => {
             eprintln!("mirador: linear: {error:?}");
-            connection.error = Some(error.to_string());
+            connection.error = Some(error);
         }
     }
     learned
@@ -153,8 +153,8 @@ struct Connection {
     catalog_at: Option<i64>,
     /// Last successful reading of the issues.
     fetched_at: Option<i64>,
-    /// Last failure, in words.
-    error: Option<String>,
+    /// Last failure; worded when shown, in the language of the moment.
+    error: Option<ApiError>,
 }
 
 impl Connection {
@@ -234,13 +234,13 @@ impl State {
             return self.keychain_error.clone();
         }
         let connections = self.connections();
-        let failed: Vec<(&Connection, &String)> = connections
+        let failed: Vec<(&Connection, String)> = connections
             .iter()
-            .filter_map(|c| c.error.as_ref().map(|e| (c, e)))
+            .filter_map(|c| c.error.as_ref().map(|e| (c, e.to_string())))
             .collect();
         let (_, first) = failed.first()?;
         if failed.len() == connections.len() && failed.iter().all(|(_, e)| e == first) {
-            return Some((*first).clone());
+            return Some(first.clone());
         }
         let sentences: Vec<String> = failed
             .iter()
@@ -571,7 +571,7 @@ impl LinearService {
                     Some(name) if !name.is_empty() => tr!("Clé enregistrée pour {0}.", name),
                     _ => tr!("Clé enregistrée.").to_string(),
                 },
-                error: c.error.clone(),
+                error: c.error.as_ref().map(ToString::to_string),
             })
             .collect()
     }

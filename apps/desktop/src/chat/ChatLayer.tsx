@@ -71,7 +71,7 @@ import {
 } from "./model";
 import { useProjectSuggestion } from "./useProjectSuggestion";
 import { useSessionTasks } from "../components/TaskProgress";
-import { t } from "../i18n";
+import { currentLanguage, t } from "../i18n";
 
 /** Between two reads while the chat is open. */
 const READ_INTERVAL = 2000;
@@ -393,6 +393,8 @@ export function ChatLayer(props: {
         : { kind: "workspace", workspaceId: pick.selected ?? -1 }
       : composerTarget;
   const infoKey = infoTarget ? targetKey(infoTarget) : null;
+  // Its labels and help are the core's words: asked again in a new language, the old ones shown meanwhile.
+  const language = currentLanguage();
 
   // Only the new conversation and a session Mirador runs have a composer here (see `ComposerMode`).
   const runsHere = sessionId !== null && hosted[sessionId]?.running === true;
@@ -410,7 +412,7 @@ export function ChatLayer(props: {
       alive = false;
     };
     // `infoTarget` is rebuilt at each render; its key says when it changed.
-  }, [open, selection.kind, infoKey, runsHere]);
+  }, [open, selection.kind, infoKey, runsHere, language]);
 
   // The open list's rows, for what was typed, after a pause in the typing.
   const listTarget = composerTarget ?? infoTarget;
@@ -825,7 +827,7 @@ export function ChatLayer(props: {
   const lastMessageId = shownMessages.length > 0 ? shownMessages[shownMessages.length - 1].id : "";
   const replyKey =
     open && runsHere && sessionId !== null && messages?.sessionId === sessionId && selected?.sessionId === sessionId
-      ? `${sessionId}|${lastMessageId}|${selected.state}`
+      ? `${sessionId}|${lastMessageId}|${selected.state}|${language}`
       : null;
   useEffect(() => {
     if (!replyKey || sessionId === null) return undefined;
@@ -840,7 +842,7 @@ export function ChatLayer(props: {
     return () => {
       alive = false;
     };
-    // The key holds the session, its last message and its state.
+    // The key holds the session, its last message, its state and the language (« Vas-y »).
   }, [replyKey]);
   const replySuggestion =
     sessionId !== null &&

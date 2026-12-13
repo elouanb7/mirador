@@ -615,6 +615,8 @@ pub struct MessageReader {
     /// Where the images pasted in prompts are written for the app to draw; `None`: not
     /// written (the prompts mentioning images with `@` still show them).
     images_dir: Option<PathBuf>,
+    /// The interface's language when `files` were decoded: the tools' lines are written in it.
+    language: Option<crate::i18n::Language>,
 }
 
 struct CachedFile {
@@ -638,6 +640,7 @@ impl MessageReader {
         Self {
             files: Vec::new(),
             images_dir: Some(images_dir),
+            language: None,
         }
     }
 
@@ -649,6 +652,11 @@ impl MessageReader {
         cwd: Option<&Path>,
         limit: usize,
     ) -> io::Result<Vec<ChatMessage>> {
+        // « Langue » changed since: what was decoded is read again in the new one.
+        let language = crate::i18n::current();
+        if self.language.replace(language) != Some(language) {
+            self.files.clear();
+        }
         let meta = std::fs::metadata(path)?;
         let size = meta.len();
         let modified_at = meta

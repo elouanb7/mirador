@@ -42,7 +42,10 @@ pub use dictation::{
 pub use currency::{
     CurrencyMenu, CurrencyOption, currency_menu, set_system_currency, shown_currency,
 };
-pub use i18n::{LanguageOption, interface_catalog, interface_language, interface_languages};
+pub use i18n::{
+    LanguageOption, interface_catalog, interface_language, interface_languages,
+    set_system_languages,
+};
 pub use keys::{ApiKeyKind, ApiKeyView};
 // « Activité » : the Tauri shell lays the recap out as JSON.
 pub use recap::{

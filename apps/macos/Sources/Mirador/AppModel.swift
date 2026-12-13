@@ -40,6 +40,10 @@ final class AppModel {
         }
         // « Monnaie : Système » follows the Mac's region, whatever the language chosen.
         setSystemCurrency(code: Locale.current.currency?.identifier)
+        // « Langue : Système » follows the Mac's, not the language chosen last in Mirador; and
+        // at once when the Mac's changes while Mirador runs.
+        _ = setSystemLanguages(codes: Localizer.systemLanguages)
+        Localizer.watchSystemLanguages { [weak self] in self?.refresh() }
         do {
             core = try MiradorCore.start(listener: listener)
             // « Réglages › Choix du projet » says whether Apple's model can run here.
@@ -65,6 +69,8 @@ final class AppModel {
             Localizer.shared.update(choice: settings?.language)
             let currencies = currencyMenu()
             if currencies != currency { currency = currencies }
+            let named = signalSwatches()
+            if named != swatches { swatches = named }
             reloadLinear()
             reloadRecap()
             onSnapshot?(next)
@@ -236,8 +242,8 @@ final class AppModel {
         core?.accentPalette(dark: dark)
     }
 
-    /// The nine swatches of « Couleur ».
-    let swatches: [Swatch] = signalSwatches()
+    /// The nine swatches of « Couleur », named in the interface's language.
+    private(set) var swatches: [Swatch] = signalSwatches()
     /// The « Monnaie » menu and the rate in use, which comes a moment after the choice.
     private(set) var currency = currencyMenu()
 

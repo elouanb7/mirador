@@ -6,7 +6,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api } from "../api";
 import { Inline } from "../chat/markdown";
-import { t, tn } from "../i18n";
+import { currentLanguage, t, tn } from "../i18n";
 import type { TaskProgressView, TaskStepView, WorkspaceView } from "../types";
 import { cx } from "./cx";
 import "../styles/task-progress.css";
@@ -293,6 +293,8 @@ export function useSessionTasks(
         workspace.id,
         sessionId,
         folder,
+        // Its labels are the core's words: asked again in a new language.
+        currentLanguage(),
         workspace.taskProgress,
         workspace.folderStatuses.map((f) => [
           f.folder,

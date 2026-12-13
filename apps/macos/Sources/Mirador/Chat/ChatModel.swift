@@ -410,6 +410,16 @@ final class ChatState {
         aheadDetails[sessionId] = details
     }
 
+    /// Forgets what the core wrote in the interface's language, after it changed: the
+    /// conversations read ahead (the tools' lines), their details and the plan's usage are
+    /// read again.
+    func forgetReadings() {
+        messageCache = [:]
+        cacheOrder = []
+        aheadDetails = [:]
+        usageReadAt = 0
+    }
+
     /// The next page of older messages, read at the next round.
     func loadOlder() {
         guard canLoadOlder else { return }

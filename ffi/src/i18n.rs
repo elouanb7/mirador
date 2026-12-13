@@ -33,6 +33,15 @@ pub fn interface_language() -> String {
     i18n::current().code().to_string()
 }
 
+/// The Mac's languages, the most preferred first (`fr-FR`, `en-FR`), for « Système »: the
+/// system's call made by the core returns the app's own, where the language chosen in Mirador
+/// is written. Before the core starts, and again when they change. Returns whether the
+/// interface's language changed (on « Système »): the app reads its state again.
+#[uniffi::export]
+pub fn set_system_languages(codes: Vec<String>) -> bool {
+    i18n::set_system_languages(codes)
+}
+
 /// The translations into `code` (French text → translation). Empty for French, which needs
 /// none, and for a language Mirador does not speak.
 #[uniffi::export]

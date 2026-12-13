@@ -19,6 +19,10 @@ enum WindowPreviews {
         if ProcessInfo.processInfo.environment["MIRADOR_CHECK_REAL_WINDOW"] == "1" {
             checkRealWindow(data: data)
         }
+        if ProcessInfo.processInfo.environment["MIRADOR_CHECK_LANGUAGE"] == "1" {
+            LanguageSwitchCheck.run()
+            return
+        }
         for scheme in [ColorScheme.light, .dark] {
             let suffix = scheme == .dark ? "dark" : "light"
 

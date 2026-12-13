@@ -514,9 +514,9 @@ private struct SettingsContent: View {
                     onChange: onChange,
                     onClear: { confirmation = .clearStorage($0) }
                 )
-                // Measured when the tab shows, and again when the history's period changes
-                // (its purge line).
-                .task(id: settings.historyDays) { await reloadStorage() }
+                // Measured when the tab shows, and again when the history's period changes (its
+                // purge line) or the language (its names and sizes are the core's words).
+                .task(id: "\(settings.historyDays)|\(Localizer.shared.language)") { await reloadStorage() }
             case .rules:
                 AllowRulesTab(
                     // The previews draw without `onAppear`: they read their samples here.

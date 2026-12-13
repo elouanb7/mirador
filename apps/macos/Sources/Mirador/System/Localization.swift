@@ -42,6 +42,30 @@ final class Localizer: @unchecked Sendable {
     /// For what the app formats itself (dates, sorting).
     var locale: Locale { Locale(identifier: language) }
 
+    /// The Mac's languages, the most preferred first, for « Système ». Read from the global
+    /// domain: the app's own `AppleLanguages`, where `update` writes the language chosen in
+    /// Mirador, comes first in `Locale.preferredLanguages` and in the system's call the core makes.
+    static var systemLanguages: [String] {
+        UserDefaults.standard.persistentDomain(forName: UserDefaults.globalDomain)?["AppleLanguages"] as? [String]
+            ?? Locale.preferredLanguages
+    }
+
+    /// Gives the core the Mac's languages again when they change (Réglages Système › Langue et
+    /// région); `onChange` when Mirador's language follows (« Système »).
+    @MainActor
+    static func watchSystemLanguages(_ onChange: @escaping @MainActor () -> Void) {
+        let changed: @Sendable (Notification) -> Void = { _ in
+            Task { @MainActor in
+                if setSystemLanguages(codes: systemLanguages) { onChange() }
+            }
+        }
+        NotificationCenter.default.addObserver(
+            forName: NSLocale.currentLocaleDidChangeNotification, object: nil, queue: .main, using: changed)
+        DistributedNotificationCenter.default().addObserver(
+            forName: Notification.Name("AppleLanguagePreferencesChangedNotification"), object: nil, queue: .main,
+            using: changed)
+    }
+
     /// Takes the core's language when it changed: at start, after a change of the settings.
     /// `choice` is the setting (`nil`: « Système »): what macOS draws for the app (menus of a
     /// text field, panels) follows it from the next launch.
@@ -54,7 +78,12 @@ final class Localizer: @unchecked Sendable {
         } else if defaults.persistentDomain(forName: Bundle.main.bundleIdentifier ?? "")?["AppleLanguages"] != nil {
             defaults.removeObject(forKey: "AppleLanguages")
         }
-        let code = interfaceLanguage()
+        adopt(interfaceLanguage())
+    }
+
+    /// Makes `code` the interface's language: every view that shows a text draws again. The
+    /// checks switch it this way, without a core.
+    func adopt(_ code: String) {
         guard code != lock.withLock({ storedLanguage }) else { return }
         let catalog = interfaceCatalog(code: code)
         withMutation(keyPath: \.language) {

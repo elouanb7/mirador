@@ -134,7 +134,8 @@ private struct ChatHost<Model: WindowModel>: View {
               let conversation = chat.selectedConversation,
               chat.hosted[id]?.running == true || (conversation.inEditor && chatModel?.followUpEnabled == true)
         else { return nil }
-        return "\(id)|\(chat.messages.last?.id ?? "")|\(conversation.state)"
+        // Its stock replies (« Vas-y ») are in Mirador's language.
+        return "\(id)|\(chat.messages.last?.id ?? "")|\(conversation.state)|\(Localizer.shared.language)"
     }
 
     /// The shown conversation's suggestion, while Claude's turn is over.
@@ -231,6 +232,11 @@ private struct ChatHost<Model: WindowModel>: View {
         }
         .task(id: chat.selection) { await readLoop() }
         .task(id: replySuggestionKey) { await readReplySuggestion() }
+        // « Langue » changed: what was read in the old one is read again.
+        .onChange(of: Localizer.shared.language) {
+            chat.forgetReadings()
+            Task { await read() }
+        }
         // A conversation shown in the open chat counts as read.
         .onChange(of: shownSessionId, initial: true) {
             if let shownSessionId { chatModel?.markSessionRead(shownSessionId) }

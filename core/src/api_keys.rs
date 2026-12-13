@@ -226,11 +226,38 @@ enum Cached {
     Present(String),
 }
 
+/// Why the last use of a key failed. Kept as a reason, not as a sentence: « Clés API » words
+/// it in the interface's language when it shows, even after « Langue » changed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum KeyError {
+    /// Refused by the provider when the project was chosen.
+    RefusedForProject,
+    /// Refused by the provider for a dictation.
+    RefusedForDictation,
+    /// The keychain's own words.
+    Keychain(String),
+}
+
+impl KeyError {
+    fn words(&self, provider: Provider) -> String {
+        match self {
+            KeyError::RefusedForProject => tr!(
+                "Clé refusée par {0} au dernier choix du projet.",
+                provider.name()
+            ),
+            KeyError::RefusedForDictation => {
+                crate::dictation::DictationError::KeyRefused(provider).message()
+            }
+            KeyError::Keychain(words) => words.clone(),
+        }
+    }
+}
+
 #[derive(Default)]
 struct Slot {
     key: Cached,
     /// The last failure with this key (refused by the provider, keychain error).
-    error: Option<String>,
+    error: Option<KeyError>,
     /// The last keychain read failed: the key is kept there, macOS did not hand it over.
     locked: bool,
 }
@@ -312,7 +339,7 @@ impl ApiKeys {
             }
             Err(error) => {
                 slot.locked = matches!(slot.key, Cached::Unknown);
-                slot.error = Some(error.clone());
+                slot.error = Some(KeyError::Keychain(error.clone()));
                 Err(error)
             }
         }
@@ -373,7 +400,7 @@ impl ApiKeys {
 
     /// The last use of the key failed (`Some`: refused by the provider) or worked (`None`).
     /// True when « Clés API » changed.
-    pub fn report(&self, provider: Provider, error: Option<String>) -> bool {
+    pub fn report(&self, provider: Provider, error: Option<KeyError>) -> bool {
         let mut slots = self.lock();
         let slot = slots.entry(provider).or_default();
         if slot.error == error {
@@ -396,7 +423,8 @@ impl ApiKeys {
         let status = if locked {
             crate::i18n::translate(LOCKED)
         } else {
-            slot.and_then(|s| s.error.clone())
+            slot.and_then(|s| s.error.as_ref())
+                .map(|error| error.words(provider))
                 .unwrap_or_else(|| crate::i18n::translate(words))
         };
         KeyView {
@@ -587,11 +615,21 @@ mod tests {
         assert!(view.saved);
         assert_eq!(view.status, SAVED);
 
-        assert!(keys.report(Provider::TypeSafe, Some("Clé refusée par TypeSafe.".into())));
-        assert!(!keys.report(Provider::TypeSafe, Some("Clé refusée par TypeSafe.".into())));
+        assert!(keys.report(Provider::TypeSafe, Some(KeyError::RefusedForProject)));
+        assert!(!keys.report(Provider::TypeSafe, Some(KeyError::RefusedForProject)));
         assert_eq!(
             keys.view(Provider::TypeSafe).status,
-            "Clé refusée par TypeSafe."
+            "Clé refusée par TypeSafe au dernier choix du projet."
+        );
+        // Kept as a reason: worded again in the language of the moment.
+        assert_eq!(
+            crate::i18n::with_language(crate::i18n::Language::En, || keys
+                .view(Provider::TypeSafe)
+                .status),
+            crate::i18n::with_language(crate::i18n::Language::En, || tr!(
+                "Clé refusée par {0} au dernier choix du projet.",
+                "TypeSafe"
+            ))
         );
 
         keys.remove(Provider::TypeSafe).unwrap();

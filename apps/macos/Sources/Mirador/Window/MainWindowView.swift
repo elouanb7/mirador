@@ -27,7 +27,10 @@ struct MainWindowView<Model: WindowModel>: View {
                 hidesIdle: (model as? any SettingsModel)?.settings?.sidebarHideIdle ?? false,
                 onJump: { state.jump(to: $0) }
             )
-            .task { await pollUsage() }
+            // Rebuilt whole when « Langue » changes: no row keeps a word of the old one.
+            .id(Localizer.shared.language)
+            // Read again at once in the new language, then every minute.
+            .task(id: Localizer.shared.language) { await pollUsage() }
             // The sidebar and the page live in their own AppKit views: the chat's veil does not
             // stop their hover effects, so they stop taking the pointer while the chat is open.
             .allowsHitTesting(!state.chat.isOpen)

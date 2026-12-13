@@ -303,7 +303,7 @@ impl Dictation {
             Err(DictationError::KeyRefused(_)) => {
                 self.keys.report(
                     provider,
-                    Some(DictationError::KeyRefused(provider).message()),
+                    Some(crate::api_keys::KeyError::RefusedForDictation),
                 );
             }
             Err(error) => eprintln!(
