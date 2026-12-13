@@ -425,12 +425,17 @@ pub fn rule_label(rule: &Value) -> String {
     }
 }
 
-/// `/Users/me/Code/app` → `~/Code/app`.
+/// `/Users/me/Code/app` → `~/Code/app`. Under Windows, `~\Code\app`: a path built from
+/// `a/b` pieces mixes both separators there, and only one is shown.
 pub fn tilde(path: &str) -> String {
     let home = crate::paths::home().to_string_lossy().into_owned();
     match path.strip_prefix(&home) {
         Some(rest) if !home.is_empty() && (rest.is_empty() || rest.starts_with(['/', '\\'])) => {
-            format!("~{rest}")
+            if cfg!(windows) {
+                format!("~{}", rest.replace('/', "\\"))
+            } else {
+                format!("~{rest}")
+            }
         }
         _ => path.to_string(),
     }

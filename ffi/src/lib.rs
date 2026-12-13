@@ -2231,6 +2231,15 @@ mod tests {
         }
     }
 
+    /// A path under the home folder as the app shows it: with `\` under Windows.
+    fn shown_path(unix: &str) -> String {
+        if cfg!(windows) {
+            unix.replace('/', "\\")
+        } else {
+            unix.to_string()
+        }
+    }
+
     #[test]
     fn builds_workspace_cards() {
         let snapshot = sample();
@@ -2254,7 +2263,7 @@ mod tests {
         assert_eq!(portail.waiting_count, 2);
         assert_eq!(portail.running_count, 1);
         assert_eq!(portail.repos_label, "ACME · portail");
-        assert_eq!(portail.folders, ["~/Code/portail"]);
+        assert_eq!(portail.folders, [shown_path("~/Code/portail")]);
         assert_eq!(portail.last_line, "Tâche a");
         assert_eq!(portail.project_status, None);
 
@@ -2523,7 +2532,7 @@ mod tests {
         let broken = std::io::Error::new(std::io::ErrorKind::InvalidData, "eof");
         let status = integration_view(&path, Err(broken));
         assert!(!status.readable);
-        assert_eq!(status.settings_path, "~/.claude/settings.json");
+        assert_eq!(status.settings_path, shown_path("~/.claude/settings.json"));
         assert!(status.label.contains("n'est pas un JSON valide"));
         let fine = integration_view(&path, Ok(Default::default()));
         assert!(fine.readable && !fine.installed);
