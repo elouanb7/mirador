@@ -644,6 +644,6 @@ Mirador est une surcouche à Claude Code : son chat doit offrir les mêmes geste
 
 ## CI plus courte (13 décembre)
 
-- **Une seule fois par changement** : la CI tourne sur une pull request, ou sur `main` après la fusion, plus pour chaque push d'une branche (elle tournait deux fois par push quand une pull request était ouverte). Un nouveau push arrête la CI du précédent. Un changement de texte seul (`*.md`, `docs/`) ne lance pas les tests Rust.
+- **Une seule fois par changement** : la CI tourne sur une pull request, ou sur `main` après la fusion, plus pour chaque push d'une branche (elle tournait deux fois par push quand une pull request était ouverte). Un nouveau push arrête la CI du précédent. Une pull request ou une fusion qui ne change que du texte (`*.md`, `docs/`) ne lance pas les tests Rust ; sur une pull request qui touche au code, GitHub regarde tous ses changements, et un push de texte seul relance donc la CI.
 - **Tests sur les trois systèmes à chaque pull request**, comme le voulait le plan ; la compilation finale (LTO, la plus lente) seulement sur `main`, sans informations de débogage dans les compilations de test.
 - **Paquets Windows et Linux** sur `main`, une version `v…` ou à la demande (Actions › Desktop › Run workflow, sur n'importe quelle branche) ; sur une pull request, seulement les contrôles de l'app Tauri sous Linux. Une erreur propre à Windows dans l'app Tauri se voit donc à la fusion, ou plus tôt en lançant le workflow à la main. Copies des paquets gardées 14 jours.
