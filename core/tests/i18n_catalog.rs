@@ -696,7 +696,8 @@ fn keys_in_code() -> (BTreeMap<String, Vec<Use>>, Vec<String>) {
             .strip_prefix(&root)
             .unwrap_or(&path)
             .display()
-            .to_string();
+            .to_string()
+            .replace('\\', "/");
         // The helpers themselves are not uses.
         if file.ends_with("apps/desktop/src/i18n.ts")
             || file.ends_with("Sources/Mirador/System/Localization.swift")
@@ -908,7 +909,8 @@ fn report_literals_that_look_shown_untranslated() {
             .strip_prefix(&root)
             .unwrap_or(&path)
             .display()
-            .to_string();
+            .to_string()
+            .replace('\\', "/");
         let mut scan = Scan::new(&src, lang);
         scan.run(0, src.len());
         for loose in &scan.loose {
