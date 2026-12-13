@@ -11,7 +11,7 @@
 
 Answer permissions and questions from your Mac's notch, without hunting for the window that asked.
 
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 ![macOS 26+](https://img.shields.io/badge/macOS-26%2B-black)
 ![Windows and Linux: experimental](https://img.shields.io/badge/Windows%20%7C%20Linux-experimental-orange)
 ![Built with Rust and SwiftUI](https://img.shields.io/badge/built%20with-Rust%20%2B%20SwiftUI-f05a28)
