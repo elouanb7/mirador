@@ -39,5 +39,13 @@
 	<string>Mirador écoute le micro seulement pendant une dictée dans le chat, lancée par le bouton micro ou ⇧⌘D. Le texte va dans le champ ; rien n’est envoyé sans ↩.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>La dictée d’Apple transcrit la voix sur le Mac, pour écrire dans le champ du chat.</string>
+	<key>SUFeedURL</key>
+	<string>https://github.com/elouanb7/mirador/releases/latest/download/appcast.xml</string>
+	<key>SUPublicEDKey</key>
+	<string>s8nnFiOGOG2frwmwzg+fSTRSfoitNskshv9XrAiU1RE=</string>
+	<key>SUEnableAutomaticChecks</key>
+	<true/>
+	<key>SUAutomaticallyUpdate</key>
+	<true/>
 </dict>
 </plist>

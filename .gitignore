@@ -33,3 +33,6 @@ mirador.zip
 *.zip
 .build/
 **/.claude/settings.local.json
+
+# Python (scripts/release)
+__pycache__/

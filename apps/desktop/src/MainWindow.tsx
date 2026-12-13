@@ -8,6 +8,7 @@ import { api, errorText, performRequest } from "./api";
 import { t } from "./i18n";
 import type { AppState, RequestAction, RequestView, SessionState, SettingsView, WorkspaceView } from "./types";
 import { COMMAND_BAR_EVENT, isCommandKey, OPEN_CONVERSATION_EVENT, platformClass, shortcutText } from "./state";
+import { OPEN_UPDATES_EVENT, UPDATES_ANCHOR } from "./updates";
 import { ChatLayer } from "./chat/ChatLayer";
 import type { ChatOpenRequest } from "./chat/model";
 import type { DictationFix } from "./types";
@@ -24,6 +25,7 @@ import { Toast, type ToastMessage } from "./components/Toast";
 import { ActivityPage, RecapControls, useRecap } from "./pages/ActivityPage";
 import { Overview } from "./pages/Overview";
 import { SettingsPage, type SettingsTab } from "./pages/SettingsPage";
+import type { SettingsAnchor } from "./pages/SettingsSearch";
 import { SetupScreen } from "./pages/SetupScreen";
 import { WorkspacePage } from "./pages/WorkspacePage";
 
@@ -47,7 +49,11 @@ export function MainWindow(props: { state: AppState }) {
   const [chatRequest, setChatRequest] = useState<{ value: ChatOpenRequest; count: number } | null>(null);
   const [setupMode, setSetupMode] = useState<SetupMode>("auto");
   const [section, setSection] = useState<{ id: TodaySection; count: number } | null>(null);
-  const [settingsTarget, setSettingsTarget] = useState<{ tab: SettingsTab; count: number } | null>(null);
+  const [settingsTarget, setSettingsTarget] = useState<{
+    tab: SettingsTab;
+    count: number;
+    anchor?: SettingsAnchor;
+  } | null>(null);
   const toastTimer = useRef<number | undefined>(undefined);
   const main = useRef<HTMLElement>(null);
   // « Activité »: its period stays chosen while another page is open; read only while it shows.
@@ -85,6 +91,17 @@ export function MainWindow(props: { state: AppState }) {
       void unlisten.then((stop) => stop());
     };
   }, [openChat]);
+
+  // The tray's « Rechercher une mise à jour… » : Réglages › Général, « Mises à jour » lit up.
+  useEffect(() => {
+    const unlisten = listen(OPEN_UPDATES_EVENT, () => {
+      setDestination({ page: "settings" });
+      setSettingsTarget((t) => ({ tab: "general", count: (t?.count ?? 0) + 1, anchor: { id: UPDATES_ANCHOR } }));
+    });
+    return () => {
+      void unlisten.then((stop) => stop());
+    };
+  }, []);
 
   // Ctrl K (⌘K on a Mac): opens the chat, or closes it.
   const platform = state.platform;

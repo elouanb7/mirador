@@ -23,6 +23,8 @@ struct SidebarView: View {
     var hidesIdle = false
     /// Opens « Vue d’ensemble » at one of its sections.
     var onJump: (OverviewAnchor) -> Void = { _ in }
+    /// A new version, downloaded or found: shown above « Forfait Claude ».
+    var updater: AppUpdater = .shared
 
     /// Shared with the overview's filter.
     @AppStorage(WorkspaceTagFilter.key) private var tagFilter = ""
@@ -79,6 +81,12 @@ struct SidebarView: View {
                 }
             }
             .listStyle(.sidebar)
+
+            if updater.ready != nil || updater.available != nil {
+                UpdateNotice(updater: updater)
+                    .padding(.horizontal, 10)
+                    .padding(.bottom, Theme.Space.s2)
+            }
 
             if let usage, !usage.windows.isEmpty {
                 PlanUsageFooter(usage: usage)
@@ -361,6 +369,49 @@ struct SidebarSettingsButton: View {
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }
         .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+}
+
+/// A new version at the foot of the sidebar, where it is seen: « Installer et relancer » once
+/// downloaded (Sparkle installs it anyway when Mirador quits), « Voir » when only found.
+struct UpdateNotice: View {
+    let updater: AppUpdater
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Theme.Space.s2) {
+            HStack(alignment: .firstTextBaseline, spacing: Theme.Space.s2) {
+                Image(systemName: "arrow.down.circle.fill")
+                    .foregroundStyle(Palette.run)
+                Text(title)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(Palette.ink)
+            }
+            if updater.ready != nil {
+                Text(tr("Téléchargé : il s’installera en quittant Mirador."))
+                    .font(.system(size: 11))
+                    .foregroundStyle(Palette.ink3)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Button(updater.ready == nil ? tr("Voir…") : tr("Installer et relancer")) { updater.run() }
+                .buttonStyle(.window(.accent, size: .sm))
+                .fixedSize()
+        }
+        .padding(Theme.Space.s3)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous)
+                .fill(Palette.card)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous)
+                .strokeBorder(Palette.panelEdge)
+        )
+        .accessibilityElement(children: .contain)
+    }
+
+    private var title: String {
+        if let ready = updater.ready { return tr("Mirador \(ready) est prêt") }
+        return tr("Mirador \(updater.available ?? updater.version) est disponible")
     }
 }
 

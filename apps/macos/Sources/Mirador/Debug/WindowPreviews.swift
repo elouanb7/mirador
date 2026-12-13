@@ -42,6 +42,25 @@ enum WindowPreviews {
                 }
             }
 
+            // A version downloaded in the background: the notice above « Forfait Claude ».
+            AppUpdater.shared.showForPreview(ready: "0.3.0")
+            try write("window-update-ready-\(suffix).png", scheme: scheme, to: directory) {
+                WindowReplica(data: data, selection: .overview, title: "Vue d’ensemble") {
+                    OverviewView(
+                        pending: data.snapshot.pending,
+                        pendingLabel: data.snapshot.pendingLabel,
+                        workspaces: data.workspaces,
+                        sessions: data.snapshot.sessions,
+                        now: WindowSample.now,
+                        onRequest: { _, _ in },
+                        onOpenWorkspace: { _ in },
+                        onDetect: {}
+                    )
+                    .pageBody
+                }
+            }
+            AppUpdater.shared.showForPreview(ready: nil)
+
             // « Verre : Barres seulement »: opaque graphite panels.
             if var solid = SampleSettingsModel.plain.settings {
                 solid.glassContent = false
@@ -714,6 +733,12 @@ struct WindowReplica<Page: View>: View {
             .padding(.top, 4)
 
             Spacer(minLength: 0)
+
+            if AppUpdater.shared.ready != nil {
+                UpdateNotice(updater: .shared)
+                    .padding(.horizontal, 10)
+                    .padding(.bottom, Theme.Space.s2)
+            }
 
             PlanUsageFooter(usage: WindowSample.usage)
                 .padding(.horizontal, 10)

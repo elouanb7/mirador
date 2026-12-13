@@ -61,6 +61,7 @@ import {
   type SettingsAnchor,
   type SettingsEntry,
 } from "./SettingsSearch";
+import { UPDATES_ANCHOR, useUpdateStatus } from "../updates";
 import { AddRulesForm } from "./settings/AddRulesForm";
 import { ApiKeysSection, type ApiKeyEditRequest } from "./settings/ApiKeysSection";
 import { DictationSection, KeyButton } from "./settings/DictationSection";
@@ -113,7 +114,8 @@ export function SettingsPage(props: {
   state: AppState;
   detecting: boolean;
   /** A tab asked for from elsewhere (the first setup's « Connecter Claude Code »); the counter re-asks. */
-  target: { tab: SettingsTab; count: number } | null;
+  /** A tab to show, and a row to light up in it (the tray's « Mises à jour »). */
+  target: { tab: SettingsTab; count: number; anchor?: SettingsAnchor } | null;
   onDetect: () => void;
   onConfirm: (confirmation: Confirmation) => void;
   onError: (message: string) => void;
@@ -145,7 +147,10 @@ export function SettingsPage(props: {
     setKeyEditRequest(null);
   };
   useEffect(() => {
-    if (props.target) pick(props.target.tab);
+    if (!props.target) return;
+    pick(props.target.tab);
+    const anchor = props.target.anchor;
+    if (anchor) setJump((current) => ({ anchor, serial: (current?.serial ?? 0) + 1 }));
   }, [props.target]);
 
   // MARK: Search
@@ -314,6 +319,7 @@ export function SettingsPage(props: {
   } else if (tab === "general") {
     content = (
       <>
+        <UpdatesSection settings={settings} change={change} />
         <GeneralSection state={state} settings={settings} swatches={swatches} change={change} onError={props.onError} />
         <UninstallSection view={uninstall} onConfirm={props.onConfirm} />
       </>
@@ -620,6 +626,55 @@ function GeneralSection(props: {
  * core's words), then the core takes it out, the login item goes and Mirador quits. An error
  * leaves Mirador open, under the row.
  */
+/**
+ * « Mises à jour », first in Général: the version, the button that looks (or installs the version
+ * downloaded), and the automatic updates (src-tauri/src/updates.rs).
+ */
+function UpdatesSection(props: { settings: SettingsView; change: (edit: Partial<SettingsView>) => void }) {
+  const status = useUpdateStatus();
+  const busy = !status || status.checking || status.downloading !== null || status.installing;
+  let subtitle = t(
+    "Les nouvelles versions viennent de GitHub, vérifiées par la signature de Mirador avant l’installation",
+  );
+  if (status?.installing) subtitle = t("Installation…");
+  else if (status?.ready)
+    subtitle = t("La version {0} est téléchargée : un clic l’installe et relance Mirador", status.ready);
+  else if (status?.downloading) subtitle = t("Téléchargement de la version {0}…", status.downloading);
+  else if (status?.checking) subtitle = t("Recherche d’une nouvelle version…");
+  else if (status?.upToDate) subtitle = t("Mirador est à jour.");
+  return (
+    <Section title={t("Mises à jour")}>
+      <Group>
+        <Row anchor={UPDATES_ANCHOR}>
+          <RowText title={t("Mirador {0}", status?.current ?? "")} subtitle={subtitle} error={status?.error} />
+          {status?.ready ? (
+            <Button size="sm" variant="accent" disabled={status.installing} onClick={() => void api.installUpdate()}>
+              {t("Installer et relancer")}
+            </Button>
+          ) : (
+            <Button size="sm" variant="secondary" disabled={busy} onClick={() => void api.checkForUpdate()}>
+              {t("Rechercher une mise à jour…")}
+            </Button>
+          )}
+        </Row>
+        <Row>
+          <RowText
+            title={t("Mises à jour automatiques")}
+            subtitle={t(
+              "À l’ouverture puis chaque jour, Mirador cherche une nouvelle version sur GitHub et la télécharge. Elle s’installe sur un clic",
+            )}
+          />
+          <Toggle
+            label={t("Mises à jour automatiques")}
+            checked={props.settings.checkForUpdates}
+            onChange={(checkForUpdates) => props.change({ checkForUpdates })}
+          />
+        </Row>
+      </Group>
+    </Section>
+  );
+}
+
 function UninstallSection(props: { view: UninstallView | null; onConfirm: (confirmation: Confirmation) => void }) {
   const { view } = props;
   const [error, setError] = useState<string | null>(null);

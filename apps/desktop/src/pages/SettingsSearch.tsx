@@ -12,6 +12,7 @@ import { Group, Row, Section } from "../components/Layout";
 import { KeyCap } from "../components/Tower";
 import { compareNames, t, tk, tn } from "../i18n";
 import type { SettingsTab } from "./SettingsPage";
+import { UPDATES_ANCHOR } from "../updates";
 
 /**
  * Where a result leads: a row of a list by its title (as the page shows it), a section by its
@@ -189,6 +190,24 @@ function dictationEntries(setting: DictationSettingView | null): SettingsEntry[]
  * (`tk`): `settingsEntries` gives them in the interface's language.
  */
 const SETTINGS: SettingsEntry[] = [
+  {
+    tab: "general",
+    title: tk("Rechercher une mise à jour"),
+    subtitle: tk(
+      "Les nouvelles versions viennent de GitHub, vérifiées par la signature de Mirador avant l’installation",
+    ),
+    keywords: [tk("version"), tk("installer"), tk("télécharger"), "github"],
+    anchor: { id: UPDATES_ANCHOR },
+  },
+  {
+    tab: "general",
+    title: tk("Mises à jour automatiques"),
+    subtitle: tk(
+      "À l’ouverture puis chaque jour, Mirador cherche une nouvelle version sur GitHub et la télécharge. Elle s’installe sur un clic",
+    ),
+    keywords: [tk("version"), tk("automatique"), tk("télécharger"), "github"],
+    anchor: { row: tk("Mises à jour automatiques") },
+  },
   {
     tab: "general",
     title: tk("Langue de l’interface"),

@@ -20,6 +20,7 @@ mod system_accent;
 mod tags;
 mod task_progress;
 mod tray_icon;
+mod updates;
 mod views;
 
 use desktop::Mirador;
@@ -49,12 +50,15 @@ pub fn run() {
             Some(vec![desktop::BACKGROUND_ARG]),
         ))
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(mirador)
+        .manage(updates::Updates::default())
         .manage(dictation::Microphone::default())
         .setup(move |app| {
             let handle = app.handle().clone();
             desktop::build_tray(&handle)?;
             desktop::spawn_refresher(handle.clone(), changes);
+            updates::spawn_daily_check(handle.clone());
             // « Couleur d'accent du système »: read now, then as it changes.
             system_accent::refresh(&handle);
             system_accent::watch(&handle);
@@ -187,6 +191,9 @@ pub fn run() {
             storage::clear_webview_cache,
             recap::recap,
             recap::refresh_recap,
+            updates::update_status,
+            updates::check_for_update,
+            updates::install_update,
         ])
         .build(tauri::generate_context!())
         .expect("Mirador could not run")

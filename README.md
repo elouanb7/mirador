@@ -124,6 +124,8 @@ Mirador needs macOS 26 or later on a Mac with Apple silicon.
 
 Keep the app in Applications **before** connecting Claude Code: the hooks point to a program inside it. Unsigned, each new version asks again for access to the API keys in your keychain.
 
+**Updates.** From version 0.2.0 on, Mirador updates itself. At launch and then once a day, it looks for a new version on GitHub and downloads it in the background. Then **Install and relaunch** shows in the sidebar, the menu bar item and **Settings › General › Updates**. If you don't click it, the update installs when you quit Mirador. Before installing, Mirador checks each update against its own signing key. You can turn this off with **Automatic updates** in Settings. **Check for updates…** stays in the Mirador menu and in Settings. Version 0.1.0 can't update itself: install 0.2.0 by hand once.
+
 #### Build from source
 
 You need:
@@ -144,6 +146,8 @@ Move the app to its final place **before** connecting Claude Code: the hooks poi
 
 > [!TIP]
 > Add a free "Apple Development" certificate in Xcode › Settings › Accounts before building. Without it, the app is signed ad hoc, and macOS may ask for keychain access and permissions again after each build.
+
+A build from source also offers the released versions. To keep your own build, turn off **Automatic updates** in Settings.
 
 ### First launch
 
@@ -166,6 +170,8 @@ Download the package for your system from the [latest release](https://github.co
 
 - **Windows**: the `-setup.exe` installer, or the `.msi`. It is not signed yet: when Windows says it protected your PC, click **More info**, then **Run anyway**.
 - **Linux**: the `.AppImage` (make it executable, then run it), or the `.deb` for Debian and Ubuntu.
+
+Mirador looks for updates the same way at launch and once a day, and downloads them in the background. It installs one only when you click **Install and relaunch**. With the `.deb`, Linux then asks for your password.
 
 Windows and Linux are experimental. If you try Mirador there, please [open an issue](https://github.com/elouanb7/mirador/issues) and say how it went.
 
@@ -219,6 +225,8 @@ Two features use Claude Code in the background, on your plan. You can turn both 
 - **Plan usage.** Mirador asks Claude Code for your limits, as `/usage` does. No message is sent and no tokens are spent.
 
 If costs show in another currency than the US dollar, Mirador also downloads the European Central Bank's public exchange rates, when it starts and every few hours. The request says nothing about you. With US dollars chosen in Settings, it is never made.
+
+To find updates, Mirador reads a small file on GitHub at launch and once a day: `appcast.xml` on the Mac, `latest.json` on Windows and Linux. GitHub sees your IP address, as with any download, and Mirador sends no system profile. To stop these checks, turn off **Automatic updates** in Settings.
 
 Everything below is optional, and only runs once you save a key:
 

@@ -160,6 +160,12 @@ pub struct AppSettings {
     /// over. On by default: it only runs once an Anthropic key is saved, and the text it
     /// proposes is never sent without the user's ↩.
     pub dictation_review: bool,
+    /// « Mises à jour automatiques » : at launch then once a day, the app reads the latest
+    /// version's notice on GitHub (Sparkle's appcast on the Mac, Tauri's `latest.json`
+    /// elsewhere), downloads a newer one in the background and offers « Installer et relancer ».
+    /// Without that click, the Mac installs it when Mirador quits (Sparkle's way); Windows and
+    /// Linux wait for the click.
+    pub check_for_updates: bool,
 }
 
 impl Default for AppSettings {
@@ -203,6 +209,7 @@ impl Default for AppSettings {
             hosted_sessions: false,
             dictation_engine: dictation::Engine::Apple,
             dictation_review: true,
+            check_for_updates: true,
         }
     }
 }
@@ -448,6 +455,10 @@ mod tests {
         assert!(!s.hosted_sessions, "a trial: asked for");
         assert_eq!(s.dictation_engine, dictation::Engine::Apple, "on the Mac");
         assert!(s.dictation_review, "runs once an Anthropic key is saved");
+        assert!(
+            s.check_for_updates,
+            "only reads a notice; installing takes a click"
+        );
         assert_eq!(s.signal_palette(false), palette::charter_palette(false));
     }
 
@@ -485,6 +496,19 @@ mod tests {
         };
         save(&store, &on).unwrap();
         assert!(load(&store).unwrap().raise_editor_for_prompts);
+    }
+
+    #[test]
+    fn looking_for_updates_is_kept() {
+        let before = AppSettings::from_json(r#"{"show_in_dock": false}"#);
+        assert!(before.check_for_updates, "settings saved before it look");
+        let store = Store::open_in_memory().unwrap();
+        let off = AppSettings {
+            check_for_updates: false,
+            ..AppSettings::default()
+        };
+        save(&store, &off).unwrap();
+        assert!(!load(&store).unwrap().check_for_updates);
     }
 
     #[test]

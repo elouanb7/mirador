@@ -146,6 +146,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case .dark: NSApp.appearance = NSAppearance(named: .darkAqua)
         }
         applyPresence(settings)
+        AppUpdater.shared.apply(automatic: settings.checkForUpdates)
         MainWindowController.updateMainMenuLanguage()
         notch?.openOnHover = settings.notchOpenOnHover
         notch?.hoverDelay = .milliseconds(Int(settings.notchHoverDelayMs))

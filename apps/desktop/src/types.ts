@@ -353,6 +353,23 @@ export interface SettingsView {
   dictationEngine: DictationEngine;
   /** « Relecture par Haiku » : Claude Haiku corrects the dictated text (with an Anthropic key). */
   dictationReview: boolean;
+  /** « Mises à jour automatiques » : at launch then daily, a new version is downloaded, installed on a click. */
+  checkForUpdates: boolean;
+}
+
+/** Mirador's updates (src-tauri `updates::UpdateStatus`). */
+export interface UpdateStatus {
+  /** This build's version. */
+  current: string;
+  checking: boolean;
+  /** The version found, downloading. */
+  downloading: string | null;
+  /** The version downloaded, waiting for « Installer et relancer ». */
+  ready: string | null;
+  installing: boolean;
+  /** The last check asked for found nothing newer. */
+  upToDate: boolean;
+  error: string | null;
 }
 
 /** « Réponse proposée » in Réglages, in the core's words: what leaves the machine, with which key. */

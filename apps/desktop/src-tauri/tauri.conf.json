@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Mirador",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "identifier": "app.mirador.desktop",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -96,6 +96,17 @@
       },
       "wix": {
         "language": "fr-FR"
+      }
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDYwMUE1RTI1NDY3NTkxRjYKUldUMmtYVkdKVjRhWUtjdEhrQmNFNXUycmNNK1V5Qlp4S2UvRmZMWHNRZVl0TUh2d1VMb3BMeDgK",
+      "endpoints": [
+        "https://github.com/elouanb7/mirador/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
       }
     }
   }

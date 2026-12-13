@@ -12,9 +12,9 @@ private func change(_ settings: SettingsView, _ onChange: (SettingsView) -> Void
 
 // MARK: - Général
 
-/// Général: the language and the currency, the look (theme, glass, « Couleur », Autoriser's style, and what they change), then
-/// how Mirador lives on the Mac (Dock, menu bar, login, global shortcut), and last « Désinstaller
-/// Mirador ».
+/// Général: « Mises à jour » first, the language and the currency, the look (theme, glass,
+/// « Couleur », Autoriser's style, and what they change), then how Mirador lives on the Mac (Dock,
+/// menu bar, login, global shortcut), and last « Désinstaller Mirador ».
 struct GeneralTab: View {
     let settings: SettingsView
     let swatches: [Swatch]
@@ -25,6 +25,8 @@ struct GeneralTab: View {
     var uninstallError: String?
     /// Asks before taking it out (`SettingsConfirmation.uninstall`).
     var onUninstall: (SettingsConfirmation) -> Void = { _ in }
+    /// Sparkle, when Mirador runs from its bundle; the releases page otherwise.
+    var updater: AppUpdater = .shared
 
     @State private var loginIsOn = LaunchAtLogin.isEnabled || LaunchAtLogin.needsApproval
     @State private var loginNeedsApproval = LaunchAtLogin.needsApproval
@@ -36,6 +38,7 @@ struct GeneralTab: View {
     @FocusState private var isShortcutFocused: Bool
 
     var body: some View {
+        updatesSection
         ControlSection(title: tr("Langue et monnaie")) {
             SettingsPanel {
                 SettingsRow {
@@ -148,6 +151,44 @@ struct GeneralTab: View {
             readLoginState()
         }
         uninstallSection
+    }
+
+    // MARK: Updates
+
+    /// « Mises à jour », first: the version, the button that looks (or installs the version
+    /// downloaded), and the automatic updates.
+    private var updatesSection: some View {
+        ControlSection(title: tr("Mises à jour")) {
+            SettingsPanel {
+                SettingsRow {
+                    SettingText(title: tr("Mirador \(updater.version)"), subtitle: updateSubtitle)
+                    Button(updater.ready == nil ? updater.actionTitle : tr("Installer et relancer")) {
+                        updater.run()
+                    }
+                    .buttonStyle(.window(updater.ready == nil && updater.available == nil ? .secondary : .accent, size: .sm))
+                    .fixedSize()
+                    .disabled(updater.ready == nil && !updater.canCheck)
+                }
+                .settingsAnchor(.updateCheck)
+                SettingsRow {
+                    SettingText(SettingsIndex.checkForUpdates)
+                    SettingsSwitch(label: SettingsIndex.checkForUpdates.title, isOn: settings.checkForUpdates) { value in
+                        edit { $0.checkForUpdates = value }
+                    }
+                }
+                .settingsAnchor(.checkForUpdates)
+            }
+        }
+    }
+
+    private var updateSubtitle: String? {
+        if let ready = updater.ready {
+            return tr("La version \(ready) est téléchargée : elle s’installe en quittant Mirador, ou tout de suite")
+        }
+        if let available = updater.available {
+            return tr("La version \(available) est disponible")
+        }
+        return SettingsIndex.updateCheck.subtitle
     }
 
     // MARK: Uninstall
