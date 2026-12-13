@@ -290,6 +290,13 @@ jobs:
           path: dist
           merge-multiple: true
 
+      # The Tauri artifacts keep their bundle folders (appimage/, nsis/…): every file to dist/.
+      - name: Flatten
+        run: |
+          find dist -mindepth 2 -type f -exec mv {} dist/ \;
+          find dist -mindepth 1 -type d -empty -delete
+          ls -l dist
+
       # The tag's message (git tag -a) is the version's notes: on the release page and in the
       # update windows.
       - name: Notes
