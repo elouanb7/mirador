@@ -3,15 +3,19 @@
 // « Connecter Claude Code » does. « Terminer » saves the choice; « Terminer et connecter Claude
 // Code » saves it and opens Réglages › Intégrations, where the connection is one more click
 // after its confirmation; « Passer » keeps the core's defaults (every editor found with the
-// Claude Code extension).
-import { useEffect, useState } from "react";
-import type { EditorView, SettingsView } from "../types";
+// Claude Code extension). « Suivi des tâches dans STATUS.md » offers the rule for
+// ~/.claude/CLAUDE.md: written on its button's click only, after a dated copy.
+import { Fragment, useEffect, useState, type ReactNode } from "react";
+import { api, errorText } from "../api";
+import type { ClaudeRule, EditorView, SettingsView, StatusRuleView } from "../types";
 import { Button } from "../components/Button";
 import { Check } from "../components/Check";
 import { cx } from "../components/cx";
 import { Busy } from "../components/Layout";
 import { initialSetup, useEditors, withDefault } from "../components/Editors";
 import { Select } from "../components/Select";
+import { t } from "../i18n";
+import { StatusRuleSetupStep } from "./settings/StatusRuleSection";
 
 export function SetupScreen(props: {
   settings: SettingsView;
@@ -25,6 +29,23 @@ export function SetupScreen(props: {
   // The settings as they were when the screen opened: the starting point of the choice.
   const [start] = useState(props.settings);
   const [choice, setChoice] = useState<{ checked: string[]; editor: string } | null>(null);
+  const [statusRule, setStatusRule] = useState<StatusRuleView | null>(null);
+  const [statusRuleError, setStatusRuleError] = useState<string | null>(null);
+
+  // The rule's state, read once: shown only when the core could read the file's place.
+  useEffect(() => {
+    api
+      .statusRule()
+      .then(setStatusRule)
+      .catch(() => setStatusRule(null));
+  }, []);
+  const installRules = (rules: ClaudeRule[]) => {
+    setStatusRuleError(null);
+    api
+      .installClaudeRules(rules)
+      .then(setStatusRule)
+      .catch((error) => setStatusRuleError(errorText(error)));
+  };
 
   // Pre-ticked once the list arrives; a later read (the window coming back) keeps the choice.
   useEffect(() => {
@@ -48,11 +69,12 @@ export function SetupScreen(props: {
             <circle cx="9" cy="9" r="2.5" fill="var(--signal)" />
           </svg>
           <h1 id="welcome-title" className="mi-welcome-title">
-            Bienvenue dans Mirador
+            {t("Bienvenue dans Mirador")}
           </h1>
           <p className="mi-welcome-lead">
-            Mirador suit les sessions Claude Code et ouvre chaque projet dans son éditeur. Éditeurs trouvés sur cet
-            ordinateur :
+            {t(
+              "Mirador suit les sessions Claude Code et ouvre chaque projet dans son éditeur. Éditeurs trouvés sur cet ordinateur :",
+            )}
           </p>
         </div>
 
@@ -61,46 +83,61 @@ export function SetupScreen(props: {
 
         <div className="mi-welcome-default">
           <div className="mi-welcome-default-text">
-            <div>Éditeur des nouvelles sessions</div>
-            <div className="mi-welcome-sub">Un workspace déjà ouvert ailleurs garde son éditeur</div>
+            <div>{t("Éditeur des nouvelles sessions")}</div>
+            <div className="mi-welcome-sub">{t("Un workspace déjà ouvert ailleurs garde son éditeur")}</div>
           </div>
           <DefaultEditorSelect editors={editors} value={editor} valueName={props.editorLabel} onChange={pickDefault} />
         </div>
 
         <div className="mi-welcome-connect">
-          <div className="mi-welcome-connect-title">Connecter Claude Code</div>
+          <div className="mi-welcome-connect-title">{t("Connecter Claude Code")}</div>
           <ul>
             <li>
-              Copie de <span className="mi-mono">settings.json</span> (dans le dossier .claude) en{" "}
-              <span className="mi-mono">settings.json.bak</span>
+              {withMarkup(t("Copie de {0} (dans le dossier .claude) en {1}"), [
+                <span className="mi-mono">settings.json</span>,
+                <span className="mi-mono">settings.json.bak</span>,
+              ])}
             </li>
             <li>
-              Ajout des hooks qui envoient à Mirador les autorisations et les questions, et de la ligne d’état qui
-              relève l’usage du forfait
+              {t(
+                "Ajout des hooks qui envoient à Mirador les autorisations et les questions, et de la ligne d’état qui relève l’usage du forfait",
+              )}
             </li>
-            <li>Rien d’autre ne change ; Réglages › Intégrations les retire</li>
+            <li>{t("Rien d’autre ne change ; Réglages › Intégrations les retire")}</li>
           </ul>
         </div>
 
+        {statusRule ? <StatusRuleSetupStep rule={statusRule} error={statusRuleError} onInstall={installRules} /> : null}
+
         <p className="mi-welcome-note">
-          Les sessions lancées dans un terminal ou un IDE JetBrains sont reconnues aussi.
+          {t("Les sessions lancées dans un terminal ou un IDE JetBrains sont reconnues aussi.")}
         </p>
 
         <div className="mi-welcome-foot">
-          <Button variant="quiet" title="Garde les réglages actuels." onClick={props.onSkip}>
-            Passer
+          <Button variant="quiet" title={t("Garde les réglages actuels.")} onClick={props.onSkip}>
+            {t("Passer")}
           </Button>
           <span className="mi-spacer" />
           <Button variant="secondary" disabled={choice === null} onClick={() => props.onFinish(edit())}>
-            Terminer
+            {t("Terminer")}
           </Button>
           <Button variant="ink" disabled={choice === null} onClick={() => props.onFinishAndConnect(edit())}>
-            Terminer et connecter Claude Code
+            {t("Terminer et connecter Claude Code")}
           </Button>
         </div>
       </div>
     </div>
   );
+}
+
+/**
+ * A translated sentence whose `{0}`, `{1}`… hold markup (a file name in mono): the pieces of
+ * `text` around them, then `nodes` in their places, wherever the language puts them.
+ */
+function withMarkup(text: string, nodes: ReactNode[]): ReactNode[] {
+  return text
+    .split(/\{(\d+)\}/)
+    .map((piece, index) => (index % 2 === 1 ? <Fragment key={index}>{nodes[Number(piece)]}</Fragment> : piece));
 }
 
 /** One row per editor: its checkbox, its initial, its name, what was found of it. */
@@ -115,7 +152,7 @@ function EditorList(props: {
       <div className="mi-welcome-editors">
         <div className="mi-welcome-editor">
           <Busy />
-          <span className="mi-welcome-sub">Recherche des éditeurs…</span>
+          <span className="mi-welcome-sub">{t("Recherche des éditeurs…")}</span>
         </div>
       </div>
     );
@@ -124,7 +161,7 @@ function EditorList(props: {
     return (
       <div className="mi-welcome-editors">
         <div className="mi-welcome-editor">
-          <span className="mi-welcome-sub">Aucun éditeur trouvé.</span>
+          <span className="mi-welcome-sub">{t("Aucun éditeur trouvé.")}</span>
         </div>
       </div>
     );
@@ -143,7 +180,7 @@ function EditorList(props: {
               checked={on}
               label={editor.name}
               disabled={isDefault}
-              title={isDefault ? "Éditeur des nouvelles sessions : toujours suivi." : undefined}
+              title={isDefault ? t("Éditeur des nouvelles sessions : toujours suivi.") : undefined}
               onChange={toggle}
             />
             {/* The name ticks too, like a label; the checkbox stays the control. */}
@@ -168,11 +205,11 @@ function EditorList(props: {
 /** « Extension Claude Code installée », « Installé, sans l’extension Claude Code », « Non installé ». */
 function editorNote(editor: EditorView, isDefault: boolean): string {
   const found = !editor.installed
-    ? "Non installé"
+    ? t("Non installé")
     : editor.claudeExtension
-      ? "Extension Claude Code installée"
-      : "Installé, sans l’extension Claude Code";
-  return isDefault ? `${found} · toujours suivi` : found;
+      ? t("Extension Claude Code installée")
+      : t("Installé, sans l’extension Claude Code");
+  return isDefault ? t("{0} · toujours suivi", found) : found;
 }
 
 /** The editors that take a prompt, installed ones only. */
@@ -186,12 +223,12 @@ function DefaultEditorSelect(props: {
   const installed = all.filter((e) => e.canLaunch && (e.installed || e.id === props.value));
   const options = (installed.length > 0 ? installed : all.filter((e) => e.canLaunch)).map((e) => ({
     value: e.id,
-    label: e.installed ? e.name : `${e.name} (non installé)`,
+    label: e.installed ? e.name : t("{0} (non installé)", e.name),
   }));
   if (!options.some((o) => o.value === props.value)) options.unshift({ value: props.value, label: props.valueName });
   return (
     <Select
-      label="Éditeur des nouvelles sessions"
+      label={t("Éditeur des nouvelles sessions")}
       value={props.value}
       options={options}
       disabled={props.editors === null}
@@ -202,10 +239,10 @@ function DefaultEditorSelect(props: {
 
 /** Why these editors are ticked. */
 function pretickedHelp(settings: SettingsView, editors: EditorView[] | null): string {
-  if (editors === null) return "Mirador cherche les éditeurs installés.";
-  if (settings.editors.length > 0) return "Cochés : les éditeurs suivis jusqu’ici.";
+  if (editors === null) return t("Mirador cherche les éditeurs installés.");
+  if (settings.editors.length > 0) return t("Cochés : les éditeurs suivis jusqu’ici.");
   const withExtension = editors.some((e) => e.installed && e.claudeExtension);
   return withExtension
-    ? "Cochés d’office : les éditeurs installés avec l’extension Claude Code."
-    : "Aucun éditeur installé n’a l’extension Claude Code : les éditeurs installés sont cochés d’office.";
+    ? t("Cochés d’office : les éditeurs installés avec l’extension Claude Code.")
+    : t("Aucun éditeur installé n’a l’extension Claude Code : les éditeurs installés sont cochés d’office.");
 }

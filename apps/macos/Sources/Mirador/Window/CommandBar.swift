@@ -19,13 +19,13 @@ struct CommandBarField: View {
             }
         }
         .buttonStyle(.plain)
-        .help("Conversations avec Claude (⌘K)")
-        .accessibilityLabel("Demander une tâche à Claude")
+        .help(tr("Conversations avec Claude (⌘K)"))
+        .accessibilityLabel(tr("Demander une tâche à Claude"))
         .accessibilityValue(draft)
     }
 
     /// What the field says when no draft waits.
-    static let placeholder = "Nouvelle tâche"
+    static var placeholder: String { tr("Nouvelle tâche") }
 
     private var label: String {
         let line = draft.split(whereSeparator: \.isNewline).joined(separator: " ")

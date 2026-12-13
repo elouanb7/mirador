@@ -4,6 +4,7 @@
 // first; the user's pick wins.
 import { useEffect, useMemo, useState } from "react";
 import { api } from "../api";
+import { compareNames, currentLanguage } from "../i18n";
 import type { FallbackPicker, ProjectSuggestion, WorkspaceChoice, WorkspaceView } from "../types";
 
 /** Below this many characters, no project is looked for. */
@@ -76,12 +77,14 @@ export function useProjectSuggestion(
     return list.slice(0, 3);
   }, [suggestion, picked, workspaces]);
 
+  // Sorted the way the interface's language sorts: again when it changes.
+  const language = currentLanguage();
   const all = useMemo(
     () =>
       workspaces
         .map((w) => ({ id: w.id, name: w.name, client: w.client }))
-        .sort((a, b) => a.name.localeCompare(b.name, "fr", { numeric: true, sensitivity: "base" })),
-    [workspaces],
+        .sort((a, b) => compareNames(a.name, b.name, { numeric: true, sensitivity: "base" })),
+    [workspaces, language],
   );
 
   return {

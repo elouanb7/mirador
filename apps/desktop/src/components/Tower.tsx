@@ -2,6 +2,7 @@
 // strips with a state tab and a callsign at the left, boxes of figures ruled like a flight strip,
 // sections with a count, keycaps.
 import { Fragment, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+import { t } from "../i18n";
 import type { SessionTokensView } from "../types";
 import { cx } from "./cx";
 
@@ -114,10 +115,10 @@ export interface MetaItem {
 export function metaItems(tokens: SessionTokensView | null | undefined): MetaItem[] {
   if (!tokens) return [];
   const items: MetaItem[] = [];
-  if (tokens.model) items.push({ label: "Modèle", value: tokens.model });
-  if (tokens.contextShort) items.push({ label: "Contexte", value: tokens.contextShort });
-  items.push({ label: "Tokens", value: tokens.totalShort });
-  items.push({ label: "Coût API", value: tokens.costShort });
+  if (tokens.model) items.push({ label: t("Modèle"), value: tokens.model });
+  if (tokens.contextShort) items.push({ label: t("Contexte"), value: tokens.contextShort });
+  items.push({ label: t("Tokens"), value: tokens.totalShort });
+  items.push({ label: t("Coût API"), value: tokens.costShort });
   return items;
 }
 

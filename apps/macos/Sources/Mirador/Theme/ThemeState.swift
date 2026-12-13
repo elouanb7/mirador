@@ -4,7 +4,7 @@ import Observation
 import SwiftUI
 
 /// What the settings change in the drawing: « Couleur », « Verre », the style of the Allow
-/// button, the number of requests in the expanded notch.
+/// button, the notch's theme and the number of requests in it, expanded.
 ///
 /// The app delegate calls `apply` on every change of state. Views read it in `body` (through
 /// `Palette.signal…`, the button styles and the notch), so SwiftUI redraws them when it changes.
@@ -14,10 +14,13 @@ final class ThemeState {
     static let shared = ThemeState()
 
     /// The chosen signal color and the colors the core derives from it, light and dark.
-    /// nil: the charter's orange (`Palette` keeps its tokens).
+    /// nil: the charter's orange (`Palette` keeps its tokens). Following the Mac's accent, the
+    /// core's palettes from it (the charter's orange for Graphite).
     private(set) var signal: (light: SignalPalette, dark: SignalPalette)?
     /// « Style du bouton Autoriser : Encre »: Autoriser in ink instead of the signal color.
     private(set) var inkButtons = false
+    /// « Thème de l’encoche »: dark by default, whatever the app's theme (see `notchScheme`).
+    private(set) var notchAppearance = NotchAppearance.dark
     /// Requests shown in the expanded notch (1 to 5); the others are counted below them.
     private(set) var notchCards = NotchView.maxCards
     /// « Verre : Aussi le contenu »: the page lets the blurred desktop through and the panels
@@ -62,7 +65,8 @@ final class ThemeState {
         }
 
         let chosen: (light: SignalPalette, dark: SignalPalette)?
-        if settings.signalColor != nil, let light, let dark {
+        // A swatch, or the Mac's accent (`followSystemAccent`): the core's colors.
+        if settings.signalColor != nil || settings.followSystemAccent, let light, let dark {
             chosen = (light, dark)
         } else {
             chosen = nil
@@ -75,10 +79,25 @@ final class ThemeState {
         let ink = settings.allowButtonStyle == .ink
         if ink != inkButtons { inkButtons = ink }
 
+        if settings.notchAppearance != notchAppearance { notchAppearance = settings.notchAppearance }
+
         let cards = min(max(Int(settings.notchCards), 1), 5)
         if cards != notchCards { notchCards = cards }
 
         if settings.glassContent != glassContent { glassContent = settings.glassContent }
+    }
+
+    /// The appearance the notch is drawn in, `app` being the app's.
+    func notchScheme(app: ColorScheme) -> ColorScheme {
+        Self.notchScheme(notchAppearance, app: app)
+    }
+
+    nonisolated static func notchScheme(_ appearance: NotchAppearance, app: ColorScheme) -> ColorScheme {
+        switch appearance {
+        case .dark: .dark
+        case .light: .light
+        case .app: app
+        }
     }
 }
 
@@ -97,14 +116,15 @@ struct AccentColors {
 }
 
 /// The signal family of `Palette`, built from a chosen color: each follows the Mac's appearance.
-/// The notch keeps its black in both themes, so its signal is the color itself, as in the
-/// charter's prototype (`--notch-signal: accent`).
+/// The notch's follow the notch's own appearance (« Thème de l’encoche »); its count is written on
+/// `notch-bg`: the color itself on black, its text version on the light one.
 struct SignalColors {
     let signal: Color
     let onSignal: Color
     let signalSoft: Color
     let signalText: Color
     let notchSignal: Color
+    let notchSignalText: Color
     let onNotchSignal: Color
 
     init(light: SignalPalette, dark: SignalPalette) {
@@ -112,8 +132,9 @@ struct SignalColors {
         onSignal = Self.dynamic(light: light.onSignal, dark: dark.onSignal)
         signalSoft = Self.dynamic(light: light.signalSoft, dark: dark.signalSoft)
         signalText = Self.dynamic(light: light.signalText, dark: dark.signalText)
-        notchSignal = Self.dynamic(light: dark.signal, dark: dark.signal)
-        onNotchSignal = Self.dynamic(light: dark.onSignal, dark: dark.onSignal)
+        notchSignal = Self.dynamic(light: light.signal, dark: dark.signal)
+        notchSignalText = Self.dynamic(light: light.signalText, dark: dark.signal)
+        onNotchSignal = Self.dynamic(light: light.onSignal, dark: dark.onSignal)
     }
 
     /// Magenta for a value the core would never send, so it shows.

@@ -2,7 +2,8 @@ import AppKit
 import Foundation
 
 /// Entry point. `--render-previews <dir>` (notch) and `--render-window-previews <dir>` (main
-/// window) draw to PNG files and quit; otherwise
+/// window) draw to PNG files and quit; `--bench-chat-switch <dir>` times the chat's switch
+/// between conversations, offscreen, and quits (neither starts the core); otherwise
 /// Mirador starts its core and lives in the notch.
 @main
 enum MiradorMain {
@@ -12,6 +13,7 @@ enum MiradorMain {
         let renderers: [(flag: String, render: @MainActor (URL) throws -> Void)] = [
             ("--render-previews", NotchPreviews.render(to:)),
             ("--render-window-previews", WindowPreviews.render(to:)),
+            ("--bench-chat-switch", ChatSwitchBench.run(to:)),
         ]
         for (name, render) in renderers {
             guard let flag = arguments.firstIndex(of: name), flag + 1 < arguments.count else { continue }

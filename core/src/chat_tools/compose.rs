@@ -62,10 +62,10 @@ pub struct EffortOption {
 /// The models of Claude Code's aliases (https://code.claude.com/docs/en/model-config).
 pub fn models() -> Vec<ModelOption> {
     [
-        ("fable", "Fable 5.2", "le plus capable"),
-        ("opus", "Opus 5.5", "par défaut"),
-        ("sonnet", "Sonnet 5.5", "plus rapide"),
-        ("haiku", "Haiku 5.5", "le plus léger"),
+        ("fable", "Fable 5.2", tr!("le plus capable")),
+        ("opus", "Opus 5.5", tr!("par défaut")),
+        ("sonnet", "Sonnet 5.5", tr!("plus rapide")),
+        ("haiku", "Haiku 5.5", tr!("le plus léger")),
     ]
     .into_iter()
     .map(|(alias, label, detail)| ModelOption {
@@ -79,10 +79,10 @@ pub fn models() -> Vec<ModelOption> {
 /// The effort levels, lowest first.
 pub fn efforts() -> Vec<EffortOption> {
     [
-        ("low", "Faible"),
-        ("medium", "Moyen"),
-        ("high", "Élevé"),
-        ("xhigh", "Très élevé"),
+        ("low", tr!("Faible")),
+        ("medium", tr!("Moyen")),
+        ("high", tr!("Élevé")),
+        ("xhigh", tr!("Très élevé")),
         ("max", "Max"),
     ]
     .into_iter()
@@ -112,32 +112,36 @@ pub struct Capabilities {
 pub fn capabilities(route: Route) -> Capabilities {
     let (model_help, commands_help) = match route {
         Route::NewSession => (
-            "Le lien de l'extension ne transmet que la demande : modèle et effort se choisissent dans l'éditeur.",
-            "La commande part pré-remplie avec la demande, envoyée depuis l'éditeur.",
+            tr!(
+                "Le lien de l'extension ne transmet que la demande : modèle et effort se choisissent dans l'éditeur."
+            ),
+            tr!("La commande part pré-remplie avec la demande, envoyée depuis l'éditeur."),
         ),
         Route::FollowUp => (
-            "Modèle et effort se changent dans l'éditeur : /model y ouvre son sélecteur et en fait le réglage de toutes les sessions.",
-            "Les commandes qui ouvrent une fenêtre de l'extension se lancent dans l'éditeur.",
+            tr!(
+                "Modèle et effort se changent dans l'éditeur : /model y ouvre son sélecteur et en fait le réglage de toutes les sessions."
+            ),
+            tr!("Les commandes qui ouvrent une fenêtre de l'extension se lancent dans l'éditeur."),
         ),
     };
     Capabilities {
         model_and_effort: false,
         model_and_effort_help: model_help.to_string(),
         attachments: true,
-        attachments_help: "Les fichiers hors du projet sont copiés dans .mirador/attachments, ignoré par git, puis cités avec @.".to_string(),
+        attachments_help: tr!("Les fichiers hors du projet sont copiés dans .mirador/attachments, ignoré par git, puis cités avec @.").to_string(),
         commands_help: commands_help.to_string(),
     }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ComposeError {
-    #[error("Le message est vide.")]
+    #[error("{}", tr!("Le message est vide."))]
     Empty,
-    #[error("Fichier introuvable : {0}")]
+    #[error("{}", tr!("Fichier introuvable : {0}", .0))]
     Missing(String),
-    #[error("{0} dépasse 20 Mo : il n'est pas joint.")]
+    #[error("{}", tr!("{0} dépasse 20 Mo : il n'est pas joint.", .0))]
     TooLarge(String),
-    #[error("Copie impossible dans le projet : {0}")]
+    #[error("{}", tr!("Copie impossible dans le projet : {0}", .0))]
     Copy(String),
 }
 

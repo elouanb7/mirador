@@ -12,7 +12,7 @@ struct SessionTokensLabel: View {
         Button { isShowingCost.toggle() } label: {
             HStack(spacing: 4) {
                 Text(text)
-                Image(systemName: "dollarsign.circle")
+                Image(systemName: Self.currencySymbol(shownCurrency()))
                     .imageScale(.small)
             }
             .font(.captionText)
@@ -23,10 +23,27 @@ struct SessionTokensLabel: View {
         }
         .buttonStyle(.plain)
         .pointerStyle(.link)
-        .help("Équivalent en coût d’API")
-        .accessibilityLabel("\(text). Équivalent en coût d’API")
+        .help(tr("Équivalent en coût d’API"))
+        .accessibilityLabel(tr("\(text). Équivalent en coût d’API"))
         .popover(isPresented: $isShowingCost, arrowEdge: .bottom) {
             TokenCostDetail(tokens: tokens)
+        }
+    }
+
+    /// The sign of the currency the amounts show in; a banknote for those without one.
+    static func currencySymbol(_ code: String) -> String {
+        switch code {
+        case "USD", "CAD", "AUD", "NZD", "HKD", "SGD", "MXN": "dollarsign.circle"
+        case "EUR": "eurosign.circle"
+        case "GBP": "sterlingsign.circle"
+        case "JPY", "CNY": "yensign.circle"
+        case "INR": "indianrupeesign.circle"
+        case "KRW": "wonsign.circle"
+        case "BRL": "brazilianrealsign.circle"
+        case "TRY": "turkishlirasign.circle"
+        case "ILS": "shekelsign.circle"
+        case "THB": "bahtsign.circle"
+        default: "banknote"
         }
     }
 
@@ -43,7 +60,7 @@ struct TokenCostDetail: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Space.s2) {
             VStack(alignment: .leading, spacing: 2) {
-                Text("Équivalent API")
+                Text(tr("Équivalent API"))
                     .font(.captionText)
                     .foregroundStyle(Palette.ink3)
                 Text(tokens.costLabel)

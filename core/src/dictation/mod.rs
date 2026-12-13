@@ -47,7 +47,7 @@ impl Engine {
 
     pub fn name(self) -> &'static str {
         match self {
-            Engine::Apple => "Apple sur le Mac",
+            Engine::Apple => tr!("Apple sur le Mac"),
             Engine::ElevenLabs => "ElevenLabs Scribe",
             Engine::WisprFlow => "Wispr Flow",
         }
@@ -66,13 +66,19 @@ impl Engine {
     pub fn about(self) -> &'static str {
         match self {
             Engine::Apple => {
-                "La reconnaissance vocale de macOS, sur l'appareil : gratuite, sans clé, rien ne quitte le Mac. Le texte s'écrit pendant la dictée."
+                tr!(
+                    "La reconnaissance vocale de macOS, sur l'appareil : gratuite, sans clé, rien ne quitte le Mac. Le texte s'écrit pendant la dictée."
+                )
             }
             Engine::ElevenLabs => {
-                "En ligne, le meilleur sur le français mêlé d'anglais. L'audio de chaque dictée part chez ElevenLabs ; le texte arrive à la fin."
+                tr!(
+                    "En ligne, le meilleur sur le français mêlé d'anglais. L'audio de chaque dictée part chez ElevenLabs ; le texte arrive à la fin."
+                )
             }
             Engine::WisprFlow => {
-                "En ligne. L'audio de chaque dictée part chez Wispr ; le texte arrive à la fin. Clé fournie par Wispr sur demande (accès entreprise)."
+                tr!(
+                    "En ligne. L'audio de chaque dictée part chez Wispr ; le texte arrive à la fin. Clé fournie par Wispr sur demande (accès entreprise)."
+                )
             }
         }
     }
@@ -94,12 +100,14 @@ impl Engine {
     }
 }
 
-/// The note under the engines: Superwhisper needs nothing from Mirador.
-pub const SUPERWHISPER_NOTE: &str =
-    "Superwhisper n'a pas d'API : son propre raccourci écrit directement dans le champ de Mirador.";
+/// The note under the engines: Superwhisper needs nothing from Mirador (translated where shown:
+/// [`crate::i18n::translate`]).
+pub const SUPERWHISPER_NOTE: &str = tr_key!(
+    "Superwhisper n'a pas d'API : son propre raccourci écrit directement dans le champ de Mirador."
+);
 
 /// The user's language, as the cloud engines take it (ISO 639-1): the system's (« fr_FR »,
-/// « en-US », « fr »), French when it cannot be read.
+/// « en-US », « fr »), English when it cannot be read.
 pub fn language_code(system: &str) -> String {
     let primary = system
         .split(['-', '_', '.', '@'])
@@ -110,7 +118,7 @@ pub fn language_code(system: &str) -> String {
     if (2..=3).contains(&primary.len()) && primary.bytes().all(|b| b.is_ascii_lowercase()) {
         primary
     } else {
-        "fr".to_string()
+        "en".to_string()
     }
 }
 
@@ -162,32 +170,36 @@ impl DictationError {
     pub fn message(&self) -> String {
         match *self {
             DictationError::LocalEngine => {
-                "La dictée d'Apple se fait dans l'app, pas dans le cœur.".into()
+                tr!("La dictée d'Apple se fait dans l'app, pas dans le cœur.").into()
             }
-            DictationError::MissingKey(p) => format!(
-                "Dictée avec {} : clé à enregistrer dans Réglages › Clés API.",
+            DictationError::MissingKey(p) => tr!(
+                "Dictée avec {0} : clé à enregistrer dans Réglages › Clés API.",
                 p.name()
             ),
-            DictationError::KeyRefused(p) => format!(
-                "Clé refusée par {} : à vérifier dans Réglages › Clés API.",
+            DictationError::KeyRefused(p) => tr!(
+                "Clé refusée par {0} : à vérifier dans Réglages › Clés API.",
                 p.name()
             ),
-            DictationError::MissingPermission(p) => format!(
-                "La clé {} n'a pas l'accès à la transcription (Speech to Text).",
+            DictationError::MissingPermission(p) => tr!(
+                "La clé {0} n'a pas l'accès à la transcription (Speech to Text).",
                 p.name()
             ),
-            DictationError::QuotaExceeded(p) => format!("Crédit {} épuisé.", p.name()),
-            DictationError::TooShort => "Enregistrement trop court.".into(),
-            DictationError::TooLong => "Enregistrement trop long : 5 minutes au plus.".into(),
-            DictationError::BadAudio => "Enregistrement illisible.".into(),
-            DictationError::Nothing => "Aucune parole reconnue.".into(),
-            DictationError::Timeout(p) => format!("{} n'a pas répondu à temps.", p.name()),
-            DictationError::Unreachable(p) => format!("{} injoignable.", p.name()),
-            DictationError::Busy(p) => format!("{} est saturé pour l'instant.", p.name()),
+            DictationError::QuotaExceeded(p) => tr!("Crédit {0} épuisé.", p.name()),
+            DictationError::TooShort => tr!("Enregistrement trop court.").into(),
+            DictationError::TooLong => tr!("Enregistrement trop long : 5 minutes au plus.").into(),
+            DictationError::BadAudio => tr!("Enregistrement illisible.").into(),
+            DictationError::Nothing => tr!("Aucune parole reconnue.").into(),
+            DictationError::Timeout(p) => tr!("{0} n'a pas répondu à temps.", p.name()),
+            DictationError::Unreachable(p) => tr!("{0} injoignable.", p.name()),
+            DictationError::Busy(p) => tr!("{0} est saturé pour l'instant.", p.name()),
             DictationError::Failed(p, status) => {
-                format!("{} a refusé l'enregistrement (erreur {status}).", p.name())
+                tr!(
+                    "{0} a refusé l'enregistrement (erreur {1}).",
+                    p.name(),
+                    status
+                )
             }
-            DictationError::Unreadable(p) => format!("Réponse de {} illisible.", p.name()),
+            DictationError::Unreadable(p) => tr!("Réponse de {0} illisible.", p.name()),
         }
     }
 }
@@ -291,7 +303,7 @@ impl Dictation {
             Err(DictationError::KeyRefused(_)) => {
                 self.keys.report(
                     provider,
-                    Some(DictationError::KeyRefused(provider).message()),
+                    Some(crate::api_keys::KeyError::RefusedForDictation),
                 );
             }
             Err(error) => eprintln!(
@@ -354,9 +366,13 @@ impl Dictation {
                 let available = state.is_none_or(|s| s == KeyState::Present);
                 let mut detail = engine.about().to_string();
                 match (engine.provider(), state) {
-                    (Some(_), Some(KeyState::Unknown)) => detail.push_str(" Lecture du trousseau…"),
+                    (Some(_), Some(KeyState::Unknown)) => {
+                        detail.push(' ');
+                        detail.push_str(tr!("Lecture du trousseau…"));
+                    }
                     (Some(p), Some(KeyState::Absent)) => {
-                        detail.push_str(&format!(" Clé {} à enregistrer dans Clés API.", p.name()))
+                        detail.push(' ');
+                        detail.push_str(&tr!("Clé {0} à enregistrer dans Clés API.", p.name()));
                     }
                     _ => {}
                 }
@@ -370,25 +386,27 @@ impl Dictation {
             })
             .collect();
         let anthropic = self.keys.state(Provider::Anthropic);
-        let gist = "À la fin de la dictée, Claude Haiku corrige le texte : termes techniques et anglais, ponctuation, erreurs évidentes, sans reformuler ni rien ajouter. Annuler revient au texte brut.";
+        let gist = tr!(
+            "À la fin de la dictée, Claude Haiku corrige le texte : termes techniques et anglais, ponctuation, erreurs évidentes, sans reformuler ni rien ajouter. Annuler revient au texte brut."
+        );
         let review_detail = match anthropic {
             KeyState::Present => format!(
-                "{gist} Le texte dicté part chez Anthropic ; en cas d'erreur, le texte brut reste."
+                "{gist} {}",
+                tr!("Le texte dicté part chez Anthropic ; en cas d'erreur, le texte brut reste.")
             ),
-            KeyState::Unknown => format!("{gist} Lecture du trousseau…"),
-            KeyState::Absent => {
-                format!(
-                    "{gist} Clé Anthropic à enregistrer dans Clés API. Sans clé, rien n'est envoyé."
-                )
-            }
+            KeyState::Unknown => format!("{gist} {}", tr!("Lecture du trousseau…")),
+            KeyState::Absent => format!(
+                "{gist} {}",
+                tr!("Clé Anthropic à enregistrer dans Clés API. Sans clé, rien n'est envoyé.")
+            ),
         };
         DictationSetting {
             engines,
-            review_title: review::TITLE.to_string(),
+            review_title: crate::i18n::translate(review::TITLE),
             review_detail,
             review_available: anthropic == KeyState::Present,
             review_active: settings.dictation_review && anthropic == KeyState::Present,
-            superwhisper_note: SUPERWHISPER_NOTE.to_string(),
+            superwhisper_note: crate::i18n::translate(SUPERWHISPER_NOTE),
         }
     }
 }
@@ -475,8 +493,8 @@ mod tests {
         assert_eq!(language_code("en-US"), "en");
         assert_eq!(language_code("de"), "de");
         assert_eq!(language_code("zh-Hans-CN"), "zh");
-        assert_eq!(language_code(""), "fr");
-        assert_eq!(language_code("C.UTF-8"), "fr");
+        assert_eq!(language_code(""), "en");
+        assert_eq!(language_code("C.UTF-8"), "en");
     }
 
     #[test]

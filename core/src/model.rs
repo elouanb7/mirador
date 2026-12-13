@@ -40,11 +40,11 @@ impl SessionState {
     /// The two words the charter uses for this state.
     pub fn label(self) -> &'static str {
         match self {
-            Self::Running => "En cours",
-            Self::Waiting => "En attente",
-            Self::Review => "À relire",
-            Self::Idle => "Au repos",
-            Self::Error => "Erreur",
+            Self::Running => tr!("En cours"),
+            Self::Waiting => tr!("En attente"),
+            Self::Review => tr!("À relire"),
+            Self::Idle => tr!("Au repos"),
+            Self::Error => tr!("Erreur"),
         }
     }
 }
@@ -180,6 +180,44 @@ pub struct Request {
     pub answer: Option<Value>,
     pub answered_at: Option<i64>,
     pub channel: Option<Channel>,
+    /// A notice for a permission Claude Code shows in the editor (its `permission_prompt`, the
+    /// hook already gone): it can only be given there, never from Mirador. `tool_name` and
+    /// `tool_input` hold the call when the engine could tell which one (`engine`).
+    #[serde(default)]
+    pub in_editor: bool,
+}
+
+impl Request {
+    /// A permission waiting in the editor whose call is known: it belongs to one agent (the
+    /// main one or a subagent), and only that agent's next steps tell it was given.
+    pub fn is_editor_prompt_of_a_call(&self) -> bool {
+        self.kind == RequestKind::Notice && self.in_editor && self.tool_name.is_some()
+    }
+
+    /// The same tool call, by the same agent.
+    pub fn same_call(&self, other: &Request) -> bool {
+        self.agent_id == other.agent_id
+            && self.tool_name == other.tool_name
+            && self.tool_input == other.tool_input
+    }
+}
+
+/// A session Mirador runs, stopped on a screen of Claude Code no hook reports (folder trust,
+/// first run, a permission asked in the terminal…: `hosted::screen`). It waits in the same queue
+/// as the requests; its buttons send a key to the terminal, on the user's click only.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TerminalDialog {
+    /// Unique in this run, the same while the screen stays (`hosted::ShownDialog::id`): what
+    /// a click answers.
+    pub id: u64,
+    pub session_id: String,
+    pub kind: crate::hosted::DialogKind,
+    /// When it appeared (ms): its place among the requests.
+    pub since: i64,
+    /// A permission prompt's own lines, as the terminal draws them (the tool, the command);
+    /// empty for the other screens.
+    #[serde(default)]
+    pub prompt: Vec<String>,
 }
 
 /// Everything an interface needs to draw itself.
@@ -188,10 +226,25 @@ pub struct Snapshot {
     pub workspaces: Vec<Workspace>,
     pub sessions: Vec<Session>,
     pub pending: Vec<Request>,
+    /// The blocking screens of the sessions Mirador runs, most recent first: they wait as the
+    /// requests do (`hosted::waiting`). Filled by the server.
+    #[serde(default)]
+    pub terminal_dialogs: Vec<TerminalDialog>,
     /// The sessions without workspace set apart as one-off (« Ponctuelle »), by id: out of
     /// « Non classé » (see `one_off`). Filled by the engine.
     #[serde(default)]
     pub one_off: std::collections::BTreeSet<String>,
+    /// The sessions the user pinned in Mirador (`pins`), by id. Filled by the engine.
+    #[serde(default)]
+    pub pinned: std::collections::BTreeSet<String>,
+    /// The sessions where Claude Code holds at least one bookmarked answer (`bookmarks`), by
+    /// id. Filled by the server.
+    #[serde(default)]
+    pub bookmarked: std::collections::BTreeSet<String>,
+    /// The « En cours » sections of the `STATUS.md` files known to be written by a session
+    /// (`task_owners`). Filled by the engine.
+    #[serde(default)]
+    pub task_owners: Vec<crate::task_owners::TaskOwner>,
 }
 
 /// Where a session is listed: its workspace, « Ponctuelle » or « Non classé ».
@@ -205,6 +258,31 @@ pub enum SessionGroup {
 }
 
 impl Snapshot {
+    /// The session known to write the section `title` of `file` (`<folder>/STATUS.md`).
+    pub fn task_owner(
+        &self,
+        file: &std::path::Path,
+        title: &str,
+    ) -> Option<&crate::task_owners::TaskOwner> {
+        self.task_owners
+            .iter()
+            .find(|o| o.file == file && o.title == title)
+    }
+
+    /// What waits for the user: the requests and the terminals' screens (the notch's count).
+    pub fn waiting_count(&self) -> usize {
+        self.pending.len() + self.terminal_dialogs.len()
+    }
+
+    /// A request or a terminal's screen of this session waits for the user.
+    pub fn waits(&self, session_id: &str) -> bool {
+        self.pending.iter().any(|r| r.session_id == session_id)
+            || self
+                .terminal_dialogs
+                .iter()
+                .any(|d| d.session_id == session_id)
+    }
+
     /// A workspace shown always wins: a session it covers is never one-off.
     pub fn is_one_off(&self, session: &Session) -> bool {
         self.group(session) == SessionGroup::OneOff
@@ -225,6 +303,16 @@ impl Snapshot {
 
     pub fn session(&self, session_id: &str) -> Option<&Session> {
         self.sessions.iter().find(|s| s.session_id == session_id)
+    }
+
+    /// « Épingler » (`pins`).
+    pub fn is_pinned(&self, session_id: &str) -> bool {
+        self.pinned.contains(session_id)
+    }
+
+    /// Claude Code holds a bookmarked answer of this session (`bookmarks`).
+    pub fn is_bookmarked(&self, session_id: &str) -> bool {
+        self.bookmarked.contains(session_id)
     }
 }
 

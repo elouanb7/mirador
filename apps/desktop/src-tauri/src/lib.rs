@@ -11,7 +11,14 @@ mod dictation_settings;
 mod hook;
 mod hosted;
 mod keys;
+mod recap;
+mod session_naming;
 mod shortcut;
+mod status_rule;
+mod storage;
+mod system_accent;
+mod tags;
+mod task_progress;
 mod tray_icon;
 mod views;
 
@@ -48,6 +55,9 @@ pub fn run() {
             let handle = app.handle().clone();
             desktop::build_tray(&handle)?;
             desktop::spawn_refresher(handle.clone(), changes);
+            // « Couleur d'accent du système »: read now, then as it changes.
+            system_accent::refresh(&handle);
+            system_accent::watch(&handle);
             handle.state::<Mirador>().request_refresh();
             if !started_in_background {
                 desktop::show_main(&handle);
@@ -62,6 +72,10 @@ pub fn run() {
                 } else {
                     let _ = window.hide();
                 }
+            }
+            // Back to the front: the system's accent may have changed meanwhile.
+            if let WindowEvent::Focused(true) = event {
+                system_accent::refresh(window.app_handle());
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -85,6 +99,11 @@ pub fn run() {
             commands::set_scratch_folder,
             commands::launch_without_workspace,
             commands::pin_workspace,
+            tags::workspace_tags,
+            tags::set_workspace_tags,
+            tags::rename_tag,
+            tags::delete_tag,
+            tags::tag_query,
             commands::open_workspace,
             commands::detect_workspaces,
             commands::reveal_folder,
@@ -97,12 +116,17 @@ pub fn run() {
             commands::update_settings,
             commands::normalize_shortcut,
             commands::signal_swatches,
+            commands::interface_languages,
+            commands::currency_menu,
             commands::editors,
             commands::claude_integration,
             commands::connect_claude_code,
             commands::disconnect_claude_code,
             commands::allow_rules,
             commands::remove_allow_rule,
+            commands::allow_rule_targets,
+            commands::draft_allow_rules,
+            commands::add_allow_rules,
             keys::api_keys,
             keys::save_api_key,
             keys::remove_api_key,
@@ -140,6 +164,7 @@ pub fn run() {
             hosted::answer_hosted_dialog,
             hosted::stop_hosted,
             hosted::resume_hosted_in_editor,
+            hosted::continue_in_mirador,
             dictation::dictation_setup,
             dictation::dictation_start,
             dictation::dictation_level,
@@ -149,6 +174,19 @@ pub fn run() {
             dictation::dictation_insert,
             dictation::dictation_append,
             dictation::dictation_replace,
+            session_naming::rename_session,
+            session_naming::set_session_pinned,
+            task_progress::session_tasks,
+            status_rule::status_rule,
+            status_rule::install_claude_rules,
+            status_rule::remove_claude_rules,
+            status_rule::uninstall_view,
+            status_rule::uninstall,
+            storage::storage_report,
+            storage::clear_chat_images,
+            storage::clear_webview_cache,
+            recap::recap,
+            recap::refresh_recap,
         ])
         .build(tauri::generate_context!())
         .expect("Mirador could not run")

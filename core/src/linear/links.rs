@@ -200,7 +200,7 @@ mod tests {
             "UserPromptSubmit",
             "s2",
             "/elsewhere",
-            json!({"prompt": launch_prompt("ELO-142")}),
+            json!({"prompt": launch_prompt("ELO-142", None)}),
         );
         engine.handle(&prompt, None, NOW + 20).unwrap();
         assert_eq!(session_of(&engine, "ELO-142").as_deref(), Some("s2"));

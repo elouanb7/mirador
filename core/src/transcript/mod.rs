@@ -93,6 +93,12 @@ pub struct AttachmentRef {
     /// The path as the user wrote it, relative to the session's folder.
     #[serde(rename = "displayPath", deserialize_with = "lenient_string")]
     pub display_path: Option<String>,
+    /// `queued_command`: what the user typed while Claude worked, as text or text blocks.
+    pub prompt: Option<Value>,
+    /// `queued_command`: `origin.kind`, `human` for what the user typed (absent before
+    /// Claude Code 2.1.3xx).
+    #[serde(deserialize_with = "lenient_origin")]
+    pub origin: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -345,6 +351,41 @@ impl Line {
         }
     }
 
+    /// A message the user typed while Claude worked, when Claude Code hands it over during the
+    /// turn: an `attachment` line (`queued_command`) and not a `user` line. Cleaned like a
+    /// prompt; `None` for what the user did not type (a task's notification, a command).
+    pub fn queued_prompt(&self) -> Option<String> {
+        if self.sidechain || self.kind.as_deref() != Some("attachment") {
+            return None;
+        }
+        let attachment = self.attachment.as_ref()?;
+        if attachment.kind.as_deref() != Some("queued_command")
+            || attachment
+                .origin
+                .as_deref()
+                .is_some_and(|kind| kind != "human")
+        {
+            return None;
+        }
+        let text = match attachment.prompt.as_ref()? {
+            Value::String(text) => without_context(text),
+            Value::Array(blocks) => blocks
+                .iter()
+                .filter(|b| b.get("type").and_then(Value::as_str) == Some("text"))
+                .filter_map(|b| b.get("text").and_then(Value::as_str))
+                .map(without_context)
+                .filter(|t| !t.is_empty())
+                .collect::<Vec<_>>()
+                .join("\n\n"),
+            _ => return None,
+        };
+        if NOT_A_PROMPT.iter().any(|marker| text.starts_with(marker)) {
+            return None;
+        }
+        let text = without_leading_blocks(&text);
+        (!text.is_empty()).then_some(text)
+    }
+
     /// The images pasted into a prompt line (`image` blocks).
     pub fn image_count(&self) -> usize {
         self.blocks()
@@ -471,6 +512,18 @@ impl Line {
 /// Unchanged when nothing would be left.
 pub fn clean_prompt(text: &str) -> String {
     without_leading_blocks(&without_context(text))
+}
+
+/// A prompt as a hook hands it (`UserPromptSubmit`), cleaned as a transcript's prompt: `None`
+/// for a slash command, its output, a note from Claude Code (`<task-notification>`…), or a text
+/// made only of blocks.
+pub fn typed_prompt(text: &str) -> Option<String> {
+    let text = without_context(text);
+    if text.starts_with(INTERRUPTED) || NOT_A_PROMPT.iter().any(|m| text.starts_with(m)) {
+        return None;
+    }
+    let text = without_leading_blocks(&text);
+    (!text.is_empty() && leading_block(&text).is_none()).then_some(text)
 }
 
 /// Without the editor's context tags, wherever they are.
@@ -1192,5 +1245,44 @@ pub(crate) mod tests {
                 text: "Les rôles du portail\n\n\nQuel rôle faut-il ?".into()
             })
         );
+    }
+
+    #[test]
+    fn reads_a_message_typed_while_claude_worked() {
+        let queued = |attachment: Value| {
+            Line::parse(
+                json!({"type": "attachment", "attachment": attachment, "timestamp": "2026-12-09T17:09:04.420Z"})
+                    .to_string()
+                    .as_bytes(),
+            )
+            .unwrap()
+            .queued_prompt()
+        };
+        assert_eq!(
+            queued(
+                json!({"type": "queued_command", "origin": {"kind": "human"},
+                          "prompt": [{"type": "text", "text": "Et les filtres ?"}]})
+            ),
+            Some("Et les filtres ?".to_string())
+        );
+        assert_eq!(
+            queued(json!({"type": "queued_command", "prompt": "Et les filtres ?"})),
+            Some("Et les filtres ?".to_string()),
+            "older Claude Code: a string, no origin"
+        );
+        assert_eq!(
+            queued(
+                json!({"type": "queued_command", "origin": {"kind": "task-notification"},
+                          "prompt": "done"})
+            ),
+            None
+        );
+        assert_eq!(
+            queued(
+                json!({"type": "queued_command", "prompt": "<task-notification>x</task-notification>"})
+            ),
+            None
+        );
+        assert_eq!(queued(json!({"type": "file", "filename": "/w/a.rs"})), None);
     }
 }

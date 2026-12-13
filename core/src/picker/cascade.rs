@@ -49,8 +49,8 @@ impl Step {
     /// As Réglages names it.
     pub fn label(self) -> &'static str {
         match self {
-            Step::Keywords => "Mots-clés",
-            Step::Apple => "Modèle d'Apple",
+            Step::Keywords => tr!("Mots-clés"),
+            Step::Apple => tr!("Modèle d'Apple"),
             Step::Jev => "Jev (TypeSafe)",
             Step::Haiku => "Claude Haiku",
             Step::Ollama => "Ollama",
@@ -60,8 +60,8 @@ impl Step {
     /// In « Jev indisponible : clé refusée. ».
     fn short_name(self) -> &'static str {
         match self {
-            Step::Keywords => "Mots-clés",
-            Step::Apple => "Modèle d'Apple",
+            Step::Keywords => tr!("Mots-clés"),
+            Step::Apple => tr!("Modèle d'Apple"),
             Step::Jev => "Jev",
             Step::Haiku => "Claude Haiku",
             Step::Ollama => "Ollama",
@@ -120,21 +120,19 @@ pub fn report(outcome: &PickOutcome, name: impl Fn(i64) -> String) -> String {
     let mut out = String::new();
     for (step, result) in &outcome.steps {
         let said = match result {
-            StepOutcome::Skipped => "non utilisé".to_string(),
+            StepOutcome::Skipped => tr!("non utilisé").to_string(),
             StepOutcome::Answered {
                 pick: Some(id),
-                decided,
-            } => {
-                let kept = if *decided { " (retenu)" } else { "" };
-                format!("{}{kept}", name(*id))
-            }
-            StepOutcome::Answered { pick: None, .. } => "aucun workspace ne va".to_string(),
-            StepOutcome::Failed(error) => format!("indisponible : {error}"),
+                decided: true,
+            } => tr!("{0} (retenu)", name(*id)),
+            StepOutcome::Answered { pick: Some(id), .. } => name(*id),
+            StepOutcome::Answered { pick: None, .. } => tr!("aucun workspace ne va").to_string(),
+            StepOutcome::Failed(error) => tr!("indisponible : {0}", error),
         };
         let _ = writeln!(out, "  {:<16} {said}", step.label());
     }
     if outcome.superseded {
-        let _ = writeln!(out, "  (remplacée par une demande plus récente)");
+        let _ = writeln!(out, "  {}", tr!("(remplacée par une demande plus récente)"));
     }
     let names: Vec<String> = outcome
         .suggestion
@@ -143,9 +141,9 @@ pub fn report(outcome: &PickOutcome, name: impl Fn(i64) -> String) -> String {
         .map(|id| name(*id))
         .collect();
     let _ = match outcome.suggestion.chosen {
-        Some(id) => writeln!(out, "Projet choisi : {}", name(id)),
-        None if names.is_empty() => writeln!(out, "Aucun projet proposé."),
-        None => writeln!(out, "À choisir parmi : {}", names.join(", ")),
+        Some(id) => writeln!(out, "{}", tr!("Projet choisi : {0}", name(id))),
+        None if names.is_empty() => writeln!(out, "{}", tr!("Aucun projet proposé.")),
+        None => writeln!(out, "{}", tr!("À choisir parmi : {0}", names.join(", "))),
     };
     out
 }
@@ -511,10 +509,9 @@ impl PickerService {
                 _ => continue,
             };
             let report = match result {
-                StepOutcome::Failed(StepError::KeyRefused) => Some(Some(format!(
-                    "Clé refusée par {} au dernier choix du projet.",
-                    provider.name()
-                ))),
+                StepOutcome::Failed(StepError::KeyRefused) => {
+                    Some(Some(crate::api_keys::KeyError::RefusedForProject))
+                }
                 StepOutcome::Answered { .. } => Some(None),
                 _ => None,
             };
@@ -553,12 +550,12 @@ impl PickerService {
             state
                 .failures
                 .get(&step)
-                .map(|error| format!("{} indisponible : {error}.", step.short_name()))
+                .map(|error| tr!("{0} indisponible : {1}.", step.short_name(), error))
         };
         let typesafe = self.keys.state(Provider::TypeSafe);
         let anthropic = self.keys.state(Provider::Anthropic);
         let claude_code = self.models.claude_code_found();
-        let reading = || "Lecture du trousseau…".to_string();
+        let reading = || tr!("Lecture du trousseau…").to_string();
         Step::ALL
             .iter()
             .map(|&step| {
@@ -566,17 +563,17 @@ impl PickerService {
                     Step::Keywords => (
                         true,
                         true,
-                        "Toujours en premier, sans réseau : nom, client, mots-clés et dossiers de chaque workspace."
+                        tr!("Toujours en premier, sans réseau : nom, client, mots-clés et dossiers de chaque workspace.")
                             .to_string(),
                     ),
                     Step::Apple => {
                         let detail = if !cfg!(target_os = "macos") {
-                            "Seulement sur Mac.".to_string()
+                            tr!("Seulement sur Mac.").to_string()
                         } else if !state.apple_available {
-                            "Indisponible sur ce Mac : Apple Intelligence est nécessaire."
+                            tr!("Indisponible sur ce Mac : Apple Intelligence est nécessaire.")
                                 .to_string()
                         } else {
-                            "Sur le Mac, hors ligne : rien ne sort du Mac. Présélection quand il rejoint les mots-clés."
+                            tr!("Sur le Mac, hors ligne : rien ne sort du Mac. Présélection quand il rejoint les mots-clés.")
                                 .to_string()
                         };
                         (config.apple, state.apple_available, detail)
@@ -585,10 +582,10 @@ impl PickerService {
                         let available = typesafe == KeyState::Present;
                         let detail = failure(step).unwrap_or_else(|| match typesafe {
                             KeyState::Unknown => reading(),
-                            KeyState::Absent => "Clé TypeSafe à enregistrer dans Clés API. Sans clé, rien n'est envoyé.".to_string(),
-                            KeyState::Present => format!(
-                                "La demande et la liste des workspaces partent chez TypeSafe. Présélection à partir de {:.0} % de probabilité.",
-                                jev::MIN_PROBABILITY * 100.0
+                            KeyState::Absent => tr!("Clé TypeSafe à enregistrer dans Clés API. Sans clé, rien n'est envoyé.").to_string(),
+                            KeyState::Present => tr!(
+                                "La demande et la liste des workspaces partent chez TypeSafe. Présélection à partir de {0} % de probabilité.",
+                                format!("{:.0}", jev::MIN_PROBABILITY * 100.0)
                             ),
                         });
                         (config.jev, available, detail)
@@ -596,18 +593,18 @@ impl PickerService {
                     Step::Haiku => {
                         let available = anthropic == KeyState::Present || claude_code;
                         let detail = failure(step).unwrap_or_else(|| match anthropic {
-                            KeyState::Present => "Par l'API Anthropic, avec la clé enregistrée : la demande et la liste des workspaces partent chez Anthropic. Présélection quand il rejoint les mots-clés ou Jev.".to_string(),
-                            _ if claude_code => "Sans clé Anthropic : par Claude Code (claude -p), quelques centaines de tokens sur l'abonnement. Présélection quand il rejoint les mots-clés ou Jev.".to_string(),
+                            KeyState::Present => tr!("Par l'API Anthropic, avec la clé enregistrée : la demande et la liste des workspaces partent chez Anthropic. Présélection quand il rejoint les mots-clés ou Jev.").to_string(),
+                            _ if claude_code => tr!("Sans clé Anthropic : par Claude Code (claude -p), quelques centaines de tokens sur l'abonnement. Présélection quand il rejoint les mots-clés ou Jev.").to_string(),
                             KeyState::Unknown => reading(),
-                            KeyState::Absent => "Aucune clé Anthropic, et Claude Code introuvable.".to_string(),
+                            KeyState::Absent => tr!("Aucune clé Anthropic, et Claude Code introuvable.").to_string(),
                         });
                         (config.haiku, available, detail)
                     }
                     Step::Ollama => {
                         let available = !state.failures.contains_key(&step);
                         let detail = failure(step).unwrap_or_else(|| {
-                            format!(
-                                "Modèle local {}, servi par Ollama : rien ne sort de la machine. Présélection quand il rejoint une autre étape.",
+                            tr!(
+                                "Modèle local {0}, servi par Ollama : rien ne sort de la machine. Présélection quand il rejoint une autre étape.",
                                 config.ollama_model
                             )
                         });

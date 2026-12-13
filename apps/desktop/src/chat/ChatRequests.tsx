@@ -6,6 +6,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { api } from "../api";
 import type { RequestAction, RequestView } from "../types";
 import { RequestCard } from "../components/RequestCard";
+import { t } from "../i18n";
 
 /**
  * The requests of the conversation, as the window's strips without the session's figures (the
@@ -18,7 +19,7 @@ export function ConversationRequests(props: {
 }) {
   if (props.requests.length === 0 && !props.children) return null;
   return (
-    <div className="mi-chat-requests" role="region" aria-label="Demandes de la conversation">
+    <div className="mi-chat-requests" role="region" aria-label={t("Demandes de la conversation")}>
       {props.children}
       {props.requests.map((request) => (
         <RequestCard key={request.id} request={request} onAction={(action) => props.onRequest(request, action)} />

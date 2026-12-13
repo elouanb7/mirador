@@ -9,7 +9,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
-pub const DEFAULT_DENY_MESSAGE: &str = "Refusé depuis Mirador.";
+/// What Claude reads, and Claude Code shows, after « Refuser » without a message: in Mirador's
+/// language, the user's.
+pub fn default_deny_message() -> &'static str {
+    tr!("Refusé depuis Mirador.")
+}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -33,17 +37,20 @@ pub enum Answer {
 
 #[derive(Debug, Clone, thiserror::Error, PartialEq, Eq)]
 pub enum AnswerError {
-    #[error("Cette demande est une question : elle attend un choix.")]
+    #[error("{}", tr!("Cette demande est une question : elle attend un choix."))]
     NeedsAnswers,
-    #[error("Cette demande n'est pas une question.")]
+    #[error("{}", tr!("Cette demande n'est pas une question."))]
     NotAQuestion,
-    #[error("Claude Code ne propose pas de règle n° {0} pour cette demande.")]
+    #[error("{}", tr!("Claude Code ne propose pas de règle n° {0} pour cette demande.", .0))]
     NoSuchSuggestion(usize),
-    #[error("Question inconnue : « {0} ».")]
+    #[error("{}", tr!("Question inconnue : « {0} ».", .0))]
     UnknownQuestion(String),
-    #[error("Il manque la réponse à « {0} ».")]
+    #[error("{}", tr!("Il manque la réponse à « {0} ».", .0))]
     MissingAnswer(String),
-    #[error("Mirador ne peut pas répondre à cette demande : elle se traite dans l'éditeur.")]
+    #[error(
+        "{}",
+        tr!("Mirador ne peut pas répondre à cette demande : elle se traite dans l'éditeur.")
+    )]
     NotAnswerable,
 }
 
@@ -152,7 +159,7 @@ pub fn render(request: &Request, answer: &Answer) -> Result<Option<Value>, Answe
                 .as_deref()
                 .map(str::trim)
                 .filter(|m| !m.is_empty())
-                .unwrap_or(DEFAULT_DENY_MESSAGE);
+                .unwrap_or(default_deny_message());
             json!({"behavior": "deny", "message": message})
         }
         Answer::Answers { answers } => {
@@ -238,6 +245,7 @@ mod tests {
             answer: None,
             answered_at: None,
             channel: None,
+            in_editor: false,
         }
     }
 
@@ -260,7 +268,14 @@ mod tests {
         );
         assert_eq!(
             decision(render(&r, &Answer::Deny { message: None }).unwrap()),
-            json!({"behavior": "deny", "message": DEFAULT_DENY_MESSAGE})
+            json!({"behavior": "deny", "message": "Refusé depuis Mirador."})
+        );
+        // Claude reads it, and Claude Code shows it: in the user's language.
+        assert_eq!(
+            crate::i18n::with_language(crate::i18n::Language::En, || decision(
+                render(&r, &Answer::Deny { message: None }).unwrap()
+            )),
+            json!({"behavior": "deny", "message": "Denied from Mirador."})
         );
         assert_eq!(
             decision(

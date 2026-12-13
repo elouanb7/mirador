@@ -9,7 +9,7 @@ import { ARRIVED_EVENT, platformClass } from "./state";
 import { cx } from "./components/cx";
 import { Notch } from "./components/Notch";
 
-export function FloatWindow(props: { state: AppState }) {
+export function FloatWindow(props: { state: AppState; scheme: "light" | "dark" }) {
   const { state } = props;
   const [error, setError] = useState<string | null>(null);
   const panel = useRef<HTMLDivElement>(null);
@@ -48,6 +48,7 @@ export function FloatWindow(props: { state: AppState }) {
       <div className="mi-float-frame" ref={panel}>
         <Notch
           state={state}
+          scheme={props.scheme}
           error={error}
           onAction={onAction}
           onOpenApp={() => void api.showMain()}

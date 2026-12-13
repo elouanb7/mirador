@@ -6,11 +6,11 @@ use std::io::{self, BufReader};
 
 #[derive(Debug, thiserror::Error)]
 pub enum ClientError {
-    #[error("Mirador n'est pas lancé ({0}).")]
+    #[error("{}", tr!("Mirador n'est pas lancé ({0}).", .0))]
     NotRunning(String),
-    #[error("Échange interrompu avec Mirador : {0}")]
+    #[error("{}", tr!("Échange interrompu avec Mirador : {0}", .0))]
     Io(#[from] io::Error),
-    #[error("Mirador a fermé la connexion sans répondre.")]
+    #[error("{}", tr!("Mirador a fermé la connexion sans répondre."))]
     NoReply,
 }
 

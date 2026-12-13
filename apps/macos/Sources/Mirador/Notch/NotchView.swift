@@ -1,16 +1,6 @@
 import MiradorCore
 import SwiftUI
 
-/// Where the notch sits: the hardware notch of the screen, in points.
-struct NotchGeometry: Equatable, Sendable {
-    /// Width of the hardware notch; `0` on a Mac without notch.
-    var hardwareNotchWidth: CGFloat
-    /// Height of the hardware notch (the menu bar height on a Mac without notch).
-    var notchHeight: CGFloat
-
-    var hasHardwareNotch: Bool { hardwareNotchWidth > 0 }
-}
-
 /// What the user asked for in the notch. Mirador never answers a request without one of these.
 enum NotchAction: Equatable, Sendable {
     case expand
@@ -22,15 +12,21 @@ enum NotchAction: Equatable, Sendable {
     /// Question text → chosen label (several labels joined with ", ").
     case answer(Int64, [String: String])
     case open(Int64)
+    /// A button of a terminal's screen (`RequestKind.terminal`): the request card's id and the
+    /// button's index. Its key goes to the session's terminal.
+    case terminal(Int64, action: Int)
     /// « Ouvrir Mirador »: the window, in front.
     case openWindow
 }
 
-/// The notch (`Encoche`): collapsed around the hardware notch (nothing at rest, the waiting
-/// square and the count while something waits), or expanded below it with the requests as strips
+/// The notch (`Encoche`): collapsed around the hardware notch (nothing at rest,
+/// Mirador's symbol and the count while something waits), or expanded below it with the requests as strips
 /// (« Cartes affichées », 1 to 5), then a session at work and the way to the window. It sizes
 /// itself (fixed width per state, height of its content when expanded) and draws nothing outside
-/// its black shape but the shadow.
+/// its shape but the shadow. Its colors follow « Thème de l’encoche » (`scheme`).
+///
+/// Around an island (`NotchGeometry.isIsland`) it is a capsule floating where macOS's own is,
+/// hidden under it at rest, and opens into a card rounded on every side.
 ///
 /// It never grows past `availableHeight`: when the strips no longer fit one under the other, they
 /// become a queue (« file »), with one request open (the oldest, or the one picked) and the others
@@ -94,8 +90,10 @@ struct NotchView: View {
 
     private var surface: some View {
         let shape = UnevenRoundedRectangle(
+            topLeadingRadius: topRadius,
             bottomLeadingRadius: bottomRadius,
             bottomTrailingRadius: bottomRadius,
+            topTrailingRadius: topRadius,
             style: .continuous
         )
         return ZStack(alignment: .top) {
@@ -108,12 +106,24 @@ struct NotchView: View {
             }
         }
         .frame(width: width, height: isExpanded ? nil : collapsedHeight, alignment: .top)
-        .background(shape.fill(Palette.notchBg))
         .clipShape(shape)
-        // One shadow for the whole notch, not one per card behind it.
-        .compositingGroup()
-        .shadow(isExpanded ? Theme.Shadow.notch(colorScheme) : .hidden)
-        .environment(\.colorScheme, .dark)
+        .background(shape.fill(Palette.notchBg))
+        .background {
+            NotchShadow(
+                isExpanded: isExpanded, radius: Theme.Radius.notch, shadow: Theme.Shadow.notch(colorScheme),
+                top: geometry.islandTop
+            )
+            .opacity(isExpanded ? 1 : 0)
+        }
+        .padding(islandInsets)
+        .environment(\.colorScheme, scheme)
+    }
+
+    /// « Thème de l’encoche ». Folded around the hardware notch it stays black whatever the
+    /// theme: its wings prolong the screen's own black.
+    private var scheme: ColorScheme {
+        if !isExpanded, geometry.hasHardwareNotch { return .dark }
+        return ThemeState.shared.notchScheme(app: colorScheme)
     }
 
     private var contentTransition: AnyTransition {
@@ -122,8 +132,21 @@ struct NotchView: View {
         return .opacity.combined(with: .scale(scale: 0.85, anchor: .top))
     }
 
+    /// Around an island: the room left above the shape, and all around it at rest.
+    private var islandInsets: EdgeInsets {
+        guard geometry.isIsland else { return EdgeInsets() }
+        let inset = isHiddenUnderIsland ? NotchGeometry.islandRestInset : 0
+        return EdgeInsets(top: geometry.islandTop + inset, leading: inset, bottom: inset, trailing: inset)
+    }
+
+    private var isHiddenUnderIsland: Bool { geometry.isIsland && !isExpanded && requests.isEmpty }
+
+    /// A notch hangs from the screen's edge; around an island the shape floats.
+    private var topRadius: CGFloat { geometry.isIsland ? bottomRadius : 0 }
+
     private var bottomRadius: CGFloat {
         if isExpanded { return Theme.Radius.notch }
+        if geometry.isIsland { return collapsedHeight / 2 }
         return geometry.hasHardwareNotch ? Theme.Radius.notchCollapsed : 12
     }
 
@@ -132,14 +155,14 @@ struct NotchView: View {
             // The widest the charter allows: room for the strip's tab and the three actions.
             return Theme.Size.notchWidthMax
         }
-        if geometry.hasHardwareNotch {
-            return geometry.hardwareNotchWidth + 2 * wingWidth
-        }
+        if isHiddenUnderIsland { return geometry.hardwareNotchWidth - 2 * NotchGeometry.islandRestInset }
+        if geometry.hasHardwareNotch { return geometry.clearWidth + 2 * wingWidth }
         return Self.capsuleWidth
     }
 
     private var collapsedHeight: CGFloat {
-        geometry.hasHardwareNotch ? geometry.notchHeight : Self.capsuleHeight
+        guard geometry.hasHardwareNotch else { return Self.capsuleHeight }
+        return geometry.notchHeight - geometry.islandTop - (isHiddenUnderIsland ? 2 * NotchGeometry.islandRestInset : 0)
     }
 
     /// Each wing of the collapsed notch, beside the hardware one. At rest there is none: the
@@ -168,10 +191,10 @@ struct NotchView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("Ouvrir l’encoche Mirador, \(pendingLabel)")
+        .accessibilityLabel(tr("Ouvrir l’encoche Mirador, \(pendingLabel)"))
     }
 
-    /// At rest, nothing beside the hardware notch. While something waits: the waiting square
+    /// At rest, nothing beside the hardware notch. While something waits: Mirador's symbol
     /// (pulsing) on the left wing, the count in the signal color on the right one.
     @ViewBuilder
     private var wings: some View {
@@ -179,10 +202,10 @@ struct NotchView: View {
             Color.clear
         } else {
             HStack(spacing: 0) {
-                PulsingDot(isSquare: true)
+                PulsingMark()
                     .frame(width: wingWidth)
                     .padding(.leading, 2)
-                Spacer(minLength: geometry.hardwareNotchWidth - 4)
+                Spacer(minLength: geometry.clearWidth - 4)
                 count
                     .frame(width: wingWidth)
                     .padding(.trailing, 2)
@@ -194,16 +217,16 @@ struct NotchView: View {
     private var count: some View {
         Text(requests.count > 9 ? "9+" : "\(requests.count)")
             .font(.system(size: 12, weight: .medium, design: .monospaced))
-            .foregroundStyle(Palette.notchSignal)
+            .foregroundStyle(Palette.notchSignalText)
             .fixedSize()
     }
 
-    /// On a Mac without notch: the state's shape at the left (waiting square, running ring, rest
+    /// On a Mac without notch: the state's shape at the left (Mirador's symbol, running ring, rest
     /// ring), the count at the right: requests in the signal color, sessions at work in grey.
     private var capsule: some View {
         HStack(spacing: 0) {
             if !requests.isEmpty {
-                PulsingDot(isSquare: true)
+                PulsingMark()
                 Spacer(minLength: 12)
                 count
             } else if runningCount > 0 {
@@ -250,19 +273,16 @@ struct NotchView: View {
         .animation(.easeInOut(duration: 0.2), value: requests.map(\.id))
     }
 
-    /// The content starts below the hardware notch, where nothing can be seen.
+    /// The content starts below the camera, where nothing can be seen.
     private var topInset: CGFloat {
-        geometry.hasHardwareNotch ? geometry.notchHeight + 8 : 12
+        geometry.hasHardwareNotch ? geometry.notchHeight - geometry.islandTop + 8 : 12
     }
 
-    /// « ■ 2 demandes · 3 en cours », and « Réduire ».
+    /// Mirador's symbol, « 2 demandes · 3 en cours », and « Réduire ».
     private var header: some View {
         HStack(spacing: Theme.Space.s2) {
             if !requests.isEmpty {
-                RoundedRectangle(cornerRadius: 2, style: .continuous)
-                    .fill(Palette.notchSignal)
-                    .frame(width: 8, height: 8)
-                    .accessibilityHidden(true)
+                MarkGlyph(size: 12, ink: Palette.notchSignal)
             }
             (Text(pendingLabel).fontWeight(.medium).foregroundStyle(Palette.notchInk)
                 + Text(runningCount > 0 ? " · " + stateCountLabel(state: .running, count: runningCount) : "")
@@ -271,7 +291,7 @@ struct NotchView: View {
                 .monospacedDigit()
                 .lineLimit(1)
             Spacer(minLength: 0)
-            Button("Réduire") { onAction(.collapse) }
+            Button(tr("Réduire")) { onAction(.collapse) }
                 .buttonStyle(.notchLink)
         }
         .frame(height: 24)
@@ -281,7 +301,7 @@ struct NotchView: View {
     private var footer: some View {
         HStack(spacing: Theme.Space.s3) {
             if requests.count > cardLimit {
-                Text("+ \(requests.count - cardLimit) dans Mirador")
+                Text(tr("+ \(requests.count - cardLimit) dans Mirador"))
                     .foregroundStyle(Palette.notchInk)
                     .fixedSize()
             }
@@ -295,7 +315,7 @@ struct NotchView: View {
                 .accessibilityElement(children: .combine)
             }
             Spacer(minLength: 0)
-            Button("Ouvrir Mirador") { onAction(.openWindow) }
+            Button(tr("Ouvrir Mirador")) { onAction(.openWindow) }
                 .buttonStyle(.notchLink)
                 .fixedSize()
                 .padding(.trailing, -8)
@@ -319,7 +339,7 @@ struct NotchView: View {
     /// Room for the requests, under the header and above the footer; nil: no limit.
     private var listMaxHeight: CGFloat? {
         guard let availableHeight else { return nil }
-        let chrome = topInset + 24 + Theme.Space.s3 + Theme.Space.s3 + footerHeight + Theme.Space.s4
+        let chrome = geometry.islandTop + topInset + 24 + Theme.Space.s3 + Theme.Space.s3 + footerHeight + Theme.Space.s4
         return max(availableHeight - chrome, QueueRow.height * 3)
     }
 
@@ -393,6 +413,7 @@ struct NotchView: View {
             onDeny: { onAction(.deny(id)) },
             onAnswer: { answers in onAction(.answer(id, answers)) },
             onOpen: { onAction(.open(id)) },
+            onTerminal: { index in onAction(.terminal(id, action: index)) },
             maxHeight: maxHeight
         )
         .transition(.opacity)
@@ -446,7 +467,7 @@ private struct QueueRow: View {
         }
         .buttonStyle(QueueRowStyle())
         .accessibilityLabel("\(RequestCard.kindWord(of: request)), \(request.label), \(timeAgo(nowMs: now, atMs: request.receivedAt))")
-        .accessibilityHint("Afficher cette demande")
+        .accessibilityHint(tr("Afficher cette demande"))
     }
 
     /// « Question · il y a 4 min ».
@@ -469,7 +490,7 @@ private struct QueueRowStyle: ButtonStyle {
             let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
             configuration.label
                 .background(Palette.notchSurface)
-                .overlay { if isHovered { Rectangle().fill(NotchButtonColors.quietHover).allowsHitTesting(false) } }
+                .overlay { if isHovered { Rectangle().fill(Palette.notchHover).allowsHitTesting(false) } }
                 .clipShape(shape)
                 .overlay(shape.strokeBorder(Palette.notchLine, lineWidth: 1))
                 .opacity(configuration.isPressed ? 0.85 : 1)
@@ -478,6 +499,96 @@ private struct QueueRowStyle: ButtonStyle {
     }
 }
 
-private extension Theme.Shadow {
-    static let hidden = Theme.Shadow(color: .clear, radius: 0, y: 0)
+/// The open notch's shadow, one for the whole notch, as a picture that holds all of it
+/// (`shadowInsets`). Left to `.shadow`, the screen sometimes cut it in a rectangle a few points
+/// around the notch, while a screenshot showed it whole: macOS forgot it in the part of the
+/// panel to draw. A picture is content like any other.
+private struct NotchShadow: View {
+    let isExpanded: Bool
+    let radius: CGFloat
+    let shadow: Theme.Shadow
+    /// Room between the screen's edge and the notch, when it floats around an island.
+    let top: CGFloat
+
+    var body: some View {
+        let insets = NotchView.shadowInsets
+        GeometryReader { proxy in
+            // Of the size the notch is going to: the picture stretches with it on the way. Closing,
+            // the open notch's picture shrinks and fades; a new one would jump.
+            let pictures = NotchShadowPicture.shared
+            if let picture = isExpanded
+                ? pictures.picture(size: proxy.size, radius: radius, shadow: shadow, top: top)
+                : pictures.latest(radius: radius, shadow: shadow, top: top) {
+                Image(decorative: picture, scale: 1)
+                    .resizable()
+                    .interpolation(.high)
+                    .padding(EdgeInsets(top: -top, leading: -insets.leading, bottom: -insets.bottom, trailing: -insets.trailing))
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+/// Draws the shadow's picture, at one pixel per point (it is all blur), and keeps the last ones:
+/// the notch goes back and forth between a few heights.
+@MainActor
+private final class NotchShadowPicture {
+    static let shared = NotchShadowPicture()
+
+    private struct Key: Hashable {
+        var width: Int
+        var height: Int
+        var color: Color
+        var top: CGFloat
+    }
+
+    private var pictures: [Key: CGImage] = [:]
+    private var latest: (picture: CGImage, top: CGFloat)?
+
+    /// The last picture drawn; one of an open notch before the first.
+    func latest(radius: CGFloat, shadow: Theme.Shadow, top: CGFloat) -> CGImage? {
+        if let latest, latest.top == top { return latest.picture }
+        return picture(
+            size: CGSize(width: Theme.Size.notchWidthMax, height: 120), radius: radius, shadow: shadow, top: top)
+    }
+
+    /// `top`: the room above the notch; with none, it hangs from the edge, square at the top.
+    func picture(size: CGSize, radius: CGFloat, shadow: Theme.Shadow, top: CGFloat) -> CGImage? {
+        let key = Key(
+            width: Int(size.width.rounded()), height: Int(size.height.rounded()), color: shadow.color, top: top)
+        guard key.width > 0, key.height > 0 else { return nil }
+        if let known = pictures[key] {
+            latest = (known, top)
+            return known
+        }
+        if pictures.count >= 24 { pictures.removeAll() }
+        let insets = NotchView.shadowInsets
+        let canvas = CGSize(
+            width: CGFloat(key.width) + insets.leading + insets.trailing,
+            height: CGFloat(key.height) + top + insets.bottom)
+        guard let context = CGContext(
+            data: nil, width: Int(canvas.width), height: Int(canvas.height), bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { return nil }
+        // The notch itself is drawn out of the picture, its shadow brought back in: only the
+        // shadow stays. Core Graphics counts up from the bottom, and blurs by twice the radius.
+        let away = canvas.width * 2
+        context.setShadow(
+            offset: CGSize(width: away, height: -shadow.y), blur: shadow.radius * 2, color: NSColor(shadow.color).cgColor)
+        let notch = CGRect(
+            x: insets.leading - away, y: insets.bottom, width: CGFloat(key.width), height: CGFloat(key.height))
+        let corner = min(radius, notch.width / 2, notch.height)
+        let upper = top > 0 ? corner : 0
+        context.addPath(UnevenRoundedRectangle(
+            topLeadingRadius: corner, bottomLeadingRadius: upper, bottomTrailingRadius: upper,
+            topTrailingRadius: corner, style: .continuous)
+            .path(in: notch).cgPath)
+        context.setFillColor(.black)
+        context.fillPath()
+        guard let picture = context.makeImage() else { return nil }
+        pictures[key] = picture
+        latest = (picture, top)
+        return picture
+    }
 }

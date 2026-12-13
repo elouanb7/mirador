@@ -1,0 +1,293 @@
+/* « En cours » of a STATUS.md (components/TaskProgress.tsx, pages/ProjectStatusSection.tsx):
+   a thin gauge in `run` (never orange), « 3/7 », the checklist; one block per task, with the
+   session that writes it; one block per folder when a workspace has several STATUS.md. Nothing loops: the gauge moves once, when a box is ticked. */
+
+/* ---------- The gauge ---------- */
+.mi-task-bar {
+  flex: none;
+  display: block;
+  width: 32px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--grid);
+  overflow: hidden;
+}
+.mi-task-bar.is-wide {
+  width: auto;
+}
+.mi-task-bar-fill {
+  display: block;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--run);
+  transition: width 0.25s ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  .mi-task-bar-fill {
+    transition: none;
+  }
+}
+.mi-task-count {
+  flex: none;
+  font: 500 11px/14px var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+.mi-task-others {
+  flex: none;
+  font: 11px/14px var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-3);
+}
+
+/* The compact gauge: a workspace's row, a folded folder. */
+.mi-task-badge {
+  flex: none;
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* The chat's header: the gauge as a button, the steps in a bubble. */
+.mi-task-button {
+  all: unset;
+  cursor: pointer;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 11px;
+}
+.mi-task-button .mi-task-bar {
+  width: 40px;
+}
+.mi-task-button:hover,
+.mi-task-button.is-open {
+  background: var(--control-fill);
+}
+/* In a workspace's row: the gauge starts under the state's word (after its 12px glyph and the
+   6px gap), the hover spills around it up to the glyph's edge. */
+.mi-task-button.is-in-row {
+  align-self: flex-start;
+  height: 20px;
+  padding: 0 6px;
+  margin: -3px 0 -3px 12px;
+}
+.mi-task-button.is-in-row .mi-task-bar {
+  width: 32px;
+}
+.mi-task-button:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+.mi-task-pop {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+}
+/* Several tasks of the session in the bubble: one after the other, a line between them. */
+.mi-task-pop-item {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.mi-task-pop-item + .mi-task-pop-item {
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+/* ---------- The block: the task, the gauge, the steps ---------- */
+.mi-task-block {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--line);
+}
+.mi-task-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.mi-task-overline {
+  font: 500 12px/16px var(--font-sans);
+  color: var(--ink-2);
+}
+/* « En cours · <session> »: the session that writes the task, a link to its conversation. */
+.mi-task-overline-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.mi-task-dot {
+  flex: none;
+  font: 12px/16px var(--font-sans);
+  color: var(--ink-3);
+}
+.mi-task-session {
+  all: unset;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font: 12px/16px var(--font-sans);
+  color: var(--ink-2);
+  cursor: pointer;
+}
+.mi-task-session.is-static {
+  cursor: default;
+}
+.mi-task-session-glyph {
+  flex: none;
+  color: var(--ink-3);
+}
+.mi-task-session-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mi-task-session:not(.is-static):hover .mi-task-session-name {
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.mi-task-session:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+.mi-task-title-row {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+}
+.mi-task-title {
+  flex: 1;
+  min-width: 0;
+  font: 500 15px/20px var(--font-sans);
+  color: var(--ink);
+}
+.mi-task-pop .mi-task-title {
+  font-size: 13px;
+  line-height: 18px;
+}
+.mi-task-title-row .mi-task-count {
+  margin-left: auto;
+  font-size: 12px;
+  line-height: 16px;
+}
+.mi-task-steps {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.mi-task-step {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--ink);
+}
+.mi-task-step-mark {
+  flex: none;
+  align-self: center;
+  color: var(--ink-3);
+}
+.mi-task-step.is-current .mi-task-step-mark {
+  color: var(--run);
+}
+.mi-task-step.is-done .mi-task-step-text {
+  color: var(--ink-3);
+}
+.mi-task-step-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
+}
+/* The step's state, for the screen reader only: the mark says it on screen. */
+.mi-task-step-state {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.mi-task-empty {
+  margin: 0;
+  font-size: 13px;
+  color: var(--ink-3);
+}
+
+/* ---------- One block per folder ---------- */
+.mi-status-folder + .mi-status-folder {
+  border-top: 1px solid var(--line);
+}
+.mi-status-folder-line {
+  all: unset;
+  box-sizing: border-box;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 44px;
+  padding: 0 16px;
+}
+.mi-status-folder-line:hover {
+  background: var(--hover);
+}
+.mi-status-folder-line:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+.mi-status-folder.is-open .mi-status-folder-line {
+  border-bottom: 1px solid var(--line);
+}
+.mi-status-folder-chevron {
+  flex: none;
+  width: 12px;
+  color: var(--ink-3);
+}
+.mi-status-folder.is-open .mi-status-folder-chevron {
+  transform: rotate(90deg);
+}
+.mi-status-folder-name {
+  flex: none;
+  font: 500 13px/18px var(--font-sans);
+  color: var(--ink);
+}
+.mi-status-folder-when {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--ink-3);
+}
+.mi-status-folder-end {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+}
+.mi-status-folder-counts {
+  font-size: 12px;
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+.mi-status-folder-end .mi-task-badge {
+  align-self: center;
+}

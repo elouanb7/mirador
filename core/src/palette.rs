@@ -12,6 +12,11 @@
 //! Applied to the charter's orange, the derivation gives on-signal #1d1d1f (as the charter),
 //! signal-soft #fbe7d9 / #412c21 (charter #fcebdd / #3d2a1c) and signal-text #c05815 / #e8772e
 //! (charter #b5561a at 4.9:1, and #f09a5c, lighter than the 4.5:1 minimum asks).
+//!
+//! « Couleur d'accent du système » takes the system's accent instead of a swatch. The core
+//! does not read the system: the app hands it the accent, resolved as `#rrggbb`, and the same
+//! derivation applies. A near-gray accent (Graphite on a Mac) only drives the accent: the signal
+//! keeps the charter's orange, or nothing would stand out from « Au repos ».
 
 /// The charter's orange: `signal` in `tokens.json`.
 pub const DEFAULT_SIGNAL: &str = "#e8772e";
@@ -27,10 +32,13 @@ pub const DARK_PAPER: &str = "#1c1c1e";
 pub const SOFT_TINT: f64 = 0.18;
 /// WCAG AA for body text.
 pub const MIN_TEXT_CONTRAST: f64 = 4.5;
+/// WCAG AA for a shape against what surrounds it (a dot, a ring, a button's fill).
+pub const MIN_FILL_CONTRAST: f64 = 3.0;
 
 /// One color of the « Couleur du signal » row.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Swatch {
+    /// In French, translated where shown ([`crate::i18n::translate`]).
     pub name: &'static str,
     pub hex: &'static str,
 }
@@ -39,39 +47,39 @@ pub struct Swatch {
 /// is the charter's orange: choosing it stores no color.
 pub const SWATCHES: &[Swatch] = &[
     Swatch {
-        name: "Orange (par défaut)",
+        name: tr_key!("Orange (par défaut)"),
         hex: DEFAULT_SIGNAL,
     },
     Swatch {
-        name: "Corail",
+        name: tr_key!("Corail"),
         hex: "#e0604f",
     },
     Swatch {
-        name: "Rose",
+        name: tr_key!("Rose"),
         hex: "#d94a73",
     },
     Swatch {
-        name: "Violet",
+        name: tr_key!("Violet"),
         hex: "#9a5bd0",
     },
     Swatch {
-        name: "Indigo",
+        name: tr_key!("Indigo"),
         hex: "#5b5fc7",
     },
     Swatch {
-        name: "Bleu",
+        name: tr_key!("Bleu"),
         hex: "#2f74c0",
     },
     Swatch {
-        name: "Sarcelle",
+        name: tr_key!("Sarcelle"),
         hex: "#2a8f9a",
     },
     Swatch {
-        name: "Vert",
+        name: tr_key!("Vert"),
         hex: "#3f9a5c",
     },
     Swatch {
-        name: "Graphite",
+        name: tr_key!("Graphite"),
         hex: "#6e6e73",
     },
 ];
@@ -137,6 +145,43 @@ pub fn accent_palette(signal: &SignalPalette, dark: bool) -> SignalPalette {
     }
 }
 
+/// Below this OKLCH chroma, the system's accent reads as gray: Graphite on a Mac (#8e8e93,
+/// 0.007), Windows' steel and storm grays (0.004 to 0.03), GNOME's Slate (#6f8396, 0.037), a
+/// near-black or near-white accent. The hues the systems offer start well above (Windows'
+/// camouflage #847545 0.069, teals 0.09, Mac and GNOME blues 0.16 to 0.22).
+pub const GRAY_ACCENT_CHROMA: f64 = 0.05;
+
+/// « Couleur d'accent du système » : the signal from the accent the app read (`#rrggbb`).
+/// A gray accent, or none (a system without one), keeps the charter's orange: what waits for
+/// an answer must stand out from the gray of « Au repos ».
+pub fn system_signal_palette(system_accent: Option<&str>, dark: bool) -> SignalPalette {
+    match system_accent.and_then(Rgb::parse) {
+        Some(color) if !color.is_near_gray() => derive_palette(system_fill(color, dark), dark),
+        _ => charter_palette(dark),
+    }
+}
+
+/// « Couleur d'accent du système » : the accent (« En cours », selection, switches, focus)
+/// from the system's own, gray included, derived as a swatch's would be. Without one, the
+/// charter's orange, like the signal.
+pub fn system_accent_palette(system_accent: Option<&str>, dark: bool) -> SignalPalette {
+    let base = match system_accent.and_then(Rgb::parse) {
+        Some(color) => derive_palette(system_fill(color, dark), dark),
+        None => charter_palette(dark),
+    };
+    accent_palette(&base, dark)
+}
+
+/// The system's accent as a fill in a theme: itself when it shows on the card
+/// ([`MIN_FILL_CONTRAST`]), else darker on the light card, lighter on the dark one, until it
+/// does. The swatches are medium hues; a system's accent can be anything (a pale yellow, a navy,
+/// near-black). The Mac's own accents pass as they are, but for yellow, orange and green on
+/// white, and purple on the dark card (lighter there, as the Mac's dark variant is).
+fn system_fill(color: Rgb, dark: bool) -> Rgb {
+    let card = rgb(if dark { DARK_CARD } else { LIGHT_CARD });
+    reaching(color, card, MIN_FILL_CONTRAST, !dark)
+}
+
 /// Derives the palette from any signal color (see the module's documentation).
 pub fn derive_palette(signal: Rgb, dark: bool) -> SignalPalette {
     let ink = rgb(INK);
@@ -162,7 +207,13 @@ pub fn derive_palette(signal: Rgb, dark: bool) -> SignalPalette {
 /// `color` when it reaches [`MIN_TEXT_CONTRAST`] on `background`; otherwise the smallest change
 /// of its HSL lightness (down when `darker`, up otherwise) that does.
 fn readable_on(color: Rgb, background: Rgb, darker: bool) -> Rgb {
-    if contrast(color, background) >= MIN_TEXT_CONTRAST {
+    reaching(color, background, MIN_TEXT_CONTRAST, darker)
+}
+
+/// `color` when it reaches `ratio` on `background`; otherwise the smallest change of its HSL
+/// lightness (down when `darker`, up otherwise) that does.
+fn reaching(color: Rgb, background: Rgb, ratio: f64, darker: bool) -> Rgb {
+    if contrast(color, background) >= ratio {
         return color;
     }
     let (hue, saturation, lightness) = color.hsl();
@@ -174,7 +225,7 @@ fn readable_on(color: Rgb, background: Rgb, darker: bool) -> Rgb {
     };
     for _ in 0..32 {
         let middle = (pass + fail) / 2.0;
-        if contrast(Rgb::from_hsl(hue, saturation, middle), background) >= MIN_TEXT_CONTRAST {
+        if contrast(Rgb::from_hsl(hue, saturation, middle), background) >= ratio {
             pass = middle;
         } else {
             fail = middle;
@@ -206,6 +257,16 @@ fn rgb(hex: &str) -> Rgb {
     Rgb::parse(hex).unwrap_or(Rgb { r: 0, g: 0, b: 0 })
 }
 
+/// An sRGB channel (0 to 255) as linear light (0 to 1).
+fn linear(channel: u8) -> f64 {
+    let c = f64::from(channel) / 255.0;
+    if c <= 0.04045 {
+        c / 12.92
+    } else {
+        ((c + 0.055) / 1.055).powf(2.4)
+    }
+}
+
 impl Rgb {
     pub fn parse(text: &str) -> Option<Self> {
         let hex = text.trim();
@@ -227,15 +288,24 @@ impl Rgb {
 
     /// WCAG relative luminance.
     pub fn luminance(self) -> f64 {
-        let linear = |channel: u8| {
-            let c = f64::from(channel) / 255.0;
-            if c <= 0.04045 {
-                c / 12.92
-            } else {
-                ((c + 0.055) / 1.055).powf(2.4)
-            }
-        };
         0.2126 * linear(self.r) + 0.7152 * linear(self.g) + 0.0722 * linear(self.b)
+    }
+
+    /// Chroma in OKLCH (Björn Ottosson's OKLab, as CSS Color 4): 0 for a gray, about 0.15 to
+    /// 0.25 for a vivid hue, the same for any lightness.
+    pub fn oklch_chroma(self) -> f64 {
+        let (r, g, b) = (linear(self.r), linear(self.g), linear(self.b));
+        let l = (0.412_221_470_8 * r + 0.536_332_536_3 * g + 0.051_445_992_9 * b).cbrt();
+        let m = (0.211_903_498_2 * r + 0.680_699_545_1 * g + 0.107_396_956_6 * b).cbrt();
+        let s = (0.088_302_461_9 * r + 0.281_718_837_6 * g + 0.629_978_700_5 * b).cbrt();
+        let a = 1.977_998_495_1 * l - 2.428_592_205_0 * m + 0.450_593_709_9 * s;
+        let b = 0.025_904_037_1 * l + 0.782_771_766_2 * m - 0.808_675_766_0 * s;
+        a.hypot(b)
+    }
+
+    /// Too little hue to stand out as a signal ([`GRAY_ACCENT_CHROMA`]).
+    pub fn is_near_gray(self) -> bool {
+        self.oklch_chroma() < GRAY_ACCENT_CHROMA
     }
 
     /// `weight` of `self` over `base` (sRGB values, as CSS `color-mix` does).
@@ -389,6 +459,141 @@ mod tests {
         // Violet is the one where the contrast ratio and the prototype's threshold disagree.
         assert_eq!(derive_palette(rgb("#9a5bd0"), false).on_signal, "#ffffff");
         assert_eq!(derive_palette(rgb("#2f74c0"), false).signal_text, "#2f74c0");
+    }
+
+    #[test]
+    fn chroma_tells_grays_from_hues() {
+        let chroma = |hex: &str| rgb(hex).oklch_chroma();
+        assert!(chroma("#8c8c8c") < 1e-6, "a pure gray");
+        // Gray, though tinted: Graphite (Mac), Slate (GNOME), Steel and Storm (Windows).
+        for gray in [
+            "#8e8e93", "#6f8396", "#69797e", "#4c4a48", "#1a1a1a", "#f2f2f2",
+        ] {
+            assert!(rgb(gray).is_near_gray(), "{gray}: {}", chroma(gray));
+        }
+        // The hues the systems offer, the least vivid first (Windows' camouflage, teals).
+        for hue in [
+            "#847545", "#2d7d9a", "#007aff", "#0078d7", "#3584e4", "#ffc600",
+        ] {
+            assert!(!rgb(hue).is_near_gray(), "{hue}: {}", chroma(hue));
+        }
+        // Every swatch but Graphite is a hue.
+        for swatch in SWATCHES {
+            assert_eq!(
+                rgb(swatch.hex).is_near_gray(),
+                swatch.name == "Graphite",
+                "{}",
+                swatch.name
+            );
+        }
+        assert!((chroma(DEFAULT_SIGNAL) - 0.162).abs() < 0.005);
+    }
+
+    #[test]
+    fn a_system_hue_drives_the_signal_and_the_accent() {
+        // Blues of the Mac, Windows and GNOME: shown on both cards, derived as they are.
+        for hex in ["#007AFF", "#0078d7", "#3584e4"] {
+            for dark in [false, true] {
+                let signal = system_signal_palette(Some(hex), dark);
+                assert_eq!(signal, derive_palette(rgb(hex), dark), "{hex} {dark}");
+                assert_eq!(
+                    system_accent_palette(Some(hex), dark),
+                    accent_palette(&signal, dark)
+                );
+            }
+        }
+        // The Mac's blue: itself in the dark, its text version on white.
+        assert_eq!(
+            system_accent_palette(Some("#007aff"), true).signal,
+            "#007aff"
+        );
+        let light = system_accent_palette(Some("#007aff"), false);
+        assert!(contrast(rgb(&light.signal), rgb(WHITE)) >= MIN_TEXT_CONTRAST);
+        assert_eq!(light.on_signal, WHITE);
+    }
+
+    #[test]
+    fn a_system_accent_too_close_to_the_card_is_moved_off_it() {
+        let hue = |hex: &str| rgb(hex).hsl().0;
+        // The Mac's yellow on white: darker, the same hue, a fill that shows.
+        let yellow = system_signal_palette(Some("#ffc600"), false);
+        let fill = rgb(&yellow.signal);
+        assert!(contrast(fill, rgb(WHITE)) >= MIN_FILL_CONTRAST);
+        assert!(
+            contrast(fill, rgb(WHITE)) < MIN_FILL_CONTRAST + 0.1,
+            "no darker than needed"
+        );
+        assert!((hue(&yellow.signal) - hue("#ffc600")).abs() < 0.01);
+        // ...and kept as it is in the dark.
+        assert_eq!(
+            system_signal_palette(Some("#ffc600"), true).signal,
+            "#ffc600"
+        );
+        // The Mac's purple on the dark card: lighter, as the Mac's own dark variant.
+        let purple = system_accent_palette(Some("#953d96"), true);
+        assert!(contrast(rgb(&purple.signal), rgb(DARK_CARD)) >= MIN_FILL_CONTRAST);
+        assert_eq!(
+            system_signal_palette(Some("#953d96"), false).signal,
+            "#953d96"
+        );
+        // A navy, a pastel, white, black: the accent's ring shows on the card, the signal's
+        // text reads (the grays keep the charter's signal).
+        for hex in ["#0a1f44", "#f19cbb", "#ffffff", "#000000"] {
+            for dark in [false, true] {
+                let card = rgb(if dark { DARK_CARD } else { LIGHT_CARD });
+                let accent = system_accent_palette(Some(hex), dark);
+                assert!(
+                    contrast(rgb(&accent.signal), card) >= MIN_FILL_CONTRAST,
+                    "{hex} {dark}"
+                );
+                let signal = system_signal_palette(Some(hex), dark);
+                if !rgb(hex).is_near_gray() {
+                    assert!(contrast(rgb(&signal.signal), card) >= MIN_FILL_CONTRAST);
+                }
+                let text = contrast(rgb(&signal.signal_text), card);
+                assert!(text >= MIN_TEXT_CONTRAST, "{hex} {dark}");
+            }
+        }
+        assert!(!rgb("#0a1f44").is_near_gray() && !rgb("#f19cbb").is_near_gray());
+    }
+
+    #[test]
+    fn a_gray_system_accent_keeps_the_orange_signal() {
+        for dark in [false, true] {
+            for gray in ["#8e8e93", "#6f8396", "#1a1a1a"] {
+                assert_eq!(
+                    system_signal_palette(Some(gray), dark),
+                    charter_palette(dark),
+                    "{gray}"
+                );
+            }
+            // The accent follows the gray, readable as a ring on the card.
+            let accent = system_accent_palette(Some("#8e8e93"), dark);
+            assert!(rgb(&accent.signal).is_near_gray());
+            let card = rgb(if dark { DARK_CARD } else { LIGHT_CARD });
+            assert!(contrast(rgb(&accent.signal), card) >= 3.0, "{dark}");
+            assert!(contrast(rgb(&accent.signal), rgb(&accent.on_signal)) >= 3.0);
+        }
+        assert_eq!(
+            system_accent_palette(Some("#8e8e93"), true).signal,
+            "#8e8e93"
+        );
+        // In the light theme, darker: the text version of the gray.
+        let light = system_accent_palette(Some("#8e8e93"), false);
+        assert!(contrast(rgb(&light.signal), rgb(WHITE)) >= MIN_TEXT_CONTRAST);
+    }
+
+    #[test]
+    fn without_a_system_accent_the_charter_stays() {
+        for dark in [false, true] {
+            for none in [None, Some("pas une couleur")] {
+                assert_eq!(system_signal_palette(none, dark), charter_palette(dark));
+                assert_eq!(
+                    system_accent_palette(none, dark),
+                    accent_palette(&charter_palette(dark), dark)
+                );
+            }
+        }
     }
 
     #[test]

@@ -10,7 +10,8 @@
 //!   links the process to both.
 //! - The terminal's output is drained all the time (a full pty would block Claude Code) and
 //!   drawn by [`screen`], which spots the blocking screens the hooks do not cover (folder
-//!   trust, first run…). The chat shows them with a button; the key goes only on its click.
+//!   trust, first run…). They wait in the same queue as the requests ([`waiting`]: the notch,
+//!   the window, the chat), with their buttons; the key goes only on a click.
 //! - The sessions stop when Mirador quits ([`HostedSessions::stop_all`]; and if Mirador dies,
 //!   the terminal closes with it and Claude Code gets the hang-up a closed terminal sends).
 //!
@@ -22,9 +23,11 @@ pub mod history;
 pub mod input;
 pub mod login_env;
 pub mod screen;
+pub mod takeover;
+pub mod waiting;
 
 pub use command::Spawn;
-pub use screen::{DialogAction, DialogKind, Key};
+pub use screen::{DialogAction, DialogKind, Key, ShownDialog};
 
 use crate::server::ChangeListener;
 use portable_pty::{ChildKiller, CommandBuilder, MasterPty, PtySize, native_pty_system};
@@ -42,34 +45,43 @@ const PASTE_SETTLE: Duration = Duration::from_millis(120);
 pub const STOP_GRACE: Duration = Duration::from_secs(4);
 /// Lines of the screen the chat may show (an unexpected stop, for instance).
 pub const TAIL_LINES: usize = 12;
+/// A blocking screen joins the queue once shown this long, as a request does
+/// (`engine::REVEAL_DELAY_MS`): one that flashes by during a redraw, or a permission whose hook
+/// is about to bring it, never shows.
+pub const REVEAL_DELAY: Duration = Duration::from_millis(crate::engine::REVEAL_DELAY_MS as u64);
 
 #[derive(Debug, thiserror::Error)]
 pub enum HostedError {
     #[error(
-        "Claude Code introuvable sur ce Mac : la commande claude n’est ni dans le PATH du terminal, ni dans les dossiers d’installation habituels."
+        "{}",
+        tr!("Claude Code introuvable sur ce Mac : la commande claude n’est ni dans le PATH du terminal, ni dans les dossiers d’installation habituels.")
     )]
     ClaudeCodeMissing,
-    #[error("Le dossier {} n’existe pas.", .0.display())]
+    #[error("{}", tr!("Le dossier {0} n’existe pas.", .0.display()))]
     NoFolder(PathBuf),
-    #[error("Cette session ne tourne pas dans Mirador.")]
+    #[error("{}", tr!("Cette session ne tourne pas dans Mirador."))]
     NotHosted,
-    #[error("La session s’est arrêtée : plus rien ne peut lui être envoyé.")]
+    #[error("{}", tr!("La session s’est arrêtée : plus rien ne peut lui être envoyé."))]
     Exited,
-    #[error("Claude Code attend d’abord une réponse dans son terminal : « {0} ».")]
+    #[error(
+        "{}",
+        tr!("Claude Code attend d’abord une réponse dans son terminal : « {0} ».", .0)
+    )]
     DialogShown(&'static str),
-    #[error("Ce choix n’est plus affiché par Claude Code.")]
+    #[error("{}", tr!("Ce choix n’est plus affiché par Claude Code."))]
     DialogGone,
     #[error(
-        "Le terminal de la session n’accepte pas le collage : le message doit tenir sur une ligne, sans tabulation."
+        "{}",
+        tr!("Le terminal de la session n’accepte pas le collage : le message doit tenir sur une ligne, sans tabulation.")
     )]
     NeedsPaste,
-    #[error("Cette session tourne déjà dans Mirador.")]
+    #[error("{}", tr!("Cette session tourne déjà dans Mirador."))]
     AlreadyRunning,
-    #[error("Claude Code n’a pas pu démarrer : {0}")]
+    #[error("{}", tr!("Claude Code n’a pas pu démarrer : {0}", .0))]
     Spawn(String),
-    #[error("Écriture dans le terminal impossible : {0}")]
+    #[error("{}", tr!("Écriture dans le terminal impossible : {0}", .0))]
     Write(String),
-    #[error("La session ne s’est pas arrêtée.")]
+    #[error("{}", tr!("La session ne s’est pas arrêtée."))]
     StillRunning,
 }
 
@@ -80,6 +92,9 @@ pub struct Exit {
     pub code: Option<u32>,
     /// « Arrêter », « Reprendre dans Cursor » or Mirador quitting stopped it.
     pub by_mirador: bool,
+    /// Mirador let it go because another process opened the same conversation
+    /// (`takeover::taken_elsewhere`).
+    pub taken_elsewhere: bool,
     /// Milliseconds.
     pub at: i64,
 }
@@ -87,11 +102,14 @@ pub struct Exit {
 impl Exit {
     /// One line for the chat.
     pub fn label(&self) -> String {
+        if self.taken_elsewhere {
+            return tr!("Conversation ouverte ailleurs : Mirador l’a lâchée.").to_string();
+        }
         match (self.by_mirador, self.code) {
-            (true, _) => "Session arrêtée depuis Mirador.".to_string(),
-            (false, Some(0)) => "Claude Code s’est arrêté.".to_string(),
-            (false, Some(code)) => format!("Claude Code s’est arrêté (code {code})."),
-            (false, None) => "Claude Code s’est arrêté (signal reçu).".to_string(),
+            (true, _) => tr!("Session arrêtée depuis Mirador.").to_string(),
+            (false, Some(0)) => tr!("Claude Code s’est arrêté.").to_string(),
+            (false, Some(code)) => tr!("Claude Code s’est arrêté (code {0}).", code),
+            (false, None) => tr!("Claude Code s’est arrêté (signal reçu).").to_string(),
         }
     }
 }
@@ -105,8 +123,11 @@ pub struct Status {
     pub started_at: i64,
     /// `None` while it runs.
     pub exit: Option<Exit>,
-    /// The blocking screen it shows, if any (never while stopped).
-    pub dialog: Option<DialogKind>,
+    /// The blocking screen waiting for the user, if any (never while stopped, nor once a
+    /// click answered it).
+    pub dialog: Option<ShownDialog>,
+    /// A permission prompt's own lines (the tool, the command); empty otherwise.
+    pub prompt: Vec<String>,
     /// The screen's last lines that hold something.
     pub tail: Vec<String>,
 }
@@ -117,9 +138,9 @@ impl Status {
     }
 }
 
-/// Told the session id when a hosted session's process ended (the server closes it in the
-/// store when no hook did).
-pub type ExitListener = Arc<dyn Fn(&str) + Send + Sync>;
+/// Told the session id and how it ended when a hosted session's process ended (the server
+/// closes it in the store when no hook did).
+pub type ExitListener = Arc<dyn Fn(&str, &Exit) + Send + Sync>;
 
 /// The sessions Mirador runs, by session id. Stopped ones stay until started again or
 /// forgotten, so the chat can tell how they ended.
@@ -144,6 +165,8 @@ struct Process {
     exited: Condvar,
     /// Set before Mirador stops it: its end is then « arrêtée depuis Mirador ».
     stopping: Mutex<bool>,
+    /// Set before Mirador lets it go for another process (`let_go`).
+    released: Mutex<bool>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -206,6 +229,7 @@ impl HostedSessions {
             exit: Mutex::new(None),
             exited: Condvar::new(),
             stopping: Mutex::new(false),
+            released: Mutex::new(false),
         });
         lock(&self.sessions).insert(spawn.session_id.clone(), Arc::clone(&process));
 
@@ -230,15 +254,16 @@ impl HostedSessions {
                 let exit = Exit {
                     code,
                     by_mirador: *lock(&watched.stopping),
+                    taken_elsewhere: *lock(&watched.released),
                     at: crate::util::now_ms(),
                 };
-                *lock(&watched.exit) = Some(exit);
+                *lock(&watched.exit) = Some(exit.clone());
                 watched.exited.notify_all();
                 // The terminal goes with it.
                 lock(&watched.master).take();
                 let listener = lock(&on_exit).clone();
                 if let Some(listener) = listener {
-                    listener(&watched.session_id);
+                    listener(&watched.session_id, &exit);
                 }
                 if let Some(notify) = &on_change {
                     notify();
@@ -253,6 +278,16 @@ impl HostedSessions {
     pub fn is_running(&self, session_id: &str) -> bool {
         self.process(session_id)
             .is_some_and(|p| lock(&p.exit).is_none())
+    }
+
+    /// The sessions running now, with their process's id (what Claude Code's own list of
+    /// processes names them by, `live_sessions`).
+    pub fn running_pids(&self) -> Vec<(String, Option<u32>)> {
+        lock(&self.sessions)
+            .values()
+            .filter(|p| lock(&p.exit).is_none())
+            .map(|p| (p.session_id.clone(), p.pid))
+            .collect()
     }
 
     /// The sessions running now.
@@ -270,18 +305,42 @@ impl HostedSessions {
         let process = self.process(session_id)?;
         let exit = lock(&process.exit).clone();
         let screen = lock(&process.screen);
+        let dialog = if exit.is_none() {
+            screen.dialog()
+        } else {
+            None
+        };
         Some(Status {
             session_id: process.session_id.clone(),
             cwd: process.cwd.clone(),
             started_at: process.started_at,
-            dialog: if exit.is_none() {
-                screen.dialog()
+            prompt: if dialog.is_some() {
+                screen.prompt_lines()
             } else {
-                None
+                Vec::new()
             },
+            dialog,
             tail: screen.tail(TAIL_LINES),
             exit,
         })
+    }
+
+    /// The running sessions that wait on a blocking screen, with it (`waiting` lists them).
+    pub fn dialogs(&self) -> Vec<waiting::Blocked> {
+        let processes: Vec<Arc<Process>> = lock(&self.sessions).values().cloned().collect();
+        processes
+            .iter()
+            .filter(|p| lock(&p.exit).is_none())
+            .filter_map(|p| {
+                let screen = lock(&p.screen);
+                let dialog = screen.dialog()?;
+                Some(waiting::Blocked {
+                    session_id: p.session_id.clone(),
+                    dialog,
+                    prompt: screen.prompt_lines(),
+                })
+            })
+            .collect()
     }
 
     /// The user's message, after their ↩: pasted, then Enter. Refused while a dialog waits (the
@@ -290,8 +349,9 @@ impl HostedSessions {
         let process = self.running_process(session_id)?;
         let bytes = {
             let screen = lock(&process.screen);
-            if let Some(dialog) = screen.dialog() {
-                return Err(HostedError::DialogShown(dialog.title()));
+            // Answered or not: while it shows, an Enter would go into it.
+            if let Some(dialog) = screen.shown() {
+                return Err(HostedError::DialogShown(dialog.kind.title()));
             }
             input::message_bytes(text, screen.bracketed_paste())?
         };
@@ -308,24 +368,56 @@ impl HostedSessions {
         write_all(&mut writer, input::ESCAPE)
     }
 
-    /// A dialog's button, clicked by the user: its key, if `kind` is still the dialog shown.
+    /// A dialog's button, clicked by the user: its key, if the dialog `dialog_id` still waits.
+    /// Once per dialog: a second click (the notch and the chat, a double click) finds it
+    /// answered, and the next prompt of the same kind is never answered by a stale card.
     pub fn answer_dialog(
         &self,
         session_id: &str,
-        kind: DialogKind,
+        dialog_id: u64,
         action: usize,
     ) -> Result<(), HostedError> {
         let process = self.running_process(session_id)?;
-        if lock(&process.screen).dialog() != Some(kind) {
-            return Err(HostedError::DialogGone);
+        let key = {
+            let mut screen = lock(&process.screen);
+            let dialog = screen
+                .dialog()
+                .filter(|d| d.id == dialog_id)
+                .ok_or(HostedError::DialogGone)?;
+            let key = dialog
+                .kind
+                .actions()
+                .get(action)
+                .ok_or(HostedError::DialogGone)?
+                .key;
+            screen.mark_answered();
+            key
+        };
+        let written = {
+            let mut writer = lock(&process.writer);
+            write_all(&mut writer, key.bytes())
+        };
+        if written.is_err() {
+            lock(&process.screen).unmark_answered(dialog_id);
         }
-        let key = kind
-            .actions()
-            .get(action)
-            .ok_or(HostedError::DialogGone)?
-            .key;
-        let mut writer = lock(&process.writer);
-        write_all(&mut writer, key.bytes())
+        // The card leaves at once, in every window.
+        self.notify();
+        written
+    }
+
+    /// The hooks answered a permission of this session (the user's click on its card): the
+    /// same prompt in the terminal is about to go, and is no longer listed. What Claude Code
+    /// draws next is a new screen.
+    pub fn hook_answered(&self, session_id: &str) {
+        if let Some(process) = self.process(session_id) {
+            let mut screen = lock(&process.screen);
+            if screen
+                .dialog()
+                .is_some_and(|d| d.kind == DialogKind::Permission)
+            {
+                screen.mark_answered();
+            }
+        }
     }
 
     /// « Arrêter » : the hang-up a closed terminal sends (Claude Code saves its session and
@@ -347,6 +439,16 @@ impl HostedSessions {
         } else {
             Err(HostedError::StillRunning)
         }
+    }
+
+    /// Another process opened the conversation (`takeover::taken_elsewhere`): Mirador's own
+    /// leaves as on « Arrêter », and its end says why.
+    pub fn let_go(&self, session_id: &str, grace: Duration) -> Result<(), HostedError> {
+        let process = self.process(session_id).ok_or(HostedError::NotHosted)?;
+        if lock(&process.exit).is_none() {
+            *lock(&process.released) = true;
+        }
+        self.stop(session_id, grace)
     }
 
     /// Mirador quits: every session gets the hang-up at once, then each is waited for.
@@ -468,17 +570,27 @@ fn signal_group(pid: u32, signal: libc::c_int) {
 }
 
 /// Reads the terminal until the program closes it: every byte is drawn, so the program never
-/// blocks on a full pty, and a dialog that appears or goes is announced.
+/// blocks on a full pty, and a dialog that appears or goes is announced; a new one again once
+/// its reveal delay is over, when it joins the queue.
 fn drain(mut reader: Box<dyn Read + Send>, process: &Process, on_change: Option<&ChangeListener>) {
     let mut buffer = [0u8; 8192];
     loop {
         match reader.read(&mut buffer) {
             Ok(0) => break,
             Ok(n) => {
-                let changed = lock(&process.screen).feed(&buffer[..n]);
-                if changed {
-                    if let Some(notify) = on_change {
+                let (changed, appeared) = {
+                    let mut screen = lock(&process.screen);
+                    let before = screen.shown().map(|d| d.id);
+                    let changed = screen.feed(&buffer[..n]);
+                    let after = screen.shown().map(|d| d.id);
+                    (changed, after.is_some() && after != before)
+                };
+                if let Some(notify) = on_change {
+                    if changed {
                         notify();
+                    }
+                    if appeared {
+                        announce_later(notify);
                     }
                 }
             }
@@ -487,6 +599,17 @@ fn drain(mut reader: Box<dyn Read + Send>, process: &Process, on_change: Option<
             Err(_) => break,
         }
     }
+}
+
+/// Tells the interfaces again once a new dialog's reveal delay is over.
+fn announce_later(notify: &ChangeListener) {
+    let notify = Arc::clone(notify);
+    let _ = std::thread::Builder::new()
+        .name("mirador-hosted-reveal".into())
+        .spawn(move || {
+            std::thread::sleep(REVEAL_DELAY + Duration::from_millis(20));
+            notify();
+        });
 }
 
 fn write_all(writer: &mut Box<dyn Write + Send>, bytes: &[u8]) -> Result<(), HostedError> {
@@ -539,7 +662,9 @@ mod tests {
         })));
         let ended = Arc::new(Mutex::new(Vec::new()));
         let sink = Arc::clone(&ended);
-        hosted.set_exit_listener(Arc::new(move |id: &str| lock(&sink).push(id.to_string())));
+        hosted.set_exit_listener(Arc::new(move |id: &str, _: &Exit| {
+            lock(&sink).push(id.to_string())
+        }));
         // Bracketed paste on, as Claude Code asks; then every line read is echoed back.
         let echo = "printf '\\033[?2004hpret\\n'; while IFS= read -r line; do printf 'recu:%s\\n' \"$line\"; done";
         hosted.start(script("cat-1", echo)).unwrap();
@@ -575,10 +700,32 @@ mod tests {
             "start and end announced"
         );
         assert!(hosted.running().is_empty());
+        assert!(hosted.running_pids().is_empty());
         hosted.forget("cat-1");
         assert!(hosted.status("cat-1").is_none());
         assert!(matches!(
             hosted.interrupt("cat-1"),
+            Err(HostedError::NotHosted)
+        ));
+    }
+
+    #[test]
+    fn lets_go_when_opened_elsewhere() {
+        let hosted = HostedSessions::new(None);
+        hosted.start(script("held-1", "sleep 30")).unwrap();
+        let pids = hosted.running_pids();
+        assert_eq!(pids.len(), 1);
+        assert_eq!(pids[0].0, "held-1");
+        assert!(pids[0].1.is_some());
+        hosted.let_go("held-1", STOP_GRACE).unwrap();
+        let exit = hosted.status("held-1").unwrap().exit.unwrap();
+        assert!(exit.by_mirador && exit.taken_elsewhere);
+        assert_eq!(
+            exit.label(),
+            "Conversation ouverte ailleurs : Mirador l’a lâchée."
+        );
+        assert!(matches!(
+            hosted.let_go("none", STOP_GRACE),
             Err(HostedError::NotHosted)
         ));
     }
@@ -591,7 +738,16 @@ mod tests {
         hosted.start(script("trust-1", trust)).unwrap();
         assert!(eventually(|| hosted
             .status("trust-1")
-            .is_some_and(|s| s.dialog == Some(DialogKind::FolderTrust))));
+            .is_some_and(
+                |s| s.dialog.map(|d| d.kind) == Some(DialogKind::FolderTrust)
+            )));
+        let shown = hosted.status("trust-1").unwrap().dialog.unwrap();
+        let listed = hosted.dialogs();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(
+            (listed[0].session_id.as_str(), listed[0].dialog),
+            ("trust-1", shown)
+        );
         assert!(
             matches!(
                 hosted.send("trust-1", "Bonjour"),
@@ -603,13 +759,26 @@ mod tests {
             screen_has(&hosted, "trust-1", "Quick safety check"),
             "nothing was written"
         );
+        assert!(
+            matches!(
+                hosted.answer_dialog("trust-1", shown.id + 1_000, 0),
+                Err(HostedError::DialogGone)
+            ),
+            "another dialog's card"
+        );
         assert!(matches!(
-            hosted.answer_dialog("trust-1", DialogKind::Theme, 0),
+            hosted.answer_dialog("trust-1", shown.id, 9),
             Err(HostedError::DialogGone)
         ));
-        hosted
-            .answer_dialog("trust-1", DialogKind::FolderTrust, 0)
-            .unwrap();
+        hosted.answer_dialog("trust-1", shown.id, 0).unwrap();
+        assert!(
+            matches!(
+                hosted.answer_dialog("trust-1", shown.id, 0),
+                Err(HostedError::DialogGone)
+            ),
+            "one key per dialog"
+        );
+        assert!(hosted.dialogs().is_empty(), "answered: out of the queue");
         assert!(eventually(|| screen_has(
             &hosted,
             "trust-1",

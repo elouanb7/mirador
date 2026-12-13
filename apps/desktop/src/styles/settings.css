@@ -15,7 +15,7 @@
   gap: 8px;
 }
 
-/* A key: name and purpose, its state, then the field to paste one. */
+/* A key: name and purpose, its state, then the editor to paste one. */
 .mi-key {
   display: flex;
   flex-direction: column;
@@ -32,20 +32,86 @@
 .mi-key-status.is-saved {
   color: var(--ink-2);
 }
-.mi-key-entry {
+/* At the right: the actions at rest and, while the editor is open, « Créer une clé ↗ » alone, in
+   the same cell; the hidden ones keep their room so the words keep their width. */
+.mi-key-actions {
+  flex: none;
+  display: grid;
+  justify-items: end;
+  align-items: start;
+}
+.mi-key-actions > * {
+  grid-area: 1 / 1;
+}
+.mi-key-actions .is-hidden,
+.mi-key-save .is-hidden {
+  visibility: hidden;
+}
+/* The field, the width of the words, then « Annuler » and « Enregistrer ». */
+.mi-key-editor {
   display: flex;
   align-items: center;
   gap: 8px;
+  margin-top: 4px;
 }
-.mi-field.mi-key-field {
+/* The look of « Rechercher » (.mi-settings-search) at the height of the buttons beside it. */
+.mi-key-field {
+  box-sizing: border-box;
   flex: 1 1 auto;
-  width: auto;
   min-width: 0;
-  max-width: 320px;
-  font-family: var(--font-mono);
+  height: var(--control-md);
+  padding: 0 10px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border-radius: var(--radius-md);
+  background: var(--control-fill);
+  color: var(--ink-3);
+  cursor: text;
 }
-.mi-field.mi-key-field:disabled {
-  opacity: 0.6;
+.mi-key-field:hover {
+  background: var(--control-fill-hover);
+}
+.mi-key-field:focus-within {
+  background: var(--card);
+  box-shadow:
+    0 0 0 1px var(--focus-ring),
+    0 0 0 4px var(--run-soft);
+}
+.mi-key-field input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  padding: 0;
+  outline: none;
+  background: transparent;
+  font: 13px/18px var(--font-sans);
+  color: var(--ink);
+}
+.mi-key-field input::placeholder {
+  color: var(--ink-3);
+}
+.mi-key-field.is-busy {
+  cursor: default;
+  background: var(--control-fill);
+}
+.mi-key-field.is-busy > * {
+  opacity: 0.5;
+}
+/* « Enregistrer » and « Vérification… » in the same cell: the button keeps its width. */
+.mi-root .mi-key-save {
+  display: inline-grid;
+  place-items: center;
+}
+.mi-key-save > span {
+  grid-area: 1 / 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.mi-key-save .mi-busy {
+  border-color: color-mix(in srgb, var(--on-run) 35%, transparent);
+  border-top-color: var(--on-run);
 }
 
 /* An engine of « Dictée » : a round mark (one engine at a time), its name and what it sends. */
@@ -94,4 +160,248 @@
   height: 6px;
   border-radius: 50%;
   background: var(--on-run);
+}
+
+/* ---------- « Suivi des tâches dans STATUS.md » (Intégrations, first setup) ---------- */
+/* pages/settings/StatusRuleSection.tsx: the state as the row of Claude Code (its shape, then its
+   words), the exact text folded on `sunken`, the note on the dated copy. */
+.mi-status-rule-state {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  margin-top: 2px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--ink-2);
+}
+.mi-status-rule-state .mi-glyph {
+  align-self: flex-start;
+  margin-top: 2px;
+}
+.mi-status-rule-state-label {
+  font-weight: 500;
+  color: var(--ink);
+}
+.mi-status-rule-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.mi-status-rule-toggle {
+  all: unset;
+  cursor: pointer;
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--ink-2);
+}
+.mi-status-rule-toggle:hover {
+  color: var(--ink);
+}
+.mi-status-rule-toggle:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+.mi-status-rule-chevron {
+  flex: none;
+}
+.mi-status-rule-toggle.is-open .mi-status-rule-chevron {
+  transform: rotate(90deg);
+}
+.mi-status-rule-block {
+  margin: 0;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: var(--sunken);
+  font: 11px/16px var(--font-mono);
+  color: var(--ink);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+/* The first setup's step, under « Connecter Claude Code ». */
+.mi-status-rule-step {
+  margin: 12px 28px 0;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--inset);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--ink-2);
+}
+.mi-status-rule-step-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.mi-status-rule-step-title {
+  flex: 1;
+  color: var(--ink);
+  font-weight: 500;
+}
+.mi-status-rule-step-text,
+.mi-status-rule-step-note {
+  margin: 0;
+}
+.mi-status-rule-step-note {
+  font-size: 11px;
+  color: var(--ink-3);
+}
+/* « Aussi les lignes de fin des réponses » : the box, then its words. */
+.mi-status-rule-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding-top: 2px;
+}
+.mi-status-rule-option .mi-check {
+  flex: none;
+  margin-top: 1px;
+}
+.mi-status-rule-option-title {
+  color: var(--ink);
+  font-weight: 500;
+}
+
+/* ---------- Réglages › Stockage ---------- */
+/* pages/settings/StorageSection.tsx: what a place holds and what empties it at the left; its
+   control, then its size at the right in tabular figures, so the sizes line up row after row. */
+.mi-storage-total {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-variant-numeric: tabular-nums;
+}
+.mi-storage-purge {
+  margin-top: 2px;
+}
+.mi-storage-size {
+  flex: none;
+  min-width: 64px;
+  text-align: right;
+  font-size: 13px;
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: var(--ink);
+}
+.mi-storage-error {
+  padding: 0 4px;
+}
+
+/* ---------- Réglages › Règles : « Ajouter des règles » ---------- */
+.mi-rules-form {
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.mi-rules-form-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+}
+/* The field, in the look of « Rechercher »: one rule per line, long ones scroll sideways. */
+.mi-rules-field {
+  box-sizing: border-box;
+  display: block;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: var(--radius-md);
+  outline: none;
+  resize: vertical;
+  background: var(--control-fill);
+  color: var(--ink);
+  font: 12px/18px var(--font-mono);
+  white-space: pre;
+  overflow: auto;
+}
+.mi-rules-field::placeholder {
+  color: var(--ink-3);
+}
+.mi-rules-field:hover {
+  background: var(--control-fill-hover);
+}
+.mi-rules-field:focus {
+  background: var(--card);
+  box-shadow:
+    0 0 0 1px var(--focus-ring),
+    0 0 0 4px var(--run-soft);
+}
+/* What will be written, rule by rule. */
+.mi-rules-draft {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.mi-rules-draft-line {
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--ink-3);
+}
+.mi-rules-draft-line > span:first-child {
+  flex: none;
+  align-self: center;
+  display: inline-flex;
+}
+.mi-rules-draft-line code {
+  flex: 0 1 auto;
+  min-width: 0;
+  font: 12px/16px var(--font-mono);
+}
+.mi-rules-draft-line.is-new code {
+  color: var(--ink);
+}
+.mi-rules-draft-note {
+  flex: 1 1 0;
+  min-width: 120px;
+}
+.mi-rules-draft-line.is-invalid > span:first-child,
+.mi-rules-draft-line.is-invalid .mi-rules-draft-note {
+  color: var(--danger);
+}
+.mi-rules-form-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.mi-rules-form-foot > :first-child {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.mi-rules-added {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-left: 4px;
+}
+.mi-root .mi-rules-added {
+  color: var(--ink-2);
+}
+
+/* « Masqués » in Réglages › Workspaces: the title, its pages at the right. */
+.mi-subsection-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
 }

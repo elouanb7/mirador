@@ -54,6 +54,8 @@ enum Theme {
         static let markSmall: CGFloat = 18
         /// The signal dot and the rest ring of the notch.
         static let notchDot: CGFloat = 8
+        /// Mirador's symbol beside the notch, while something waits.
+        static let notchMark: CGFloat = 14
     }
 
     /// Extra spacing between lines to reach the charter's line heights (SwiftUI has none).
@@ -75,12 +77,6 @@ enum Theme {
         static func notch(_ scheme: ColorScheme) -> Shadow {
             Shadow(color: .black.opacity(scheme == .dark ? 0.6 : 0.35), radius: 24, y: 18)
         }
-    }
-}
-
-extension View {
-    func shadow(_ shadow: Theme.Shadow) -> some View {
-        self.shadow(color: shadow.color, radius: shadow.radius, x: 0, y: shadow.y)
     }
 }
 

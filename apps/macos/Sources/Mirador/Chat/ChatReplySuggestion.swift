@@ -20,6 +20,6 @@ struct ReplySuggestionPlaceholder: View {
         }
         .allowsHitTesting(false)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Réponse proposée : \(text). Tab l’écrit dans le champ.")
+        .accessibilityLabel(tr("Réponse proposée : \(text). Tab l’écrit dans le champ."))
     }
 }

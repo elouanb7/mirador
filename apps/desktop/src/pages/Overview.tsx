@@ -3,8 +3,9 @@
 // compact list with its filters, and the sessions no workspace covers (« Non classé »; the
 // one-off ones are not there). Each list has pages, so the page keeps its length with forty
 // workspaces.
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api";
+import { compareNames, currentLanguage, t, tk, tn } from "../i18n";
 import type { AppState, RequestAction, RequestView, SessionState, SessionView, WorkspaceView } from "../types";
 import { Button } from "../components/Button";
 import { cx } from "../components/cx";
@@ -13,9 +14,13 @@ import { DetectButton, Help } from "../components/Layout";
 import { MenuButton } from "../components/Menu";
 import { Pager, usePaged } from "../components/Pager";
 import { RequestCard } from "../components/RequestCard";
+import { SessionMarks, useSessionNaming } from "../components/SessionNaming";
+import { Segmented } from "../components/Segmented";
 import { Select } from "../components/Select";
 import type { TodaySection } from "../components/Sidebar";
 import { StateGlyph, StateLabel } from "../components/StatusBadge";
+import { hasTag, mergedTags, sameTag } from "../components/TagPicker";
+import { compactTask, TaskProgressButton } from "../components/TaskProgress";
 import { Callsign, ControlSection, Panel, rowAction, stopRow, Strip } from "../components/Tower";
 
 export function Overview(props: {
@@ -36,6 +41,8 @@ export function Overview(props: {
   onSetOneOff: (sessionId: string, oneOff: boolean) => void;
   /** « Toujours ponctuel dans ce dossier ». */
   onKeepFolderOneOff: (sessionId: string) => void;
+  /** « Renommer… » or « Épingler » failed: the core's sentence. */
+  onError: (message: string) => void;
 }) {
   const { snapshot, workspaces } = props.state;
   const pending = snapshot.pending;
@@ -61,7 +68,7 @@ export function Overview(props: {
         // The sidebar's « En attente » lands here when nothing waits.
         <div id="en-attente" className="mi-calm">
           <StateGlyph state="idle" />
-          Aucune demande en attente.
+          {t("Aucune demande en attente.")}
         </div>
       )}
 
@@ -77,6 +84,7 @@ export function Overview(props: {
           onOpenWorkspace={props.onOpenWorkspace}
           onOpenConversation={props.onOpenConversation}
           onSetOneOff={props.onSetOneOff}
+          onError={props.onError}
         />
       ) : (
         <span id="sessions" />
@@ -129,10 +137,10 @@ export function PendingSection(props: {
   return (
     <ControlSection
       id="en-attente"
-      title="En attente"
+      title={t("En attente")}
       count={props.requests.length}
       trailing={oldestLabel(props.requests)}
-      pager={<Pager paged={paged} label="Pages des demandes" />}
+      pager={<Pager paged={paged} label={t("Pages des demandes")} />}
     >
       <div className="mi-stack">
         {paged.items.map((request) => {
@@ -158,7 +166,7 @@ export function PendingSection(props: {
 function oldestLabel(requests: RequestView[]): string | null {
   if (requests.length < 2) return null;
   const oldest = requests.reduce((a, b) => (b.receivedAt < a.receivedAt ? b : a));
-  return `La plus ancienne ${oldest.receivedLabel}`;
+  return t("La plus ancienne {0}", oldest.receivedLabel);
 }
 
 // MARK: - Sessions
@@ -167,7 +175,8 @@ function oldestLabel(requests: RequestView[]): string | null {
  * A row per session: callsign, title, latest action, state, tokens, API cost, duration, editor.
  * What waits first, then what runs, then the rest, most recent first. The latest action, the
  * cost, the duration and the editor go when the table is narrow (the stylesheet's container
- * queries). A row opens the conversation in the chat; its callsign, the workspace's page.
+ * queries). A row opens the conversation in the chat; its callsign, the workspace's page; its
+ * right-click, « Renommer… » and « Épingler ».
  */
 function SessionsSection(props: {
   sessions: SessionView[];
@@ -176,45 +185,52 @@ function SessionsSection(props: {
   onOpenConversation: (sessionId: string) => void;
   /** The « × » of a session's « Ponctuelle » mark: back to « Non classé ». */
   onSetOneOff: (sessionId: string, oneOff: boolean) => void;
+  onError: (message: string) => void;
 }) {
   // The core's order: what waits first, then by the user's last message (Claude's activity
   // does not move a row).
   const sorted = props.sessions;
   const paged = usePaged("today.sessions", sorted, SESSIONS_PER_PAGE);
+  const naming = useSessionNaming(props.onError);
   return (
     <ControlSection
       id="sessions"
-      title="Sessions"
+      title={t("Sessions")}
       count={props.sessions.length}
-      pager={<Pager paged={paged} label="Pages des sessions" />}
+      pager={<Pager paged={paged} label={t("Pages des sessions")} />}
     >
       <Panel className="mi-table mi-table--sessions">
         <div className="mi-table-row mi-table-head" aria-hidden="true">
-          <span className="mi-cell">Workspace</span>
-          <span className="mi-cell is-title">Session</span>
-          <span className="mi-cell is-wide">Dernière action</span>
-          <span className="mi-cell">État</span>
-          <span className="mi-cell is-num">Tokens</span>
-          <span className="mi-cell is-num is-medium">Coût API</span>
-          <span className="mi-cell is-num is-medium">Durée</span>
-          <span className="mi-cell is-wide">Éditeur</span>
+          <span className="mi-cell">{t("Workspace")}</span>
+          <span className="mi-cell is-title">{t("Session")}</span>
+          <span className="mi-cell is-wide">{t("Dernière action")}</span>
+          <span className="mi-cell">{t("État")}</span>
+          <span className="mi-cell is-num">{t("Tokens")}</span>
+          <span className="mi-cell is-num is-medium">{t("Coût API")}</span>
+          <span className="mi-cell is-num is-medium">{t("Durée")}</span>
+          <span className="mi-cell is-wide">{t("Éditeur")}</span>
         </div>
         {paged.items.map((session) => {
           const waiting = session.state === "waiting";
           const workspaceId = session.workspaceId;
+          const listed = sessionTitle(session, props.workspaces);
+          const isRenaming = naming.renaming === session.sessionId;
           return (
             <div
               key={session.sessionId}
               className="mi-table-row is-button"
-              title="Ouvrir la conversation"
-              {...rowAction(() => props.onOpenConversation(session.sessionId))}
+              title={isRenaming ? undefined : t("Ouvrir la conversation")}
+              {...rowAction(() => {
+                if (!isRenaming) props.onOpenConversation(session.sessionId);
+              })}
+              onContextMenu={(event) => naming.openMenu(event, session)}
             >
               <span className={cx("mi-cell is-call", waiting && "is-waiting")}>
                 {workspaceId !== null ? (
                   <button
                     type="button"
                     className="mi-call-link"
-                    title="Ouvrir la page du workspace"
+                    title={t("Ouvrir la page du workspace")}
                     onClick={(event) => {
                       stopRow(event);
                       props.onOpenWorkspace(workspaceId);
@@ -227,7 +243,14 @@ function SessionsSection(props: {
                 )}
               </span>
               <span className="mi-cell is-title">
-                <span className="mi-ellipsis">{sessionTitle(session, props.workspaces)}</span>
+                {isRenaming ? (
+                  naming.field(session.sessionId, listed)
+                ) : (
+                  <>
+                    <span className="mi-ellipsis">{naming.title(session.sessionId, listed)}</span>
+                    <SessionMarks pinned={session.pinned} bookmarked={session.bookmarked} />
+                  </>
+                )}
                 {session.oneOff ? <OneOffMark onRemove={() => props.onSetOneOff(session.sessionId, false)} /> : null}
               </span>
               <span className="mi-cell is-wide is-quiet">
@@ -246,6 +269,7 @@ function SessionsSection(props: {
           );
         })}
       </Panel>
+      {naming.menu}
     </ControlSection>
   );
 }
@@ -255,16 +279,18 @@ function SessionsSection(props: {
 type StateFilter = "all" | "running" | "review" | "idle" | "error";
 
 const STATE_FILTERS: Array<{ value: StateFilter; word: string; matches: (state: SessionState) => boolean }> = [
-  { value: "all", word: "Tous", matches: () => true },
-  { value: "running", word: "En cours", matches: (s) => s === "running" },
-  { value: "review", word: "À relire", matches: (s) => s === "review" },
-  { value: "idle", word: "Au repos", matches: (s) => s === "idle" },
-  { value: "error", word: "Erreur", matches: (s) => s === "error" },
+  { value: "all", word: tk("Tous"), matches: () => true },
+  { value: "running", word: tk("En cours"), matches: (s) => s === "running" },
+  { value: "review", word: tk("À relire"), matches: (s) => s === "review" },
+  { value: "idle", word: tk("Au repos"), matches: (s) => s === "idle" },
+  { value: "error", word: tk("Erreur"), matches: (s) => s === "error" },
 ];
 
 /** A client's name; "" for every client, NO_CLIENT for those without one. */
 const NO_CLIENT = "\u0000none";
-const FILTER_KEY = { state: "overview.filter.state", client: "overview.filter.client" };
+/** A tag; "" for every workspace, NO_TAG for those without one. */
+const NO_TAG = "\u0000none";
+const FILTER_KEY = { state: "overview.filter.state", client: "overview.filter.client", tag: "overview.filter.tag" };
 
 /** A filter kept between launches (the text is not). */
 function useStoredFilter<T extends string>(key: string, fallback: T): [T, (value: T) => void] {
@@ -279,7 +305,8 @@ function useStoredFilter<T extends string>(key: string, fallback: T): [T, (value
 /**
  * « Workspaces » : every workspace in a compact table (callsign, name and client, folders,
  * state, sessions, last activity, the editor's button), in the core's order, twelve by
- * page. Filters (state, client, text) past four workspaces; a filter brings back the first page.
+ * page. Filters (state, tag, client, text) past four workspaces; a filter brings back the first
+ * page.
  */
 function WorkspacesSection(props: {
   workspaces: WorkspaceView[];
@@ -291,17 +318,33 @@ function WorkspacesSection(props: {
 }) {
   const [stateFilter, setStateFilter] = useStoredFilter<StateFilter>(FILTER_KEY.state, "all");
   const [clientFilter, setClientFilter] = useStoredFilter<string>(FILTER_KEY.client, "");
+  const [storedTag, setTagFilter] = useStoredFilter<string>(FILTER_KEY.tag, "");
   const [text, setText] = useState("");
 
   // The core's order: what waits, then what runs, then what has an editor window open (not
   // detected on Windows and Linux), then the rest.
   const ordered = useOverviewOrder(props.workspaces);
+  // Sorted the way the interface's language sorts: again when it changes.
+  const language = currentLanguage();
   const clients = useMemo(
-    () => [...new Set(props.workspaces.map(clientName).filter((c): c is string => c !== null))].sort(frenchOrder),
-    [props.workspaces],
+    () =>
+      [...new Set(props.workspaces.map(clientName).filter((c): c is string => c !== null))].sort((a, b) =>
+        compareNames(a, b),
+      ),
+    [props.workspaces, language],
   );
   const matchesClient = (w: WorkspaceView) =>
     clientFilter === "" || (clientFilter === NO_CLIENT ? clientName(w) === null : clientName(w) === clientFilter);
+  // The tags in use, by name; a tag kept from before that no workspace carries any more filters nothing.
+  const tags = useMemo(
+    () => mergedTags(...props.workspaces.map((w) => w.tags)).sort((a, b) => compareNames(a, b)),
+    [props.workspaces, language],
+  );
+  const tagFilter =
+    storedTag === "" || storedTag === NO_TAG ? storedTag : (tags.find((tag) => sameTag(tag, storedTag)) ?? "");
+  const untagged = props.workspaces.some((w) => w.tags.length === 0);
+  const matchesTag = (w: WorkspaceView) =>
+    tagFilter === "" || (tagFilter === NO_TAG ? w.tags.length === 0 : hasTag(w.tags, tagFilter));
   const words = fold(text).split(/\s+/).filter(Boolean);
   const matchesText = (w: WorkspaceView) => {
     if (words.length === 0) return true;
@@ -309,16 +352,21 @@ function WorkspacesSection(props: {
     return words.every((word) => haystack.includes(word));
   };
   const filter = STATE_FILTERS.find((f) => f.value === stateFilter) ?? STATE_FILTERS[0];
-  const shown = ordered.filter((w) => filter.matches(w.state) && matchesClient(w) && matchesText(w));
+  const shown = ordered.filter((w) => filter.matches(w.state) && matchesClient(w) && matchesTag(w) && matchesText(w));
   const paged = usePaged("today.workspaces", shown, WORKSPACES_PER_PAGE);
+  const list = useTallest();
   const countOf = (f: (typeof STATE_FILTERS)[number]) =>
-    props.workspaces.filter((w) => f.matches(w.state) && matchesClient(w)).length;
+    props.workspaces.filter((w) => f.matches(w.state) && matchesClient(w) && matchesTag(w)).length;
   const pickState = (value: StateFilter) => {
     setStateFilter(value);
     paged.first();
   };
   const pickClient = (value: string) => {
     setClientFilter(value);
+    paged.first();
+  };
+  const pickTag = (value: string) => {
+    setTagFilter(value);
     paged.first();
   };
   const type = (value: string) => {
@@ -328,22 +376,23 @@ function WorkspacesSection(props: {
   const clear = () => {
     pickState("all");
     pickClient("");
+    pickTag("");
     type("");
   };
 
   return (
     <ControlSection
       id="workspaces"
-      title="Workspaces"
+      title={t("Workspaces")}
       count={props.workspaces.length > 0 ? props.workspaces.length : null}
-      pager={<Pager paged={paged} label="Pages des workspaces" />}
+      pager={<Pager paged={paged} label={t("Pages des workspaces")} />}
     >
       {props.workspaces.length === 0 ? (
         <Panel className="mi-panel-row">
           <div className="mi-panel-text">
-            <div className="mi-panel-title">Aucun workspace pour l’instant</div>
+            <div className="mi-panel-title">{t("Aucun workspace pour l’instant")}</div>
             <div className="mi-panel-sub">
-              Mirador les trouve dans les dossiers récents des éditeurs et de Claude Code.
+              {t("Mirador les trouve dans les dossiers récents des éditeurs et de Claude Code.")}
             </div>
           </div>
           <DetectButton detecting={props.detecting} onClick={props.onDetect} />
@@ -352,31 +401,37 @@ function WorkspacesSection(props: {
         <div className="mi-stack">
           {props.workspaces.length > 4 ? (
             <div className="mi-filters">
-              <div className="mi-seg" role="radiogroup" aria-label="État">
-                {STATE_FILTERS.filter((f) => f.value === "all" || f.value === stateFilter || countOf(f) > 0).map(
-                  (f) => (
-                    <button
-                      key={f.value}
-                      type="button"
-                      role="radio"
-                      aria-checked={f.value === stateFilter}
-                      className={cx("mi-seg-item", f.value === stateFilter && "is-on")}
-                      onClick={() => pickState(f.value)}
-                    >
-                      {f.value === "all" ? f.word : `${f.word} ${countOf(f)}`}
-                    </button>
-                  ),
-                )}
-              </div>
+              {/* The states some workspace is in, whatever the other filters: « En cours 0 » under a
+                  client, rather than a segment less and the others moved. */}
+              <Segmented
+                label={t("État")}
+                value={stateFilter}
+                options={STATE_FILTERS.filter(
+                  (f) => f.value === stateFilter || props.workspaces.some((w) => f.matches(w.state)),
+                ).map((f) => ({ value: f.value, label: f.value === "all" ? t(f.word) : `${t(f.word)} ${countOf(f)}` }))}
+                onChange={pickState}
+              />
+              {tags.length > 0 ? (
+                <Select
+                  label={t("Filtrer par tag")}
+                  value={tagFilter}
+                  options={[
+                    { value: "", label: t("Tous les tags") },
+                    ...tags.map((tag) => ({ value: tag, label: tag })),
+                    ...(untagged || tagFilter === NO_TAG ? [{ value: NO_TAG, label: t("Sans tag") }] : []),
+                  ]}
+                  onChange={pickTag}
+                />
+              ) : null}
               {clients.length > 0 ? (
                 <Select
-                  label="Client"
+                  label={t("Client")}
                   value={clientFilter}
                   options={[
-                    { value: "", label: "Tous les clients" },
+                    { value: "", label: t("Tous les clients") },
                     ...clients.map((c) => ({ value: c, label: c })),
                     ...(props.workspaces.some((w) => clientName(w) === null)
-                      ? [{ value: NO_CLIENT, label: "Sans client" }]
+                      ? [{ value: NO_CLIENT, label: t("Sans client") }]
                       : []),
                   ]}
                   onChange={pickClient}
@@ -386,8 +441,8 @@ function WorkspacesSection(props: {
                 <Icon name="search" size={14} w={1.5} />
                 <input
                   value={text}
-                  placeholder="Filtrer"
-                  aria-label="Filtrer les workspaces"
+                  placeholder={t("Filtrer")}
+                  aria-label={t("Filtrer les workspaces")}
                   spellCheck={false}
                   onChange={(event) => type(event.target.value)}
                   onKeyDown={(event) => {
@@ -397,32 +452,50 @@ function WorkspacesSection(props: {
               </label>
             </div>
           ) : null}
-          {shown.length === 0 ? (
-            <Panel className="mi-panel-row">
-              <div className="mi-panel-text">
-                <div className="mi-panel-sub">Les filtres cachent tous les workspaces.</div>
-              </div>
-              <Button size="sm" variant="secondary" onClick={clear}>
-                Effacer les filtres
-              </Button>
-            </Panel>
-          ) : (
-            <Panel className="mi-table mi-table--workspaces">
-              {paged.items.map((workspace) => (
-                <WorkspaceRow
-                  key={workspace.id}
-                  workspace={workspace}
-                  sessions={props.sessions.filter((s) => s.workspaceId === workspace.id)}
-                  onOpen={() => props.onOpenWorkspace(workspace.id)}
-                  onOpenInEditor={() => props.onOpenInEditor(workspace.id)}
-                />
-              ))}
-            </Panel>
-          )}
+          <div style={{ minHeight: list.tallest }}>
+            <div ref={list.ref}>
+              {shown.length === 0 ? (
+                <Panel className="mi-panel-row">
+                  <div className="mi-panel-text">
+                    <div className="mi-panel-sub">{t("Les filtres cachent tous les workspaces.")}</div>
+                  </div>
+                  <Button size="sm" variant="secondary" onClick={clear}>
+                    {t("Effacer les filtres")}
+                  </Button>
+                </Panel>
+              ) : (
+                <Panel className="mi-table mi-table--workspaces">
+                  {paged.items.map((workspace) => (
+                    <WorkspaceRow
+                      key={workspace.id}
+                      workspace={workspace}
+                      sessions={props.sessions.filter((s) => s.workspaceId === workspace.id)}
+                      onOpen={() => props.onOpenWorkspace(workspace.id)}
+                      onOpenInEditor={() => props.onOpenInEditor(workspace.id)}
+                    />
+                  ))}
+                </Panel>
+              )}
+            </div>
+          </div>
         </div>
       )}
     </ControlSection>
   );
+}
+
+/**
+ * The tallest the list has been since the page opened. It keeps that room under a filter that
+ * shortens it: a page suddenly shorter would scroll on its own.
+ */
+function useTallest() {
+  const ref = useRef<HTMLDivElement>(null);
+  const [tallest, setTallest] = useState(0);
+  useLayoutEffect(() => {
+    const height = ref.current?.offsetHeight ?? 0;
+    setTallest((known) => Math.max(known, height));
+  });
+  return { ref, tallest };
 }
 
 /** The workspaces in the core's « Vue d’ensemble » order; as the core listed them until it answers. */
@@ -457,6 +530,7 @@ function WorkspaceRow(props: {
 }) {
   const { workspace } = props;
   const waiting = workspace.state === "waiting";
+  const task = compactTask(workspace);
   return (
     // A row of cells that opens the page, with its own button at the end: a div, not a button.
     <div
@@ -482,8 +556,13 @@ function WorkspaceRow(props: {
       <span className="mi-cell is-medium is-mono is-faint">
         <span className="mi-ellipsis">{workspace.foldersLabel || workspace.reposLabel}</span>
       </span>
-      <span className="mi-cell">
+      <span className="mi-cell is-stacked">
         <StateLabel state={workspace.state} label={workspace.badgeLabel} />
+        {/* « En cours » of its newest STATUS.md under its state: the gauge and « 3/7 », a click
+            shows every task under way and its steps (components/TaskProgress.tsx). */}
+        {task ? (
+          <TaskProgressButton inRow tasks={workspace.tasksInProgress.length > 0 ? workspace.tasksInProgress : [task]} />
+        ) : null}
       </span>
       <span className="mi-cell is-wide is-quiet">{sessionCount(props.sessions.length)}</span>
       <span className="mi-cell is-wide is-faint mi-ellipsis">{workspace.activityLabel}</span>
@@ -494,8 +573,8 @@ function WorkspaceRow(props: {
           size="sm"
           variant="secondary"
           className="mi-btn--icon"
-          title={`Ouvrir dans ${workspace.editorName}`}
-          ariaLabel={`Ouvrir dans ${workspace.editorName}`}
+          title={t("Ouvrir dans {0}", workspace.editorName)}
+          ariaLabel={t("Ouvrir dans {0}", workspace.editorName)}
           onClick={(event) => {
             event.stopPropagation();
             props.onOpenInEditor();
@@ -510,8 +589,8 @@ function WorkspaceRow(props: {
 
 /** « 2 sessions », « Aucune session ». */
 function sessionCount(count: number): string {
-  if (count === 0) return "Aucune session";
-  return count === 1 ? "1 session" : `${count} sessions`;
+  if (count === 0) return t("Aucune session");
+  return tn(count, "{0} session", "{0} sessions");
 }
 
 function clientName(workspace: WorkspaceView): string | null {
@@ -522,10 +601,6 @@ function clientName(workspace: WorkspaceView): string | null {
 /** Case and accents ignored. */
 function fold(text: string): string {
   return text.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
-}
-
-function frenchOrder(a: string, b: string): number {
-  return a.localeCompare(b, "fr");
 }
 
 // MARK: - Non classé
@@ -542,9 +617,9 @@ function UnsortedSection(props: {
   return (
     <ControlSection
       id="non-classe"
-      title="Non classé"
+      title={t("Non classé")}
       count={props.sessions.length}
-      pager={<Pager paged={paged} label="Pages des sessions non classées" />}
+      pager={<Pager paged={paged} label={t("Pages des sessions non classées")} />}
     >
       <div className="mi-stack">
         {paged.items.map((session) => (
@@ -557,9 +632,9 @@ function UnsortedSection(props: {
               <MenuButton
                 align="end"
                 items={[
-                  { label: "Cette session seulement", onSelect: () => props.onSetOneOff(session.sessionId, true) },
+                  { label: t("Cette session seulement"), onSelect: () => props.onSetOneOff(session.sessionId, true) },
                   {
-                    label: "Toujours ponctuel dans ce dossier",
+                    label: t("Toujours ponctuel dans ce dossier"),
                     onSelect: () => props.onKeepFolderOneOff(session.sessionId),
                   },
                 ]}
@@ -568,10 +643,10 @@ function UnsortedSection(props: {
                     size="sm"
                     variant="secondary"
                     selected={open}
-                    title="Sortir cette session de « Non classé » sans créer de workspace"
+                    title={t("Sortir cette session de « Non classé » sans créer de workspace")}
                     onClick={toggle}
                   >
-                    Ponctuelle
+                    {t("Ponctuelle")}
                     <Icon name="chevron" size={10} w={2} className="mi-one-off-chevron" />
                   </Button>
                 )}
@@ -579,31 +654,36 @@ function UnsortedSection(props: {
               <Button
                 size="sm"
                 variant="secondary"
-                title="Créer un workspace pour ce dossier"
+                title={t("Créer un workspace pour ce dossier")}
                 onClick={() => props.onCreateWorkspace(session.sessionId)}
               >
-                Créer un workspace
+                {t("Créer un workspace")}
               </Button>
             </div>
           </Strip>
         ))}
         <Help>
-          Ces sessions tournent dans un dossier qu’aucun workspace ne couvre. Le nouveau workspace prend le dépôt git du
-          dossier. Une session ponctuelle quitte cette liste sans workspace ; ses demandes arrivent toujours dans la
-          fenêtre flottante.
+          {t(
+            "Ces sessions tournent dans un dossier qu’aucun workspace ne couvre. Le nouveau workspace prend le dépôt git du dossier. Une session ponctuelle quitte cette liste sans workspace ; ses demandes arrivent toujours dans la fenêtre flottante.",
+          )}
         </Help>
       </div>
     </ControlSection>
   );
 }
 
-/** The session part of « Projet · session », else the whole label. */
+/**
+ * The session's own name (Claude Code's, else its first prompt), else the session part of
+ * « Projet · session », else the whole label.
+ */
 export function sessionTitle(session: SessionView, workspaces: WorkspaceView[]): string {
+  if (session.title) return session.title;
   for (const workspace of workspaces) {
     const prefix = `${workspace.name} · `;
     if (session.label.startsWith(prefix)) return session.label.slice(prefix.length);
   }
-  for (const prefix of ["Non classé · ", "Ponctuelle · "]) {
+  // The core's labels, in the interface's language.
+  for (const prefix of [`${t("Non classé")} · `, `${t("Ponctuelle")} · `]) {
     if (session.label.startsWith(prefix)) return session.label.slice(prefix.length);
   }
   return session.label;
@@ -613,12 +693,12 @@ export function sessionTitle(session: SessionView, workspaces: WorkspaceView[]):
 function OneOffMark(props: { onRemove: () => void }) {
   return (
     <span className="mi-one-off-mark">
-      Ponctuelle
+      {t("Ponctuelle")}
       <button
         type="button"
         className="mi-one-off-remove"
-        title="Remettre dans Non classé"
-        aria-label="Remettre dans Non classé"
+        title={t("Remettre dans Non classé")}
+        aria-label={t("Remettre dans Non classé")}
         onClick={(event) => {
           stopRow(event);
           props.onRemove();

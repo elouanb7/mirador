@@ -89,7 +89,9 @@ impl MiradorCore {
                         let linear = self.linear_key_status();
                         let saved = linear.state == LinearKeyState::Present;
                         let status = match linear.state {
-                            LinearKeyState::Absent => mirador_core::api_keys::ABSENT.to_string(),
+                            LinearKeyState::Absent => {
+                                mirador_core::i18n::translate(mirador_core::api_keys::ABSENT)
+                            }
                             _ => linear.error.unwrap_or(linear.label),
                         };
                         (saved, false, status)
@@ -147,7 +149,7 @@ impl MiradorCore {
     pub fn remove_api_key(&self, kind: ApiKeyKind) -> Result<(), CoreError> {
         let provider = provider(kind);
         if provider == Provider::Linear {
-            return self.remove_linear_key();
+            return self.linear().remove_keys().map_err(failed);
         }
         self.api_key_service().remove(provider).map_err(failed)?;
         if let Some(step) = step(provider) {

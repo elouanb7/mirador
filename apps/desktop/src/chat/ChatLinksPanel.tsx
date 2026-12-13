@@ -9,6 +9,8 @@ import { api, errorText } from "../api";
 import type { ChatLinkView, ConversationLinksView, LinkFilter } from "../types";
 import { cx } from "../components/cx";
 import { Busy } from "../components/Layout";
+import { t } from "../i18n";
+import { useRaisedSegment } from "../components/RaisedSegment";
 import { useImagePreview } from "./ChatImages";
 
 /** A file of this computer (`/…`, `C:\…`), not an address. */
@@ -29,8 +31,10 @@ export function ChatLinksPanel(props: {
   onFilter: (filter: LinkFilter) => void;
   onClose: () => void;
   onError: (message: string) => void;
+  /** Kept in the page while closed (it slides): the latest again at each opening. */
+  open?: boolean;
 }) {
-  const { links, filter } = props;
+  const { links, filter, open = true } = props;
   const list = useRef<HTMLDivElement>(null);
   const preview = useImagePreview();
   const [menu, setMenu] = useState<{ link: ChatLinkView; x: number; y: number } | null>(null);
@@ -46,26 +50,32 @@ export function ChatLinksPanel(props: {
   // The latest at first sight, as the thread.
   const ready = links !== null;
   useLayoutEffect(() => {
-    if (ready && list.current) list.current.scrollTop = list.current.scrollHeight;
-  }, [ready, filter]);
+    if (open && ready && list.current) list.current.scrollTop = list.current.scrollHeight;
+  }, [open, ready, filter]);
 
   const segments: Array<{ value: LinkFilter; label: string; count: number | undefined }> = [
-    { value: "all", label: "Tout", count: links?.total },
-    { value: "files", label: "Images", count: links?.files },
-    { value: "links", label: "Liens", count: links?.links },
+    { value: "all", label: t("Tout"), count: links?.total },
+    { value: "files", label: t("Images"), count: links?.files },
+    { value: "links", label: t("Liens"), count: links?.links },
   ];
+  // The raised segment slides to the filter chosen; the panel's opening resizes the track.
+  const {
+    track: filterTrack,
+    raised,
+    hasRaised,
+  } = useRaisedSegment<HTMLDivElement>(`${filter}|${open ? "open" : "closed"}`);
 
   return (
-    <aside className="mi-chat-links" aria-label="Images et liens">
+    <aside className="mi-chat-links" aria-label={t("Images et liens")}>
       <div className="mi-chat-links-head">
         <div className="mi-chat-links-title">
-          <h2>Images et liens</h2>
-          <span>dans l’ordre d’envoi</span>
+          <h2>{t("Images et liens")}</h2>
+          <span>{t("dans l’ordre d’envoi")}</span>
           <button
             type="button"
             className="mi-chat-icon-btn"
-            title="Replier le panneau"
-            aria-label="Replier le panneau"
+            title={t("Replier le panneau")}
+            aria-label={t("Replier le panneau")}
             onClick={props.onClose}
           >
             <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
@@ -73,7 +83,13 @@ export function ChatLinksPanel(props: {
             </svg>
           </button>
         </div>
-        <div className="mi-chat-links-filter" role="radiogroup" aria-label="Filtre">
+        <div
+          ref={filterTrack}
+          className={cx("mi-chat-links-filter", hasRaised && "has-raised")}
+          role="radiogroup"
+          aria-label={t("Filtre")}
+        >
+          {raised}
           {segments.map((segment) => (
             <button
               key={segment.value}
@@ -92,15 +108,15 @@ export function ChatLinksPanel(props: {
       {links === null ? (
         <div className="mi-chat-links-note">
           <Busy />
-          Lecture de la conversation…
+          {t("Lecture de la conversation…")}
         </div>
       ) : shown.length === 0 ? (
         <p className="mi-chat-links-note">
           {filter === "all"
-            ? "Rien pour l’instant : les liens et les images que Claude montre s’affichent ici."
+            ? t("Rien pour l’instant : les liens et les images que Claude montre s’affichent ici.")
             : filter === "files"
-              ? "Aucune image pour l’instant."
-              : "Aucun lien pour l’instant."}
+              ? t("Aucune image pour l’instant.")
+              : t("Aucun lien pour l’instant.")}
         </p>
       ) : (
         <div className="mi-chat-links-list" ref={list}>
@@ -200,9 +216,9 @@ function LinkMenu(props: {
   const open = link.open && (/^https?:\/\//i.test(link.open) || isLocalPath(link.open)) ? link.open : null;
   const isLink = link.kind === "link";
   const items: Array<{ label: string; run: () => Promise<void> }> = [];
-  if (open) items.push({ label: isLink ? "Ouvrir le lien" : "Ouvrir", run: () => api.openLink(open) });
+  if (open) items.push({ label: isLink ? t("Ouvrir le lien") : t("Ouvrir"), run: () => api.openLink(open) });
   items.push({
-    label: isLink ? "Copier le lien" : "Copier le chemin",
+    label: isLink ? t("Copier le lien") : t("Copier le chemin"),
     run: () => navigator.clipboard.writeText(link.open ?? link.target),
   });
   return createPortal(

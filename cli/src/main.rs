@@ -12,7 +12,7 @@ use mirador_core::protocol::{ClientMessage, ServerMessage};
 use mirador_core::server::{Server, ServerConfig};
 use mirador_core::settings::{self, AppSettings};
 use mirador_core::store::Store;
-use mirador_core::{paths, usage, util};
+use mirador_core::{paths, tr, trn, usage, util};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
@@ -139,6 +139,7 @@ fn main() {
 }
 
 fn run(cli: Cli) -> Result<()> {
+    apply_language();
     let address = cli.socket.clone().unwrap_or_else(paths::socket_address);
     match cli.command {
         Command::Serve => serve(address),
@@ -147,7 +148,7 @@ fn run(cli: Cli) -> Result<()> {
         Command::Always { id, rule } => {
             let suggestion = rule
                 .checked_sub(1)
-                .ok_or_else(|| anyhow!("Les règles se comptent à partir de 1."))?;
+                .ok_or_else(|| anyhow!("{}", tr!("Les règles se comptent à partir de 1.")))?;
             answer(&address, id, Answer::AllowAlways { suggestion })
         }
         Command::Deny { id, message } => answer(&address, id, Answer::Deny { message }),
@@ -162,11 +163,25 @@ fn run(cli: Cli) -> Result<()> {
     }
 }
 
+/// The app's « Langue » setting, read from the base: the CLI speaks the app's language (the
+/// system's without a base).
+fn apply_language() {
+    let db = paths::db_path();
+    if !db.exists() {
+        return;
+    }
+    if let Ok(store) = Store::open_read_only(&db)
+        && let Ok(stored) = settings::load(&store)
+    {
+        mirador_core::i18n::apply(stored.language);
+    }
+}
+
 /// Read from the base, Mirador running or not; defaults when there is no base yet.
 fn show_settings() -> Result<()> {
     let db = paths::db_path();
     let current = if db.exists() {
-        let store = Store::open_read_only(&db).context("lecture de la base")?;
+        let store = Store::open_read_only(&db).context(tr!("lecture de la base"))?;
         settings::load(&store)?
     } else {
         AppSettings::default()
@@ -179,7 +194,7 @@ fn show_settings() -> Result<()> {
 fn show_usage() -> Result<()> {
     let db = paths::db_path();
     let reading = if db.exists() {
-        let store = Store::open_read_only(&db).context("lecture de la base")?;
+        let store = Store::open_read_only(&db).context(tr!("lecture de la base"))?;
         usage::load(&store)?
     } else {
         None
@@ -188,15 +203,21 @@ fn show_usage() -> Result<()> {
     match reading.and_then(|r| usage::present(&r, now)) {
         Some(usage) => {
             for window in &usage.windows {
-                println!("{} : {}", window.name, window.detail);
+                println!("{}", tr!("{0} : {1}", window.name, window.detail));
             }
             println!(
-                "Relevé {}.",
-                mirador_core::present::ago(now, usage.updated_at)
+                "{}",
+                tr!(
+                    "Relevé {0}.",
+                    mirador_core::present::ago(now, usage.updated_at)
+                )
             );
         }
         None => println!(
-            "Usage du forfait : rien de relevé. La ligne d'état de Mirador le reçoit des sessions du terminal (forfaits Pro, Max et Ultra)."
+            "{}",
+            tr!(
+                "Usage du forfait : rien de relevé. La ligne d'état de Mirador le reçoit des sessions du terminal (forfaits Pro, Max et Ultra)."
+            )
         ),
     }
     Ok(())
@@ -209,16 +230,19 @@ fn serve(address: String) -> Result<()> {
     };
     let db = config.db_path.clone();
     let server = Server::bind(config)?;
-    println!("Mirador écoute sur {address}");
-    println!("Base : {}", db.display());
-    println!("Ctrl-C pour arrêter.");
+    println!("{}", tr!("Mirador écoute sur {0}", address));
+    println!("{}", tr!("Base : {0}", db.display()));
+    println!("{}", tr!("Ctrl-C pour arrêter."));
     server.run();
     Ok(())
 }
 
 fn pick(address: &str, text: &str) -> Result<()> {
     if text.trim().is_empty() {
-        bail!("Une demande à classer : mirador pick \"corrige l'export PDF\"");
+        bail!(
+            "{}",
+            tr!("Une demande à classer : mirador pick \"corrige l'export PDF\"")
+        );
     }
     match request(
         address,
@@ -230,7 +254,10 @@ fn pick(address: &str, text: &str) -> Result<()> {
             print!("{text}");
             Ok(())
         }
-        other => bail!("Réponse inattendue de Mirador : {other:?}"),
+        other => bail!(
+            "{}",
+            tr!("Réponse inattendue de Mirador : {0}", format!("{other:?}"))
+        ),
     }
 }
 
@@ -239,7 +266,10 @@ fn request(address: &str, message: &ClientMessage) -> Result<ServerMessage> {
         Ok(ServerMessage::Error { message }) => bail!(message),
         Ok(reply) => Ok(reply),
         Err(ClientError::NotRunning(_)) => {
-            bail!("Mirador n'est pas lancé. Pour le lancer : mirador serve")
+            bail!(
+                "{}",
+                tr!("Mirador n'est pas lancé. Pour le lancer : mirador serve")
+            )
         }
         Err(error) => Err(error.into()),
     }
@@ -257,17 +287,20 @@ fn status(address: &str) -> Result<()> {
             Ok(())
         }
         Ok(ServerMessage::Error { message }) => bail!(message),
-        Ok(_) => bail!("Réponse inattendue de Mirador."),
+        Ok(_) => bail!("{}", tr!("Réponse inattendue de Mirador.")),
         Err(ClientError::NotRunning(_)) => {
-            println!("Mirador n'est pas lancé. Pour le lancer : mirador serve");
+            println!(
+                "{}",
+                tr!("Mirador n'est pas lancé. Pour le lancer : mirador serve")
+            );
             let db = paths::db_path();
             if db.exists() {
-                let store = Store::open_read_only(&db).context("lecture de la base")?;
+                let store = Store::open_read_only(&db).context(tr!("lecture de la base"))?;
                 let mut snapshot = store.snapshot(now - 7 * 24 * 3600 * 1000)?;
                 snapshot.pending.clear();
                 // « Ponctuelle » rather than « Non classé », when the base knows it already.
                 let _ = mirador_core::one_off::apply(&store, &mut snapshot, &paths::home());
-                println!("\nDernier état connu :");
+                println!("\n{}", tr!("Dernier état connu :"));
                 print!(
                     "{}",
                     render::status(&snapshot, now, false, &Default::default())
@@ -281,11 +314,11 @@ fn status(address: &str) -> Result<()> {
 
 fn answer(address: &str, id: i64, answer: Answer) -> Result<()> {
     let done = match &answer {
-        Answer::Allow => "Autorisé.",
-        Answer::AllowAlways { .. } => "Autorisé, et la règle est ajoutée.",
-        Answer::Deny { .. } => "Refusé.",
-        Answer::Answers { .. } => "Réponse envoyée.",
-        Answer::Release => "Renvoyé à l'éditeur.",
+        Answer::Allow => tr!("Autorisé."),
+        Answer::AllowAlways { .. } => tr!("Autorisé, et la règle est ajoutée."),
+        Answer::Deny { .. } => tr!("Refusé."),
+        Answer::Answers { .. } => tr!("Réponse envoyée."),
+        Answer::Release => tr!("Renvoyé à l'éditeur."),
     };
     request(
         address,
@@ -301,19 +334,22 @@ fn answer(address: &str, id: i64, answer: Answer) -> Result<()> {
 
 fn answer_question(address: &str, id: i64, choices: &[String]) -> Result<()> {
     let ServerMessage::Status { snapshot } = request(address, &ClientMessage::Status)? else {
-        bail!("Réponse inattendue de Mirador.");
+        bail!("{}", tr!("Réponse inattendue de Mirador."));
     };
     let pending = snapshot
         .pending
         .iter()
         .find(|r| r.id == id)
-        .ok_or_else(|| anyhow!("La demande n° {id} n'attend plus de réponse."))?;
+        .ok_or_else(|| anyhow!("{}", tr!("La demande n° {0} n'attend plus de réponse.", id)))?;
     let asked = questions(&pending.tool_input);
     if asked.is_empty() {
-        bail!("La demande n° {id} n'est pas une question.");
+        bail!("{}", tr!("La demande n° {0} n'est pas une question.", id));
     }
     if choices.len() != asked.len() {
-        bail!("Il faut un choix par question ({}).", asked.len());
+        bail!(
+            "{}",
+            tr!("Il faut un choix par question ({0}).", asked.len())
+        );
     }
     let mut answers = BTreeMap::new();
     for (question, choice) in asked.iter().zip(choices) {
@@ -343,12 +379,12 @@ fn answer_question(address: &str, id: i64, choices: &[String]) -> Result<()> {
 fn workspaces(address: &str, action: Option<WorkspaceAction>) -> Result<()> {
     let each = |ids: Vec<i64>, message: &dyn Fn(i64) -> ClientMessage| -> Result<()> {
         if ids.is_empty() {
-            bail!("Il faut au moins un numéro de workspace.");
+            bail!("{}", tr!("Il faut au moins un numéro de workspace."));
         }
         for id in ids {
             request(address, &message(id))?;
         }
-        println!("Enregistré.");
+        println!("{}", tr!("Enregistré."));
         Ok(())
     };
     let status =
@@ -365,14 +401,14 @@ fn workspaces(address: &str, action: Option<WorkspaceAction>) -> Result<()> {
         Some(WorkspaceAction::Unpin { ids }) => return each(ids, &pinned(false)),
         Some(WorkspaceAction::Tag { id, tags }) => {
             request(address, &ClientMessage::SetWorkspaceTags { id, tags })?;
-            println!("Enregistré.");
+            println!("{}", tr!("Enregistré."));
             return Ok(());
         }
         Some(WorkspaceAction::Detect) => request(address, &ClientMessage::Detect)?,
         None => {
             let ServerMessage::Status { snapshot } = request(address, &ClientMessage::Status)?
             else {
-                bail!("Réponse inattendue de Mirador.");
+                bail!("{}", tr!("Réponse inattendue de Mirador."));
             };
             ServerMessage::Workspaces {
                 workspaces: snapshot.workspaces,
@@ -380,7 +416,7 @@ fn workspaces(address: &str, action: Option<WorkspaceAction>) -> Result<()> {
         }
     };
     let ServerMessage::Workspaces { workspaces } = reply else {
-        bail!("Réponse inattendue de Mirador.");
+        bail!("{}", tr!("Réponse inattendue de Mirador."));
     };
     print!("{}", render::workspaces(&workspaces, util::now_ms()));
     Ok(())
@@ -396,10 +432,13 @@ fn scan_roots(address: &str, dirs: Vec<String>, clear: bool) -> Result<()> {
     };
     let ServerMessage::ScanRoots { roots } = request(address, &ClientMessage::ScanRoots { set })?
     else {
-        bail!("Réponse inattendue de Mirador.");
+        bail!("{}", tr!("Réponse inattendue de Mirador."));
     };
     if roots.is_empty() {
-        println!("Aucun dossier de code. Exemple : mirador scan-roots ~/Code");
+        println!(
+            "{}",
+            tr!("Aucun dossier de code. Exemple : mirador scan-roots ~/Code")
+        );
     } else {
         for root in roots {
             println!("{root}");
@@ -410,7 +449,7 @@ fn scan_roots(address: &str, dirs: Vec<String>, clear: bool) -> Result<()> {
 
 fn hooks(socket: Option<&str>, action: HooksAction) -> Result<()> {
     let default_hook = || -> Result<PathBuf> {
-        let exe = std::env::current_exe().context("chemin de mirador")?;
+        let exe = std::env::current_exe().context(tr!("chemin de mirador"))?;
         Ok(exe.with_file_name(format!("mirador-hook{}", std::env::consts::EXE_SUFFIX)))
     };
     let target = |settings: Option<PathBuf>, user: bool| -> Result<PathBuf> {
@@ -418,7 +457,10 @@ fn hooks(socket: Option<&str>, action: HooksAction) -> Result<()> {
             (Some(path), _) => Ok(path),
             (None, true) => Ok(paths::claude_user_settings()),
             (None, false) => bail!(
-                "Fichier à préciser : --settings <fichier>, ou --user pour ~/.claude/settings.json."
+                "{}",
+                tr!(
+                    "Fichier à préciser : --settings <fichier>, ou --user pour ~/.claude/settings.json."
+                )
             ),
         }
     };
@@ -437,30 +479,44 @@ fn hooks(socket: Option<&str>, action: HooksAction) -> Result<()> {
             let path = target(settings, user)?;
             let hook = hook.map_or_else(default_hook, Ok)?;
             if !hook.exists() {
-                bail!("mirador-hook introuvable : {}", hook.display());
+                bail!("{}", tr!("mirador-hook introuvable : {0}", hook.display()));
             }
             let mut value = claude_settings::read(&path)
-                .with_context(|| format!("lecture de {}", path.display()))?;
+                .with_context(|| tr!("lecture de {0}", path.display()))?;
             claude_settings::install(&mut value, &claude_settings::hook_command(&hook, socket));
             let backup = claude_settings::write_with_backup(&path, &value)?;
-            println!("Hooks de Mirador ajoutés à {}.", path.display());
+            println!("{}", tr!("Hooks de Mirador ajoutés à {0}.", path.display()));
             if let Some(backup) = backup {
-                println!("Copie de l'ancien fichier : {}", backup.display());
+                println!(
+                    "{}",
+                    tr!("Copie de l'ancien fichier : {0}", backup.display())
+                );
             }
         }
         HooksAction::Uninstall { settings, user } => {
             let path = target(settings, user)?;
             let mut value = claude_settings::read(&path)
-                .with_context(|| format!("lecture de {}", path.display()))?;
+                .with_context(|| tr!("lecture de {0}", path.display()))?;
             let removed = claude_settings::uninstall(&mut value);
             if removed == 0 {
-                println!("Aucun hook de Mirador dans {}.", path.display());
+                println!("{}", tr!("Aucun hook de Mirador dans {0}.", path.display()));
                 return Ok(());
             }
             let backup = claude_settings::write_with_backup(&path, &value)?;
-            println!("{removed} hooks de Mirador retirés de {}.", path.display());
+            println!(
+                "{}",
+                trn!(
+                    removed,
+                    "{0} hook de Mirador retiré de {1}.",
+                    "{0} hooks de Mirador retirés de {1}.",
+                    path.display()
+                )
+            );
             if let Some(backup) = backup {
-                println!("Copie de l'ancien fichier : {}", backup.display());
+                println!(
+                    "{}",
+                    tr!("Copie de l'ancien fichier : {0}", backup.display())
+                );
             }
         }
     }

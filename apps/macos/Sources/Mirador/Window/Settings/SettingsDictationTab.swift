@@ -15,8 +15,8 @@ struct DictationTab: View {
     @State private var microphoneDenied = Microphone.isDenied
 
     var body: some View {
-        ControlSection(title: "Dictée") {
-            Text("Le micro du chat, \(DictationButton.shortcut)")
+        ControlSection(title: tr("Dictée")) {
+            Text(tr("Le micro du chat, \(DictationButton.shortcut)"))
         } content: {
             VStack(alignment: .leading, spacing: Theme.Space.s3) {
                 SettingsPanel {
@@ -30,18 +30,18 @@ struct DictationTab: View {
                             )
                         }
                     } else {
-                        SettingsPanelNote(text: "Lecture des réglages…", isBusy: true)
+                        SettingsPanelNote(text: tr("Lecture des réglages…"), isBusy: true)
                     }
                 }
                 .settingsAnchor(.dictationEngine, isList: true)
                 if microphoneDenied {
                     PermissionWarning(text: DictationIssue.microphoneDenied.message) { Microphone.openSettings() }
                 }
-                HelpText("Le texte dicté s’écrit dans le champ du chat, au curseur ; rien ne part sans ↩. \(setting?.superwhisperNote ?? "")")
+                HelpText(tr("Le texte dicté s’écrit dans le champ du chat, au curseur ; rien ne part sans ↩. \(setting?.superwhisperNote ?? "")"))
             }
         }
-        ControlSection(title: "Relecture") {
-            Text("Après chaque dictée")
+        ControlSection(title: tr("Relecture")) {
+            Text(tr("Après chaque dictée"))
         } content: {
             SettingsPanel {
                 reviewRow
@@ -65,7 +65,7 @@ struct DictationTab: View {
             )
             if !reviewAvailable {
                 Button { onOpenKey(.anthropic) } label: {
-                    Label("Enregistrer la clé", systemImage: "key")
+                    Label(tr("Enregistrer la clé"), systemImage: "key")
                 }
                 .buttonStyle(.window(.secondary, size: .sm))
                 .fixedSize()
@@ -110,12 +110,12 @@ private struct DictationEngineRow: View {
             .buttonStyle(.plain)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(engine.name)
-            .accessibilityValue(isChosen ? "Choisi" : "")
+            .accessibilityValue(isChosen ? tr("Choisi") : "")
             .accessibilityHint(engine.detail)
             .accessibilityAddTraits(isChosen ? .isSelected : [])
             if !engine.available, let onOpenKey {
                 Button(action: onOpenKey) {
-                    Label("Enregistrer la clé", systemImage: "key")
+                    Label(tr("Enregistrer la clé"), systemImage: "key")
                 }
                 .buttonStyle(.window(.secondary, size: .sm))
                 .fixedSize()

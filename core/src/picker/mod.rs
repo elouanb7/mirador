@@ -168,24 +168,25 @@ fn score(joined: &str, words: &[String], workspace: &Workspace) -> u32 {
     total
 }
 
-/// Instructions for the small model.
-pub const MODEL_INSTRUCTIONS: &str = "Tu choisis dans quel projet une demande de développement doit être lancée. \
-Lis la description de chaque projet, puis réponds d'abord par une phrase courte qui dit quel projet correspond et pourquoi, \
-ensuite par l'identifiant exact de ce projet.";
+/// Instructions for the small model, in English: the request and the projects come in the
+/// user's language, whatever it is, and only the identifier is read back.
+pub const MODEL_INSTRUCTIONS: &str = "You choose which project a software development request should be launched in. \
+Read each project's description, then answer first with a short sentence saying which project fits and why, \
+then with that project's exact identifier.";
 
 /// The prompt for the small model: the request, then one line per workspace (most recently
 /// opened first), and the user's last corrections as examples. Fits the 4,096-token context of
 /// Apple's model for about 40 workspaces.
 pub fn model_prompt(text: &str, workspaces: &[Workspace], examples: &[Example]) -> String {
     let names: HashMap<i64, &str> = workspaces.iter().map(|w| (w.id, w.name.as_str())).collect();
-    let mut prompt = String::from("Projets :\n");
+    let mut prompt = String::from("Projects:\n");
     for w in workspaces {
-        let mut line = format!("- {} : {}", model_id(w), w.name);
+        let mut line = format!("- {}: {}", model_id(w), w.name);
         if let Some(client) = &w.client {
             line.push_str(&format!(" (client {client})"));
         }
         if !w.keywords.is_empty() {
-            line.push_str(&format!(" — mots-clés : {}", w.keywords.join(", ")));
+            line.push_str(&format!(" — keywords: {}", w.keywords.join(", ")));
         }
         if let Some(description) = &w.description {
             line.push_str(&format!(" — {}", crate::util::truncate(description, 120)));
@@ -201,15 +202,15 @@ pub fn model_prompt(text: &str, workspaces: &[Workspace], examples: &[Example]) 
                 .iter()
                 .find(|w| w.id == e.workspace_id)
                 .map(model_id)?;
-            Some(format!("- « {} » → {id} ({name})", e.request))
+            Some(format!("- “{}” → {id} ({name})", e.request))
         })
         .collect();
     if !examples.is_empty() {
-        prompt.push_str("\nExemples de demandes déjà rangées :\n");
+        prompt.push_str("\nExamples of requests already sorted:\n");
         prompt.push_str(&examples.join("\n"));
         prompt.push('\n');
     }
-    prompt.push_str(&format!("\nDemande : {text}"));
+    prompt.push_str(&format!("\nRequest: {text}"));
     prompt
 }
 
@@ -267,16 +268,18 @@ pub enum StepError {
 impl std::fmt::Display for StepError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            StepError::NoKey => f.write_str("aucune clé enregistrée"),
-            StepError::KeyRefused => f.write_str("clé refusée"),
-            StepError::Busy => f.write_str("service saturé"),
-            StepError::Timeout => f.write_str("pas de réponse à temps"),
-            StepError::Unreachable => f.write_str("injoignable"),
-            StepError::Rejected(status) => write!(f, "requête refusée (erreur {status})"),
-            StepError::Unreadable => f.write_str("réponse illisible"),
-            StepError::Declined => f.write_str("réponse refusée par le modèle"),
-            StepError::ClaudeCodeMissing => f.write_str("Claude Code introuvable"),
-            StepError::ClaudeCodeFailed => f.write_str("échec de claude -p"),
+            StepError::NoKey => f.write_str(tr!("aucune clé enregistrée")),
+            StepError::KeyRefused => f.write_str(tr!("clé refusée")),
+            StepError::Busy => f.write_str(tr!("service saturé")),
+            StepError::Timeout => f.write_str(tr!("pas de réponse à temps")),
+            StepError::Unreachable => f.write_str(tr!("injoignable")),
+            StepError::Rejected(status) => {
+                f.write_str(&tr!("requête refusée (erreur {0})", status))
+            }
+            StepError::Unreadable => f.write_str(tr!("réponse illisible")),
+            StepError::Declined => f.write_str(tr!("réponse refusée par le modèle")),
+            StepError::ClaudeCodeMissing => f.write_str(tr!("Claude Code introuvable")),
+            StepError::ClaudeCodeFailed => f.write_str(tr!("échec de claude -p")),
         }
     }
 }
@@ -479,10 +482,10 @@ pub(crate) mod tests {
         }];
         let prompt = model_prompt("Corrige l'export", &registry(), &examples);
         assert!(prompt.starts_with(
-            "Projets :\n- w1 : Jalon — Portail (client Atelier Nord) — mots-clés : portail, oidc, sso"
+            "Projects:\n- w1: Jalon — Portail (client Atelier Nord) — keywords: portail, oidc, sso"
         ));
-        assert!(prompt.contains("- « Ajoute un créneau » → w2 (pointage)"));
-        assert!(prompt.ends_with("Demande : Corrige l'export"));
+        assert!(prompt.contains("- “Ajoute un créneau” → w2 (pointage)"));
+        assert!(prompt.ends_with("Request: Corrige l'export"));
         assert_eq!(parse_model_id(" w12 "), Some(12));
         assert_eq!(parse_model_id("pointage"), None);
     }

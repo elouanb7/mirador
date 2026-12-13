@@ -7,6 +7,7 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { api } from "../api";
 import { Inline } from "../chat/markdown";
+import { t } from "../i18n";
 import type { QuestionView, RequestAction, RequestView, SessionView } from "../types";
 import { Button } from "./Button";
 import { cx } from "./cx";
@@ -64,16 +65,21 @@ export function RequestCard(props: {
       .catch(() => null)
       .then((text) => setContext((current) => (current.step === "loading" ? { step: "shown", text } : current)));
   };
+  const terminal = request.kind === "terminal" ? request.terminal : null;
   // In the notch, the context (under the sentence, as on the Mac); then the command, file or URL.
+  // A terminal's screen: what it means, then its prompt whole (what « Autoriser » accepts).
   const lead = (
     <>
       {context.step !== "hidden" && notch ? <ContextBox state={context} notch={true} /> : null}
-      {request.detail ? <CodeBlock text={request.detail} notch={notch} /> : null}
+      {terminal?.detail ? <p className="mi-strip-text">{terminal.detail}</p> : null}
+      {request.detail ? <CodeBlock text={request.detail} notch={notch} whole={terminal !== null} /> : null}
     </>
   );
   const open = (
     <OpenLink
-      label={`${request.kind === "question" ? "Répondre" : "Ouvrir"} dans ${request.opensIn}`}
+      label={
+        request.kind === "question" ? t("Répondre dans {0}", request.opensIn) : t("Ouvrir dans {0}", request.opensIn)
+      }
       onClick={() => props.onAction({ type: "open" })}
     />
   );
@@ -93,7 +99,7 @@ export function RequestCard(props: {
           <button
             type="button"
             className="mi-strip-title is-link"
-            title={`Voir le workspace ${request.project}`}
+            title={t("Voir le workspace {0}", request.project)}
             onClick={props.onSelectWorkspace}
           >
             {title}
@@ -101,7 +107,8 @@ export function RequestCard(props: {
         ) : (
           <span className="mi-strip-title">{title}</span>
         )}
-        {request.sessionId ? (
+        {/* A terminal's screen is no message of Claude's: nothing before it to read. */}
+        {request.sessionId && request.kind !== "terminal" ? (
           <ContextButton open={context.step !== "hidden"} notch={notch} onClick={toggleContext} />
         ) : null}
         <span className="mi-strip-time">{meta(request, notch)}</span>
@@ -116,17 +123,33 @@ export function RequestCard(props: {
       {request.kind === "permission" ? (
         <div className="mi-strip-actions">
           <Button variant="primary" size={notch ? "sm" : "md"} onClick={() => props.onAction({ type: "allow" })}>
-            Autoriser
+            {t("Autoriser")}
           </Button>
           <AlwaysButton
             rules={request.rules}
             notch={notch}
-            label={notch ? "Toujours" : "Toujours autoriser"}
+            label={notch ? t("Toujours") : t("Toujours autoriser")}
             onPick={(rule) => props.onAction({ type: "always", rule })}
           />
           <Button variant="deny" size={notch ? "sm" : "md"} onClick={() => props.onAction({ type: "deny" })}>
-            Refuser
+            {t("Refuser")}
           </Button>
+          <span className="mi-spacer" />
+          {open}
+        </div>
+      ) : terminal ? (
+        <div className="mi-strip-actions">
+          {/* The first is the main one, the others say no (« Refuser »), as in the chat. */}
+          {terminal.actions.map((title, index) => (
+            <Button
+              key={title}
+              variant={index === 0 ? "primary" : "deny"}
+              size={notch ? "sm" : "md"}
+              onClick={() => props.onAction({ type: "terminal", action: index })}
+            >
+              {title}
+            </Button>
+          ))}
           <span className="mi-spacer" />
           {open}
         </div>
@@ -139,6 +162,16 @@ export function RequestCard(props: {
           open={open}
           onAnswer={(answers) => props.onAction({ type: "answer", answers })}
         />
+      ) : request.editorPrompt ? (
+        // A permission waiting in the editor: Mirador cannot give it. The core's words where
+        // the decisions would be, and the way to the editor as the strip's one filled button.
+        <div className="mi-strip-actions">
+          <p className="mi-strip-text">{request.editorPrompt}</p>
+          <span className="mi-spacer" />
+          <Button variant="primary" size={notch ? "sm" : "md"} onClick={() => props.onAction({ type: "open" })}>
+            {t("Ouvrir dans {0}", request.opensIn)}
+          </Button>
+        </div>
       ) : (
         <div className="mi-strip-actions">
           <span className="mi-spacer" />
@@ -159,11 +192,11 @@ function ContextButton(props: { open: boolean; notch: boolean; onClick: () => vo
       type="button"
       className={cx("mi-btn", "mi-btn--quiet", "mi-btn--sm", "mi-context-btn", props.notch && "is-notch")}
       aria-expanded={props.open}
-      aria-label={props.open ? "Masquer le contexte" : "Afficher le contexte"}
-      title={props.open ? "Masquer le contexte" : "Ce que Claude a écrit juste avant cette demande"}
+      aria-label={props.open ? t("Masquer le contexte") : t("Afficher le contexte")}
+      title={props.open ? t("Masquer le contexte") : t("Ce que Claude a écrit juste avant cette demande")}
       onClick={props.onClick}
     >
-      Contexte
+      {t("Contexte")}
       <svg width="9" height="9" viewBox="0 0 16 16" fill="none" aria-hidden="true">
         <path
           d={props.open ? "M3.5 10.5 8 6l4.5 4.5" : "M3.5 6 8 10.5 12.5 6"}
@@ -194,9 +227,9 @@ function ContextBox(props: { state: ContextState; notch: boolean }) {
   return (
     <div ref={box} className={cx("mi-context", props.notch && "is-notch", long && "is-long")}>
       {props.state.step === "loading" ? (
-        <span className="mi-context-quiet">Lecture de la conversation…</span>
+        <span className="mi-context-quiet">{t("Lecture de la conversation…")}</span>
       ) : text === null ? (
-        <span className="mi-context-quiet">Claude n’a rien écrit avant cette demande.</span>
+        <span className="mi-context-quiet">{t("Claude n’a rien écrit avant cette demande.")}</span>
       ) : (
         <p className="mi-context-text">
           <Inline source={text} />
@@ -209,19 +242,22 @@ function ContextBox(props: { state: ContextState; notch: boolean }) {
 export function kindLabel(request: RequestView): string {
   switch (request.kind) {
     case "permission":
-      return "Autorisation";
+      return t("Autorisation");
     case "question":
-      return "Question";
+      return t("Question");
     case "notice":
-      return "Notification";
+      // A permission Claude Code shows in the editor is one, though Mirador cannot give it.
+      return request.editorPrompt ? t("Autorisation") : t("Notification");
+    case "terminal":
+      return t("Terminal");
   }
 }
 
 /** « Bash · sous-agent · il y a 4 min »; in the floating window, the time alone. */
 function meta(request: RequestView, notch: boolean): string {
   const parts: string[] = [];
-  if (!notch && request.tool && request.kind === "permission") parts.push(request.tool);
-  if (request.fromSubagent) parts.push("sous-agent");
+  if (!notch && request.tool && (request.kind === "permission" || request.editorPrompt)) parts.push(request.tool);
+  if (request.fromSubagent) parts.push(t("sous-agent"));
   parts.push(request.receivedLabel);
   return parts.join(" · ");
 }
@@ -241,10 +277,11 @@ export function OpenLink(props: { label: string; onClick: () => void }) {
 /**
  * The command, file or URL, as is: it is what the user authorizes. In the floating window it
  * wraps and scrolls past six lines; in the window it holds one line, and a click shows it whole.
+ * `whole`: shown whole from the start (a terminal's prompt, several lines).
  */
-function CodeBlock(props: { text: string; notch: boolean }) {
+function CodeBlock(props: { text: string; notch: boolean; whole?: boolean }) {
   const [expanded, setExpanded] = useState(false);
-  if (props.notch) return <pre className="mi-strip-code is-wrap">{props.text}</pre>;
+  if (props.notch || props.whole) return <pre className="mi-strip-code is-wrap">{props.text}</pre>;
   return (
     <pre
       className={cx("mi-strip-code", expanded && "is-expanded")}
@@ -352,7 +389,7 @@ function QuestionFlow(props: {
   const multipleAnswer = answerText(question, answer);
   const chosen = chosenOption(questions, flow);
   // One question: « Envoyer ». Several: « Suivant » while another waits, else « Valider ».
-  const confirmLabel = !tabs ? "Envoyer" : othersWait(questions, flow) ? "Suivant" : "Valider";
+  const confirmLabel = !tabs ? t("Envoyer") : othersWait(questions, flow) ? t("Suivant") : t("Valider");
 
   // As in Claude Code: when options come with a preview, the one under the pointer shows at
   // the right (else the first one that has one).
@@ -365,7 +402,7 @@ function QuestionFlow(props: {
     <div className="mi-question">
       {tabs ? (
         <Segmented
-          label="Questions"
+          label={t("Questions")}
           className="mi-question-tabs"
           value={String(flow.index)}
           options={questions.map((_, position) => ({ value: String(position), label: tabTitle(questions, position) }))}
@@ -435,7 +472,7 @@ function QuestionFlow(props: {
                     <path d="M4 8h8M8 4v8" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
                   </svg>
                 </span>
-                <span className="mi-option-text">Autre réponse</span>
+                <span className="mi-option-text">{t("Autre réponse")}</span>
               </button>
             ) : (
               <label className="mi-option is-field">
@@ -444,8 +481,8 @@ function QuestionFlow(props: {
                   autoFocus
                   value={answer.other}
                   disabled={sent}
-                  placeholder="Autre réponse"
-                  aria-label="Autre réponse"
+                  placeholder={t("Autre réponse")}
+                  aria-label={t("Autre réponse")}
                   onChange={(event) => setFlow(setOther(questions, flow, event.target.value))}
                   onKeyDown={(event) => {
                     if (event.nativeEvent.isComposing) return;
@@ -469,11 +506,13 @@ function QuestionFlow(props: {
           </div>
           {hasPreviews ? (
             <div className="mi-option-preview">
-              <span className="mi-option-preview-label">{previewed ? `Aperçu · ${previewed.label}` : "Aperçu"}</span>
+              <span className="mi-option-preview-label">
+                {previewed ? t("Aperçu · {0}", previewed.label) : t("Aperçu")}
+              </span>
               {previewed?.preview ? (
                 <pre>{previewed.preview}</pre>
               ) : (
-                <span className="mi-option-preview-empty">Pas d’aperçu pour cette réponse.</span>
+                <span className="mi-option-preview-empty">{t("Pas d’aperçu pour cette réponse.")}</span>
               )}
             </div>
           ) : null}
@@ -497,7 +536,7 @@ function QuestionFlow(props: {
             disabled={sent || !isComplete(questions, flow)}
             onClick={() => send(flow)}
           >
-            Envoyer les réponses
+            {t("Envoyer les réponses")}
           </Button>
         ) : null}
         <span className="mi-spacer" />

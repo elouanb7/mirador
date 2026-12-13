@@ -25,15 +25,18 @@ const CTRL_ENTER_SETTING: &str = "claudeCode.useCtrlEnterToSend";
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum FollowUpError {
-    #[error("Le message est vide.")]
+    #[error("{}", tr!("Le message est vide."))]
     Empty,
-    #[error("Le message dépasse {MAX_CHARS} caractères.")]
+    #[error("{}", tr!("Le message dépasse {0} caractères.", MAX_CHARS))]
     TooLong,
-    #[error("Le message contient des caractères de contrôle.")]
+    #[error("{}", tr!("Le message contient des caractères de contrôle."))]
     ControlCharacters,
     /// The extension would run it as a command (`/clear` empties the conversation), and this
     /// one does not work as a message.
-    #[error("Cette commande « / » se lance directement dans l'éditeur : Mirador ne l'envoie pas.")]
+    #[error(
+        "{}",
+        tr!("Cette commande « / » se lance directement dans l'éditeur : Mirador ne l'envoie pas.")
+    )]
     SlashCommand,
 }
 
@@ -114,6 +117,40 @@ pub fn runs_in_editor(entrypoint: Option<&str>) -> bool {
     entrypoint == Some("claude-vscode")
 }
 
+/// Longest tab title the extension gives a conversation; a longer name is cut there, without
+/// « … » (`rename_tab` in the extension, version 2.1.340).
+const TAB_TITLE_CHARS: usize = 200;
+
+/// The editor window titled `window_title` shows the conversation named `conversation` in front.
+/// A VS Code window is titled after its active tab (`${activeEditorShort} — ${rootName}`), and
+/// the extension names a conversation's tab after the conversation: the whole name, its first
+/// 200 characters, or a start cut with « … ». Case and spaces around are left out. Lets the
+/// interface skip the extension's link, or stop waiting as soon as the tab has come.
+pub fn window_shows_conversation(window_title: &str, conversation: &str) -> bool {
+    let title = crate::editor_windows::title_parts(window_title);
+    // A single part is the folder: no tab is open.
+    let [tab, _, ..] = title.parts.as_slice() else {
+        return false;
+    };
+    let name = conversation
+        .lines()
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_lowercase();
+    if tab.is_empty() || name.is_empty() {
+        return false;
+    }
+    if *tab == name {
+        return true;
+    }
+    if let Some(stem) = tab.strip_suffix('\u{2026}') {
+        let stem = stem.trim_end();
+        return !stem.is_empty() && name.starts_with(stem);
+    }
+    tab.chars().count() >= TAB_TITLE_CHARS && name.starts_with(tab.as_str())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -177,5 +214,31 @@ mod tests {
         assert!(runs_in_editor(Some("claude-vscode")));
         assert!(!runs_in_editor(Some("cli")));
         assert!(!runs_in_editor(None));
+    }
+
+    #[test]
+    fn tells_the_conversation_in_front() {
+        let shows = window_shows_conversation;
+        assert!(shows(
+            "Projet depuis le zip — mirador",
+            "Projet depuis le zip"
+        ));
+        assert!(shows(
+            "● projet depuis le zip — mirador — Cursor",
+            "Projet depuis le zip\n"
+        ));
+        assert!(shows(
+            "Authentification GFA via… — VPS (Workspace)",
+            "Authentification GFA via GD com"
+        ));
+        let long = "a".repeat(230);
+        assert!(shows(&format!("{} — mirador", &long[..200]), &long));
+        // Another conversation, the folder alone, no name.
+        assert!(!shows("Points bloquants — mirador", "Projet depuis le zip"));
+        assert!(!shows("Projet — mirador", "Projet depuis le zip"));
+        assert!(!shows("mirador", "mirador"));
+        assert!(!shows("Cursor", "Cursor"));
+        assert!(!shows("Projet depuis le zip — mirador", "  "));
+        assert!(!shows("… — mirador", "Projet"));
     }
 }

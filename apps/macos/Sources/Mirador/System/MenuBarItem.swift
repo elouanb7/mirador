@@ -25,7 +25,7 @@ final class MenuBarItem: NSObject {
                 ofSize: NSFont.menuBarFont(ofSize: 0).pointSize, weight: .regular)
             button.setAccessibilityLabel("Mirador")
         }
-        update(pendingLabel: "Aucune demande", pendingCount: 0, requests: [], onOpenRequest: { _ in })
+        update(pendingLabel: tr("Aucune demande"), pendingCount: 0, requests: [], onOpenRequest: { _ in })
     }
 
     /// Shows the state of the requests: the count next to the symbol and one menu item per
@@ -58,11 +58,11 @@ final class MenuBarItem: NSObject {
         menu.addItem(.separator())
 
         let open = NSMenuItem(
-            title: "Ouvrir Mirador", action: #selector(openApp), keyEquivalent: "")
+            title: tr("Ouvrir Mirador"), action: #selector(openApp), keyEquivalent: "")
         open.target = self
         menu.addItem(open)
         let quit = NSMenuItem(
-            title: "Quitter Mirador", action: #selector(quit), keyEquivalent: "q")
+            title: tr("Quitter Mirador"), action: #selector(quit), keyEquivalent: "q")
         quit.target = self
         menu.addItem(quit)
     }

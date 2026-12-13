@@ -47,7 +47,7 @@ impl MiradorCore {
     pub fn reply_suggestion_setting(&self) -> ReplySuggestionSettingView {
         let (detail, available) = self.reply_suggester().setting();
         ReplySuggestionSettingView {
-            title: SETTING_TITLE.to_string(),
+            title: mirador_core::i18n::translate(SETTING_TITLE),
             detail,
             available,
         }

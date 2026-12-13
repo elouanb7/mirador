@@ -22,7 +22,7 @@ struct SettingsTabList: View {
             }
         }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Rubriques des réglages")
+        .accessibilityLabel(tr("Rubriques des réglages"))
     }
 
     private var items: some View {
@@ -96,14 +96,12 @@ struct SettingsSearchField: View {
     /// ↑ / ↓ : the previous or next result; false when there is none.
     let onMove: (Int) -> Bool
 
-    @State private var isHovered = false
     @Environment(\.drawsFieldsAsText) private var drawsFieldsAsText
 
-    private static let prompt = "Rechercher"
+    private static var prompt: String { tr("Rechercher") }
 
     var body: some View {
         let focused = isFocused.wrappedValue
-        let shape = RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous)
         HStack(spacing: Theme.Space.s2) {
             Image(systemName: "magnifyingglass")
                 .font(.system(size: 13))
@@ -126,7 +124,7 @@ struct SettingsSearchField: View {
                     }
                     .onKeyPress(.downArrow) { onMove(1) ? .handled : .ignored }
                     .onKeyPress(.upArrow) { onMove(-1) ? .handled : .ignored }
-                    .accessibilityLabel("Rechercher un réglage")
+                    .accessibilityLabel(tr("Rechercher un réglage"))
             }
             if !text.isEmpty {
                 Button {
@@ -137,8 +135,8 @@ struct SettingsSearchField: View {
                         .foregroundStyle(Palette.ink3)
                 }
                 .buttonStyle(.plain)
-                .help("Effacer")
-                .accessibilityLabel("Effacer la recherche")
+                .help(tr("Effacer"))
+                .accessibilityLabel(tr("Effacer la recherche"))
             } else if !focused {
                 KeyCaps(keys: ["⌘", "F"])
             }
@@ -147,20 +145,41 @@ struct SettingsSearchField: View {
         .padding(.trailing, 6)
         .frame(maxWidth: .infinity)
         .frame(height: 30)
-        .background(shape.fill(focused ? Palette.card : (isHovered ? Palette.controlFillHover : Palette.controlFill)))
-        .overlay {
-            if focused {
-                // `0 0 0 1px focus-ring, 0 0 0 4px run-soft`.
-                shape.strokeBorder(Palette.focusRing, lineWidth: 1)
-                RoundedRectangle(cornerRadius: Theme.Radius.md + 2, style: .continuous)
-                    .stroke(Palette.runSoft, lineWidth: 3)
-                    .padding(-2)
-            }
-        }
-        .contentShape(shape)
+        .fieldChrome(isFocused: focused)
         .onTapGesture { isFocused.wrappedValue = true }
-        .onHover { isHovered = $0 }
-        .animation(.easeOut(duration: 0.12), value: focused)
+    }
+}
+
+/// The look of the window's text fields (« Rechercher », a key to paste): `fill`, corners of 8,
+/// no border; `card` with the focus ring while typing.
+struct FieldChrome: ViewModifier {
+    let isFocused: Bool
+
+    @State private var isHovered = false
+    @Environment(\.isEnabled) private var isEnabled
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous)
+        content
+            .background(shape.fill(isFocused ? Palette.card : (isHovered && isEnabled ? Palette.controlFillHover : Palette.controlFill)))
+            .overlay {
+                if isFocused {
+                    // `0 0 0 1px focus-ring, 0 0 0 4px run-soft`.
+                    shape.strokeBorder(Palette.focusRing, lineWidth: 1)
+                    RoundedRectangle(cornerRadius: Theme.Radius.md + 2, style: .continuous)
+                        .stroke(Palette.runSoft, lineWidth: 3)
+                        .padding(-2)
+                }
+            }
+            .contentShape(shape)
+            .onHover { isHovered = $0 }
+            .animation(.easeOut(duration: 0.12), value: isFocused)
+    }
+}
+
+extension View {
+    func fieldChrome(isFocused: Bool) -> some View {
+        modifier(FieldChrome(isFocused: isFocused))
     }
 }
 
@@ -176,7 +195,7 @@ struct SettingsSearchResults: View {
     var body: some View {
         if results.isEmpty {
             SettingsPanel {
-                SettingsPanelNote(text: "Aucun réglage ne correspond.")
+                SettingsPanelNote(text: tr("Aucun réglage ne correspond."))
             }
         } else {
             ForEach(SettingsIndex.grouped(results), id: \.tab) { group in
@@ -205,7 +224,7 @@ struct SettingsSearchResults: View {
         }
         .buttonStyle(ResultRowStyle(isSelected: entry.id == selected))
         .accessibilityLabel("\(entry.title), \(entry.tab.title)")
-        .accessibilityHint("Ouvre la rubrique \(entry.tab.title)")
+        .accessibilityHint(tr("Ouvre la rubrique \(entry.tab.title)"))
     }
 
     private struct ResultRowStyle: ButtonStyle {
@@ -335,7 +354,7 @@ struct CheckboxRow: View {
         .buttonStyle(.plain)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(title)
-        .accessibilityValue(isOn ? "Coché" : "Non coché")
+        .accessibilityValue(isOn ? tr("Coché") : tr("Non coché"))
         .accessibilityAddTraits(.isToggle)
     }
 }
@@ -377,7 +396,7 @@ struct PermissionWarning: View {
                 .lineSpacing(Theme.LineSpacing.small)
                 .foregroundStyle(Palette.danger)
                 .fixedSize(horizontal: false, vertical: true)
-            Button("Ouvrir Réglages Système", action: action)
+            Button(tr("Ouvrir Réglages Système"), action: action)
                 .buttonStyle(.window(.secondary, size: .sm))
                 .fixedSize()
         }
@@ -392,7 +411,7 @@ struct PermissionWarning: View {
 /// The segmented control of the mockups (`.mi-seg`): a `fill` track with corners of 8, the
 /// chosen segment raised (`--seg-on`, white in light) in `ink`, the others in `ink-2`. Also the
 /// tabs of a request's questions, in the window and in the notch: there, a check follows the
-/// questions answered.
+/// questions answered. The raised segment slides to the one chosen (not with Reduce Motion).
 struct SegmentedControl<Value: Hashable>: View {
     let label: String
     let options: [(value: Value, title: String)]
@@ -403,13 +422,16 @@ struct SegmentedControl<Value: Hashable>: View {
     var inNotch = false
     let onSelect: (Value) -> Void
 
+    /// The raised segment, one shape that moves from a segment to the next.
+    @Namespace private var raised
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var body: some View {
         Group {
             if inNotch {
-                ViewThatFits(in: .horizontal) {
-                    track.fixedSize()
-                    track
-                }
+                // Its ideal width when the card has room, else the titles shorten (one track:
+                // the raised segment must exist once).
+                track
             } else {
                 track.fixedSize()
             }
@@ -437,31 +459,39 @@ struct SegmentedControl<Value: Hashable>: View {
                         }
                     }
                 }
-                .buttonStyle(SegmentStyle(isOn: isOn, inNotch: inNotch))
+                .buttonStyle(SegmentStyle(isOn: isOn, inNotch: inNotch, raised: raised))
                 .accessibilityAddTraits(isOn ? .isSelected : [])
-                .accessibilityValue(isChecked ? "répondue" : "")
+                .accessibilityValue(isChecked ? tr("répondue") : "")
             }
         }
         .padding(2)
         .background(
             RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous)
-                .fill(inNotch ? NotchButtonColors.quietHover : Palette.controlFill)
+                .fill(inNotch ? Palette.notchHover : Palette.controlFill)
         )
+        .animation(reduceMotion ? nil : Motion.segment, value: selection)
     }
+}
+
+/// How a raised segment slides to the one chosen: quick, without a bounce.
+enum Motion {
+    static let segment: Animation = .snappy(duration: 0.24)
 }
 
 private struct SegmentStyle: ButtonStyle {
     let isOn: Bool
     var inNotch = false
+    let raised: Namespace.ID
 
     func makeBody(configuration: Configuration) -> some View {
-        Segment(configuration: configuration, isOn: isOn, inNotch: inNotch)
+        Segment(configuration: configuration, isOn: isOn, inNotch: inNotch, raised: raised)
     }
 
     private struct Segment: View {
         let configuration: ButtonStyleConfiguration
         let isOn: Bool
         let inNotch: Bool
+        let raised: Namespace.ID
         @State private var isHovered = false
         @Environment(\.isEnabled) private var isEnabled
 
@@ -476,14 +506,17 @@ private struct SegmentStyle: ButtonStyle {
                 .background {
                     if isOn {
                         // In the notch, one step up from the track, without a shadow.
-                        if inNotch {
-                            shape.fill(NotchButtonColors.fillHover)
-                        } else {
-                            shape.fill(SettingsColors.segmentOn)
-                                .shadow(color: .black.opacity(0.12), radius: 1, y: 1)
+                        Group {
+                            if inNotch {
+                                shape.fill(Palette.notchFillHover)
+                            } else {
+                                shape.fill(SettingsColors.segmentOn)
+                                    .shadow(color: .black.opacity(0.12), radius: 1, y: 1)
+                            }
                         }
+                        .matchedGeometryEffect(id: "raised", in: raised)
                     } else if isHovered && isEnabled {
-                        shape.fill(inNotch ? NotchButtonColors.quietHover : Palette.hover)
+                        shape.fill(inNotch ? Palette.notchHover : Palette.hover)
                     }
                 }
                 .contentShape(shape)
@@ -527,7 +560,7 @@ struct SettingsSwitch: View {
         .buttonStyle(.plain)
         .opacity(isEnabled ? 1 : 0.4)
         .accessibilityLabel(label)
-        .accessibilityValue(isOn ? "Activé" : "Désactivé")
+        .accessibilityValue(isOn ? tr("Activé") : tr("Désactivé"))
         .accessibilityAddTraits(.isToggle)
     }
 }
@@ -545,13 +578,13 @@ struct ValueStepper: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            stepButton("−", to: value - step, label: "Moins")
+            stepButton("−", to: value - step, label: tr("Moins"))
             Text(formatted)
                 .font(.system(size: 13, design: .monospaced))
                 .foregroundStyle(Palette.ink)
                 .frame(minWidth: unit == nil ? 28 : 56)
                 .opacity(isEnabled ? 1 : 0.4)
-            stepButton("+", to: value + step, label: "Plus")
+            stepButton("+", to: value + step, label: tr("Plus"))
         }
         .background(RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous).fill(Palette.controlFill))
         .fixedSize()
@@ -698,15 +731,25 @@ struct SettingsSlider: View {
 }
 
 /// The nine swatches of « Couleur » (`.mi-swatch`): 22 pt dots 10 apart, the chosen one ringed
-/// in its own color, its name below.
+/// in its own color, its name below. With `onSelectSystem`, « Couleur d’accent du Mac » comes
+/// first: a multicolor disc, as « Multicolore » in Réglages Système.
 struct SwatchPicker: View {
     let swatches: [Swatch]
     /// Lower case; nil with `onSelectSystem`: the Mac's accent is chosen.
     let selectedHex: String?
     /// A first dot, the Mac's own accent color.
     var onSelectSystem: (() -> Void)? = nil
-    var label = "Couleur"
+    var label = tr("Couleur")
     let onSelect: (Swatch) -> Void
+
+    /// The first dot's name, in its help and below the dots once chosen.
+    static var systemName: String { tr("Couleur d’accent du Mac") }
+
+    /// The disc of « Multicolore » in Réglages Système: the hues around, red at the top.
+    static let multicolor = AngularGradient(
+        colors: [.red, .orange, .yellow, .green, .mint, .blue, .purple, .pink, .red],
+        center: .center,
+        angle: .degrees(-90))
 
     var body: some View {
         VStack(alignment: .trailing, spacing: Theme.Space.s2) {
@@ -716,16 +759,11 @@ struct SwatchPicker: View {
                     Button {
                         if !isOn { onSelectSystem() }
                     } label: {
-                        SwatchDot(color: Color.accentColor, isOn: isOn)
-                            .overlay {
-                                Image(systemName: "applelogo")
-                                    .font(.system(size: 10, weight: .semibold))
-                                    .foregroundStyle(.white)
-                            }
+                        SwatchDot(fill: Self.multicolor, isOn: isOn)
                     }
                     .buttonStyle(.plain)
-                    .help("Accent du Mac")
-                    .accessibilityLabel("Accent du Mac")
+                    .help(Self.systemName)
+                    .accessibilityLabel(Self.systemName)
                     .accessibilityAddTraits(isOn ? .isSelected : [])
                 }
                 ForEach(swatches, id: \.hex) { swatch in
@@ -733,7 +771,7 @@ struct SwatchPicker: View {
                     Button {
                         if !isOn { onSelect(swatch) }
                     } label: {
-                        SwatchDot(color: Color(nsColor: NSColor(hex: swatch.hex) ?? .gray), isOn: isOn)
+                        SwatchDot(fill: Color(nsColor: NSColor(hex: swatch.hex) ?? .gray), isOn: isOn)
                     }
                     .buttonStyle(.plain)
                     .help(swatch.name)
@@ -743,7 +781,7 @@ struct SwatchPicker: View {
             }
             // Room for the ring of the chosen swatch.
             .padding(4)
-            if let name = swatches.first(where: { $0.hex.lowercased() == selectedHex })?.name {
+            if let name = selectedName {
                 Text(name)
                     .font(.system(size: 12))
                     .foregroundStyle(Palette.ink2)
@@ -754,23 +792,28 @@ struct SwatchPicker: View {
         .accessibilityElement(children: .contain)
         .accessibilityLabel(label)
     }
+
+    private var selectedName: String? {
+        if onSelectSystem != nil, selectedHex == nil { return Self.systemName }
+        return swatches.first { $0.hex.lowercased() == selectedHex }?.name
+    }
 }
 
-private struct SwatchDot: View {
-    let color: Color
+private struct SwatchDot<Fill: ShapeStyle>: View {
+    let fill: Fill
     let isOn: Bool
 
     @State private var isHovered = false
 
     var body: some View {
         Circle()
-            .fill(color)
+            .fill(fill)
             .overlay(Circle().strokeBorder(.black.opacity(0.15), lineWidth: 1))
             .frame(width: 22, height: 22)
             // `box-shadow: 0 0 0 2px window, 0 0 0 4px <color>`: a ring of its own color.
             .overlay {
                 if isOn {
-                    Circle().strokeBorder(color, lineWidth: 2).padding(-4)
+                    Circle().strokeBorder(fill, lineWidth: 2).padding(-4)
                 }
             }
             .scaleEffect(isHovered && !isOn ? 1.08 : 1)
@@ -787,15 +830,15 @@ struct ShortcutKeyCaps: View {
     var body: some View {
         KeyCaps(keys: Self.keys(of: shortcut))
             .accessibilityHidden(false)
-            .accessibilityLabel(shortcut.isEmpty ? "Aucun" : shortcut)
+            .accessibilityLabel(shortcut.isEmpty ? tr("Aucun") : shortcut)
     }
 
-    /// The modifiers, then the key; « Space » in French.
+    /// The modifiers, then the key; « Space » in the interface's language.
     static func keys(of shortcut: String) -> [String] {
-        guard !shortcut.isEmpty else { return ["Aucun"] }
+        guard !shortcut.isEmpty else { return [tr("Aucun")] }
         let modifiers = shortcut.prefix { "⌃⌥⇧⌘".contains($0) }.map(String.init)
         let key = shortcut.dropFirst(modifiers.count).trimmingCharacters(in: .whitespaces)
-        let shown = key.lowercased() == "space" ? "Espace" : key.uppercased()
+        let shown = key.lowercased() == "space" ? tr("Espace") : key.uppercased()
         return modifiers + (shown.isEmpty ? [] : [shown])
     }
 }

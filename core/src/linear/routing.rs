@@ -1,9 +1,13 @@
-//! Which workspace an issue goes to (cahier des charges, « Routage vers un workspace »): the
-//! Linear project set on a workspace, then its Linear team, then the keywords of the title.
-//! Nothing matches: the issue stays in « À lancer » and the user picks the workspace.
+//! Which workspace an issue goes to (cahier des charges, « Routage vers un workspace »): the one
+//! linked to its Linear project, then to its team, then to its whole Linear workspace, then the
+//! keywords of the title. Nothing matches: the issue stays in « À lancer » and the user picks the
+//! workspace.
 //!
-//! A workspace only receives the issues carrying its label (« claude » unless it sets another
-//! one). An issue launched from Mirador stays in the workspace it was launched in.
+//! What a workspace is linked to narrows: a Linear workspace, one of its teams, a project. An
+//! issue must match all of it. A workspace only receives the issues carrying its label
+//! (« claude » unless it sets another one); an issue without any of the labels, opened in the
+//! embedded Linear, follows the links all the same. An issue launched from Mirador stays in the
+//! workspace it was launched in.
 
 use super::{DEFAULT_LABEL, Issue, Link, Route};
 use crate::model::Workspace;
@@ -14,6 +18,8 @@ use crate::picker;
 #[derive(Debug, Clone, PartialEq)]
 pub struct Target<'a> {
     pub workspace: &'a Workspace,
+    /// The Linear workspace's id; `None`: any.
+    pub organization: Option<String>,
     /// Team key (« ELO ») or name.
     pub team: Option<String>,
     /// Project name or id.
@@ -33,11 +39,16 @@ pub fn targets<'a>(workspaces: &'a [Workspace], routes: &[Route]) -> Vec<Target<
                     .map(|v| v.trim().to_string())
                     .filter(|v| !v.is_empty())
             };
+            let organization = set(route.and_then(|r| r.organization.as_ref()));
+            let team = set(route.and_then(|r| r.team.as_ref()));
+            let project = set(route.and_then(|r| r.project.as_ref()));
+            // What the user linked replaces the manifest's team, whole.
+            let linked = organization.is_some() || team.is_some() || project.is_some();
             Target {
                 workspace,
-                team: set(route.and_then(|r| r.team.as_ref()))
-                    .or_else(|| set(workspace.linear_team.as_ref())),
-                project: set(route.and_then(|r| r.project.as_ref())),
+                organization,
+                team: team.or_else(|| set(workspace.linear_team.as_ref()).filter(|_| !linked)),
+                project,
                 label: set(route.and_then(|r| r.label.as_ref()))
                     .or_else(|| set(workspace.linear_label.as_ref()))
                     .unwrap_or_else(|| DEFAULT_LABEL.to_string()),
@@ -65,6 +76,8 @@ pub enum Reason {
     Launched,
     Project,
     Team,
+    /// Linked to the whole Linear workspace.
+    Organization,
     Keywords,
 }
 
@@ -89,13 +102,17 @@ impl Routing {
 /// How the interface says why: « Projet Portail client », « Équipe ELO ».
 pub fn reason_label(reason: Reason, issue: &Issue) -> String {
     match reason {
-        Reason::Launched => "Lancée depuis Mirador".to_string(),
+        Reason::Launched => tr!("Lancée depuis Mirador").to_string(),
         Reason::Project => match &issue.project {
-            Some(project) => format!("Projet {}", project.name),
-            None => "Projet Linear".to_string(),
+            Some(project) => tr!("Projet {0}", project.name),
+            None => tr!("Projet Linear").to_string(),
         },
-        Reason::Team => format!("Équipe {}", issue.team.key),
-        Reason::Keywords => "Mots-clés du titre".to_string(),
+        Reason::Team => tr!("Équipe {0}", issue.team.key),
+        Reason::Organization => match &issue.organization {
+            Some(organization) => tr!("Workspace Linear {0}", organization.name),
+            None => tr!("Workspace Linear").to_string(),
+        },
+        Reason::Keywords => tr!("Mots-clés du titre").to_string(),
     }
 }
 
@@ -106,44 +123,37 @@ pub fn route(issue: &Issue, targets: &[Target], link: Option<&Link>) -> Routing 
     if let Some(id) = launched_in {
         return Routing::to(id, Reason::Launched);
     }
-    let labelled: Vec<&Target> = targets
+    // A workspace linked to another Linear workspace takes nothing from this one, not even by
+    // keywords.
+    let open: Vec<&Target> = targets
         .iter()
+        .filter(|t| in_organization(issue, t.organization.as_deref()))
+        .collect();
+    let mut pool: Vec<&Target> = open
+        .iter()
+        .copied()
         .filter(|t| has_label(issue, &t.label))
         .collect();
-
-    let by_project: Vec<&Target> = labelled
-        .iter()
-        .copied()
-        .filter(|t| {
-            t.project
-                .as_deref()
-                .is_some_and(|p| project_matches(issue, p))
-        })
-        .collect();
-    if let Some(id) = single(issue, &by_project) {
-        return Routing::to(id, Reason::Project);
-    }
-    let by_team: Vec<&Target> = labelled
-        .iter()
-        .copied()
-        .filter(|t| {
-            t.team
-                .as_deref()
-                .is_some_and(|team| team_matches(issue, team))
-        })
-        .collect();
-    if let Some(id) = single(issue, &by_team) {
-        return Routing::to(id, Reason::Team);
+    if !targets.iter().any(|t| has_label(issue, &t.label)) {
+        pool = open;
     }
 
-    // Several workspaces share the project or the team: the keywords decide among them only.
-    let pool = if !by_project.is_empty() {
-        by_project
-    } else if !by_team.is_empty() {
-        by_team
-    } else {
-        labelled
-    };
+    for reason in [Reason::Project, Reason::Team, Reason::Organization] {
+        let linked: Vec<&Target> = pool
+            .iter()
+            .copied()
+            .filter(|t| t.link() == Some(reason) && t.takes(issue))
+            .collect();
+        if linked.is_empty() {
+            continue;
+        }
+        if let Some(id) = single(issue, &linked) {
+            return Routing::to(id, reason);
+        }
+        // Several workspaces share the link: the keywords decide among them only.
+        pool = linked;
+        break;
+    }
     let workspaces: Vec<Workspace> = pool.iter().map(|t| t.workspace.clone()).collect();
     let suggestion = picker::suggest_by_keywords(&issue.title, &workspaces);
     match suggestion.chosen {
@@ -177,6 +187,40 @@ pub fn has_label(issue: &Issue, label: &str) -> bool {
         .labels
         .iter()
         .any(|l| l.trim().eq_ignore_ascii_case(label.trim()))
+}
+
+impl Target<'_> {
+    /// The narrowest thing the workspace is linked to.
+    fn link(&self) -> Option<Reason> {
+        if self.project.is_some() {
+            Some(Reason::Project)
+        } else if self.team.is_some() {
+            Some(Reason::Team)
+        } else if self.organization.is_some() {
+            Some(Reason::Organization)
+        } else {
+            None
+        }
+    }
+
+    /// The issue matches everything the workspace is linked to.
+    fn takes(&self, issue: &Issue) -> bool {
+        in_organization(issue, self.organization.as_deref())
+            && self.team.as_deref().is_none_or(|t| team_matches(issue, t))
+            && self
+                .project
+                .as_deref()
+                .is_none_or(|p| project_matches(issue, p))
+    }
+}
+
+/// Not refused: the target is open to any Linear workspace, or to the issue's (an issue whose
+/// Linear workspace is not known yet passes).
+fn in_organization(issue: &Issue, organization: Option<&str>) -> bool {
+    match (organization, &issue.organization) {
+        (Some(wanted), Some(read)) => read.id == wanted,
+        _ => true,
+    }
 }
 
 fn project_matches(issue: &Issue, project: &str) -> bool {
@@ -339,6 +383,35 @@ pub(crate) mod tests {
         // MIR-7 carries « claude », not « ia »: workspace 3 does not take it.
         let routing = route(find(&issues, "MIR-7"), &targets, None);
         assert_ne!(routing.workspace_id, Some(3));
+    }
+
+    #[test]
+    fn a_project_narrows_a_team_and_replaces_the_manifest() {
+        let workspaces = vec![
+            workspace(1, "Portail", &[], Some("ELO")),
+            workspace(2, "Reste", &[], Some("ELO")),
+        ];
+        let routes = vec![Route {
+            workspace_id: 1,
+            project: Some("Portail client".into()),
+            ..Route::default()
+        }];
+        let targets = targets(&workspaces, &routes);
+        assert_eq!(targets[0].team, None, "the user's link replaces it");
+        let issues = issues();
+        let routed = |identifier: &str| route(find(&issues, identifier), &targets, None);
+        // Both could take it: the narrower link wins.
+        assert_eq!(routed("ELO-142"), Routing::to(1, Reason::Project));
+        assert_eq!(routed("ELO-143"), Routing::to(2, Reason::Team));
+    }
+
+    #[test]
+    fn an_issue_without_the_label_follows_the_links() {
+        let workspaces = registry();
+        let targets = targets(&workspaces, &routes());
+        let mut issue = find(&issues(), "JAL-12").clone();
+        issue.labels.clear();
+        assert_eq!(route(&issue, &targets, None), Routing::to(4, Reason::Team));
     }
 
     #[test]

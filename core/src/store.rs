@@ -5,8 +5,12 @@ use crate::model::{
     Channel, Request, RequestKind, RequestStatus, Session, SessionState, Snapshot, Workspace,
     WorkspaceStatus,
 };
+use crate::recap::history::{DayMinutes, DayUsage, HourTokens, SessionRead, Signature};
+use crate::recap::quota::QuotaReading;
+use chrono::NaiveDate;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Row, params};
 use serde_json::Value;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -125,6 +129,75 @@ CREATE TABLE session_one_off (
     one_off INTEGER NOT NULL
 );
 "#,
+    // 10: the names Claude Code gives a session (`session_names`), the sessions pinned in
+    // Mirador (`pins`), and the titles kept raw from a block Claude Code adds
+    // (`<task-notification>`, `<pasted_content …>`): read again from the transcript, cleaned.
+    r#"
+CREATE TABLE session_names (
+    session_id TEXT PRIMARY KEY REFERENCES sessions(session_id) ON DELETE CASCADE,
+    custom_title TEXT,
+    ai_title TEXT
+);
+CREATE TABLE session_pins (
+    session_id TEXT PRIMARY KEY REFERENCES sessions(session_id) ON DELETE CASCADE,
+    pinned_at INTEGER NOT NULL
+);
+UPDATE sessions SET title = NULL WHERE title LIKE '<%';
+"#,
+    // 11: a notice for a permission Claude Code shows in the editor (`permission_prompt`), to
+    // give there; it may carry the call it is about (`engine`).
+    "ALTER TABLE requests ADD COLUMN in_editor INTEGER NOT NULL DEFAULT 0;",
+    // 12: the session that writes each « En cours » section of a STATUS.md (`task_owners`), by
+    // file and section title.
+    r#"
+CREATE TABLE task_owners (
+    file TEXT NOT NULL,
+    title TEXT NOT NULL,
+    session_id TEXT NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (file, title)
+);
+"#,
+    // 13: « Activité » (`recap`). Each session's local days as its transcript told them (kept
+    // after Claude Code deletes it): tokens, API cost, answers and the minutes at work (1 440
+    // bits); the signature of each transcript read (sizes and latest date of the file and its
+    // subagents'), to skip those unchanged; and every reading of the plan's quotas.
+    r#"
+CREATE TABLE day_usage (
+    day TEXT NOT NULL, -- local date, YYYY-MM-DD
+    session_id TEXT NOT NULL,
+    cwd TEXT NOT NULL,
+    tokens INTEGER NOT NULL,
+    cost REAL NOT NULL,
+    unpriced INTEGER NOT NULL,
+    answers INTEGER NOT NULL,
+    minutes BLOB NOT NULL, -- 1 440 bits: the local minutes of that day Claude was at work
+    PRIMARY KEY (day, session_id)
+);
+CREATE INDEX day_usage_by_session ON day_usage(session_id);
+CREATE TABLE usage_files (
+    path TEXT PRIMARY KEY,
+    size INTEGER NOT NULL,
+    modified INTEGER NOT NULL
+);
+CREATE TABLE quota_readings (
+    at INTEGER PRIMARY KEY,
+    five_hour REAL,
+    five_hour_resets INTEGER,
+    seven_day REAL,
+    seven_day_resets INTEGER
+);
+"#,
+    // 14: « Activité » by day. Each day's tokens local hour by local hour (`hour_tokens`: 24 ×
+    // u64, little-endian; NULL for a day kept before). Every signature is forgotten, so the next
+    // sync reads each transcript still there once more and fills its days' hours; the days of
+    // the transcripts Claude Code already deleted stay as they are, without hours.
+    r#"
+ALTER TABLE day_usage ADD COLUMN hour_tokens BLOB;
+DELETE FROM usage_files;
+"#,
+    // 15: the Linear workspace (its id) a workspace is linked to: several can be read at once.
+    "ALTER TABLE linear_routes ADD COLUMN organization TEXT;",
 ];
 
 pub struct Store {
@@ -384,6 +457,83 @@ impl Store {
         Ok(changed > 0)
     }
 
+    /// Renames the tag `from` to `to` (cleaned) on every workspace carrying it, the hidden ones
+    /// too, in one transaction (see [`crate::tags::rename`]): in its place, kept once where the
+    /// workspace had `to` already. The tag takes the new spelling everywhere, also on the
+    /// workspaces that carried `to` spelled otherwise (« perso » then reads « Perso »). Renaming
+    /// only the case or accents works. Returns how many workspaces changed. Does nothing (0)
+    /// when no workspace carries `from` or when `to` cleans to nothing: the server refuses an
+    /// empty name before.
+    pub fn rename_tag(&self, from: &str, to: &str) -> Result<usize> {
+        let (Some(from), Some(to)) = (crate::tags::clean(from), crate::tags::clean(to)) else {
+            return Ok(0);
+        };
+        self.rewrite_tags(|all| {
+            let in_use = all
+                .iter()
+                .flatten()
+                .any(|tag| crate::tags::same(tag, &from));
+            all.iter()
+                .map(|tags| {
+                    if in_use {
+                        crate::tags::rename(tags, &from, &to)
+                    } else {
+                        tags.clone()
+                    }
+                })
+                .collect()
+        })
+    }
+
+    /// Takes the tag `name` (any spelling) off every workspace, the hidden ones too, in one
+    /// transaction. Returns how many workspaces changed.
+    pub fn delete_tag(&self, name: &str) -> Result<usize> {
+        self.rewrite_tags(|all| {
+            all.iter()
+                .map(|tags| crate::tags::remove(tags, name))
+                .collect()
+        })
+    }
+
+    /// Every workspace's tags through `change` (given them all, in one order; returning the
+    /// new lists in that order), in one transaction. The status stays. How many changed.
+    fn rewrite_tags(
+        &self,
+        change: impl FnOnce(&[Vec<String>]) -> Vec<Vec<String>>,
+    ) -> Result<usize> {
+        let tx = self.conn.unchecked_transaction()?;
+        let (ids, before): (Vec<i64>, Vec<Vec<String>>) = {
+            let mut statement = tx.prepare("SELECT id, tags FROM workspaces ORDER BY id")?;
+            let rows = statement.query_map([], |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    parse_json_list::<String>(&row.get::<_, String>(1)?),
+                ))
+            })?;
+            rows.collect::<rusqlite::Result<Vec<_>>>()?
+                .into_iter()
+                .unzip()
+        };
+        let after = change(&before);
+        let now = crate::util::now_ms();
+        let mut changed = 0;
+        for ((id, old), new) in ids.iter().zip(&before).zip(after) {
+            if *old != new {
+                tx.execute(
+                    "UPDATE workspaces SET tags = ?2, updated_at = ?3 WHERE id = ?1",
+                    params![
+                        id,
+                        serde_json::to_string(&new).unwrap_or_else(|_| "[]".into()),
+                        now
+                    ],
+                )?;
+                changed += 1;
+            }
+        }
+        tx.commit()?;
+        Ok(changed)
+    }
+
     // Sessions
 
     /// The app a session runs in, once known: kept, never replaced. True when saved now.
@@ -444,10 +594,13 @@ impl Store {
         Ok(())
     }
 
-    /// Sessions active since `since` (milliseconds), most recent first.
+    /// Sessions active since `since` (milliseconds), and the pinned ones, most recent first.
     pub fn sessions(&self, since: i64) -> Result<Vec<Session>> {
+        // A pinned session stays, whatever its age (`pins`).
         let mut statement = self.conn.prepare(&format!(
-            "{SESSION_SELECT} WHERE last_activity_at >= ?1 ORDER BY last_activity_at DESC"
+            "{SESSION_SELECT} WHERE last_activity_at >= ?1
+                OR session_id IN (SELECT session_id FROM session_pins)
+             ORDER BY last_activity_at DESC"
         ))?;
         let rows = statement.query_map([since], session_from_row)?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -494,14 +647,306 @@ impl Store {
         Ok(rows.collect::<std::result::Result<_, _>>()?)
     }
 
+    // Names and pins (`session_names`, `pins`)
+
+    /// The names Claude Code gives each session, by session id.
+    pub fn session_names(
+        &self,
+    ) -> Result<std::collections::HashMap<String, crate::session_names::Names>> {
+        let mut statement = self
+            .conn
+            .prepare("SELECT session_id, custom_title, ai_title FROM session_names")?;
+        let rows = statement.query_map([], |row| {
+            Ok((
+                row.get(0)?,
+                crate::session_names::Names {
+                    custom_title: row.get(1)?,
+                    ai_title: row.get(2)?,
+                },
+            ))
+        })?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
+    pub fn session_names_of(
+        &self,
+        session_id: &str,
+    ) -> Result<Option<crate::session_names::Names>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT custom_title, ai_title FROM session_names WHERE session_id = ?1",
+                [session_id],
+                |row| {
+                    Ok(crate::session_names::Names {
+                        custom_title: row.get(0)?,
+                        ai_title: row.get(1)?,
+                    })
+                },
+            )
+            .optional()?)
+    }
+
+    /// Replaces a session's names; nothing for a session the base does not hold. Returns
+    /// whether a row was written.
+    pub fn set_session_names(
+        &self,
+        session_id: &str,
+        names: &crate::session_names::Names,
+    ) -> Result<bool> {
+        let written = self.conn.execute(
+            "INSERT INTO session_names (session_id, custom_title, ai_title)
+             SELECT ?1, ?2, ?3 WHERE EXISTS (SELECT 1 FROM sessions WHERE session_id = ?1)
+             ON CONFLICT(session_id) DO UPDATE SET custom_title = ?2, ai_title = ?3",
+            params![session_id, names.custom_title, names.ai_title],
+        )?;
+        Ok(written > 0)
+    }
+
+    /// Pins a session at `now` (a pin already there keeps its date), or takes the pin off.
+    /// Returns whether it changed.
+    pub fn set_session_pinned(&self, session_id: &str, pinned: bool, now: i64) -> Result<bool> {
+        let changed = if pinned {
+            self.conn.execute(
+                "INSERT OR IGNORE INTO session_pins (session_id, pinned_at) VALUES (?1, ?2)",
+                params![session_id, now],
+            )?
+        } else {
+            self.conn.execute(
+                "DELETE FROM session_pins WHERE session_id = ?1",
+                [session_id],
+            )?
+        };
+        Ok(changed > 0)
+    }
+
+    /// The pinned sessions, by id.
+    pub fn pinned_sessions(&self) -> Result<std::collections::HashSet<String>> {
+        let mut statement = self.conn.prepare("SELECT session_id FROM session_pins")?;
+        let rows = statement.query_map([], |row| row.get(0))?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
+    // « En cours » sections (`task_owners`)
+
+    /// Every section known to be written by a session, by file then title.
+    pub fn task_owners(&self) -> Result<Vec<crate::task_owners::TaskOwner>> {
+        let mut statement = self.conn.prepare(
+            "SELECT file, title, session_id, updated_at FROM task_owners ORDER BY file, title",
+        )?;
+        let rows = statement.query_map([], |row| {
+            Ok(crate::task_owners::TaskOwner {
+                file: PathBuf::from(row.get::<_, String>(0)?),
+                title: row.get(1)?,
+                session_id: row.get(2)?,
+                updated_at: row.get(3)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// The section `title` of `file` is written by `session_id`. True when its session changed
+    /// (or it had none).
+    pub fn set_task_owner(
+        &self,
+        file: &Path,
+        title: &str,
+        session_id: &str,
+        now: i64,
+    ) -> Result<bool> {
+        let file = file.to_string_lossy();
+        let before: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT session_id FROM task_owners WHERE file = ?1 AND title = ?2",
+                params![file, title],
+                |row| row.get(0),
+            )
+            .optional()?;
+        self.conn.execute(
+            "INSERT INTO task_owners (file, title, session_id, updated_at) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT (file, title) DO UPDATE SET session_id = ?3, updated_at = ?4",
+            params![file, title, session_id, now],
+        )?;
+        Ok(before.as_deref() != Some(session_id))
+    }
+
+    /// Forgets the sections of `file` other than `keep`; returns how many.
+    pub fn forget_task_owners(&self, file: &Path, keep: &[&str]) -> Result<usize> {
+        let file = file.to_string_lossy();
+        let mut statement = self
+            .conn
+            .prepare("SELECT title FROM task_owners WHERE file = ?1")?;
+        let titles: Vec<String> = statement
+            .query_map([&file], |row| row.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        let mut forgotten = 0;
+        for title in titles.iter().filter(|t| !keep.contains(&t.as_str())) {
+            forgotten += self.conn.execute(
+                "DELETE FROM task_owners WHERE file = ?1 AND title = ?2",
+                params![file, title],
+            )?;
+        }
+        Ok(forgotten)
+    }
+
+    // « Activité » (`recap`)
+
+    /// Each transcript's signature when its days were last kept, by path.
+    pub fn usage_signatures(&self) -> Result<HashMap<String, Signature>> {
+        let mut statement = self
+            .conn
+            .prepare("SELECT path, size, modified FROM usage_files")?;
+        let rows = statement.query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                Signature {
+                    size: row.get::<_, i64>(1)?.max(0) as u64,
+                    modified: row.get(2)?,
+                },
+            ))
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// A session's days kept, oldest first.
+    pub fn session_days(&self, session_id: &str) -> Result<Vec<DayUsage>> {
+        let mut statement = self.conn.prepare(&format!(
+            "{DAY_USAGE_SELECT} WHERE session_id = ?1 ORDER BY day"
+        ))?;
+        let rows = statement.query_map([session_id], day_usage_from_row)?;
+        Ok(rows
+            .collect::<rusqlite::Result<Vec<_>>>()?
+            .into_iter()
+            .flatten()
+            .collect())
+    }
+
+    /// In one transaction: each transcript's days, when they changed (`true`: its rows are
+    /// replaced by `days`), and its signature. True when a day changed.
+    pub fn save_session_days(&self, reads: &[(SessionRead, bool)]) -> Result<bool> {
+        let tx = self.conn.unchecked_transaction()?;
+        let mut changed = false;
+        for (read, days_changed) in reads {
+            if *days_changed {
+                changed = true;
+                tx.execute(
+                    "DELETE FROM day_usage WHERE session_id = ?1",
+                    [&read.session_id],
+                )?;
+                for day in &read.days {
+                    tx.execute(
+                        "INSERT OR REPLACE INTO day_usage (day, session_id, cwd, tokens, cost,
+                            unpriced, answers, minutes, hour_tokens)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                        params![
+                            day.day.format("%Y-%m-%d").to_string(),
+                            day.session_id,
+                            day.cwd,
+                            day.tokens.min(i64::MAX as u64) as i64,
+                            day.cost,
+                            day.unpriced,
+                            day.answers,
+                            day.minutes.as_bytes(),
+                            day.hours.map(|hours| hours.to_bytes())
+                        ],
+                    )?;
+                }
+            }
+            tx.execute(
+                "INSERT INTO usage_files (path, size, modified) VALUES (?1, ?2, ?3)
+                 ON CONFLICT (path) DO UPDATE SET size = ?2, modified = ?3",
+                params![
+                    read.path,
+                    read.signature.size.min(i64::MAX as u64) as i64,
+                    read.signature.modified
+                ],
+            )?;
+        }
+        tx.commit()?;
+        Ok(changed)
+    }
+
+    /// The days kept from `from` to `to` (excluded), by day then session.
+    pub fn day_usage_between(&self, from: NaiveDate, to: NaiveDate) -> Result<Vec<DayUsage>> {
+        let mut statement = self.conn.prepare(&format!(
+            "{DAY_USAGE_SELECT} WHERE day >= ?1 AND day < ?2 ORDER BY day, session_id"
+        ))?;
+        let rows = statement.query_map(params![day_key(from), day_key(to)], day_usage_from_row)?;
+        Ok(rows
+            .collect::<rusqlite::Result<Vec<_>>>()?
+            .into_iter()
+            .flatten()
+            .collect())
+    }
+
+    /// The tokens of the days from `from` to `to` (excluded).
+    pub fn usage_tokens_between(&self, from: NaiveDate, to: NaiveDate) -> Result<u64> {
+        let total: i64 = self.conn.query_row(
+            "SELECT COALESCE(SUM(tokens), 0) FROM day_usage WHERE day >= ?1 AND day < ?2",
+            params![day_key(from), day_key(to)],
+            |row| row.get(0),
+        )?;
+        Ok(total.max(0) as u64)
+    }
+
+    /// The oldest day kept.
+    pub fn first_usage_day(&self) -> Result<Option<NaiveDate>> {
+        let day: Option<String> =
+            self.conn
+                .query_row("SELECT MIN(day) FROM day_usage", [], |row| row.get(0))?;
+        Ok(day.and_then(|d| NaiveDate::parse_from_str(&d, "%Y-%m-%d").ok()))
+    }
+
+    pub fn add_quota_reading(&self, reading: &QuotaReading) -> Result<()> {
+        self.conn.execute(
+            "INSERT OR REPLACE INTO quota_readings (at, five_hour, five_hour_resets, seven_day,
+                seven_day_resets)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![
+                reading.at,
+                reading.five_hour,
+                reading.five_hour_resets,
+                reading.seven_day,
+                reading.seven_day_resets
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// The quota readings from `from` to `to` (excluded, milliseconds), oldest first.
+    pub fn quota_readings(&self, from: i64, to: i64) -> Result<Vec<QuotaReading>> {
+        let mut statement = self.conn.prepare(
+            "SELECT at, five_hour, five_hour_resets, seven_day, seven_day_resets
+             FROM quota_readings WHERE at >= ?1 AND at < ?2 ORDER BY at",
+        )?;
+        let rows = statement.query_map([from, to], |row| {
+            Ok(QuotaReading {
+                at: row.get(0)?,
+                five_hour: row.get(1)?,
+                five_hour_resets: row.get(2)?,
+                seven_day: row.get(3)?,
+                seven_day_resets: row.get(4)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// When the first quota reading arrived, in milliseconds.
+    pub fn first_quota_reading(&self) -> Result<Option<i64>> {
+        Ok(self
+            .conn
+            .query_row("SELECT MIN(at) FROM quota_readings", [], |row| row.get(0))?)
+    }
+
     // Requests
 
     /// Inserts a request (its `id` is ignored) and returns the new id.
     pub fn insert_request(&self, r: &Request) -> Result<i64> {
         self.conn.execute(
             "INSERT INTO requests (session_id, agent_id, kind, tool_name, tool_input, suggestions,
-                text, received_at, status)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                text, received_at, status, in_editor)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
             params![
                 r.session_id,
                 r.agent_id,
@@ -511,7 +956,8 @@ impl Store {
                 Value::Array(r.suggestions.clone()).to_string(),
                 r.text,
                 r.received_at,
-                r.status.as_str()
+                r.status.as_str(),
+                r.in_editor
             ],
         )?;
         Ok(self.conn.last_insert_rowid())
@@ -552,6 +998,17 @@ impl Store {
              ORDER BY received_at"
         ))?;
         let rows = statement.query_map([since], request_from_row)?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// A session's requests received or closed from `since` (milliseconds) on, most recently
+    /// received first.
+    pub fn session_requests_since(&self, session_id: &str, since: i64) -> Result<Vec<Request>> {
+        let mut statement = self.conn.prepare(&format!(
+            "{REQUEST_SELECT} WHERE session_id = ?1 AND (received_at >= ?2 OR answered_at >= ?2)
+             ORDER BY received_at DESC, id DESC"
+        ))?;
+        let rows = statement.query_map(params![session_id, since], request_from_row)?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
@@ -632,9 +1089,41 @@ impl Store {
                 .collect(),
             sessions: self.sessions(sessions_since)?,
             pending: self.pending_requests()?,
+            terminal_dialogs: Vec::new(),
             one_off: Default::default(),
+            pinned: Default::default(),
+            bookmarked: Default::default(),
+            task_owners: Vec::new(),
         })
     }
+}
+
+const DAY_USAGE_SELECT: &str = "SELECT day, session_id, cwd, tokens, cost, unpriced, answers,
+    minutes, hour_tokens FROM day_usage";
+
+/// A row of `day_usage`; `None` for a day that does not read as a date.
+fn day_usage_from_row(row: &Row) -> rusqlite::Result<Option<DayUsage>> {
+    let day: String = row.get(0)?;
+    let Ok(day) = NaiveDate::parse_from_str(&day, "%Y-%m-%d") else {
+        return Ok(None);
+    };
+    Ok(Some(DayUsage {
+        day,
+        session_id: row.get(1)?,
+        cwd: row.get(2)?,
+        tokens: row.get::<_, i64>(3)?.max(0) as u64,
+        cost: row.get(4)?,
+        unpriced: row.get(5)?,
+        answers: row.get(6)?,
+        minutes: DayMinutes::from_bytes(&row.get::<_, Vec<u8>>(7)?),
+        hours: row
+            .get::<_, Option<Vec<u8>>>(8)?
+            .map(|bytes| HourTokens::from_bytes(&bytes)),
+    }))
+}
+
+fn day_key(day: NaiveDate) -> String {
+    day.format("%Y-%m-%d").to_string()
 }
 
 const WORKSPACE_SELECT: &str = "SELECT id, key, name, client, folders, code_workspace, keywords,
@@ -686,7 +1175,7 @@ fn session_from_row(row: &Row) -> rusqlite::Result<Session> {
 }
 
 const REQUEST_SELECT: &str = "SELECT id, session_id, agent_id, kind, tool_name, tool_input,
-    suggestions, text, received_at, status, answer, answered_at, channel FROM requests";
+    suggestions, text, received_at, status, answer, answered_at, channel, in_editor FROM requests";
 
 fn request_from_row(row: &Row) -> rusqlite::Result<Request> {
     let json = |text: String| serde_json::from_str::<Value>(&text).unwrap_or(Value::Null);
@@ -709,6 +1198,7 @@ fn request_from_row(row: &Row) -> rusqlite::Result<Request> {
         channel: row
             .get::<_, Option<String>>(12)?
             .and_then(|c| Channel::parse(&c)),
+        in_editor: row.get(13)?,
     })
 }
 
@@ -746,7 +1236,7 @@ impl Store {
             .optional()?)
     }
 
-    /// Saves a workspace's Linear team, project and label; empty fields are cleared, and a
+    /// Saves what a workspace is linked to in Linear, and its label; empty fields are cleared, and a
     /// route left empty is removed.
     pub fn set_linear_route(&self, route: &crate::linear::Route) -> Result<()> {
         let clean = |value: &Option<String>| {
@@ -756,21 +1246,24 @@ impl Store {
                 .filter(|v| !v.is_empty())
                 .map(str::to_string)
         };
-        let (team, project, label) = (
+        let (organization, team, project, label) = (
+            clean(&route.organization),
             clean(&route.team),
             clean(&route.project),
             clean(&route.label),
         );
-        if team.is_none() && project.is_none() && label.is_none() {
+        if organization.is_none() && team.is_none() && project.is_none() && label.is_none() {
             self.conn.execute(
                 "DELETE FROM linear_routes WHERE workspace_id = ?1",
                 [route.workspace_id],
             )?;
         } else {
             self.conn.execute(
-                "INSERT INTO linear_routes (workspace_id, team, project, label) VALUES (?1, ?2, ?3, ?4)
-                 ON CONFLICT(workspace_id) DO UPDATE SET team = ?2, project = ?3, label = ?4",
-                params![route.workspace_id, team, project, label],
+                "INSERT INTO linear_routes (workspace_id, team, project, label, organization)
+                 VALUES (?1, ?2, ?3, ?4, ?5)
+                 ON CONFLICT(workspace_id) DO UPDATE SET team = ?2, project = ?3, label = ?4,
+                    organization = ?5",
+                params![route.workspace_id, team, project, label, organization],
             )?;
         }
         Ok(())
@@ -843,7 +1336,8 @@ impl Store {
     }
 }
 
-const LINEAR_ROUTE_SELECT: &str = "SELECT workspace_id, team, project, label FROM linear_routes";
+const LINEAR_ROUTE_SELECT: &str =
+    "SELECT workspace_id, team, project, label, organization FROM linear_routes";
 
 fn linear_route_from_row(row: &Row) -> rusqlite::Result<crate::linear::Route> {
     Ok(crate::linear::Route {
@@ -851,6 +1345,7 @@ fn linear_route_from_row(row: &Row) -> rusqlite::Result<crate::linear::Route> {
         team: row.get(1)?,
         project: row.get(2)?,
         label: row.get(3)?,
+        organization: row.get(4)?,
     })
 }
 
@@ -981,6 +1476,18 @@ impl Store {
     }
 }
 
+/// A base at `path` as the first `version` migrations left it, to test those that follow.
+#[cfg(test)]
+pub(crate) fn base_at_version(path: &Path, version: usize) -> Connection {
+    let conn = Connection::open(path).expect("open the base");
+    for sql in &MIGRATIONS[..version] {
+        conn.execute_batch(sql).expect("migrate");
+    }
+    conn.pragma_update(None, "user_version", version as i64)
+        .expect("set the version");
+    conn
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -998,6 +1505,28 @@ mod tests {
     }
 
     #[test]
+    fn a_linear_route_kept_before_linear_workspaces_still_reads() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("base.db");
+        let old = base_at_version(&path, 14);
+        old.execute_batch(
+            "INSERT INTO workspaces (id, key, name, updated_at) VALUES (1, '/w/a', 'a', 0);
+             INSERT INTO linear_routes (workspace_id, team) VALUES (1, 'ELO');",
+        )
+        .unwrap();
+        drop(old);
+        let store = Store::open(&path).unwrap();
+        let mut route = store.linear_route(1).unwrap().unwrap();
+        assert_eq!(route.team.as_deref(), Some("ELO"));
+        assert_eq!(route.organization, None);
+        // Linked to a whole Linear workspace: no team, and the row stays.
+        route.team = None;
+        route.organization = Some("org-atelier".into());
+        store.set_linear_route(&route).unwrap();
+        assert_eq!(store.linear_route(1).unwrap().unwrap(), route);
+    }
+
+    #[test]
     fn migrates_and_reopens() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("sub/mirador.db");
@@ -1005,6 +1534,58 @@ mod tests {
         let store = Store::open(&path).unwrap();
         assert!(store.workspaces().unwrap().is_empty());
         Store::open_read_only(&path).unwrap();
+    }
+
+    #[test]
+    fn migration_14_adds_the_hours_and_forgets_the_signatures() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("mirador.db");
+        let old = base_at_version(&path, 13);
+        let minutes = DayMinutes::default();
+        old.execute(
+            "INSERT INTO day_usage (day, session_id, cwd, tokens, cost, unpriced, answers, minutes)
+             VALUES ('2026-11-02', 'gone', '/w', 900, 1.5, 0, 3, ?1)",
+            [minutes.as_bytes()],
+        )
+        .unwrap();
+        old.execute(
+            "INSERT INTO usage_files (path, size, modified) VALUES ('/p/gone.jsonl', 10, 20)",
+            [],
+        )
+        .unwrap();
+        drop(old);
+
+        let store = Store::open(&path).unwrap();
+        // The day kept reads as before, without hours; every transcript is to read again.
+        let kept = store.session_days("gone").unwrap();
+        assert_eq!(kept.len(), 1);
+        assert_eq!((kept[0].tokens, kept[0].answers), (900, 3));
+        assert_eq!(kept[0].hours, None);
+        assert!(store.usage_signatures().unwrap().is_empty());
+
+        // A day read with its hours keeps them.
+        let mut hours = HourTokens::default();
+        hours.add(9, 700);
+        hours.add(23, 200);
+        let day = DayUsage {
+            hours: Some(hours),
+            ..kept[0].clone()
+        };
+        let read = SessionRead {
+            path: "/p/gone.jsonl".into(),
+            signature: Signature::default(),
+            session_id: "gone".into(),
+            days: vec![day.clone()],
+        };
+        assert!(store.save_session_days(&[(read, true)]).unwrap());
+        let again = store.session_days("gone").unwrap();
+        assert_eq!(again, vec![day]);
+        assert_eq!(again[0].hours.unwrap().get(23), 200);
+        // Reopened: nothing migrates twice.
+        drop(store);
+        let store = Store::open(&path).unwrap();
+        assert_eq!(store.session_days("gone").unwrap()[0].hours, Some(hours));
+        assert_eq!(store.usage_signatures().unwrap().len(), 1);
     }
 
     #[test]
@@ -1133,6 +1714,89 @@ mod tests {
         assert!(!store.set_workspace_tags(999, &tags).unwrap());
     }
 
+    fn tagged_store(tags: &[&[&str]]) -> (Store, Vec<i64>) {
+        let store = Store::open_in_memory().unwrap();
+        let candidates: Vec<Candidate> = (0..tags.len())
+            .map(|n| candidate(&format!("/w/{n}"), &format!("w{n}")))
+            .collect();
+        store.upsert_candidates(&candidates, 1).unwrap();
+        let mut ids = Vec::new();
+        for (n, list) in tags.iter().enumerate() {
+            let id = store
+                .workspaces()
+                .unwrap()
+                .into_iter()
+                .find(|w| w.name == format!("w{n}"))
+                .unwrap()
+                .id;
+            let list: Vec<String> = list.iter().map(|t| t.to_string()).collect();
+            store.set_workspace_tags(id, &list).unwrap();
+            ids.push(id);
+        }
+        (store, ids)
+    }
+
+    fn tags_of(store: &Store, id: i64) -> Vec<String> {
+        store.workspace(id).unwrap().unwrap().tags
+    }
+
+    #[test]
+    fn a_tag_is_renamed_on_every_workspace() {
+        let (store, ids) = tagged_store(&[
+            &["Freelance", "Maison", "Client"],
+            &["maison"],
+            &["perso", "Maison"],
+            &["Perso"],
+            &[],
+        ]);
+        // A hidden workspace is renamed too, and stays hidden.
+        store
+            .set_workspace_status(ids[1], WorkspaceStatus::Ignored)
+            .unwrap();
+        assert_eq!(store.rename_tag("MAISON", " Chez  moi ").unwrap(), 3);
+        assert_eq!(tags_of(&store, ids[0]), ["Freelance", "Chez moi", "Client"]);
+        assert_eq!(tags_of(&store, ids[1]), ["Chez moi"]);
+        assert_eq!(
+            store.workspace(ids[1]).unwrap().unwrap().status,
+            WorkspaceStatus::Ignored
+        );
+        assert_eq!(tags_of(&store, ids[2]), ["perso", "Chez moi"]);
+        assert_eq!(tags_of(&store, ids[3]), ["Perso"]);
+
+        // Into a tag in use: kept once, and spelled as typed everywhere.
+        assert_eq!(store.rename_tag("chez moi", "Perso").unwrap(), 3);
+        assert_eq!(tags_of(&store, ids[0]), ["Freelance", "Perso", "Client"]);
+        assert_eq!(tags_of(&store, ids[1]), ["Perso"]);
+        assert_eq!(tags_of(&store, ids[2]), ["Perso"]);
+        assert_eq!(tags_of(&store, ids[3]), ["Perso"]);
+
+        // Only the case or accents.
+        assert_eq!(store.rename_tag("Perso", "PERSO").unwrap(), 4);
+        assert_eq!(tags_of(&store, ids[2]), ["PERSO"]);
+
+        // Nothing carries it, the same name again, or an empty name: nothing changes.
+        assert_eq!(store.rename_tag("Absent", "Freelance").unwrap(), 0);
+        assert_eq!(store.rename_tag("PERSO", "PERSO").unwrap(), 0);
+        assert_eq!(store.rename_tag("PERSO", "   ").unwrap(), 0);
+        assert_eq!(tags_of(&store, ids[3]), ["PERSO"]);
+    }
+
+    #[test]
+    fn a_tag_is_deleted_from_every_workspace() {
+        let (store, ids) = tagged_store(&[&["Été", "Freelance"], &["ete"], &["Freelance"]]);
+        assert_eq!(store.delete_tag(" ÉTÉ ").unwrap(), 2);
+        assert_eq!(tags_of(&store, ids[0]), ["Freelance"]);
+        assert!(tags_of(&store, ids[1]).is_empty());
+        // Still validated: only the tags change.
+        assert_eq!(
+            store.workspace(ids[1]).unwrap().unwrap().status,
+            WorkspaceStatus::Validated
+        );
+        assert_eq!(tags_of(&store, ids[2]), ["Freelance"]);
+        assert_eq!(store.delete_tag("Été").unwrap(), 0);
+        assert_eq!(store.delete_tag("").unwrap(), 0);
+    }
+
     #[test]
     fn detection_removes_stale_suggestions_only() {
         let store = Store::open_in_memory().unwrap();
@@ -1235,6 +1899,7 @@ mod tests {
             answer: None,
             answered_at: None,
             channel: None,
+            in_editor: false,
         };
         let id = store.insert_request(&request).unwrap();
         assert_eq!(store.pending_for_session("s1").unwrap().len(), 1);
@@ -1262,6 +1927,21 @@ mod tests {
         assert_eq!(stored.channel, Some(Channel::Cli));
         assert_eq!(stored.suggestions, vec![json!({"type": "addRules"})]);
         assert_eq!(store.purge_closed_requests(10).unwrap(), 1);
+
+        // A permission waiting in the editor keeps its mark (migration 11).
+        let notice = Request {
+            kind: RequestKind::Notice,
+            suggestions: Vec::new(),
+            received_at: 20,
+            in_editor: true,
+            ..request
+        };
+        let id = store.insert_request(&notice).unwrap();
+        assert!(store.request(id).unwrap().unwrap().in_editor);
+        let recent = store.session_requests_since("s1", 15).unwrap();
+        assert_eq!(recent.len(), 1);
+        assert!(recent[0].in_editor && recent[0].tool_name.is_some());
+        assert!(store.session_requests_since("s2", 15).unwrap().is_empty());
     }
 
     #[test]

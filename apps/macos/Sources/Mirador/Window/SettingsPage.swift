@@ -13,6 +13,8 @@ protocol SettingsModel: AnyObject {
     var settings: SettingsView? { get }
     /// The nine swatches of « Couleur », the charter’s orange first.
     var swatches: [Swatch] { get }
+    /// The « Monnaie » menu and the rate in use.
+    var currency: CurrencyMenu { get }
     func updateSettings(_ settings: SettingsView)
 
     /// Reads `~/.claude/settings.json`.
@@ -20,6 +22,20 @@ protocol SettingsModel: AnyObject {
     /// Writes `~/.claude/settings.json`, after a `.bak` copy.
     func connectClaudeCode(replaceNotifications: Bool, removeOtherApps: Bool)
     func disconnectClaudeCode()
+    /// « Règles dans CLAUDE.md » : Mirador's rules in `~/.claude/CLAUDE.md` (STATUS.md, and
+    /// the closing lines as an option), in the core's words. Reads the file.
+    func statusRule() -> StatusRuleView?
+    /// Writes `rules` in `~/.claude/CLAUDE.md` (a dated copy first). Only on a click. Returns
+    /// the error to show, nil when written.
+    func installClaudeRules(_ rules: [ClaudeRule]) -> String?
+    /// Takes Mirador's `rules` out of `~/.claude/CLAUDE.md` (a dated copy first). Only on a
+    /// click.
+    func removeClaudeRules(_ rules: [ClaudeRule]) -> String?
+    /// « Désinstaller Mirador » : what Mirador left in Claude Code's files. Reads them.
+    func uninstallView() -> UninstallView?
+    /// Takes it out (each file copied first) and the login item, after a confirmation. Returns
+    /// the error to show, nil when done (the page then quits Mirador).
+    func uninstall() -> String?
     /// Reads Claude Code's settings and every workspace's `.claude/settings.local.json`.
     func allowRules() -> [AllowRuleView]
     /// The same, read off the main thread (a few dozen files).
@@ -27,9 +43,16 @@ protocol SettingsModel: AnyObject {
     /// « Usage du forfait : relevé par la ligne d’état. », or why not. Reads the file.
     func claudeUsageLabel() -> String?
     func removeAllowRule(_ rule: AllowRuleView)
+    /// Règles › « Ajouter »: where it can write, what a text would add, then the writing itself
+    /// (after a copy of the file, only on a click). All off the main thread.
+    var addRules: AddRulesActions? { get }
 
     /// Linear's connection, for Intégrations: the core's last reading, no network.
     var linearConnection: LinearKeyStatus? { get }
+    /// One per Linear workspace whose key is saved, for Clés API.
+    var linearConnections: [LinearConnectionView] { get }
+    /// Forgets the key of one Linear workspace. Returns the error to show, nil when removed.
+    func removeLinearKey(_ id: String) async -> String?
     /// Réglages › Clés API, in the core's words. Off the main thread: macOS may ask before the
     /// keychain answers.
     func apiKeys() async -> [ApiKeyView]
@@ -61,20 +84,36 @@ protocol SettingsModel: AnyObject {
     /// Réglages › Dictée, in the core's words: the engines (and which can run with the keys
     /// saved), « Relecture par Haiku », the note on Superwhisper. No network, no keychain.
     func dictationSetting() async -> DictationSettingView?
+    /// Réglages › Stockage: each place's size and what empties it. Walks folders (Claude Code's
+    /// conversations weigh gigabytes): off the main thread. nil without a core.
+    func storageReport() async -> StorageReport?
+    /// « Vider » on the pasted images or the app's cache, after a confirmation. Returns the
+    /// error to show, nil when emptied.
+    func clearStorage(_ kind: StorageKind) async -> String?
 }
 
 extension AppModel: SettingsModel {}
 
 extension SettingsModel {
+    func statusRule() -> StatusRuleView? { nil }
+    func installClaudeRules(_ rules: [ClaudeRule]) -> String? { nil }
+    func removeClaudeRules(_ rules: [ClaudeRule]) -> String? { nil }
+    func uninstallView() -> UninstallView? { nil }
+    func uninstall() -> String? { nil }
     func oneOffSettings() -> OneOffSettingsView? { nil }
     func removeOneOffFolder(_ path: String) {}
     func setScratchFolder(_ path: String?) -> String? { nil }
     func loadAllowRules() async -> [AllowRuleView] { allowRules() }
     func claudeUsageLabel() -> String? { nil }
+    var addRules: AddRulesActions? { nil }
     func retryApiKey(_ kind: ApiKeyKind) async {}
+    var linearConnections: [LinearConnectionView] { [] }
+    func removeLinearKey(_ id: String) async -> String? { nil }
     func loadEditors() async -> [EditorView] { [] }
     func replySuggestionSetting() async -> ReplySuggestionSettingView? { nil }
     func dictationSetting() async -> DictationSettingView? { nil }
+    func storageReport() async -> StorageReport? { nil }
+    func clearStorage(_ kind: StorageKind) async -> String? { nil }
 }
 
 /// What a preview shows without running anything: a tab or a search, the core's answers, a
@@ -90,17 +129,28 @@ struct SettingsPreviewState {
     var editors: [EditorView]?
     var highlight: SettingsRowID?
     var keyErrors: [ApiKeyKind: String] = [:]
+    /// « Clés API » : editors already open.
+    var keyEditors: [ApiKeyKind: ApiKeyEditorPreview] = [:]
     /// « Dossiers ponctuels ».
     var oneOff: OneOffSettingsView?
+    /// « Règles dans CLAUDE.md », their text unfolded or not.
+    var statusRule: StatusRuleView?
+    var showsRuleText = false
+    /// Règles: « Ajouter » open.
+    var addRules: AddRulesPreview?
+    /// « Désinstaller Mirador » (Général).
+    var uninstall: UninstallView?
+    /// « Stockage », as measured.
+    var storage: StorageReport?
 }
 
 // MARK: - Page
 
-/// « Réglages » : a column with the search field (⌘F) and the nine tabs, then the tab's panels
+/// « Réglages » : a column with the search field (⌘F) and the ten tabs, then the tab's panels
 /// (« tour de contrôle »). Général, Encoche, Éditeurs, Choix du projet and Dictée write the
 /// core's settings; Workspaces pins, hides or shows what detection found; Intégrations plugs
-/// Mirador into Claude Code; Clés API keeps the keys in the keychain; Règles lists the commands
-/// Claude Code no longer asks about.
+/// Mirador into Claude Code; Clés API keeps the keys in the keychain; Stockage says what takes
+/// room on the disk; Règles lists the commands Claude Code no longer asks about.
 struct SettingsPage: View {
     /// nil: only the workspaces (no core).
     let model: (any SettingsModel)?
@@ -148,6 +198,12 @@ private struct SettingsContent: View {
     /// (the user may have edited them meanwhile).
     @State private var integration: IntegrationStatus?
     @State private var usageLabel: String?
+    /// « Règles dans CLAUDE.md » : read from `~/.claude/CLAUDE.md`.
+    @State private var statusRule: StatusRuleView?
+    @State private var statusRuleError: String?
+    /// « Désinstaller Mirador » : what Mirador left in Claude Code's files.
+    @State private var uninstallView: UninstallView?
+    @State private var uninstallError: String?
     @State private var rules: [AllowRuleView]?
     /// Read from the core off the main thread (keychain, network), whenever the settings change.
     @State private var keys: [ApiKeyView]?
@@ -159,6 +215,10 @@ private struct SettingsContent: View {
     @State private var scratchError: String?
     @State private var replySuggestion: ReplySuggestionSettingView?
     @State private var dictation: DictationSettingView?
+    /// « Stockage » : measured off the main thread when the tab shows, and after « Vider ».
+    @State private var storage: StorageReport?
+    @State private var isMeasuring = false
+    @State private var storageError: String?
     @State private var removeOtherApps = true
     @State private var replaceNotifications = true
     @State private var confirmation: SettingsConfirmation?
@@ -173,12 +233,15 @@ private struct SettingsContent: View {
         _query = State(initialValue: preview?.query ?? "")
         _selectedResult = State(initialValue: preview?.selectedResult)
         _keys = State(initialValue: preview?.keys)
+        _statusRule = State(initialValue: preview?.statusRule)
+        _uninstallView = State(initialValue: preview?.uninstall)
         _steps = State(initialValue: preview?.steps)
         _replySuggestion = State(initialValue: preview?.replySuggestion)
         _dictation = State(initialValue: preview?.dictation)
         _editors = State(initialValue: preview?.editors)
         _highlight = State(initialValue: preview?.highlight)
         _oneOff = State(initialValue: preview?.oneOff)
+        _storage = State(initialValue: preview?.storage)
     }
 
     /// A request to scroll to a row and light it up (a new one each time, even for the same row).
@@ -209,8 +272,10 @@ private struct SettingsContent: View {
                     }
                 } else {
                     // The column of tabs and the panels, as one block: it grows with the window
-                    // up to the panels' widest, then stays centered.
-                    HStack(alignment: .top, spacing: Theme.Space.s8) {
+                    // up to the panels' widest, then stays centered. The gap between them is in
+                    // the scroll view (`content`): the panels' shadow fades there instead of
+                    // being cut by its edge.
+                    HStack(alignment: .top, spacing: 0) {
                         navigation
                             .frame(width: Self.navigationWidth)
                             .padding(.top, Theme.Space.s6)
@@ -252,6 +317,8 @@ private struct SettingsContent: View {
             if tab == .rules { reloadRules() }
         }
         .onChange(of: query) { selectedResult = nil }
+        // « Langue » changed: the core's words read from files come again in the new language.
+        .onChange(of: Localizer.shared.language) { reload() }
         .alert(
             confirmation?.title ?? "",
             isPresented: Binding(
@@ -261,7 +328,7 @@ private struct SettingsContent: View {
             presenting: confirmation
         ) { item in
             Button(item.action, role: item.isDestructive ? .destructive : nil) { perform(item) }
-            Button("Annuler", role: .cancel) {}
+            Button(tr("Annuler"), role: .cancel) {}
         } message: { item in
             Text(item.message)
         }
@@ -285,7 +352,7 @@ private struct SettingsContent: View {
 
     /// ⌘F: the search field, while Réglages is on screen.
     private var searchShortcut: some View {
-        Button("Rechercher dans les réglages") { isSearchFocused = true }
+        Button(tr("Rechercher dans les réglages")) { isSearchFocused = true }
             .keyboardShortcut("f", modifiers: .command)
             .opacity(0)
             .frame(width: 0, height: 0)
@@ -319,7 +386,7 @@ private struct SettingsContent: View {
         }
         .frame(maxWidth: Self.contentMaxWidth, alignment: .leading)
         .padding(.top, Theme.Space.s6)
-        .padding(.leading, isCompact ? Theme.Space.s6 : 0)
+        .padding(.leading, isCompact ? Theme.Space.s6 : Theme.Space.s8)
         .padding(.trailing, Theme.Space.s6)
         .padding(.bottom, 48)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -351,13 +418,21 @@ private struct SettingsContent: View {
                         scratchError = model.setScratchFolder(path)
                         oneOff = model.oneOffSettings()
                     }
-                )
+                ),
+                // The previews light a row without a search: its page is shown all the same.
+                revealing: jump?.anchor ?? highlight,
+                revealID: jump?.id
             )
         } else if let model, let settings = model.settings {
             let onChange: (SettingsView) -> Void = { model.updateSettings($0) }
             switch tab {
             case .general:
-                GeneralTab(settings: settings, swatches: model.swatches, onChange: onChange)
+                GeneralTab(
+                    settings: settings, swatches: model.swatches, currency: model.currency, onChange: onChange,
+                    uninstall: uninstallView ?? model.uninstallView(),
+                    uninstallError: uninstallError,
+                    onUninstall: { confirmation = $0 }
+                )
             case .notch:
                 NotchTab(settings: settings, onChange: onChange)
             case .cursor:
@@ -374,7 +449,11 @@ private struct SettingsContent: View {
                     linear: model.linearConnection,
                     onOpenLinearKey: { go(to: .apiKeys, highlight: .apiKey(.linear)) },
                     settings: settings,
-                    onChange: onChange
+                    onChange: onChange,
+                    statusRule: statusRule ?? model.statusRule(),
+                    statusRuleError: statusRuleError,
+                    showsRuleText: page.preview?.showsRuleText ?? false,
+                    onStatusRule: { confirmation = $0 }
                 )
             case .apiKeys:
                 ApiKeysTab(
@@ -393,7 +472,14 @@ private struct SettingsContent: View {
                         await model.retryApiKey(kind)
                         await reloadCore()
                     },
-                    previewErrors: page.preview?.keyErrors ?? [:]
+                    linearConnections: model.linearConnections,
+                    onRemoveLinear: { id in
+                        let failure = await model.removeLinearKey(id)
+                        await reloadCore()
+                        return failure
+                    },
+                    previewErrors: page.preview?.keyErrors ?? [:],
+                    previewEditors: page.preview?.keyEditors ?? [:]
                 )
             case .picker:
                 PickerTab(
@@ -419,18 +505,33 @@ private struct SettingsContent: View {
                     onChange: onChange,
                     onOpenKey: { go(to: .apiKeys, highlight: .apiKey($0)) }
                 )
+            case .storage:
+                StorageTab(
+                    report: storage,
+                    isMeasuring: isMeasuring,
+                    error: storageError,
+                    settings: settings,
+                    onChange: onChange,
+                    onClear: { confirmation = .clearStorage($0) }
+                )
+                // Measured when the tab shows, and again when the history's period changes (its
+                // purge line) or the language (its names and sizes are the core's words).
+                .task(id: "\(settings.historyDays)|\(Localizer.shared.language)") { await reloadStorage() }
             case .rules:
                 AllowRulesTab(
                     // The previews draw without `onAppear`: they read their samples here.
                     rules: rules ?? (page.preview != nil ? model.allowRules() : nil),
-                    onRemove: { confirmation = .removeRule($0) }
+                    onRemove: { confirmation = .removeRule($0) },
+                    adding: model.addRules,
+                    onAdded: reloadRules,
+                    addPreview: page.preview?.addRules
                 )
             case .workspaces:
                 EmptyView()
             }
         } else {
             SettingsPanel {
-                SettingsPanelNote(text: "Les réglages s’affichent dès que le cœur de Mirador a démarré.")
+                SettingsPanelNote(text: tr("Les réglages s’affichent dès que le cœur de Mirador a démarré."))
             }
         }
     }
@@ -445,6 +546,7 @@ private struct SettingsContent: View {
     private var orderedResults: [SettingsEntry] {
         let entries = SettingsIndex.entries(
             keys: keys ?? [], steps: steps ?? [], replySuggestion: replySuggestion, dictation: dictation,
+            storage: storage?.items ?? [],
             workspaces: page.workspaces, setAside: page.setAside, rules: rules ?? [],
             oneOffFolders: oneOff?.folders ?? [])
         return SettingsIndex.grouped(SettingsIndex.search(query, in: entries)).flatMap(\.entries)
@@ -517,6 +619,10 @@ private struct SettingsContent: View {
         if page.preview == nil { oneOff = model.oneOffSettings() }
         integration = model.claudeIntegration()
         usageLabel = model.claudeUsageLabel()
+        if page.preview == nil {
+            statusRule = model.statusRule()
+            uninstallView = model.uninstallView()
+        }
         reloadRules()
     }
 
@@ -533,6 +639,23 @@ private struct SettingsContent: View {
         dictation = await model.dictationSetting()
     }
 
+    /// Walks folders in the core, off the main thread; the last sizes stay shown meanwhile.
+    private func reloadStorage() async {
+        guard let model, page.preview == nil else { return }
+        isMeasuring = true
+        defer { isMeasuring = false }
+        if let report = await model.storageReport() { storage = report }
+    }
+
+    /// « Vider », confirmed: the core empties the images, WebKit its cache; then measured again.
+    private func clearStorage(_ kind: StorageKind) {
+        guard let model else { return }
+        Task {
+            storageError = await model.clearStorage(kind)
+            await reloadStorage()
+        }
+    }
+
     private func perform(_ item: SettingsConfirmation) {
         guard let model else { return }
         switch item {
@@ -546,6 +669,19 @@ private struct SettingsContent: View {
             // Gone from the list at once; the files are read again just after.
             withAnimation(.easeOut(duration: 0.2)) { rules?.removeAll { $0 == rule } }
             model.removeAllowRule(rule)
+        case .installClaudeRule(let rule, _, _):
+            statusRuleError = model.installClaudeRules([rule])
+        case .removeClaudeRule(let rule, _):
+            statusRuleError = model.removeClaudeRules([rule])
+        case .uninstall:
+            uninstallError = model.uninstall()
+            // Done: nothing of Mirador's is left in Claude Code, Mirador goes too.
+            if uninstallError == nil, page.preview == nil {
+                NSApp.terminate(nil)
+                return
+            }
+        case .clearStorage(let item):
+            clearStorage(item.kind)
         }
         reload()
     }
@@ -553,7 +689,7 @@ private struct SettingsContent: View {
 
 // MARK: - Confirmations
 
-/// What asks before writing Claude Code's settings.
+/// What asks before writing Claude Code's settings, or before emptying a place of « Stockage ».
 enum SettingsConfirmation {
     struct ConnectOptions {
         var isUpdate: Bool
@@ -567,28 +703,48 @@ enum SettingsConfirmation {
     case connect(ConnectOptions)
     case disconnect(settingsPath: String)
     case removeRule(AllowRuleView)
+    /// « Ajouter à CLAUDE.md » or « Mettre à jour » (`isUpdate`), for one rule.
+    case installClaudeRule(ClaudeRule, path: String, isUpdate: Bool)
+    case removeClaudeRule(ClaudeRule, path: String)
+    /// « Désinstaller Mirador » : what goes, then Mirador quits.
+    case uninstall(UninstallView)
+    /// « Vider » on the pasted images or the app's cache.
+    case clearStorage(StorageItemView)
 
     var title: String {
         switch self {
         case .connect(let options):
-            options.isUpdate ? "Mettre à jour la connexion ?" : "Connecter Claude Code ?"
-        case .disconnect: "Déconnecter Claude Code ?"
-        case .removeRule: "Retirer cette règle ?"
+            options.isUpdate ? tr("Mettre à jour la connexion ?") : tr("Connecter Claude Code ?")
+        case .disconnect: tr("Déconnecter Claude Code ?")
+        case .removeRule: tr("Retirer cette règle ?")
+        case .installClaudeRule(.statusFile, _, let isUpdate):
+            isUpdate ? tr("Mettre à jour la règle de STATUS.md ?") : tr("Ajouter la règle de STATUS.md ?")
+        case .installClaudeRule(.closingLines, _, let isUpdate):
+            isUpdate ? tr("Mettre à jour les lignes de fin ?") : tr("Ajouter les lignes de fin ?")
+        case .removeClaudeRule(.statusFile, _): tr("Retirer la règle de STATUS.md ?")
+        case .removeClaudeRule(.closingLines, _): tr("Retirer les lignes de fin ?")
+        case .uninstall: tr("Désinstaller Mirador ?")
+        case .clearStorage(let item):
+            item.kind == .cache ? tr("Vider le cache de l’app ?") : tr("Vider les images du chat ?")
         }
     }
 
     var action: String {
         switch self {
-        case .connect(let options): options.isUpdate ? "Mettre à jour" : "Connecter"
-        case .disconnect: "Déconnecter"
-        case .removeRule: "Retirer"
+        case .connect(let options): options.isUpdate ? tr("Mettre à jour") : tr("Connecter")
+        case .disconnect: tr("Déconnecter")
+        case .removeRule: tr("Retirer")
+        case .installClaudeRule(_, _, let isUpdate): isUpdate ? tr("Mettre à jour") : tr("Ajouter")
+        case .removeClaudeRule: tr("Retirer")
+        case .uninstall: tr("Retirer et quitter")
+        case .clearStorage: tr("Vider")
         }
     }
 
     var isDestructive: Bool {
         switch self {
-        case .connect: false
-        case .disconnect, .removeRule: true
+        case .connect, .installClaudeRule: false
+        case .disconnect, .removeRule, .removeClaudeRule, .uninstall, .clearStorage: true
         }
     }
 
@@ -596,20 +752,41 @@ enum SettingsConfirmation {
         switch self {
         case .connect(let options):
             var lines = [
-                "Mirador copie \(options.settingsPath) en settings.json.bak, puis y écrit ses hooks et sa ligne d’état : Claude Code lui enverra ses demandes d’autorisation, ses questions et l’usage du forfait. Une ligne d’état déjà en place continue de s’afficher."
+                tr("Mirador copie \(options.settingsPath) en settings.json.bak, puis y écrit ses hooks et sa ligne d’état : Claude Code lui enverra ses demandes d’autorisation, ses questions et l’usage du forfait. Une ligne d’état déjà en place continue de s’afficher.")
             ]
             if !options.removing.isEmpty {
-                lines.append("Les hooks de \(options.removing.joined(separator: ", ")) seront retirés.")
+                lines.append(tr("Les hooks de \(options.removing.joined(separator: ", ")) seront retirés."))
             }
             if options.replaceNotifications {
-                lines.append("Le hook de notification actuel sera remplacé par celui de Mirador.")
+                lines.append(tr("Le hook de notification actuel sera remplacé par celui de Mirador."))
             }
             return lines.joined(separator: " ")
         case .disconnect(let path):
-            return "Mirador copie \(path) en settings.json.bak, puis en retire ses hooks et sa ligne d’état (l’ancienne revient). Les demandes ne passeront plus par l’encoche."
+            return tr("Mirador copie \(path) en settings.json.bak, puis en retire ses hooks et sa ligne d’état (l’ancienne revient). Les demandes ne passeront plus par l’encoche.")
         case .removeRule(let rule):
             let file = (rule.file as NSString).lastPathComponent
-            return "Claude Code redemandera l’autorisation avant \(rule.rule) (\(rule.scopeLabel)). Mirador copie d’abord \(file) en \(file).bak."
+            return tr("Claude Code redemandera l’autorisation avant \(rule.rule) (\(rule.scopeLabel)). Mirador copie d’abord \(file) en \(file).bak.")
+        case .installClaudeRule(.statusFile, let path, let isUpdate):
+            return isUpdate
+                ? tr("Mirador copie \(path) en CLAUDE.md.bak.<date>, puis y remplace son bloc par le texte affiché. Le reste du fichier ne change pas. Les prochaines sessions de Claude Code tiendront STATUS.md et sa section « En cours ».")
+                : tr("Mirador copie \(path) en CLAUDE.md.bak.<date>, puis ajoute à la fin le texte affiché. Le reste du fichier ne change pas. Les prochaines sessions de Claude Code tiendront STATUS.md et sa section « En cours ».")
+        case .installClaudeRule(.closingLines, let path, let isUpdate):
+            return isUpdate
+                ? tr("Mirador copie \(path) en CLAUDE.md.bak.<date>, puis y remplace son bloc des lignes de fin par le texte affiché. Le reste du fichier ne change pas.")
+                : tr("Mirador copie \(path) en CLAUDE.md.bak.<date>, puis ajoute à la fin le texte affiché. Le reste du fichier ne change pas. Les prochaines sessions de Claude Code finiront leurs réponses par « Fait — À valider — Suite ».")
+        case .removeClaudeRule(.statusFile, let path):
+            return tr("Mirador copie \(path) en CLAUDE.md.bak.<date>, puis en retire son bloc, et rien d’autre. Claude ne tiendra plus STATUS.md à la demande de Mirador.")
+        case .removeClaudeRule(.closingLines, let path):
+            return tr("Mirador copie \(path) en CLAUDE.md.bak.<date>, puis en retire son bloc des lignes de fin, et rien d’autre. Claude ne finira plus ses réponses par ces lignes à la demande de Mirador.")
+        case .uninstall(let view):
+            let head = view.items.isEmpty
+                ? tr("Rien de Mirador ne reste dans les fichiers de Claude Code : Mirador quitte, simplement.")
+                : ([tr("Mirador retire, puis quitte :")] + view.items.map { "• \($0)" }).joined(separator: "\n")
+            return head + "\n\n" + view.note
+        case .clearStorage(let item):
+            return item.kind == .cache
+                ? tr("Les pages et images déjà affichées (\(item.size)) sont effacées ; elles se rechargent à la prochaine visite. La connexion à Linear est gardée.")
+                : tr("Mirador efface les copies qu’il garde pour afficher les images dans le chat (\(item.size)). Les conversations de Claude Code gardent leurs images.")
         }
     }
 }

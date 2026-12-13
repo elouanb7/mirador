@@ -11,17 +11,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var menuBar: MenuBarItem?
     private var shortcut: GlobalShortcut?
     private var registeredShortcut: String?
+    /// « Couleur d'accent du Mac »: the Mac's accent, handed to the core as it changes.
+    private var systemAccent: SystemAccent?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         if let problem = model.start() {
             let alert = NSAlert()
-            alert.messageText = "Mirador ne peut pas démarrer"
+            alert.messageText = tr("Mirador ne peut pas démarrer")
             alert.informativeText = problem
-            alert.addButton(withTitle: "Quitter")
+            alert.addButton(withTitle: tr("Quitter"))
             NSApp.activate()
             alert.runModal()
             NSApp.terminate(nil)
             return
+        }
+        systemAccent = SystemAccent { [weak self] hex in
+            self?.model.core?.setSystemAccentColor(hex: hex)
         }
         // A discreet sound when a request arrives (charter: « un son discret à l'arrivée »), the
         // one chosen in Réglages › Encoche.
@@ -49,7 +54,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// Réglages › « Icône dans le Dock » and « Icône dans la barre des menus ». A Mac without a
-    /// notch keeps the menu bar item when both are off: Mirador would have no visible door.
+    /// notch keeps the menu bar item when both are off: Mirador would have no visible door. Nor
+    /// would it around an island, where nothing shows at rest and macOS may keep the click.
     private func applyPresence(_ settings: SettingsView) {
         if settings.showInDock {
             MainWindowController.becomeRegularApp()
@@ -57,7 +63,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             NSApp.setActivationPolicy(.accessory)
         }
 
-        let hasNotch = NotchController.geometry(of: NotchController.notchScreen()).hardwareNotchWidth > 0
+        let geometry = NotchController.geometry(of: NotchController.notchScreen())
+        let hasNotch = geometry.hasHardwareNotch && !geometry.isIsland
         let wantsMenuBar = settings.showInMenuBar || (!hasNotch && !settings.showInDock)
         if wantsMenuBar, menuBar == nil {
             menuBar = MenuBarItem(
@@ -139,8 +146,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case .dark: NSApp.appearance = NSAppearance(named: .darkAqua)
         }
         applyPresence(settings)
+        MainWindowController.updateMainMenuLanguage()
         notch?.openOnHover = settings.notchOpenOnHover
         notch?.hoverDelay = .milliseconds(Int(settings.notchHoverDelayMs))
+        notch?.closeDelay = settings.notchCloseAfterAnswer ? .milliseconds(Int(settings.notchCloseDelayMs)) : nil
 
         if settings.globalShortcut != registeredShortcut,
            let keys = GlobalShortcut.parse(settings.globalShortcut) {
@@ -151,8 +160,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             registeredShortcut = settings.globalShortcut
             if shortcut?.isRegistered == false {
                 model.report(
-                    "Le raccourci \(settings.globalShortcut) est déjà utilisé par une autre app. "
-                        + "Un autre peut être choisi dans Réglages.")
+                    tr("Le raccourci \(settings.globalShortcut) est déjà utilisé par une autre app. Un autre peut être choisi dans Réglages."))
             }
         }
     }

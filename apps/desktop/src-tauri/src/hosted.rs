@@ -7,13 +7,10 @@
 use crate::chat::TargetArg;
 use crate::commands::{CommandResult, off_main};
 use crate::desktop::Mirador;
+use mirador_core::tr;
 use mirador_ffi as ffi;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, State};
-
-/// Why « Lancer dans Mirador » is refused while the trial is off.
-const TRIAL_OFF: &str =
-    "Les sessions sans éditeur sont désactivées : Réglages › Éditeurs › Sans éditeur.";
 
 /// A blocking screen of Claude Code (`ffi::TerminalDialogKind`), as the interface names it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -31,20 +28,6 @@ pub enum TerminalDialogKind {
 }
 
 impl TerminalDialogKind {
-    fn ffi(self) -> ffi::TerminalDialogKind {
-        match self {
-            Self::FolderTrust => ffi::TerminalDialogKind::FolderTrust,
-            Self::Theme => ffi::TerminalDialogKind::Theme,
-            Self::Login => ffi::TerminalDialogKind::Login,
-            Self::ApiKey => ffi::TerminalDialogKind::ApiKey,
-            Self::BypassPermissions => ffi::TerminalDialogKind::BypassPermissions,
-            Self::McpServers => ffi::TerminalDialogKind::McpServers,
-            Self::McpServer => ffi::TerminalDialogKind::McpServer,
-            Self::Permission => ffi::TerminalDialogKind::Permission,
-            Self::Continue => ffi::TerminalDialogKind::Continue,
-        }
-    }
-
     fn from_ffi(kind: ffi::TerminalDialogKind) -> Self {
         match kind {
             ffi::TerminalDialogKind::FolderTrust => Self::FolderTrust,
@@ -70,6 +53,11 @@ pub struct TerminalDialogView {
     /// The buttons' words, the main one first (`answer_hosted_dialog` takes the index). Empty
     /// when it is answered elsewhere: « Arrêter » is then the only way out.
     pub actions: Vec<String>,
+    /// This screen's number, what `answer_hosted_dialog` answers: a card left from an earlier
+    /// screen never answers the next one.
+    pub id: u64,
+    /// A permission prompt's own lines (the tool, the command), to show as code.
+    pub prompt: Vec<String>,
 }
 
 /// A session Mirador started in this run.
@@ -102,12 +90,14 @@ fn session_view(view: ffi::HostedSessionView) -> HostedSessionView {
     }
 }
 
-fn dialog_view(view: ffi::TerminalDialogView) -> TerminalDialogView {
+pub fn dialog_view(view: ffi::TerminalDialogView) -> TerminalDialogView {
     TerminalDialogView {
         kind: TerminalDialogKind::from_ffi(view.kind),
         title: view.title,
         detail: view.detail,
         actions: view.actions,
+        id: view.id,
+        prompt: view.prompt,
     }
 }
 
@@ -130,7 +120,10 @@ pub async fn launch_hosted(
 ) -> CommandResult<String> {
     off_main(&mirador, move |core| {
         if !core.settings()?.hosted_sessions {
-            return Err(failed(TRIAL_OFF));
+            // Why « Lancer dans Mirador » is refused while the trial is off.
+            return Err(failed(tr!(
+                "Les sessions sans éditeur sont désactivées : Réglages › Éditeurs › Sans éditeur."
+            )));
         }
         core.launch_hosted(target.ffi(), text, suggested_id)
     })
@@ -170,17 +163,18 @@ pub async fn interrupt_hosted(
     off_main(&mirador, move |core| core.interrupt_hosted(session_id)).await
 }
 
-/// A button of the screen Claude Code shows (`action`: its index): its key, sent only if that
-/// screen is still the one shown.
+/// A button of the screen Claude Code shows (`dialog_id`: the screen's number, `action`: the
+/// button's index), from the chat, the floating window or the main window: its key, sent only
+/// if that screen still waits, and once.
 #[tauri::command]
 pub async fn answer_hosted_dialog(
     mirador: State<'_, Mirador>,
     session_id: String,
-    kind: TerminalDialogKind,
+    dialog_id: u64,
     action: u32,
 ) -> CommandResult<()> {
     off_main(&mirador, move |core| {
-        core.answer_hosted_dialog(session_id, kind.ffi(), action)
+        core.answer_hosted_dialog(session_id, dialog_id, action)
     })
     .await
 }
@@ -202,6 +196,16 @@ pub async fn resume_hosted_in_editor(
         core.resume_hosted_in_editor(session_id)
     })
     .await
+}
+
+/// « Continuer dans Mirador » : the editor's conversation goes on in a terminal Mirador owns
+/// (`claude --resume`); its idle tab in the editor is asked to leave first.
+#[tauri::command]
+pub async fn continue_in_mirador(
+    mirador: State<'_, Mirador>,
+    session_id: String,
+) -> CommandResult<()> {
+    off_main(&mirador, move |core| core.continue_in_mirador(session_id)).await
 }
 
 /// Mirador quits: the windows go, then every session it runs ends (the hang-up a closed terminal
@@ -233,8 +237,15 @@ mod tests {
             TerminalDialogKind::Permission,
             TerminalDialogKind::Continue,
         ] {
-            assert_eq!(TerminalDialogKind::from_ffi(kind.ffi()), kind);
+            // The names match the core's, one for one.
+            let name = serde_json::to_value(kind).unwrap();
+            let back: TerminalDialogKind = serde_json::from_value(name).unwrap();
+            assert_eq!(back, kind);
         }
+        assert_eq!(
+            TerminalDialogKind::from_ffi(ffi::TerminalDialogKind::Permission),
+            TerminalDialogKind::Permission
+        );
         assert_eq!(
             serde_json::to_value(TerminalDialogKind::FolderTrust).unwrap(),
             "folderTrust"
@@ -254,6 +265,8 @@ mod tests {
                 title: "Faire confiance à ce dossier ?".into(),
                 detail: "Claude Code demande d’abord.".into(),
                 actions: vec!["Faire confiance au dossier".into()],
+                id: 7,
+                prompt: Vec::new(),
             }),
             screen_tail: Vec::new(),
             editor_name: "Cursor".into(),
@@ -263,6 +276,7 @@ mod tests {
         assert_eq!(json["sessionId"], "s1");
         assert_eq!(json["dialog"]["kind"], "folderTrust");
         assert_eq!(json["dialog"]["actions"][0], "Faire confiance au dossier");
+        assert_eq!(json["dialog"]["id"], 7);
         assert_eq!(json["editorName"], "Cursor");
         assert_eq!(json["screenTail"], serde_json::json!([]));
     }

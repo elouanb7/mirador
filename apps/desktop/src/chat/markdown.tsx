@@ -2,7 +2,7 @@
 // styles (bold, italic, links, `code` in mono on `sunken`), headings in semibold, code blocks and
 // tables in a mono block. Cutting the text in blocks is drawing, not a decision (docs/decisions.md,
 // « Chat ⌘K »): it stays here, as it stays in Swift on the Mac.
-import { Fragment, type ReactNode } from "react";
+import { Fragment, memo, type ReactNode } from "react";
 import { api } from "../api";
 
 export type MarkdownBlock =
@@ -166,8 +166,11 @@ function MarkdownLink(props: { href: string; text: string }) {
   );
 }
 
-/** Blocks of Markdown: paragraphs, headings, mono blocks. */
-export function Markdown(props: { text: string; className?: string }) {
+/**
+ * Blocks of Markdown: paragraphs, headings, mono blocks. Read again only when its text changes: the
+ * thread redraws (a key typed in the composer, a read of the conversation) without reading them all.
+ */
+export const Markdown = memo(function Markdown(props: { text: string; className?: string }) {
   return (
     <div className={props.className ?? "mi-md"}>
       {markdownBlocks(props.text).map((block, index) => {
@@ -194,4 +197,4 @@ export function Markdown(props: { text: string; className?: string }) {
       })}
     </div>
   );
-}
+});

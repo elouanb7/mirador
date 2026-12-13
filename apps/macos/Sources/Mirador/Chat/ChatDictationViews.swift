@@ -28,10 +28,10 @@ struct DictationButton: View {
 
     private var label: String {
         switch dictation.phase {
-        case .recording: "Arrêter la dictée (\(Self.shortcut) ou Échap) : le texte va dans le champ"
-        case .preparing: "Annuler la dictée (\(Self.shortcut))"
-        case .transcribing: "Transcription en cours"
-        case .idle, .reviewing: "Dicter (\(Self.shortcut)) : le texte va dans le champ, rien n’est envoyé"
+        case .recording: tr("Arrêter la dictée (\(Self.shortcut) ou Échap) : le texte va dans le champ")
+        case .preparing: tr("Annuler la dictée (\(Self.shortcut))")
+        case .transcribing: tr("Transcription en cours")
+        case .idle, .reviewing: tr("Dicter (\(Self.shortcut)) : le texte va dans le champ, rien n’est envoyé")
         }
     }
 }
@@ -59,11 +59,11 @@ struct DictationStatus: View {
             .padding(.horizontal, 6)
             .frame(height: 24)
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Dictée en cours")
+            .accessibilityLabel(tr("Dictée en cours"))
         case .transcribing:
-            busy("Transcription…")
+            busy(tr("Transcription…"))
         case .reviewing:
-            busy("Relecture…")
+            busy(tr("Relecture…"))
         }
     }
 

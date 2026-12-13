@@ -1,8 +1,32 @@
 name: CI
 
+# Once per change: on a pull request, or on `main` after a merge (a push to a branch with an
+# open pull request would otherwise run everything twice). A pull request or a merge that changes
+# only text runs nothing (on a pull request, GitHub looks at all of its changes, not the last push).
 on:
   push:
+    branches: [main]
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+      - "LICENSE"
   pull_request:
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+      - "LICENSE"
+  workflow_dispatch:
+
+# A new push to a pull request stops the run of the previous one.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # No debug info: faster builds, much smaller caches (Windows especially). A failed test still
+  # names its file and line.
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
 
 jobs:
   rust:
@@ -24,5 +48,7 @@ jobs:
         run: cargo clippy --all-targets -- -D warnings
       - name: Test
         run: cargo test --all
+      # The release build (LTO, slow) is checked once merged; the packages build it again.
       - name: Build release binaries
+        if: github.event_name != 'pull_request'
         run: cargo build --release

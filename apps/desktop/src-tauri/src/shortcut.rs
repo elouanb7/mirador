@@ -2,6 +2,7 @@
 //! module reads that text, or the words a Windows or Linux user types (« Ctrl+Alt+Espace »),
 //! and turns it into a system hot key and a label for this system.
 
+use mirador_core::tr;
 use tauri_plugin_global_shortcut::Shortcut;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -146,7 +147,7 @@ impl Keys {
         for (on, name) in [
             (m.control, "Ctrl"),
             (m.alt, "Alt"),
-            (m.shift, "Maj"),
+            (m.shift, tr!("Maj")),
             (m.super_key, super_name),
         ] {
             if on {
@@ -154,10 +155,10 @@ impl Keys {
             }
         }
         let key = match self.key.as_str() {
-            "Space" => "Espace",
-            "Return" => "Entrée",
-            "Escape" => "Échap",
-            "Delete" => "Retour arrière",
+            "Space" => tr!("Espace"),
+            "Return" => tr!("Entrée"),
+            "Escape" => tr!("Échap"),
+            "Delete" => tr!("Retour arrière"),
             "Left" => "←",
             "Right" => "→",
             "Up" => "↑",
@@ -202,7 +203,7 @@ impl Keys {
 /// The label of the stored shortcut, « Aucun » when there is none, the text as is when unread.
 pub fn label(stored: &str) -> String {
     if stored.trim().is_empty() {
-        return "Aucun".to_string();
+        return tr!("Aucun").to_string();
     }
     parse(stored).map_or_else(|| stored.to_string(), |keys| keys.label())
 }
@@ -247,6 +248,17 @@ mod tests {
         assert_eq!(label(""), "Aucun");
         assert_eq!(label("⌃⇧K"), "Ctrl + Maj + K");
         assert_eq!(label("n'importe quoi"), "n'importe quoi");
+    }
+
+    #[test]
+    fn labels_in_english() {
+        use mirador_core::i18n::{self, Language};
+        i18n::with_language(Language::En, || {
+            assert_eq!(label(""), "None");
+            assert_eq!(label("⌃⇧K"), "Ctrl + Shift + K");
+            assert_eq!(label("⌃⌥Space"), "Ctrl + Alt + Space");
+            assert_eq!(parse("⌥Return").unwrap().label(), "Alt + Enter");
+        });
     }
 
     #[test]

@@ -9,6 +9,11 @@ export const STATE_EVENT = "state";
 export const ARRIVED_EVENT = "requests-arrived";
 /** The global shortcut: the main window focuses its command bar. */
 export const COMMAND_BAR_EVENT = "focus-command-bar";
+/**
+ * « Ouvrir » on a session Mirador runs, or on one of its requests (from the floating window too):
+ * sent to the main window with the session id; its chat opens on that conversation.
+ */
+export const OPEN_CONVERSATION_EVENT = "open-conversation";
 
 export function useAppState(): AppState | null {
   const [state, setState] = useState<AppState | null>(null);
@@ -47,14 +52,16 @@ export function useSystemDark(): boolean {
 /**
  * Applies the charter's theme to the page: `data-theme` from Réglages › Apparence (Auto follows
  * the system), `data-glass` from « Verre » (the system's reduced transparency wins, in the
- * stylesheet), the « Couleur » and its derived colors from the core, ink buttons.
+ * stylesheet), the « Couleur » and its derived colors from the core, ink buttons. The floating
+ * window has its own theme (Réglages › Fenêtre flottante), dark unless another is chosen.
  */
-export function useTheme(state: AppState | null): "light" | "dark" {
+export function useTheme(state: AppState | null, isFloat: boolean): "light" | "dark" {
   const systemDark = useSystemDark();
   const appearance = state?.settings?.appearance ?? "auto";
-  const scheme = appearance === "auto" ? (systemDark ? "dark" : "light") : appearance;
+  const appScheme = appearance === "auto" ? (systemDark ? "dark" : "light") : appearance;
+  const floatAppearance = state?.settings?.notchAppearance ?? "dark";
+  const scheme = isFloat && floatAppearance !== "app" ? floatAppearance : appScheme;
   const palette = state ? state.palettes[scheme] : null;
-  const notchPalette = state ? state.palettes.dark : null;
   const ink = state?.settings?.allowButtonStyle === "ink";
   // « Aussi le contenu » is the core's default, before its settings arrive too.
   const glass = state?.settings?.glassContent === false ? "bars" : "content";
@@ -67,14 +74,14 @@ export function useTheme(state: AppState | null): "light" | "dark" {
     root.style.colorScheme = scheme;
     root.classList.toggle("is-ink-buttons", ink);
     root.dataset.glass = glass;
-    if (palette && notchPalette) {
+    if (palette) {
       root.style.setProperty("--signal", palette.signal);
       root.style.setProperty("--on-signal", palette.onSignal);
       root.style.setProperty("--signal-soft", palette.signalSoft);
       root.style.setProperty("--signal-text", palette.signalText);
-      // The notch is black in both themes: its signal reads like the dark one.
-      root.style.setProperty("--notch-signal", notchPalette.signal);
-      root.style.setProperty("--on-notch-signal", notchPalette.onSignal);
+      root.style.setProperty("--notch-signal", palette.signal);
+      root.style.setProperty("--notch-signal-text", scheme === "dark" ? palette.signal : palette.signalText);
+      root.style.setProperty("--on-notch-signal", palette.onSignal);
     }
     // « Couleur d'accent »: buttons, « En cours », switches, focus; else the charter's.
     if (accent) {
@@ -86,7 +93,7 @@ export function useTheme(state: AppState | null): "light" | "dark" {
       root.style.removeProperty("--run-soft");
       root.style.removeProperty("--on-run");
     }
-  }, [scheme, palette, notchPalette, ink, glass, accent]);
+  }, [scheme, palette, ink, glass, accent]);
 
   return scheme;
 }

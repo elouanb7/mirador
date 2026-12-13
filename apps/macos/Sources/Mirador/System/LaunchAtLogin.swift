@@ -41,7 +41,7 @@ enum LaunchAtLoginError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .notInAppBundle:
-            "L'ouverture à la connexion ne fonctionne que depuis Mirador.app."
+            tr("L'ouverture à la connexion ne fonctionne que depuis Mirador.app.")
         }
     }
 }

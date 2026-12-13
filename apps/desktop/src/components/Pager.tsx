@@ -6,6 +6,7 @@
 // window), and the core brings it back when the list shrinks.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../api";
+import { currentLanguage, t } from "../i18n";
 import type { PageSlice } from "../types";
 import { Icon } from "./Icon";
 
@@ -18,9 +19,11 @@ export interface Paged<T> {
   next: () => void;
   /** Back to the first page (a filter changed). */
   first: () => void;
+  /** A given page, from 0 (the one holding a search result). */
+  show: (page: number) => void;
 }
 
-/** The core's answers, by « total/size/page »: the same question is asked once. */
+/** The core's answers, by « total/size/page/language »: the same question is asked once. */
 const slices = new Map<string, PageSlice>();
 const MAX_SLICES = 512;
 
@@ -33,7 +36,8 @@ function storedPage(key: string): number {
 export function usePaged<T>(key: string, all: T[], perPage: number): Paged<T> {
   const [page, setPage] = useState(() => storedPage(key));
   const [, setAnswered] = useState(0);
-  const question = `${all.length}/${perPage}/${page}`;
+  // « 1–10 sur 43 » is the core's words: asked again in a new language.
+  const question = `${all.length}/${perPage}/${page}/${currentLanguage()}`;
   const answer = slices.get(question);
   // While the core answers a new question (a list grew by one), the last page stays drawn.
   const last = useRef<PageSlice | null>(null);
@@ -78,6 +82,7 @@ export function usePaged<T>(key: string, all: T[], perPage: number): Paged<T> {
     previous: () => go((slice?.page ?? page) - 1),
     next: () => go((slice?.page ?? page) + 1),
     first: () => go(0),
+    show: go,
   };
 }
 
@@ -93,8 +98,8 @@ export function Pager<T>(props: { paged: Paged<T>; label: string }) {
       <button
         type="button"
         className="mi-pager-btn"
-        aria-label="Page précédente"
-        title="Page précédente"
+        aria-label={t("Page précédente")}
+        title={t("Page précédente")}
         disabled={!slice.hasPrevious}
         onClick={props.paged.previous}
       >
@@ -103,8 +108,8 @@ export function Pager<T>(props: { paged: Paged<T>; label: string }) {
       <button
         type="button"
         className="mi-pager-btn"
-        aria-label="Page suivante"
-        title="Page suivante"
+        aria-label={t("Page suivante")}
+        title={t("Page suivante")}
         disabled={!slice.hasNext}
         onClick={props.paged.next}
       >

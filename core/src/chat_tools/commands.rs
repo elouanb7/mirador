@@ -47,44 +47,49 @@ pub struct SlashCommand {
 }
 
 /// The extension's built-in commands (its `/` menu: https://code.claude.com/docs/en/vs-code),
-/// with whether they work as a message.
+/// with whether they work as a message. The descriptions are translated when listed.
 const BUILT_IN: &[(&str, &str, bool)] = &[
     (
         "/compact",
-        "Résumer la conversation pour libérer du contexte",
+        tr_key!("Résumer la conversation pour libérer du contexte"),
         true,
     ),
-    ("/plan", "Passer en mode plan, la tâche en argument", true),
-    ("/review", "Relire les changements en cours", true),
+    (
+        "/plan",
+        tr_key!("Passer en mode plan, la tâche en argument"),
+        true,
+    ),
+    ("/review", tr_key!("Relire les changements en cours"), true),
     (
         "/security-review",
-        "Chercher les failles dans les changements en cours",
+        tr_key!("Chercher les failles dans les changements en cours"),
         true,
     ),
-    ("/init", "Écrire le CLAUDE.md du projet", true),
-    ("/model", "Changer de modèle et d'effort", false),
+    ("/init", tr_key!("Écrire le CLAUDE.md du projet"), true),
+    ("/model", tr_key!("Changer de modèle et d'effort"), false),
     (
         "/btw",
-        "Poser une question à part, hors de la conversation",
+        tr_key!("Poser une question à part, hors de la conversation"),
         false,
     ),
     (
         "/fork",
-        "Repartir du dernier message dans une autre session",
+        tr_key!("Repartir du dernier message dans une autre session"),
         false,
     ),
-    ("/usage", "Usage du forfait et du compte", false),
-    ("/status", "État de la session", false),
-    ("/mcp", "Serveurs MCP", false),
-    ("/plugins", "Plugins", false),
-    ("/skills", "Skills et leur visibilité", false),
-    ("/tasks", "Tâches de fond", false),
-    ("/export", "Exporter la conversation", false),
-    ("/copy", "Copier la dernière réponse", false),
+    ("/usage", tr_key!("Usage du forfait et du compte"), false),
+    ("/status", tr_key!("État de la session"), false),
+    ("/mcp", tr_key!("Serveurs MCP"), false),
+    ("/plugins", tr_key!("Plugins"), false),
+    ("/skills", tr_key!("Skills et leur visibilité"), false),
+    ("/tasks", tr_key!("Tâches de fond"), false),
+    ("/export", tr_key!("Exporter la conversation"), false),
+    ("/copy", tr_key!("Copier la dernière réponse"), false),
 ];
 
 /// Why a dialog command does not go as a follow-up.
-pub const OPENS_A_DIALOG: &str = "Ouvre une fenêtre de l'extension : à lancer dans l'éditeur.";
+pub const OPENS_A_DIALOG: &str =
+    tr_key!("Ouvre une fenêtre de l'extension : à lancer dans l'éditeur.");
 
 /// The commands of the menu for `folder` (the session's or the new request's folder), those
 /// matching `query` (what follows `/`), best first. `route`: how the message goes; a command
@@ -104,7 +109,7 @@ pub fn commands_in(
         .iter()
         .map(|(name, detail, sendable)| SlashCommand {
             name: name.to_string(),
-            detail: detail.to_string(),
+            detail: crate::i18n::translate(detail),
             argument_hint: None,
             source: CommandSource::BuiltIn,
             is_skill: false,
@@ -136,7 +141,7 @@ pub fn commands_in(
     }
     for command in &mut all {
         if route == Route::FollowUp && !command.sendable {
-            command.unavailable = Some(OPENS_A_DIALOG.to_string());
+            command.unavailable = Some(crate::i18n::translate(OPENS_A_DIALOG));
         }
     }
     filter(all, query)
@@ -304,10 +309,10 @@ fn describe(
         return truncate(line, DETAIL_CHARS);
     }
     match (source, is_skill) {
-        (CommandSource::Project, false) => "Commande du projet",
-        (CommandSource::Project, true) => "Skill du projet",
-        (_, false) => "Commande perso",
-        (_, true) => "Skill perso",
+        (CommandSource::Project, false) => tr!("Commande du projet"),
+        (CommandSource::Project, true) => tr!("Skill du projet"),
+        (_, false) => tr!("Commande perso"),
+        (_, true) => tr!("Skill perso"),
     }
     .to_string()
 }

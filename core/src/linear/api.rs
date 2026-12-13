@@ -3,7 +3,7 @@
 //! The HTTP part sits behind [`Transport`], so tests answer with JSON fixtures and never touch
 //! the network. Errors come back as short French sentences ([`ApiError`]'s `Display`).
 
-use super::{Issue, IssueState, Project, PullRequest, Team};
+use super::{Issue, IssueState, Organization, Project, PullRequest, Team};
 use serde_json::{Value, json};
 use std::time::Duration;
 
@@ -56,23 +56,38 @@ impl Transport for HttpTransport {
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ApiError {
-    #[error("Clé Linear refusée : une autre clé s'enregistre dans Réglages › Clés API.")]
+    #[error(
+        "{}",
+        tr!("Clé Linear refusée : une autre clé s'enregistre dans Réglages › Clés API.")
+    )]
     Unauthorized,
-    #[error("Linear limite les requêtes : nouvel essai à la prochaine lecture.")]
+    #[error(
+        "{}",
+        tr!("Linear limite les requêtes : nouvel essai à la prochaine lecture.")
+    )]
     RateLimited,
-    #[error("Linear injoignable : vérifier la connexion.")]
+    #[error("{}", tr!("Linear injoignable : vérifier la connexion."))]
     Network(String),
-    #[error("Linear a renvoyé une erreur : {0}")]
+    #[error("{}", tr!("Linear a renvoyé une erreur : {0}", .0))]
     Graphql(String),
-    #[error("Réponse de Linear illisible.")]
+    #[error("{}", tr!("Réponse de Linear illisible."))]
     Invalid(String),
 }
 
-/// The account a key belongs to.
+/// The account a key belongs to, and its Linear workspace: a key opens that one only.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Viewer {
     pub id: String,
     pub name: String,
+    pub organization: Organization,
+}
+
+/// The teams and the open projects of a Linear workspace, by name: what a Mirador workspace can
+/// be linked to.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Catalog {
+    pub teams: Vec<Team>,
+    pub projects: Vec<Project>,
 }
 
 /// A step of a team's workflow.
@@ -86,7 +101,7 @@ pub struct WorkflowState {
 }
 
 const ISSUE_FIELDS: &str = "fragment MiradorIssue on Issue {
-  id identifier title url branchName
+  id identifier title url branchName priority dueDate updatedAt
   state { name type }
   team { id key name }
   project { id name }
@@ -136,7 +151,20 @@ pub fn issue_request(id: &str) -> Value {
 pub fn viewer_request() -> Value {
     json!({
         "operationName": "MiradorViewer",
-        "query": "query MiradorViewer { viewer { id name } }",
+        "query": "query MiradorViewer { viewer { id name } organization { id name urlKey } }",
+    })
+}
+
+/// Teams and projects not done nor canceled (250 of each at most, Linear's page).
+pub fn catalog_request() -> Value {
+    json!({
+        "operationName": "MiradorCatalog",
+        "query": "query MiradorCatalog {
+  teams(first: 250) { nodes { id key name } }
+  projects(first: 250, filter: { status: { type: { nin: [\"completed\", \"canceled\"] } } }) {
+    nodes { id name }
+  }
+}",
     })
 }
 
@@ -245,7 +273,52 @@ pub fn parse_issue(node: &Value) -> Option<Issue> {
             .iter()
             .filter_map(|url| pull_request(url))
             .collect(),
+        priority: node
+            .get("priority")
+            .and_then(Value::as_f64)
+            .filter(|p| (1.0..=4.0).contains(p))
+            .map_or(0, |p| p as u8),
+        due_date: text("/dueDate")
+            .filter(|d| d.parse::<chrono::NaiveDate>().is_ok())
+            .map(str::to_string),
+        updated_at: text("/updatedAt").unwrap_or_default().into(),
+        organization: None,
     })
+}
+
+/// The teams and projects of [`catalog_request`], by name.
+pub fn parse_catalog(data: &Value) -> Catalog {
+    let nodes = |pointer: &str| {
+        data.pointer(pointer)
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default()
+    };
+    let field = |node: &Value, name: &str| -> Option<String> {
+        Some(node.get(name)?.as_str()?.trim().to_string()).filter(|v| !v.is_empty())
+    };
+    let mut teams: Vec<Team> = nodes("/teams/nodes")
+        .iter()
+        .filter_map(|node| {
+            Some(Team {
+                id: field(node, "id")?,
+                key: field(node, "key")?,
+                name: field(node, "name").unwrap_or_default(),
+            })
+        })
+        .collect();
+    teams.sort_by_cached_key(|t| t.name.to_lowercase());
+    let mut projects: Vec<Project> = nodes("/projects/nodes")
+        .iter()
+        .filter_map(|node| {
+            Some(Project {
+                id: field(node, "id")?,
+                name: field(node, "name")?,
+            })
+        })
+        .collect();
+    projects.sort_by_cached_key(|p| p.name.to_lowercase());
+    Catalog { teams, projects }
 }
 
 /// An attachment that is a pull request: GitHub's `/pull/12`, GitLab's `/merge_requests/12`.
@@ -338,15 +411,26 @@ impl Client<'_> {
 
     pub fn viewer(&self) -> Result<Viewer, ApiError> {
         let data = self.call(&viewer_request())?;
-        let field = |name: &str| {
-            data.pointer(&format!("/viewer/{name}"))
+        let field = |pointer: &str| {
+            data.pointer(pointer)
                 .and_then(Value::as_str)
                 .map(str::to_string)
         };
         Ok(Viewer {
-            id: field("id").ok_or_else(|| ApiError::Invalid("viewer.id".into()))?,
-            name: field("name").unwrap_or_default(),
+            id: field("/viewer/id").ok_or_else(|| ApiError::Invalid("viewer.id".into()))?,
+            name: field("/viewer/name").unwrap_or_default(),
+            organization: Organization {
+                id: field("/organization/id")
+                    .ok_or_else(|| ApiError::Invalid("organization.id".into()))?,
+                name: field("/organization/name").unwrap_or_default(),
+                url_key: field("/organization/urlKey").unwrap_or_default(),
+            },
         })
+    }
+
+    pub fn catalog(&self) -> Result<Catalog, ApiError> {
+        self.call(&catalog_request())
+            .map(|data| parse_catalog(&data))
     }
 
     /// Every page of issues carrying one of `labels`, up to [`MAX_PAGES`].
@@ -380,8 +464,8 @@ impl Client<'_> {
         }
         let states = parse_states(&self.call(&team_states_request(&issue.team.id))?);
         let Some(target) = in_progress_state(&states) else {
-            return Err(ApiError::Graphql(format!(
-                "l'équipe {} n'a pas d'état « In Progress »",
+            return Err(ApiError::Graphql(tr!(
+                "l'équipe {0} n'a pas d'état « In Progress »",
                 issue.team.key
             )));
         };
@@ -391,7 +475,7 @@ impl Client<'_> {
             .and_then(Value::as_bool)
             != Some(true)
         {
-            return Err(ApiError::Graphql("issueUpdate refusé".into()));
+            return Err(ApiError::Graphql(tr!("issueUpdate refusé").into()));
         }
         Ok(Some(
             data.pointer("/issueUpdate/issue/state/name")
@@ -411,6 +495,7 @@ pub(crate) mod tests {
     pub const ISSUES_LAST_PAGE: &str = include_str!("fixtures/issues_last_page.json");
     pub const AUTH_ERROR: &str = include_str!("fixtures/auth_error.json");
     pub const VIEWER: &str = include_str!("fixtures/viewer.json");
+    pub const CATALOG: &str = include_str!("fixtures/catalog.json");
     pub const TEAM_STATES: &str = include_str!("fixtures/team_states.json");
     pub const ISSUE_MOVED: &str = include_str!("fixtures/issue_moved.json");
     pub const ONE_ISSUE: &str = include_str!("fixtures/issue.json");
@@ -437,6 +522,18 @@ pub(crate) mod tests {
                 .push((operation.into(), status, fixture(body)));
         }
 
+        /// [`Self::reply`] for one key only: each opens its own Linear workspace.
+        pub fn reply_to(&self, key: &str, operation: &str, status: u16, body: &str) {
+            self.reply(&format!("{key}/{operation}"), status, body);
+        }
+
+        /// Drops the replies of a key's operation for this one.
+        pub fn replace(&self, key: &str, operation: &str, status: u16, body: &str) {
+            let name = format!("{key}/{operation}");
+            self.replies.lock().unwrap().retain(|r| r.0 != name);
+            self.reply(&name, status, body);
+        }
+
         pub fn operations(&self) -> Vec<String> {
             self.calls
                 .lock()
@@ -461,10 +558,11 @@ pub(crate) mod tests {
                 return Err("connection refused".into());
             }
             let mut replies = self.replies.lock().unwrap();
+            let own = format!("{key}/{operation}");
             let matching: Vec<usize> = replies
                 .iter()
                 .enumerate()
-                .filter(|(_, r)| r.0 == operation)
+                .filter(|(_, r)| r.0 == operation || r.0 == own)
                 .map(|(i, _)| i)
                 .collect();
             match matching.as_slice() {
@@ -497,6 +595,13 @@ pub(crate) mod tests {
         );
         assert_eq!(first.labels, ["claude", "Feature"]);
         assert!(first.pull_requests.is_empty());
+        assert_eq!(first.priority, 2);
+        assert_eq!(first.due_date.as_deref(), Some("2026-12-12"));
+        assert_eq!(first.updated_at, "2026-12-10T09:00:00.000Z");
+        assert_eq!(
+            (issues[1].priority, issues[1].due_date.as_deref()),
+            (0, None)
+        );
         let review = &issues[2];
         assert_eq!(
             review.pull_requests,
@@ -628,7 +733,12 @@ pub(crate) mod tests {
             client.viewer().unwrap(),
             Viewer {
                 id: "user-1".into(),
-                name: "Elouan".into()
+                name: "Elouan".into(),
+                organization: Organization {
+                    id: "org-atelier".into(),
+                    name: "Atelier Nord".into(),
+                    url_key: "atelier".into(),
+                },
             }
         );
         let issue = client.issue("ELO-150").unwrap();
@@ -636,6 +746,21 @@ pub(crate) mod tests {
         assert_eq!(issue.labels, Vec::<String>::new());
         *transport.offline.lock().unwrap() = true;
         assert!(matches!(client.viewer(), Err(ApiError::Network(_))));
+    }
+
+    #[test]
+    fn reads_teams_and_projects_by_name() {
+        let transport = FakeTransport::default();
+        transport.reply("MiradorCatalog", 200, CATALOG);
+        let client = Client {
+            transport: &transport,
+            key: "k",
+        };
+        let catalog = client.catalog().unwrap();
+        let teams: Vec<&str> = catalog.teams.iter().map(|t| t.key.as_str()).collect();
+        assert_eq!(teams, ["ELO", "JAL", "STU"]);
+        let projects: Vec<&str> = catalog.projects.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(projects, ["bornes", "Portail client"]);
     }
 
     #[test]

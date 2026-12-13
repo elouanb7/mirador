@@ -9,7 +9,7 @@ import Observation
 @Observable
 final class AppModel {
     private(set) var snapshot = CoreSnapshot(
-        pending: [], sessions: [], pendingLabel: "Aucune demande", runningCount: 0)
+        pending: [], sessions: [], pendingLabel: tr("Aucune demande"), runningCount: 0)
     /// Last error to show (an answer that came too late, an editor that did not open).
     private(set) var lastError: String?
 
@@ -27,12 +27,23 @@ final class AppModel {
     @ObservationIgnored private(set) var core: MiradorCore?
     /// The Linear page's state (Linear/LinearModel.swift).
     let linear = LinearState()
+    /// « Activité »'s state (Window/RecapModel.swift).
+    let recap = RecapState()
+
+    /// The checks (`--render-window-previews`): a state to show without a core.
+    func showSample(_ snapshot: CoreSnapshot) { self.snapshot = snapshot }
 
     /// Starts the core. Returns the sentence to show when it cannot start.
     func start() -> String? {
         let listener = ChangeListener { [weak self] in
             Task { @MainActor in self?.refresh() }
         }
+        // « Monnaie : Système » follows the Mac's region, whatever the language chosen.
+        setSystemCurrency(code: Locale.current.currency?.identifier)
+        // « Langue : Système » follows the Mac's, not the language chosen last in Mirador; and
+        // at once when the Mac's changes while Mirador runs.
+        _ = setSystemLanguages(codes: Localizer.systemLanguages)
+        Localizer.watchSystemLanguages { [weak self] in self?.refresh() }
         do {
             core = try MiradorCore.start(listener: listener)
             // « Réglages › Choix du projet » says whether Apple's model can run here.
@@ -54,9 +65,17 @@ final class AppModel {
             workspaces = (try? core.workspaces()) ?? workspaces
             workspaceTags = (try? core.workspaceTags()) ?? workspaceTags
             settings = (try? core.settings()) ?? settings
+            // « Langue » changed: the views that show a text draw again in the new one.
+            Localizer.shared.update(choice: settings?.language)
+            let currencies = currencyMenu()
+            if currencies != currency { currency = currencies }
+            let named = signalSwatches()
+            if named != swatches { swatches = named }
             reloadLinear()
+            reloadRecap()
             onSnapshot?(next)
             if arrived { onNewRequest?() }
+            for id in core.takeEditorRaises() { showEditor(forRequest: id) }
         } catch {
             lastError = coreErrorMessage(error)
         }
@@ -84,10 +103,26 @@ final class AppModel {
         send { try $0.answerQuestions(requestId: id, answers: answers) }
     }
 
+    /// A button of a terminal's screen (a session Mirador runs, stopped on a dialog of Claude
+    /// Code's): its key goes to that terminal, once, if the screen still waits. Off the main
+    /// thread: the terminal may be busy with a message being pasted.
+    func answerTerminal(_ id: Int64, action: Int) {
+        guard let request = snapshot.pending.first(where: { $0.id == id }),
+              let dialog = request.terminal else { return }
+        let sessionId = request.sessionId, dialogId = dialog.id
+        Task {
+            await background {
+                try $0.answerHostedDialog(sessionId: sessionId, dialogId: dialogId, action: UInt32(clamping: action))
+            }
+        }
+    }
+
     /// « Ouvrir dans Cursor » on a request: its workspace's window in front, then the core hands
-    /// the request back to the editor and opens the workspace.
+    /// the request back to the editor and opens the workspace. A request (or a terminal's
+    /// screen) of a session Mirador runs opens its conversation in the chat.
     func openInEditor(_ id: Int64) {
-        if let request = snapshot.pending.first(where: { $0.id == id }), isHosted(request.sessionId) {
+        if let request = snapshot.pending.first(where: { $0.id == id }),
+           request.kind == .terminal || isHosted(request.sessionId) {
             onOpenConversation?(request.sessionId)
             return
         }
@@ -95,6 +130,17 @@ final class AppModel {
             raiseEditorWindow(ofWorkspace: workspaceId)
         }
         send { try $0.openInEditor(requestId: id) }
+    }
+
+    /// « Ramener l'éditeur quand une autorisation l'attend » : the core chose this request (a
+    /// permission Claude Code shows in the editor) as it arrived; its session's window comes to
+    /// the front. Only the window: the request stays as it is, nothing is answered. Without the
+    /// Accessibility permission (never asked from here, the user did not click), the core opens
+    /// the workspace the way « Ouvrir » does.
+    private func showEditor(forRequest id: Int64) {
+        guard let request = snapshot.pending.first(where: { $0.id == id }), !isHosted(request.sessionId) else { return }
+        if WindowRaiser.isTrusted, raiseEditorWindow(ofSession: request.sessionId) { return }
+        Task { await background { try $0.showRequestEditor(requestId: id) } }
     }
 
     // MARK: Workspaces (main window)
@@ -196,8 +242,10 @@ final class AppModel {
         core?.accentPalette(dark: dark)
     }
 
-    /// The nine swatches of « Couleur ».
-    let swatches: [Swatch] = signalSwatches()
+    /// The nine swatches of « Couleur », named in the interface's language.
+    private(set) var swatches: [Swatch] = signalSwatches()
+    /// The « Monnaie » menu and the rate in use, which comes a moment after the choice.
+    private(set) var currency = currencyMenu()
 
     // MARK: « Brancher Claude Code » and the rules
 
@@ -229,6 +277,47 @@ final class AppModel {
 
     func disconnectClaudeCode() { send { try $0.disconnectClaudeCode() } }
 
+    func statusRule() -> StatusRuleView? { core?.statusRule() }
+
+    /// Writes Mirador's `rules` into ~/.claude/CLAUDE.md, in one write (a dated copy first).
+    /// Only on a click.
+    func installClaudeRules(_ rules: [ClaudeRule]) -> String? {
+        guard let core else { return nil }
+        do {
+            _ = try core.installClaudeRules(rules: rules)
+            return nil
+        } catch {
+            return coreErrorMessage(error)
+        }
+    }
+
+    func removeClaudeRules(_ rules: [ClaudeRule]) -> String? {
+        guard let core else { return nil }
+        do {
+            _ = try core.removeClaudeRules(rules: rules)
+            return nil
+        } catch {
+            return coreErrorMessage(error)
+        }
+    }
+
+    func uninstallView() -> UninstallView? { core?.uninstallView() }
+
+    /// « Désinstaller » : the core takes Mirador out of Claude Code's files (each copied first)
+    /// and turns its setting off, then the login item goes. Returns the error to show (nothing
+    /// to quit then), nil when done.
+    func uninstall() -> String? {
+        guard let core else { return nil }
+        do {
+            try core.uninstall()
+        } catch {
+            return coreErrorMessage(error)
+        }
+        // From `swift run` there is no login item: nothing to take out.
+        try? LaunchAtLogin.set(false)
+        return nil
+    }
+
     func allowRules() -> [AllowRuleView] { (try? core?.allowRules()) ?? [] }
     func loadAllowRules() async -> [AllowRuleView] {
         guard let core else { return [] }
@@ -237,6 +326,15 @@ final class AppModel {
 
     func removeAllowRule(_ rule: AllowRuleView) {
         send { try $0.removeAllowRule(file: rule.file, rule: rule.rule) }
+    }
+
+    var addRules: AddRulesActions? {
+        guard let core else { return nil }
+        return AddRulesActions(
+            targets: { try await Task.detached { try core.allowRuleTargets() }.value },
+            draft: { file, text in try await Task.detached { try core.draftAllowRules(file: file, text: text) }.value },
+            add: { file, text in try await Task.detached { try core.addAllowRules(file: file, text: text) }.value }
+        )
     }
 
     // MARK: Editor window

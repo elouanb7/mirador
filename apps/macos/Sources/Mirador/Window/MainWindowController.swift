@@ -79,7 +79,10 @@ final class MainWindowController: NSObject, NSWindowDelegate {
         window.contentMinSize = minimumSize
         window.title = "Mirador"
         window.toolbarStyle = .unified
-        window.titlebarSeparatorStyle = .automatic
+        // macOS 27 draws the toolbar on a band of its own, lighter than the page: transparent, the
+        // page runs under it again, as on macOS 26.
+        window.titlebarAppearsTransparent = true
+        window.titlebarSeparatorStyle = .none
         window.isReleasedWhenClosed = false
         window.tabbingMode = .disallowed
         window.collectionBehavior.insert(.fullScreenPrimary)
@@ -112,43 +115,62 @@ final class MainWindowController: NSObject, NSWindowDelegate {
 
     // MARK: Menu bar
 
+    /// The language the main menu is written in.
+    private static var mainMenuLanguage: String?
+
     /// Mirador starts as an accessory app, without a main menu. Once the window is a regular
     /// app, text fields need Édition (⌘C, ⌘V, ⌘A) and the window needs ⌘W and ⌘M.
     private static func installMainMenuIfNeeded() {
         guard NSApp.mainMenu == nil else { return }
+        installMainMenu()
+    }
+
+    /// French says « Annuler » for Undo and for Cancel: the Edit menu's item has its context.
+    private static var undoTitle: String {
+        tr("Annuler", context: "menu Édition")
+    }
+
+    /// « Langue » changed: the main menu, once installed, is written again in the new one.
+    static func updateMainMenuLanguage() {
+        guard NSApp.mainMenu != nil, mainMenuLanguage != Localizer.shared.language else { return }
+        installMainMenu()
+    }
+
+    private static func installMainMenu() {
+        mainMenuLanguage = Localizer.shared.language
         let main = NSMenu()
 
         let app = NSMenu(title: "Mirador")
-        app.addItem(withTitle: "À propos de Mirador", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        app.addItem(withTitle: tr("À propos de Mirador"), action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
         app.addItem(.separator())
-        app.addItem(withTitle: "Masquer Mirador", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
-        let others = app.addItem(withTitle: "Masquer les autres", action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h")
+        app.addItem(withTitle: tr("Masquer Mirador"), action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        let others = app.addItem(withTitle: tr("Masquer les autres"), action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h")
         others.keyEquivalentModifierMask = [.command, .option]
-        app.addItem(withTitle: "Tout afficher", action: #selector(NSApplication.unhideAllApplications(_:)), keyEquivalent: "")
+        app.addItem(withTitle: tr("Tout afficher"), action: #selector(NSApplication.unhideAllApplications(_:)), keyEquivalent: "")
         app.addItem(.separator())
-        app.addItem(withTitle: "Quitter Mirador", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        app.addItem(withTitle: tr("Quitter Mirador"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         main.addItem(submenu: app, title: "Mirador")
 
-        let edit = NSMenu(title: "Édition")
-        edit.addItem(withTitle: "Annuler", action: Selector(("undo:")), keyEquivalent: "z")
-        let redo = edit.addItem(withTitle: "Rétablir", action: Selector(("redo:")), keyEquivalent: "z")
+        let edit = NSMenu(title: tr("Édition"))
+        edit.addItem(withTitle: undoTitle, action: Selector(("undo:")), keyEquivalent: "z")
+        let redo = edit.addItem(withTitle: tr("Rétablir"), action: Selector(("redo:")), keyEquivalent: "z")
         redo.keyEquivalentModifierMask = [.command, .shift]
         edit.addItem(.separator())
-        edit.addItem(withTitle: "Couper", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
-        edit.addItem(withTitle: "Copier", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
-        edit.addItem(withTitle: "Coller", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
-        edit.addItem(withTitle: "Tout sélectionner", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
-        main.addItem(submenu: edit, title: "Édition")
+        edit.addItem(withTitle: tr("Couper"), action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        edit.addItem(withTitle: tr("Copier"), action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        edit.addItem(withTitle: tr("Coller"), action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        edit.addItem(withTitle: tr("Tout sélectionner"), action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        main.addItem(submenu: edit, title: edit.title)
 
-        let view = NSMenu(title: "Présentation")
-        let sidebar = view.addItem(withTitle: "Afficher ou masquer la barre latérale", action: #selector(NSSplitViewController.toggleSidebar(_:)), keyEquivalent: "s")
+        let view = NSMenu(title: tr("Présentation"))
+        let sidebar = view.addItem(withTitle: tr("Afficher ou masquer la barre latérale"), action: #selector(NSSplitViewController.toggleSidebar(_:)), keyEquivalent: "s")
         sidebar.keyEquivalentModifierMask = [.command, .control]
-        main.addItem(submenu: view, title: "Présentation")
+        main.addItem(submenu: view, title: view.title)
 
-        let windows = NSMenu(title: "Fenêtre")
-        windows.addItem(withTitle: "Réduire", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
-        windows.addItem(withTitle: "Fermer", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
-        main.addItem(submenu: windows, title: "Fenêtre")
+        let windows = NSMenu(title: tr("Fenêtre"))
+        windows.addItem(withTitle: tr("Réduire", context: "menu Fenêtre"), action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        windows.addItem(withTitle: tr("Fermer"), action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        main.addItem(submenu: windows, title: windows.title)
 
         NSApp.mainMenu = main
         NSApp.windowsMenu = windows

@@ -14,11 +14,16 @@ struct ApiKeysTab: View {
     let onRemove: (ApiKeyKind) async -> String?
     /// « Réessayer » after macOS refused the keychain.
     var onRetry: (ApiKeyKind) async -> Void = { _ in }
+    /// The Linear workspaces whose key is saved: one key each.
+    var linearConnections: [LinearConnectionView] = []
+    var onRemoveLinear: (String) async -> String? = { _ in nil }
     /// Previews only: an error already under a row.
     var previewErrors: [ApiKeyKind: String] = [:]
+    /// Previews only: editors already open.
+    var previewEditors: [ApiKeyKind: ApiKeyEditorPreview] = [:]
 
     var body: some View {
-        ControlSection(title: "Clés API") {
+        ControlSection(title: tr("Clés API")) {
             VStack(alignment: .leading, spacing: Theme.Space.s3) {
                 SettingsPanel {
                     if let keys {
@@ -28,23 +33,40 @@ struct ApiKeysTab: View {
                                 onSave: { await onSave(key.kind, $0) },
                                 onRemove: { await onRemove(key.kind) },
                                 onRetry: { await onRetry(key.kind) },
-                                initialError: previewErrors[key.kind]
+                                connections: key.kind == .linear ? linearConnections : [],
+                                onRemoveConnection: onRemoveLinear,
+                                initialError: previewErrors[key.kind],
+                                previewEditor: previewEditors[key.kind]
                             )
                             .settingsAnchor(.apiKey(key.kind))
                         }
                     } else {
-                        SettingsPanelNote(text: "Lecture du trousseau…", isBusy: true)
+                        SettingsPanelNote(text: tr("Lecture du trousseau…"), isBusy: true)
                     }
                 }
-                HelpText("Les clés restent dans le trousseau du Mac, jamais dans un fichier. Chacune est vérifiée auprès de son service avant d’être enregistrée.")
+                HelpText(tr("Les clés restent dans le trousseau du Mac, jamais dans un fichier. Chacune est vérifiée auprès de son service avant d’être enregistrée."))
             }
         }
     }
 }
 
-/// A key: name and purpose, its state, then the field to paste one (« Enregistrer ») or
-/// « Retirer » once saved. « Créer une clé » (« Demander l’accès » for Wispr Flow) opens the page
-/// of the service that gives it.
+/// Previews only: an editor of « Clés API » already open, and how far it went.
+struct ApiKeyEditorPreview {
+    /// What was pasted: drawn as dots.
+    var text = ""
+    /// The core checks the key with its service.
+    var isChecking = false
+    /// Its focus ring drawn (never while checking).
+    var isFocused = true
+}
+
+/// A key: name and purpose, its state; at its right « Ajouter la clé » (with « Créer une clé ↗ »,
+/// « Demander l’accès ↗ » for Wispr Flow, which opens the page of the service that gives it), or
+/// « Remplacer » and « Retirer » once saved, or « Réessayer » when macOS keeps it locked.
+/// « Ajouter la clé » and « Remplacer » open the editor under the words: a field to paste the
+/// key, « Annuler » and « Enregistrer ». A jump from another screen to a key not saved opens it too.
+/// Linear has a key per Linear workspace: each on its line with « Retirer », and « Ajouter une
+/// clé » stays.
 struct ApiKeyRow: View {
     let key: ApiKeyView
     /// Returns the error to show, nil when saved.
@@ -53,47 +75,132 @@ struct ApiKeyRow: View {
     let onRemove: () async -> String?
     /// macOS refused the keychain: asks it again.
     let onRetry: () async -> Void
+    /// Linear's workspaces; empty for the other services.
+    let connections: [LinearConnectionView]
+    let onRemoveConnection: (String) async -> String?
 
-    @State private var text = ""
-    @State private var isBusy = false
+    @State private var connectionToRemove: LinearConnectionView?
+    @State private var isEditing: Bool
+    @State private var text: String
+    @State private var isBusy: Bool
     @State private var error: String?
     @State private var isConfirmingRemoval = false
+    @FocusState private var isFieldFocused: Bool
+    /// Previews only: ImageRenderer has no focus, the field draws its ring anyway.
+    private let drawsFocus: Bool
     @Environment(\.drawsFieldsAsText) private var drawsFieldsAsText
+    @Environment(\.settingsHighlight) private var highlight
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init(
         key: ApiKeyView,
         onSave: @escaping (String) async -> String?,
         onRemove: @escaping () async -> String?,
         onRetry: @escaping () async -> Void = {},
-        initialError: String? = nil
+        connections: [LinearConnectionView] = [],
+        onRemoveConnection: @escaping (String) async -> String? = { _ in nil },
+        initialError: String? = nil,
+        previewEditor: ApiKeyEditorPreview? = nil
     ) {
         self.key = key
         self.onSave = onSave
         self.onRemove = onRemove
         self.onRetry = onRetry
+        self.connections = connections
+        self.onRemoveConnection = onRemoveConnection
         _error = State(initialValue: initialError)
+        _isEditing = State(initialValue: previewEditor != nil)
+        _text = State(initialValue: previewEditor?.text ?? "")
+        _isBusy = State(initialValue: previewEditor?.isChecking ?? false)
+        drawsFocus = previewEditor.map { $0.isFocused && !$0.isChecking } ?? false
     }
 
     var body: some View {
         SettingsRow(alignment: .top) {
-            VStack(alignment: .leading, spacing: 8) {
-                SettingsRowText(title: key.name, subtitle: key.purpose, subtitleLines: 3)
-                status
-                if !key.saved && !key.locked {
-                    field
+            if connections.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    words
+                    status
+                    editorAndError
                 }
-                if let error {
-                    InlineError(text: error)
+                trailing
+                    .padding(.top, 1)
+            } else {
+                // Its lines take the whole width: their buttons line up with those above.
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(alignment: .top, spacing: Theme.Space.s3) {
+                        words
+                        trailing
+                            .padding(.top, 1)
+                    }
+                    connectionList
+                    editorAndError
                 }
             }
-            trailing
-                .padding(.top, 1)
         }
-        .alert("Retirer la clé \(key.name) ?", isPresented: $isConfirmingRemoval) {
-            Button("Retirer", role: .destructive, action: remove)
-            Button("Annuler", role: .cancel) {}
+        // « Enregistrer la clé » elsewhere, or a search result: the field, ready to paste.
+        .onChange(of: highlight, initial: true) { _, lit in
+            if lit == .apiKey(key.kind), !key.saved { edit() }
+        }
+        .alert(tr("Retirer la clé \(key.name) ?"), isPresented: $isConfirmingRemoval) {
+            Button(tr("Retirer"), role: .destructive, action: remove)
+            Button(tr("Annuler"), role: .cancel) {}
         } message: {
-            Text("La clé est effacée du trousseau du Mac.")
+            Text(tr("La clé est effacée du trousseau du Mac."))
+        }
+        .alert(
+            tr("Retirer la clé de \(connectionToRemove?.name ?? "") ?"),
+            isPresented: Binding(get: { connectionToRemove != nil }, set: { if !$0 { connectionToRemove = nil } }),
+            presenting: connectionToRemove
+        ) { connection in
+            Button(tr("Retirer"), role: .destructive) { remove(connection) }
+            Button(tr("Annuler"), role: .cancel) {}
+        } message: { _ in
+            Text(tr("La clé est effacée du trousseau du Mac et les issues de ce workspace Linear ne s’affichent plus. Les workspaces qui lui sont reliés le restent, pour le jour où une clé revient."))
+        }
+    }
+
+    private var words: some View {
+        SettingsRowText(title: key.name, subtitle: key.purpose, subtitleLines: 3)
+    }
+
+    @ViewBuilder
+    private var editorAndError: some View {
+        if isEditing {
+            editor
+                .padding(.top, 4)
+                .transition(.opacity)
+        }
+        if let error {
+            InlineError(text: error)
+        }
+    }
+
+    /// Linear's workspaces, one under the other: the name, whose key it is or why it fails.
+    private var connectionList: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ForEach(connections, id: \.id) { connection in
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    StateGlyph(state: connection.error == nil ? .review : .error, size: 11)
+                        .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 4 }
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(connection.name)
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(Palette.ink)
+                        Text(connection.error ?? connection.label)
+                            .font(.system(size: 12))
+                            .foregroundStyle(connection.error == nil ? Palette.ink3 : Palette.danger)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .accessibilityElement(children: .combine)
+                    Spacer(minLength: Theme.Space.s2)
+                    Button(tr("Retirer")) { connectionToRemove = connection }
+                        .buttonStyle(.window(.quiet, size: .sm))
+                        .disabled(isBusy)
+                        .fixedSize()
+                        .accessibilityLabel(tr("Retirer la clé de \(connection.name)"))
+                }
+            }
         }
     }
 
@@ -111,60 +218,143 @@ struct ApiKeyRow: View {
         .accessibilityElement(children: .combine)
     }
 
-    private var field: some View {
+    // MARK: Editor
+
+    private var prompt: String { tr("Coller la clé \(key.name)") }
+
+    /// The field, the width of the words, then « Annuler » and « Enregistrer ».
+    private var editor: some View {
         HStack(spacing: Theme.Space.s2) {
-            Group {
-                if drawsFieldsAsText {
-                    Text("Saisir la clé \(key.name)")
-                        .foregroundStyle(Palette.ink3)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                } else {
-                    SecureField("Clé \(key.name)", text: $text, prompt: Text("Saisir la clé \(key.name)").foregroundStyle(Palette.ink3))
-                        .textFieldStyle(.plain)
-                        .foregroundStyle(Palette.ink)
-                        .onSubmit(save)
-                        .disabled(isBusy)
-                        .accessibilityLabel("Clé \(key.name)")
-                }
-            }
-            .font(.system(size: 12, design: .monospaced))
-            .padding(.horizontal, 10)
-            .frame(maxWidth: 320, minHeight: Theme.Size.controlMd)
-            .background(SunkenFill().clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous)))
-            .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Palette.line, lineWidth: 1))
+            field
+            Button(tr("Annuler"), action: cancel)
+                .buttonStyle(.window(.quiet, size: .sm))
+                .disabled(isBusy)
+                .fixedSize()
             Button(action: save) {
-                if isBusy {
-                    Label { Text("Vérification…") } icon: { BusyIndicator(size: 11) }
-                } else {
-                    Text("Enregistrer")
+                // Both labels laid out: the button keeps its width while the core checks.
+                ZStack {
+                    Text(tr("Enregistrer"))
+                        .opacity(isBusy ? 0 : 1)
+                        .accessibilityHidden(isBusy)
+                    Label {
+                        Text(tr("Vérification…"))
+                    } icon: {
+                        BusyIndicator(size: 11, color: Palette.onRun)
+                    }
+                    .opacity(isBusy ? 1 : 0)
+                    .accessibilityHidden(!isBusy)
                 }
             }
-            .buttonStyle(.window(.secondary, size: .sm))
-            .disabled(trimmed.isEmpty || isBusy)
+            .buttonStyle(.window(.accent, size: .sm))
+            // Full strength while the core checks; a second click does nothing.
+            .disabled(trimmed.isEmpty)
+            .allowsHitTesting(!isBusy)
             .fixedSize()
         }
     }
 
+    /// A key icon, then the key as dots, in the look of « Rechercher ». Return saves, Escape cancels.
+    private var field: some View {
+        HStack(spacing: Theme.Space.s2) {
+            Image(systemName: "key")
+                .font(.system(size: 12))
+                .foregroundStyle(Palette.ink3)
+                .accessibilityHidden(true)
+            Group {
+                if drawsFieldsAsText {
+                    Text(text.isEmpty ? prompt : String(repeating: "•", count: min(text.count, 40)))
+                        .foregroundStyle(text.isEmpty ? Palette.ink3 : Palette.ink)
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                } else {
+                    SecureField(tr("Clé \(key.name)"), text: $text, prompt: Text(prompt).foregroundStyle(Palette.ink3))
+                        .textFieldStyle(.plain)
+                        .foregroundStyle(Palette.ink)
+                        .focused($isFieldFocused)
+                        .onSubmit(save)
+                        .onExitCommand(perform: cancel)
+                        .accessibilityLabel(tr("Clé \(key.name)"))
+                }
+            }
+            .font(.system(size: 13))
+        }
+        .opacity(isBusy ? 0.5 : 1)
+        .padding(.horizontal, 10)
+        .frame(maxWidth: .infinity)
+        .frame(height: Theme.Size.controlMd)
+        .fieldChrome(isFocused: (isFieldFocused || drawsFocus) && !isBusy)
+        .onTapGesture { isFieldFocused = true }
+        .disabled(isBusy)
+    }
+
+    // MARK: Actions at the right
+
+    /// Locked: « Réessayer ». Otherwise the actions at rest, kept in the layout while the editor
+    /// is open (hidden) so the words keep their width; only « Créer une clé ↗ » shows then.
     @ViewBuilder
     private var trailing: some View {
         if key.locked {
             // The key is there: asking macOS again beats typing it again.
             Button(action: retry) {
                 if isBusy {
-                    Label { Text("Réessayer") } icon: { BusyIndicator(size: 11) }
+                    Label { Text(tr("Réessayer")) } icon: { BusyIndicator(size: 11) }
                 } else {
-                    Text("Réessayer")
+                    Text(tr("Réessayer"))
                 }
             }
             .buttonStyle(.window(.secondary, size: .sm))
             .disabled(isBusy)
             .fixedSize()
-        } else if key.saved {
-            Button("Retirer") { isConfirmingRemoval = true }
+        } else {
+            ZStack(alignment: .topTrailing) {
+                restActions
+                    .opacity(isEditing ? 0 : 1)
+                    .allowsHitTesting(!isEditing)
+                    .accessibilityHidden(isEditing)
+                if isEditing {
+                    getKeyLink
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var restActions: some View {
+        HStack(spacing: Theme.Space.s2) {
+            if key.kind == .linear, key.saved {
+                // A key for the same Linear workspace takes the old one's place.
+                getKeyLink
+                Button(action: edit) {
+                    Label(tr("Ajouter une clé"), systemImage: "key")
+                }
                 .buttonStyle(.window(.secondary, size: .sm))
                 .disabled(isBusy)
                 .fixedSize()
-        } else if let url = URL(string: key.whereToGet), url.scheme == "https" {
+                .help(tr("La clé d’un autre workspace Linear, ou une nouvelle clé pour l’un de ceux-ci."))
+            } else if key.saved {
+                Button(tr("Remplacer"), action: edit)
+                    .buttonStyle(.window(.secondary, size: .sm))
+                    .disabled(isBusy)
+                    .fixedSize()
+                Button(tr("Retirer")) { isConfirmingRemoval = true }
+                    .buttonStyle(.window(.quiet, size: .sm))
+                    .disabled(isBusy)
+                    .fixedSize()
+            } else {
+                getKeyLink
+                Button(action: edit) {
+                    Label(tr("Ajouter la clé"), systemImage: "key")
+                }
+                .buttonStyle(.window(.secondary, size: .sm))
+                .fixedSize()
+            }
+        }
+    }
+
+    /// « Créer une clé ↗ » : the service's page, in the browser.
+    @ViewBuilder
+    private var getKeyLink: some View {
+        if let url = URL(string: key.whereToGet), url.scheme == "https" {
             Button {
                 NSWorkspace.shared.open(url)
             } label: {
@@ -176,11 +366,38 @@ struct ApiKeyRow: View {
         }
     }
 
+    // MARK: Doing
+
     private var trimmed: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
 
+    private var editorAnimation: Animation? { reduceMotion ? nil : .easeOut(duration: 0.15) }
+
+    /// « Ajouter la clé », « Remplacer », or a jump here: the editor, its field focused.
+    private func edit() {
+        guard !key.locked, !isBusy else { return }
+        error = nil
+        if !isEditing {
+            withAnimation(editorAnimation) { isEditing = true }
+        }
+        // Once the field exists.
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(50))
+            isFieldFocused = true
+        }
+    }
+
+    /// « Annuler », Escape: the editor closes, what was pasted goes.
+    private func cancel() {
+        guard !isBusy else { return }
+        text = ""
+        error = nil
+        isFieldFocused = false
+        withAnimation(editorAnimation) { isEditing = false }
+    }
+
     /// The core checks the key with its service (network) before saving it: the caller runs it
-    /// off the main thread. The field is emptied once the key is saved; on failure it keeps the
-    /// key so a typo can be fixed.
+    /// off the main thread. Saved: the editor closes, the state above says so. Refused: the
+    /// error under the field, the key kept so a typo can be fixed.
     private func save() {
         let candidate = trimmed
         guard !candidate.isEmpty, !isBusy else { return }
@@ -189,8 +406,14 @@ struct ApiKeyRow: View {
         Task {
             let failure = await onSave(candidate)
             isBusy = false
-            error = failure
-            if failure == nil { text = "" }
+            if let failure {
+                error = failure
+                try? await Task.sleep(for: .milliseconds(30))
+                isFieldFocused = true
+            } else {
+                text = ""
+                withAnimation(editorAnimation) { isEditing = false }
+            }
         }
     }
 
@@ -200,6 +423,16 @@ struct ApiKeyRow: View {
         error = nil
         Task {
             await onRetry()
+            isBusy = false
+        }
+    }
+
+    private func remove(_ connection: LinearConnectionView) {
+        guard !isBusy else { return }
+        isBusy = true
+        error = nil
+        Task {
+            error = await onRemoveConnection(connection.id)
             isBusy = false
         }
     }
@@ -229,8 +462,8 @@ struct PickerTab: View {
     let onOpenKey: (ApiKeyKind) -> Void
 
     var body: some View {
-        ControlSection(title: "Choix du projet") {
-            Text("Dans l’ordre, jusqu’à une réponse nette")
+        ControlSection(title: tr("Choix du projet")) {
+            Text(tr("Dans l’ordre, jusqu’à une réponse nette"))
         } content: {
             VStack(alignment: .leading, spacing: Theme.Space.s3) {
                 SettingsPanel {
@@ -249,10 +482,10 @@ struct PickerTab: View {
                             .settingsAnchor(.pickerStep(kind))
                         }
                     } else {
-                        SettingsPanelNote(text: "Lecture des réglages…", isBusy: true)
+                        SettingsPanelNote(text: tr("Lecture des réglages…"), isBusy: true)
                     }
                 }
-                HelpText("Chaque étape ne sert que si les précédentes n’ont pas tranché. La demande et la liste des workspaces ne quittent le Mac que vers les services activés ici.")
+                HelpText(tr("Chaque étape ne sert que si les précédentes n’ont pas tranché. La demande et la liste des workspaces ne quittent le Mac que vers les services activés ici."))
             }
         }
     }
@@ -273,8 +506,8 @@ struct ReplySuggestionSection: View {
     private var available: Bool { setting?.available ?? true }
 
     var body: some View {
-        ControlSection(title: "Chat") {
-            Text("À la fin d’un tour de Claude")
+        ControlSection(title: tr("Chat")) {
+            Text(tr("À la fin d’un tour de Claude"))
         } content: {
             SettingsPanel {
                 SettingsRow {
@@ -284,7 +517,7 @@ struct ReplySuggestionSection: View {
                     )
                     if !available {
                         Button(action: onOpenKeys) {
-                            Label("Enregistrer une clé", systemImage: "key")
+                            Label(tr("Enregistrer une clé"), systemImage: "key")
                         }
                         .buttonStyle(.window(.secondary, size: .sm))
                         .fixedSize()
@@ -317,11 +550,11 @@ private struct PickerStepRow: View {
                 .frame(width: 24, height: 24)
                 .background(SunkenFill().clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous)))
                 .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(Palette.line, lineWidth: 1))
-                .accessibilityLabel("Étape \(number)")
+                .accessibilityLabel(tr("Étape \(number)"))
             SettingsRowText(title: step.name, subtitle: step.detail, subtitleLines: 3)
             if !step.available, let onOpenKey {
                 Button(action: onOpenKey) {
-                    Label("Enregistrer la clé", systemImage: "key")
+                    Label(tr("Enregistrer la clé"), systemImage: "key")
                 }
                 .buttonStyle(.window(.secondary, size: .sm))
                 .fixedSize()
@@ -330,7 +563,7 @@ private struct PickerStepRow: View {
                 onToggle(isOn)
             }
             .disabled(isLocked || !step.available)
-            .help(isLocked ? "Toujours actif" : step.name)
+            .help(isLocked ? tr("Toujours actif") : step.name)
         }
     }
 }

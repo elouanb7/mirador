@@ -1,0 +1,14 @@
+{
+  "data": {
+    "teams": {"nodes": [
+      {"id": "team-stu", "key": "STU", "name": "Studio"},
+      {"id": "team-elo", "key": "ELO", "name": "Elouan"},
+      {"id": "team-jal", "key": "JAL", "name": "Jalon"}
+    ]},
+    "projects": {"nodes": [
+      {"id": "project-portail", "name": "Portail client"},
+      {"id": "project-bornes", "name": "bornes"},
+      {"id": "project-broken"}
+    ]}
+  }
+}

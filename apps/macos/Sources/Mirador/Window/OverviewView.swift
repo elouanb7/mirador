@@ -45,7 +45,15 @@ struct OverviewView: View {
     @AppStorage(WorkspaceTagFilter.key) private var tagFilter = ""
     @State private var textFilter = ""
     @State private var width: CGFloat = 1100
+    /// The tallest the list of workspaces has been since the page opened. It keeps that room under
+    /// a filter that shortens it: a page suddenly shorter would scroll on its own.
+    @State private var tallestList: CGFloat = 0
     @State private var ownPages = ListPages()
+    /// « Renommer… » and « Épingler » on a session (core `session_names`, `pins`).
+    @Environment(\.sessionNaming) private var naming
+    @State private var renaming = SessionRenaming()
+    /// The previews' session in « Renommer… ».
+    var previewRenaming: String? = nil
 
     static let noClient = "\u{0}none"
 
@@ -86,6 +94,8 @@ struct OverviewView: View {
             content
         }
         .pageBody
+        // As tall as in the scroll view: the list's `minHeight` would let the window squeeze it.
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     @ViewBuilder
@@ -114,10 +124,10 @@ struct OverviewView: View {
 
     private var pendingSection: some View {
         let page = listPages.wrappedValue.slice(pending, list: "pending", size: PageSize.pending)
-        return ControlSection(title: "En attente", count: pending.count) {
+        return ControlSection(title: tr("En attente"), count: pending.count) {
             HStack(spacing: Theme.Space.s3) {
                 if let oldest = pending.map(\.receivedAt).min() {
-                    Text("La plus ancienne \(timeAgo(nowMs: now, atMs: oldest))")
+                    Text(tr("La plus ancienne \(timeAgo(nowMs: now, atMs: oldest))"))
                 }
                 pageControl(page.slice, list: "pending")
             }
@@ -137,18 +147,53 @@ struct OverviewView: View {
 
     private var sessionsSection: some View {
         let page = listPages.wrappedValue.slice(sortedSessions, list: "sessions", size: PageSize.sessions)
-        return ControlSection(title: "Sessions", count: sessions.count) {
+        return ControlSection(title: tr("Sessions"), count: sessions.count) {
             pageControl(page.slice, list: "sessions")
         } content: {
             // The row opens the conversation; the callsign, its workspace. A right click on a
             // session without a workspace: « Ponctuelle », a workspace for its folder.
-            ControlTable(rows: page.items, onSelect: { onOpenConversation($0.sessionId) }) { session in
+            ControlTable(rows: page.items, onSelect: { session in
+                if !isRenaming(session) { onOpenConversation(session.sessionId) }
+            }) { session in
                 sessionCells(session)
             } menu: { session in
+                SessionNamingMenu(
+                    isPinned: session.pinned,
+                    onRename: { renaming.sessionId = session.sessionId },
+                    onSetPinned: { naming.setPinned(session.sessionId, $0) }
+                )
                 if session.workspaceId == nil {
+                    Divider()
                     UnsortedSessionMenu(session: session, actions: oneOffActions, onCreateWorkspace: onCreateWorkspace)
                 }
             }
+        }
+        .onChange(of: sessions.map(\.title)) {
+            renaming.received(Dictionary(sessions.map { ($0.sessionId, $0.title) }) { first, _ in first })
+        }
+    }
+
+    private func isRenaming(_ session: SessionView) -> Bool {
+        (renaming.sessionId ?? previewRenaming) == session.sessionId
+    }
+
+    /// The session's title, its pin and its bookmark; a field while « Renommer… ».
+    @ViewBuilder
+    private func titleLine(_ session: SessionView) -> some View {
+        if isRenaming(session) {
+            SessionRenameField(
+                title: sessionTitle(session),
+                onCommit: { name in
+                    renaming.end(session.sessionId, written: naming.rename(session.sessionId, name), was: session.title)
+                },
+                onCancel: { renaming.end(session.sessionId, written: nil, was: session.title) }
+            )
+        } else {
+            Text(sessionTitle(session))
+                .font(.system(size: 13))
+                .foregroundStyle(Palette.ink)
+                .lineLimit(1)
+            SessionMarks(pinned: session.pinned, bookmarked: session.bookmarked)
         }
     }
 
@@ -170,17 +215,14 @@ struct OverviewView: View {
             }
             .buttonStyle(.plain)
             .pointerStyle(.link)
-            .help("Ouvrir la page du workspace")
+            .help(tr("Ouvrir la page du workspace"))
         } else {
             callsign
         }
         // « Ponctuelle » goes before the summary, whose end may be cut, not after the title;
         // after the title when there is no summary column.
         HStack(spacing: Theme.Space.s2) {
-            Text(sessionTitle(session))
-                .font(.system(size: 13))
-                .foregroundStyle(Palette.ink)
-                .lineLimit(1)
+            titleLine(session)
             if session.oneOff && !showsWideColumns {
                 OneOffMark()
             }
@@ -233,44 +275,55 @@ struct OverviewView: View {
             .frame(width: width, alignment: .trailing)
     }
 
-    /// The session part of « Projet · session », else the whole label.
+    /// The session's own title (the name just written until the core carries it); from an
+    /// older core, the session part of « Projet · session », else the whole label.
     private func sessionTitle(_ session: SessionView) -> String {
+        if !session.title.isEmpty { return renaming.title(session.sessionId, session.title) }
         let split = WindowWords.split(label: session.label, knownNames: workspaces.map(\.name))
         return split.session ?? session.label
     }
 
     // MARK: Workspaces
 
+    /// The editor windows, the filters, then the list. The filters act on the list alone, under
+    /// them: nothing above them moves, they stay under the pointer from one choice to the next.
     private var workspacesSection: some View {
         let page = listPages.wrappedValue.slice(shownWorkspaces, list: "workspaces", size: PageSize.workspaces)
-        let pageTiles = tiles(of: page.items)
-        return ControlSection(title: "Workspaces", count: workspaces.isEmpty ? nil : workspaces.count) {
+        let windows = tiles(of: Array(orderedWorkspaces.prefix(Int(PageSize.workspaces))))
+        return ControlSection(title: tr("Workspaces"), count: workspaces.isEmpty ? nil : workspaces.count) {
             HStack(spacing: Theme.Space.s3) {
                 if let onShowThumbnails, !workspaces.isEmpty {
                     Button(action: onShowThumbnails) {
-                        Label("Afficher les fenêtres des éditeurs", systemImage: "macwindow")
+                        Label(tr("Afficher les fenêtres des éditeurs"), systemImage: "macwindow")
                     }
                     .buttonStyle(.window(.quiet, size: .sm))
-                    .help("Une vignette de la fenêtre de l’éditeur de chaque workspace, rafraîchie quand Mirador est visible. Demande l’autorisation d’enregistrer l’écran.")
-                } else if !pageTiles.isEmpty {
-                    Text("Vignettes en direct des fenêtres ouvertes")
+                    .help(tr("Une vignette de la fenêtre de l’éditeur de chaque workspace, rafraîchie quand Mirador est visible. Demande l’autorisation d’enregistrer l’écran."))
+                } else if !windows.isEmpty {
+                    Text(tr("Vignettes en direct des fenêtres ouvertes"))
                 }
                 pageControl(page.slice, list: "workspaces")
             }
+            // The pages' arrows come and go with the filters: the header keeps their height.
+            .frame(minHeight: Theme.Size.controlSm)
         } content: {
             if workspaces.isEmpty {
                 emptyWorkspaces
             } else {
                 VStack(alignment: .leading, spacing: Theme.Space.s4) {
-                    if !pageTiles.isEmpty {
-                        tileGrid(pageTiles)
+                    if !windows.isEmpty {
+                        tileGrid(windows)
                     }
                     filterBar
-                    if shownWorkspaces.isEmpty {
-                        noMatch
-                    } else {
-                        workspaceTable(page.items)
+                    VStack(spacing: 0) {
+                        if page.items.isEmpty {
+                            noMatch
+                        } else {
+                            workspaceTable(page.items)
+                        }
                     }
+                    .fixedSize(horizontal: false, vertical: true)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { tallestList = max(tallestList, $0) }
+                    .frame(minHeight: tallestList, alignment: .top)
                 }
             }
         }
@@ -294,10 +347,10 @@ struct OverviewView: View {
     private var emptyWorkspaces: some View {
         HStack(spacing: Theme.Space.s3) {
             VStack(alignment: .leading, spacing: 2) {
-                Text("Aucun workspace pour l’instant")
+                Text(tr("Aucun workspace pour l’instant"))
                     .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(Palette.ink)
-                Text("Mirador les trouve dans les dossiers récents de Cursor et de Claude Code.")
+                Text(tr("Mirador les trouve dans les dossiers récents de Cursor et de Claude Code."))
                     .font(.system(size: 12))
                     .foregroundStyle(Palette.ink2)
             }
@@ -310,11 +363,11 @@ struct OverviewView: View {
 
     private var noMatch: some View {
         HStack(spacing: Theme.Space.s3) {
-            Text("Les filtres cachent tous les workspaces.")
+            Text(tr("Les filtres cachent tous les workspaces."))
                 .font(.system(size: 13))
                 .foregroundStyle(Palette.ink2)
             Spacer(minLength: Theme.Space.s3)
-            Button("Effacer les filtres", action: clearFilters)
+            Button(tr("Effacer les filtres"), action: clearFilters)
                 .buttonStyle(.window(.secondary, size: .sm))
                 .fixedSize()
         }
@@ -322,11 +375,11 @@ struct OverviewView: View {
         .controlPanel()
     }
 
-    /// The workspaces of the page whose editor window has a live picture, in the list's order.
-    private func tiles(of page: [WorkspaceView]) -> [WorkspaceView] {
+    /// Among these workspaces, those whose editor window has a live picture, in the same order.
+    private func tiles(of workspaces: [WorkspaceView]) -> [WorkspaceView] {
         let service = ThumbnailService.shared
         guard service.isEnabled else { return [] }
-        return page.filter { service.thumbnails[$0.id] != nil }
+        return workspaces.filter { service.thumbnails[$0.id] != nil }
     }
 
     private func tileGrid(_ tiles: [WorkspaceView]) -> some View {
@@ -346,7 +399,7 @@ struct OverviewView: View {
     @ViewBuilder
     private func workspaceCells(_ workspace: WorkspaceView) -> some View {
         CallsignCell(text: workspace.callsign, isWaiting: workspace.state == .waiting)
-            .contextMenu { WorkspaceContextMenu(workspace: workspace, actions: workspaceActions) }
+            .workspaceMenu(workspace, actions: workspaceActions)
         VStack(alignment: .leading, spacing: 1) {
             HStack(spacing: Theme.Space.s2) {
                 Text(workspace.name)
@@ -357,7 +410,7 @@ struct OverviewView: View {
                     Image(systemName: "pin.fill")
                         .font(.system(size: 9))
                         .foregroundStyle(Palette.ink3)
-                        .accessibilityLabel("Épinglé")
+                        .accessibilityLabel(tr("Épinglé"))
                 }
             }
             if let client = workspace.client, !client.isEmpty {
@@ -378,12 +431,21 @@ struct OverviewView: View {
                 .padding(.horizontal, Theme.Space.s3)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
-        HStack(spacing: Theme.Space.s2) {
-            StateGlyph(state: workspace.state, size: 11)
-            Text(workspace.badgeLabel)
-                .font(.system(size: 12))
-                .foregroundStyle(workspace.state == .waiting ? Palette.signalText : Palette.ink2)
-                .lineLimit(1)
+        VStack(alignment: .leading, spacing: Theme.Space.s1) {
+            HStack(spacing: Theme.Space.s2) {
+                StateGlyph(state: workspace.state, size: 11)
+                Text(workspace.badgeLabel)
+                    .font(.system(size: 12))
+                    .foregroundStyle(workspace.state == .waiting ? Palette.signalText : Palette.ink2)
+                    .lineLimit(1)
+            }
+            // « En cours » of its newest STATUS.md under its state's word, not its glyph: the
+            // gauge and « 3/7 »; a click shows every task under way and its steps (TaskProgress.swift).
+            let tasks = workspace.overviewTasks
+            if !tasks.isEmpty {
+                TaskProgressButton(tasks: tasks, isInRow: true)
+                    .padding(.leading, StateGlyph.box(for: 11) + Theme.Space.s2)
+            }
         }
         .padding(.horizontal, Theme.Space.s3)
         .frame(width: 124, alignment: .leading)
@@ -414,11 +476,8 @@ struct OverviewView: View {
     /// « 2 sessions », « Aucune session ».
     private func sessionCount(of workspace: WorkspaceView) -> String {
         let count = sessions.count { $0.workspaceId == workspace.id }
-        switch count {
-        case 0: return "Aucune session"
-        case 1: return "1 session"
-        default: return "\(count) sessions"
-        }
+        if count == 0 { return tr("Aucune session") }
+        return tr(count, one: "\(count) session", other: "\(count) sessions")
     }
 
     /// What waits first, then what runs, then what an editor window shows, then the rest; the
@@ -445,10 +504,14 @@ struct OverviewView: View {
     private var filterBar: some View {
         if workspaces.count > 4 {
             HStack(spacing: Theme.Space.s2) {
+                // The states some workspace is in, whatever the other filters: « En cours 0 » under
+                // a client, rather than a segment less and the others moved.
                 SegmentedControl(
-                    label: "État",
+                    label: tr("État"),
                     options: OverviewStateFilter.allCases
-                        .filter { $0 == .all || $0 == stateFilter || count(of: $0) > 0 }
+                        .filter { filter in
+                            filter == stateFilter || workspaces.contains { filter.matches($0.state) }
+                        }
                         .map { filter in (filter, filter.title(count: filter == .all ? nil : count(of: filter))) },
                     selection: stateFilter
                 ) { stateFilter = $0 }
@@ -473,7 +536,7 @@ struct OverviewView: View {
         .menuStyle(.button)
         .buttonStyle(.window(tagFilter.isEmpty ? .secondary : .accent, size: .sm))
         .fixedSize()
-        .help("Filtrer par tag (la barre latérale suit)")
+        .help(tr("Filtrer par tag (la barre latérale suit)"))
     }
 
     /// The tags of every workspace, by name.
@@ -483,14 +546,14 @@ struct OverviewView: View {
 
     private var clientMenu: some View {
         Menu {
-            Button("Tous les clients") { clientFilter = "" }
+            Button(tr("Tous les clients")) { clientFilter = "" }
             Divider()
             ForEach(clients, id: \.self) { client in
                 Button(client) { clientFilter = client }
             }
             if workspaces.contains(where: { clientName($0) == nil }) {
                 Divider()
-                Button("Sans client") { clientFilter = Self.noClient }
+                Button(tr("Sans client")) { clientFilter = Self.noClient }
             }
         } label: {
             Label(clientLabel, systemImage: "person.2")
@@ -498,13 +561,13 @@ struct OverviewView: View {
         .menuStyle(.button)
         .buttonStyle(.window(clientFilter.isEmpty ? .secondary : .accent, size: .sm))
         .fixedSize()
-        .help("Filtrer par client")
+        .help(tr("Filtrer par client"))
     }
 
     private var clientLabel: String {
         switch clientFilter {
-        case "": "Tous les clients"
-        case Self.noClient: "Sans client"
+        case "": tr("Tous les clients")
+        case Self.noClient: tr("Sans client")
         default: clientFilter
         }
     }
@@ -571,14 +634,14 @@ struct OverviewView: View {
     private var unsortedSection: some View {
         if !unsortedSessions.isEmpty {
             let page = listPages.wrappedValue.slice(unsortedSessions, list: "unsorted", size: PageSize.unsorted)
-            ControlSection(title: "Non classé", count: unsortedSessions.count) {
+            ControlSection(title: tr("Non classé"), count: unsortedSessions.count) {
                 pageControl(page.slice, list: "unsorted")
             } content: {
                 VStack(alignment: .leading, spacing: Theme.Space.s3) {
                     ForEach(page.items, id: \.sessionId) { session in
                         unsortedStrip(session)
                     }
-                    HelpText("Ces sessions tournent dans un dossier qu’aucun workspace ne couvre. Le nouveau workspace prend le dépôt git du dossier. Une session ponctuelle quitte cette liste sans workspace ; ses demandes arrivent toujours dans l’encoche.")
+                    HelpText(tr("Ces sessions tournent dans un dossier qu’aucun workspace ne couvre. Le nouveau workspace prend le dépôt git du dossier. Une session ponctuelle quitte cette liste sans workspace ; ses demandes arrivent toujours dans l’encoche."))
                 }
             }
         }
@@ -603,10 +666,10 @@ struct OverviewView: View {
                 }
                 Spacer(minLength: Theme.Space.s3)
                 oneOffMenu(session)
-                Button("Créer un workspace") { onCreateWorkspace(session.sessionId) }
+                Button(tr("Créer un workspace")) { onCreateWorkspace(session.sessionId) }
                     .buttonStyle(.window(.secondary, size: .sm))
                     .fixedSize()
-                    .help("Créer un workspace pour ce dossier")
+                    .help(tr("Créer un workspace pour ce dossier"))
             }
         }
     }
@@ -614,11 +677,11 @@ struct OverviewView: View {
     /// « Ponctuelle ▾ » : this session only, or every session of its folder.
     private func oneOffMenu(_ session: SessionView) -> some View {
         Menu {
-            Button("Cette session seulement") { oneOffActions.setOneOff(session.sessionId, true) }
-            Button("Toujours ponctuel dans ce dossier") { oneOffActions.keepFolder(session.sessionId) }
+            Button(tr("Cette session seulement")) { oneOffActions.setOneOff(session.sessionId, true) }
+            Button(tr("Toujours ponctuel dans ce dossier")) { oneOffActions.keepFolder(session.sessionId) }
         } label: {
             HStack(spacing: 5) {
-                Text("Ponctuelle")
+                Text(tr("Ponctuelle"))
                 Image(systemName: "chevron.down")
                     .font(.system(size: 8, weight: .semibold))
             }
@@ -627,8 +690,8 @@ struct OverviewView: View {
         .menuIndicator(.hidden)
         .buttonStyle(.window(.secondary, size: .sm))
         .fixedSize()
-        .help("Sortir cette session de « Non classé » sans créer de workspace")
-        .accessibilityLabel("Ponctuelle")
+        .help(tr("Sortir cette session de « Non classé » sans créer de workspace"))
+        .accessibilityLabel(tr("Ponctuelle"))
     }
 
     /// « ~/scripts · Ghostty · En cours · 0,2 M tokens ».
@@ -658,19 +721,19 @@ struct UnsortedSessionMenu: View {
 
     var body: some View {
         if session.oneOff {
-            Button("Remettre dans Non classé", systemImage: "tray") {
+            Button(tr("Remettre dans Non classé"), systemImage: "tray") {
                 actions.setOneOff(session.sessionId, false)
             }
         } else {
-            Button("Marquer ponctuelle", systemImage: "checkmark.circle") {
+            Button(tr("Marquer ponctuelle"), systemImage: "checkmark.circle") {
                 actions.setOneOff(session.sessionId, true)
             }
-            Button("Toujours ponctuel dans ce dossier", systemImage: "folder") {
+            Button(tr("Toujours ponctuel dans ce dossier"), systemImage: "folder") {
                 actions.keepFolder(session.sessionId)
             }
         }
         Divider()
-        Button("Créer un workspace pour ce dossier", systemImage: "folder.badge.plus") {
+        Button(tr("Créer un workspace pour ce dossier"), systemImage: "folder.badge.plus") {
             onCreateWorkspace(session.sessionId)
         }
     }
@@ -679,7 +742,7 @@ struct UnsortedSessionMenu: View {
 /// « Ponctuelle » beside a session's title: no workspace, on purpose.
 struct OneOffMark: View {
     var body: some View {
-        Text("Ponctuelle")
+        Text(tr("Ponctuelle"))
             .font(.system(size: 11, weight: .medium))
             .foregroundStyle(Palette.ink3)
             .lineLimit(1)
@@ -735,10 +798,10 @@ struct DetectButton: View {
             if isDetecting {
                 HStack(spacing: 6) {
                     BusyIndicator()
-                    Text("Lecture…")
+                    Text(tr("Lecture…"))
                 }
             } else {
-                Label("Détecter les workspaces", systemImage: "arrow.clockwise")
+                Label(tr("Détecter les workspaces"), systemImage: "arrow.clockwise")
             }
         }
         .buttonStyle(.window(.secondary, size: .sm))
@@ -764,11 +827,11 @@ enum OverviewStateFilter: String, CaseIterable {
     /// « En cours 3 ».
     func title(count: Int?) -> String {
         let word = switch self {
-        case .all: "Tous"
-        case .running: "En cours"
-        case .review: "À relire"
-        case .idle: "Au repos"
-        case .error: "Erreur"
+        case .all: tr("Tous")
+        case .running: tr("En cours")
+        case .review: tr("À relire")
+        case .idle: tr("Au repos")
+        case .error: tr("Erreur")
         }
         return count.map { "\(word) \($0)" } ?? word
     }
@@ -780,7 +843,7 @@ private struct OverviewTextFilter: View {
     @Environment(\.drawsFieldsAsText) private var drawsFieldsAsText
     @FocusState private var isFocused: Bool
 
-    private static let prompt = "Filtrer"
+    private var prompt: String { tr("Filtrer") }
 
     var body: some View {
         HStack(spacing: 5) {
@@ -788,18 +851,18 @@ private struct OverviewTextFilter: View {
                 .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(Palette.ink3)
             if drawsFieldsAsText {
-                Text(text.isEmpty ? Self.prompt : text)
+                Text(text.isEmpty ? prompt : text)
                     .font(.calloutText)
                     .foregroundStyle(text.isEmpty ? Palette.ink3 : Palette.ink)
                     .frame(maxWidth: .infinity, alignment: .leading)
             } else {
-                TextField(Self.prompt, text: $text, prompt: Text(Self.prompt).foregroundStyle(Palette.ink3))
+                TextField(prompt, text: $text, prompt: Text(prompt).foregroundStyle(Palette.ink3))
                     .textFieldStyle(.plain)
                     .font(.calloutText)
                     .foregroundStyle(Palette.ink)
                     .focused($isFocused)
                     .onExitCommand { text = "" }
-                    .accessibilityLabel("Filtrer les workspaces")
+                    .accessibilityLabel(tr("Filtrer les workspaces"))
             }
             if !text.isEmpty {
                 Button {
@@ -810,8 +873,8 @@ private struct OverviewTextFilter: View {
                         .foregroundStyle(Palette.ink3)
                 }
                 .buttonStyle(.plain)
-                .help("Effacer")
-                .accessibilityLabel("Effacer le filtre")
+                .help(tr("Effacer"))
+                .accessibilityLabel(tr("Effacer le filtre"))
             }
         }
         .padding(.horizontal, 9)

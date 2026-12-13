@@ -9,6 +9,7 @@
 // click. The microphone only writes in the field (ChatDictation).
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, errorText, performRequest } from "../api";
+import type { Confirmation } from "../components/Dialog";
 import type {
   AppState,
   ChatMessageView,
@@ -69,6 +70,8 @@ import {
   type TokenRange,
 } from "./model";
 import { useProjectSuggestion } from "./useProjectSuggestion";
+import { useSessionTasks } from "../components/TaskProgress";
+import { currentLanguage, t } from "../i18n";
 
 /** Between two reads while the chat is open. */
 const READ_INTERVAL = 2000;
@@ -95,6 +98,8 @@ export function ChatLayer(props: {
   /** « Clés API » or « Réglages › Dictée », from a dictation that could not start. */
   onOpenSettings?: (fix: DictationFix) => void;
   onToast: (message: string, tone?: "info" | "error") => void;
+  /** « Continuer dans Mirador », « Reprendre dans Cursor » while Claude works: asked first. */
+  onConfirm: (confirmation: Confirmation) => void;
 }) {
   const { state, open, onClose, onToast } = props;
   const [selection, setSelection] = useState<ChatSelection>(NEW_SELECTION);
@@ -388,6 +393,8 @@ export function ChatLayer(props: {
         : { kind: "workspace", workspaceId: pick.selected ?? -1 }
       : composerTarget;
   const infoKey = infoTarget ? targetKey(infoTarget) : null;
+  // Its labels and help are the core's words: asked again in a new language, the old ones shown meanwhile.
+  const language = currentLanguage();
 
   // Only the new conversation and a session Mirador runs have a composer here (see `ComposerMode`).
   const runsHere = sessionId !== null && hosted[sessionId]?.running === true;
@@ -405,7 +412,7 @@ export function ChatLayer(props: {
       alive = false;
     };
     // `infoTarget` is rebuilt at each render; its key says when it changed.
-  }, [open, selection.kind, infoKey, runsHere]);
+  }, [open, selection.kind, infoKey, runsHere, language]);
 
   // The open list's rows, for what was typed, after a pause in the typing.
   const listTarget = composerTarget ?? infoTarget;
@@ -618,7 +625,7 @@ export function ChatLayer(props: {
     const next: LaunchedRequest = {
       text: request,
       workspaceId,
-      workspaceName: workspace?.name ?? (noWorkspace ? "Sans workspace" : ""),
+      workspaceName: workspace?.name ?? (noWorkspace ? t("Sans workspace") : ""),
       folder: folder ?? null,
       editorName,
       at: Date.now(),
@@ -634,7 +641,7 @@ export function ChatLayer(props: {
     try {
       if (workspaceId === null) await api.launchWithoutWorkspace(request);
       else await api.launch(workspaceId, request, suggestedId);
-      onToast(`${editorName} s’ouvre avec la demande pré-remplie, prête à être envoyée.`);
+      onToast(t("{0} s’ouvre avec la demande pré-remplie, prête à être envoyée.", editorName));
     } catch (error) {
       // The editor did not open (the toast says why): the request goes back to the composer.
       setLaunched(null);
@@ -757,7 +764,7 @@ export function ChatLayer(props: {
   const interruptHosted = (id: string) => hostedAction(id, () => api.interruptHosted(id));
   const stopHosted = (id: string) => hostedAction(id, () => api.stopHosted(id));
   const answerHosted = (id: string, dialog: TerminalDialogView, index: number) =>
-    hostedAction(id, () => api.answerHostedDialog(id, dialog.kind, index));
+    hostedAction(id, () => api.answerHostedDialog(id, dialog.id, index));
 
   /**
    * ↩ or the send button. While dictating, the words heard are not in the draft yet: it stops the
@@ -792,10 +799,18 @@ export function ChatLayer(props: {
   };
 
   const session = sessionId === null ? undefined : state.snapshot.sessions.find((s) => s.sessionId === sessionId);
-  const opensIn = session?.opensIn ?? "l’éditeur";
+  const opensIn = session?.opensIn ?? t("l’éditeur");
+  // « En cours » of the STATUS.md sections this session writes (the core chooses).
+  const taskWorkspace =
+    selected?.workspaceId == null ? null : (state.workspaces.find((w) => w.id === selected.workspaceId) ?? null);
+  const tasks = useSessionTasks(taskWorkspace, selected?.sessionId ?? null, selected?.folder ?? null);
   /** What the conversation on screen waits for: answered in the chat, as in Claude Code. */
   const requests = useMemo(
-    () => (sessionId === null ? [] : state.snapshot.pending.filter((r) => r.sessionId === sessionId)),
+    // Its terminal's screen shows on its own card, read with the session (`hosted`), at once.
+    () =>
+      sessionId === null
+        ? []
+        : state.snapshot.pending.filter((r) => r.sessionId === sessionId && r.kind !== "terminal"),
     [state.snapshot.pending, sessionId],
   );
   const onRequest = (request: RequestView, action: RequestAction) => {
@@ -812,7 +827,7 @@ export function ChatLayer(props: {
   const lastMessageId = shownMessages.length > 0 ? shownMessages[shownMessages.length - 1].id : "";
   const replyKey =
     open && runsHere && sessionId !== null && messages?.sessionId === sessionId && selected?.sessionId === sessionId
-      ? `${sessionId}|${lastMessageId}|${selected.state}`
+      ? `${sessionId}|${lastMessageId}|${selected.state}|${language}`
       : null;
   useEffect(() => {
     if (!replyKey || sessionId === null) return undefined;
@@ -827,7 +842,7 @@ export function ChatLayer(props: {
     return () => {
       alive = false;
     };
-    // The key holds the session, its last message and its state.
+    // The key holds the session, its last message, its state and the language (« Vas-y »).
   }, [replyKey]);
   const replySuggestion =
     sessionId !== null &&
@@ -845,12 +860,41 @@ export function ChatLayer(props: {
     if (!selected || selected.sessionId !== sessionId || !selected.launchedInMirador || selected.inEditor) return null;
     return view ? hostedState(view, false, busy) : stoppedHostedState(opensIn, busy);
   })();
-  const resumeHosted = (id: string) =>
-    hostedAction(
-      id,
-      () => api.resumeHostedInEditor(id),
-      `${hosted[id]?.editorName ?? session?.opensIn ?? "L’éditeur"} s’ouvre sur la conversation.`,
-    );
+  const resumeHosted = (id: string) => {
+    const editorName = hosted[id]?.editorName ?? session?.opensIn ?? t("L’éditeur");
+    const resume = () =>
+      hostedAction(id, () => api.resumeHostedInEditor(id), t("{0} s’ouvre sur la conversation.", editorName));
+    // Stopping it here ends Claude's turn: asked first while it works (the Mac's alert).
+    if (hosted[id]?.running && selected?.sessionId === id && selected.state === "running") {
+      props.onConfirm({
+        title: t("Reprendre dans {0} maintenant ?", editorName),
+        message: t(
+          "Claude travaille encore : arrêter la session dans Mirador interrompt son tour. La conversation reprend ensuite dans {0}.",
+          editorName,
+        ),
+        action: t("Interrompre et reprendre"),
+        destructive: true,
+        run: resume,
+      });
+    } else {
+      resume();
+    }
+  };
+  /** « Continuer dans Mirador » : the editor's tab stops, the conversation goes on here. */
+  const continueInMirador = (id: string) => {
+    const editorName = session?.opensIn ?? t("l’éditeur");
+    props.onConfirm({
+      title: t("Continuer dans Mirador ?"),
+      message: t(
+        "Claude Code s’arrête dans l’onglet de {0} et reprend la même conversation ici, où elle se suit et se poursuit. « Reprendre dans {1} » la lui rend. Elle s’arrête quand Mirador quitte.",
+        editorName,
+        editorName,
+      ),
+      action: t("Continuer dans Mirador"),
+      destructive: false,
+      run: () => hostedAction(id, () => api.continueInMirador(id), t("La conversation continue dans Mirador.")),
+    });
+  };
 
   /** The dictation, for the composer of `key`: the caret only for its own draft. */
   const dictationFor = (key: string) => ({
@@ -890,8 +934,8 @@ export function ChatLayer(props: {
             onText={(value) => typeDraft(id, value)}
             placeholder={
               dialog
-                ? "Claude Code attend d’abord un choix, ci-dessus"
-                : "Message à Claude, @ pour un fichier, / pour une commande"
+                ? t("Claude Code attend d’abord un choix, ci-dessus")
+                : t("Message à Claude, @ pour un fichier, / pour une commande")
             }
             suggestion={dialog ? null : replySuggestion}
             focusRequest={focusRequest}
@@ -903,7 +947,7 @@ export function ChatLayer(props: {
             dictation={dictationFor(id)}
             send={
               <ChatSendButton
-                help="Écrire dans la session lancée dans Mirador (↩)"
+                help={t("Écrire dans la session lancée dans Mirador (↩)")}
                 enabled={hasContent && !dialog}
                 sending={now.sending}
                 onClick={submit}
@@ -943,7 +987,7 @@ export function ChatLayer(props: {
               <ChatComposerCard
                 text={newDraft}
                 onText={(text) => typeDraft(NEW_DRAFT, text)}
-                placeholder="Que doit faire Claude ? @ pour un fichier, / pour une commande"
+                placeholder={t("Que doit faire Claude ? @ pour un fichier, / pour une commande")}
                 focusRequest={focusRequest}
                 editable={!launching}
                 tools={tools}
@@ -954,17 +998,24 @@ export function ChatLayer(props: {
                 send={
                   inMirador ? (
                     <ChatSendButton
-                      title="Lancer dans Mirador"
+                      title={t("Lancer dans Mirador")}
                       opensElsewhere={false}
-                      help={`Claude Code démarre dans ${noWorkspace ? (scratch?.scratchFolder ?? "le dossier libre") : "ce projet"}, sans éditeur, la demande pour premier message (↩)`}
+                      help={t(
+                        "Claude Code démarre dans {0}, sans éditeur, la demande pour premier message (↩)",
+                        noWorkspace ? (scratch?.scratchFolder ?? t("le dossier libre")) : t("ce projet"),
+                      )}
                       enabled={canLaunch}
                       sending={launching}
                       onClick={submit}
                     />
                   ) : (
                     <ChatSendButton
-                      title={`Lancer dans ${launchEditor}`}
-                      help={`${launchEditor} s’ouvre dans ${noWorkspace ? (scratch?.scratchFolder ?? "le dossier libre") : "ce projet"}, avec la demande pré-remplie (↩)`}
+                      title={t("Lancer dans {0}", launchEditor)}
+                      help={t(
+                        "{0} s’ouvre dans {1}, avec la demande pré-remplie (↩)",
+                        launchEditor,
+                        noWorkspace ? (scratch?.scratchFolder ?? t("le dossier libre")) : t("ce projet"),
+                      )}
                       enabled={canLaunch}
                       sending={launching}
                       onClick={submit}
@@ -1013,8 +1064,7 @@ export function ChatLayer(props: {
   // The core gave as many messages as asked: older ones may be left. Judged on the list read, so
   // it holds while the next page is being read.
   const canLoadOlder = messages !== null && shownMessages.length > 0 && shownMessages.length >= messages.limit;
-  const linksShown = linksOpen && sessionId !== null;
-  const size = panelSize(viewport.width, viewport.height, linksShown);
+  const size = panelSize(viewport.width, viewport.height);
 
   if (!open) return null;
 
@@ -1034,6 +1084,7 @@ export function ChatLayer(props: {
           usageMissing={usageMissing}
           modelLabel={sessionId === null ? null : (models[sessionId] ?? null)}
           tokens={session?.tokens ?? null}
+          tasks={tasks}
           opensIn={opensIn}
           launchEditor={launchEditor}
           canLoadOlder={canLoadOlder}
@@ -1054,6 +1105,8 @@ export function ChatLayer(props: {
           newShortcut={shortcutText(state.platform, "N")}
           onSelect={select}
           onOpenInEditor={(id) => api.openSession(id).catch((error) => onToast(errorText(error), "error"))}
+          onContinueInMirador={trialOn ? continueInMirador : undefined}
+          continuing={sessionId !== null && hostedBusy[sessionId] === true}
           onOpenIntegrations={() => {
             onClose();
             props.onOpenIntegrations();

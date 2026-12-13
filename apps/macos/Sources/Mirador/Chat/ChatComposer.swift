@@ -30,6 +30,7 @@ struct ChatComposerCard<Send: View>: View {
     @State private var height: CGFloat = ComposerTextView.lineHeight * 2
     @State private var isFocused = false
     @State private var isDropTargeted = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: 14, style: .continuous) }
 
@@ -43,8 +44,11 @@ struct ChatComposerCard<Send: View>: View {
                         ChatPopupList(popup: popup, info: tools.info) { actions.choose($0) }
                             .padding(.trailing, popup.kind == .model || popup.kind == .effort ? 40 : 0)
                             .padding(.bottom, 8)
+                            // Comes in softly; goes at once (no row clicked while it fades).
+                            .transition(.asymmetric(insertion: .opacity, removal: .identity))
                     }
                 }
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: tools.popup != nil)
                 .zIndex(1)
             card
         }
@@ -161,7 +165,7 @@ struct ChatComposerCard<Send: View>: View {
     private var toolbar: some View {
         HStack(spacing: 4) {
             ToolbarIconButton(
-                label: tools.canAttach ? "Joindre un fichier ou une image" : "Joindre : projet à choisir d’abord",
+                label: tools.canAttach ? tr("Joindre un fichier ou une image") : tr("Joindre : projet à choisir d’abord"),
                 isEnabled: tools.canAttach && isEditable,
                 action: pickFiles
             ) {
@@ -170,7 +174,7 @@ struct ChatComposerCard<Send: View>: View {
                     .foregroundStyle(Palette.ink2)
             }
             ToolbarIconButton(
-                label: tools.canAttach ? "Mentionner un fichier du projet (@)" : "Mentionner : projet à choisir d’abord",
+                label: tools.canAttach ? tr("Mentionner un fichier du projet (@)") : tr("Mentionner : projet à choisir d’abord"),
                 isOn: tools.popup?.kind == .files,
                 isEnabled: tools.canAttach && isEditable,
                 action: { toggle(.files) }
@@ -180,7 +184,7 @@ struct ChatComposerCard<Send: View>: View {
                     .foregroundStyle(Palette.ink2)
             }
             ToolbarIconButton(
-                label: "Commandes (/)",
+                label: tr("Commandes (/)"),
                 isOn: tools.popup?.kind == .commands,
                 isEnabled: isEditable,
                 action: { toggle(.commands) }
@@ -227,8 +231,8 @@ struct ChatComposerCard<Send: View>: View {
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = true
-        panel.prompt = "Joindre"
-        panel.message = "Fichiers et images à joindre au message"
+        panel.prompt = tr("Joindre")
+        panel.message = tr("Fichiers et images à joindre au message")
         let attach = actions.attach
         if let window = NSApp.keyWindow {
             panel.beginSheetModal(for: window) { response in
@@ -355,7 +359,7 @@ struct ChatSendButton: View {
         .disabled(!isEnabled || isSending)
         .onHover { isHovered = $0 }
         .help(help)
-        .accessibilityLabel(isSending ? "Envoi en cours" : (title ?? "Envoyer"))
+        .accessibilityLabel(isSending ? tr("Envoi en cours") : (title ?? tr("Envoyer")))
     }
 }
 
@@ -382,7 +386,7 @@ struct ComposerTextView: NSViewRepresentable {
     var isPopupOpen = false
     /// Written in the empty field by Tab (« Réponse proposée »).
     var suggestion: String? = nil
-    var accessibilityLabel = "Message à Claude"
+    var accessibilityLabel = tr("Message à Claude")
     let onSubmit: () -> Void
     let onEscape: () -> Void
     var onToken: (ComposerToken?, Bool) -> Void = { _, _ in }
@@ -721,6 +725,17 @@ final class ComposerNSTextView: NSTextView {
         return super.readablePasteboardTypes + [.fileURL, .png, .tiff]
     }
 
+    /// Takes the keyboard focus as soon as it is in a window, once: a field opened by a click.
+    var focusesOnAppear = false
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard focusesOnAppear, window != nil else { return }
+        focusesOnAppear = false
+        // SwiftUI is still laying the window out.
+        DispatchQueue.main.async { [weak self] in self?.window?.makeFirstResponder(self) }
+    }
+
     override func becomeFirstResponder() -> Bool {
         let accepted = super.becomeFirstResponder()
         if accepted { onFocusChange?(true) }
@@ -825,7 +840,7 @@ struct ChatProjectRow: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: Theme.Space.s2) {
             HStack(spacing: 6) {
-                Text("Projet")
+                Text(tr("Projet"))
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(Palette.ink2)
                 if pick.isSearching {
@@ -840,13 +855,13 @@ struct ChatProjectRow: View {
                     Button(choice.name) { onPick(choice.id) }
                         .buttonStyle(ChipButtonStyle(isOn: choice.id == pick.selected))
                         .help(choice.client ?? choice.name)
-                        .accessibilityHint(choice.id == pick.selected ? "Projet de la demande" : "Choisir ce projet")
+                        .accessibilityHint(choice.id == pick.selected ? tr("Projet de la demande") : tr("Choisir ce projet"))
                 }
                 otherProject
-                Button("Sans workspace") { onPickNoWorkspace() }
+                Button(tr("Sans workspace")) { onPickNoWorkspace() }
                     .buttonStyle(ChipButtonStyle(isOn: pick.isNoWorkspace))
                     .help(noWorkspaceHelp)
-                    .accessibilityHint(pick.isNoWorkspace ? "Dossier de la demande" : "Lancer hors de tout workspace")
+                    .accessibilityHint(pick.isNoWorkspace ? tr("Dossier de la demande") : tr("Lancer hors de tout workspace"))
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
@@ -857,7 +872,7 @@ struct ChatProjectRow: View {
                 .fixedSize()
         }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Projet de la demande")
+        .accessibilityLabel(tr("Projet de la demande"))
     }
 
     /// Any shown workspace, for when the suggestion misses it.
@@ -866,7 +881,7 @@ struct ChatProjectRow: View {
         let others = pick.all.filter { choice in !pick.choices.contains { $0.id == choice.id } }
         if !others.isEmpty {
             if isStatic {
-                Text("Autre projet")
+                Text(tr("Autre projet"))
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(Palette.run)
                     .padding(.horizontal, 6)
@@ -883,17 +898,17 @@ struct ChatProjectRow: View {
 
     /// Where « Sans workspace » starts the session.
     private var noWorkspaceHelp: String {
-        let folder = pick.noWorkspaceFolder ?? "le dossier de Réglages › Workspaces"
-        return "Une session ponctuelle, dans \(folder), hors de tout workspace"
+        let folder = pick.noWorkspaceFolder ?? tr("le dossier de Réglages › Workspaces")
+        return tr("Une session ponctuelle, dans \(folder), hors de tout workspace")
     }
 
     private var status: String {
-        if pick.isNoWorkspace { return pick.noWorkspaceFolder.map { "dans \($0)" } ?? "choisi" }
-        if current != nil { return pick.isPicked ? "choisi" : "détecté" }
-        if pick.isSearching { return "Recherche du projet…" }
-        if !pick.hasQuery { return "Détecté à la saisie" }
-        if pick.choices.isEmpty { return "Aucun projet trouvé" }
-        return "Projet à choisir"
+        if pick.isNoWorkspace { return pick.noWorkspaceFolder.map { tr("dans \($0)") } ?? tr("choisi") }
+        if current != nil { return pick.isPicked ? tr("choisi") : tr("détecté") }
+        if pick.isSearching { return tr("Recherche du projet…") }
+        if !pick.hasQuery { return tr("Détecté à la saisie") }
+        if pick.choices.isEmpty { return tr("Aucun projet trouvé") }
+        return tr("Projet à choisir")
     }
 
     /// Orange when the user has to choose: it is their turn.

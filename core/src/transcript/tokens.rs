@@ -11,6 +11,7 @@
 //! - The answers' times are kept minute by minute ([`ActivityMinute`]): when Claude worked, when
 //!   a turn ended, and the tokens of each minute, for the day's timeline (`crate::timeline`).
 
+use crate::currency;
 use crate::pricing::{self, AnswerUsage, Cost};
 use serde::Deserialize;
 use std::collections::{BTreeMap, HashMap};
@@ -96,6 +97,8 @@ pub struct ActivityMinute {
     pub cost: f64,
     /// An answer of a model Mirador cannot price.
     pub unpriced: bool,
+    /// The answers finished in it (API calls), subagents' included.
+    pub answers: u32,
     /// The main conversation's last line in this minute: when, and whether it ended the turn
     /// (`end_turn`); `None` when only subagents wrote, or the line does not tell.
     pub main_last: Option<i64>,
@@ -124,6 +127,7 @@ impl ActivityMinute {
 
     fn tokens(&mut self, answer: &Answer) {
         self.tokens += answer.count.total();
+        self.answers += answer.count.answers;
         match &answer.cost {
             Some(cost) => self.cost += cost.total(),
             None => self.unpriced = true,
@@ -137,6 +141,7 @@ impl ActivityMinute {
         self.tokens += other.tokens;
         self.cost += other.cost;
         self.unpriced |= other.unpriced;
+        self.answers += other.answers;
         if let Some(at) = other.main_last {
             if self.main_last.is_none_or(|last| at >= last) {
                 self.main_last = Some(at);
@@ -175,7 +180,7 @@ impl SessionTokens {
 
     /// « ≈ 31,20 $ », « ≈ 31,20 $ + ? » when a model's prices are unknown.
     pub fn cost_short(&self) -> String {
-        let total = pricing::dollars(self.cost().total());
+        let total = currency::words(self.cost().total());
         if self.by_model.iter().any(|m| m.cost.is_none()) {
             format!("≈ {total} + ?")
         } else {
@@ -193,11 +198,14 @@ impl SessionTokens {
     /// « ≈ 412,30 $ au tarif de l'API ».
     pub fn cost_label(&self) -> String {
         let unknown = self.by_model.iter().any(|m| m.cost.is_none());
-        let total = pricing::dollars(self.cost().total());
+        let total = currency::words(self.cost().total());
         if unknown {
-            format!("≈ {total} au tarif de l'API (hors modèles au tarif inconnu)")
+            tr!(
+                "≈ {0} au tarif de l'API (hors modèles au tarif inconnu)",
+                total
+            )
         } else {
-            format!("≈ {total} au tarif de l'API")
+            tr!("≈ {0} au tarif de l'API", total)
         }
     }
 
@@ -211,14 +219,18 @@ impl SessionTokens {
             let u = &model.used;
             searches += u.web_searches;
             let kinds: [(&str, u64, Option<f64>); 4] = [
-                ("cache lu", u.cache_read, model.cost.map(|c| c.cache_read)),
                 (
-                    "cache écrit",
+                    tr!("cache lu"),
+                    u.cache_read,
+                    model.cost.map(|c| c.cache_read),
+                ),
+                (
+                    tr!("cache écrit"),
                     u.cache_write,
                     model.cost.map(|c| c.cache_write),
                 ),
-                ("produits", u.output, model.cost.map(|c| c.output)),
-                ("envoyés", u.input, model.cost.map(|c| c.input)),
+                (tr!("produits"), u.output, model.cost.map(|c| c.output)),
+                (tr!("envoyés"), u.input, model.cost.map(|c| c.input)),
             ];
             for (kind, count, cost) in kinds {
                 if count == 0 {
@@ -227,7 +239,7 @@ impl SessionTokens {
                 lines.push(CostLine {
                     label: format!("{name} · {kind}"),
                     amount: short_count(count),
-                    cost: cost.map_or_else(|| "tarif inconnu".to_string(), pricing::dollars),
+                    cost: cost.map_or_else(|| tr!("tarif inconnu").to_string(), currency::words),
                 });
             }
             if let Some(cost) = &model.cost {
@@ -236,9 +248,9 @@ impl SessionTokens {
         }
         if searches > 0 {
             lines.push(CostLine {
-                label: "Recherches web".into(),
+                label: tr!("Recherches web").into(),
                 amount: searches.to_string(),
-                cost: pricing::dollars(search_cost),
+                cost: currency::words(search_cost),
             });
         }
         lines
@@ -264,22 +276,18 @@ impl SessionTokens {
 
     /// « contexte 84 k ».
     pub fn context_label(&self) -> Option<String> {
-        self.context.map(|c| format!("contexte {}", short_count(c)))
+        self.context.map(|c| tr!("contexte {0}", short_count(c)))
     }
 
     /// « 1,1 M lus en cache · 60 k écrits en cache · 45 k produits · 2 k envoyés · 120 réponses ».
     pub fn detail(&self) -> String {
         let u = &self.used;
-        let answers = match u.answers {
-            1 => "1 réponse".to_string(),
-            n => format!("{n} réponses"),
-        };
         [
-            format!("{} lus en cache", short_count(u.cache_read)),
-            format!("{} écrits en cache", short_count(u.cache_write)),
-            format!("{} produits", short_count(u.output)),
-            format!("{} envoyés", short_count(u.input)),
-            answers,
+            tr!("{0} lus en cache", short_count(u.cache_read)),
+            tr!("{0} écrits en cache", short_count(u.cache_write)),
+            tr!("{0} produits", short_count(u.output)),
+            tr!("{0} envoyés", short_count(u.input)),
+            trn!(u.answers, "{0} réponse", "{0} réponses"),
         ]
         .join(" · ")
     }
@@ -287,29 +295,38 @@ impl SessionTokens {
 
 /// What the « équivalent API » means.
 pub fn cost_note() -> String {
-    format!(
-        "Ce que ces tokens coûteraient facturés par l'API d'Anthropic, aux tarifs publics du {}. Un abonnement Claude (Pro, Max, Ultra) ne les facture pas ainsi : il compte en quotas.",
-        pricing::PRICES_DATE
-    )
+    let meaning = tr!(
+        "Ce que ces tokens coûteraient facturés par l'API d'Anthropic, aux tarifs publics du {0}. Un abonnement Claude (Pro, Max, Ultra) ne les facture pas ainsi : il compte en quotas.",
+        crate::i18n::translate(pricing::PRICES_DATE)
+    );
+    match currency::status() {
+        Some(status) => format!("{meaning} {status}"),
+        None => meaning,
+    }
 }
 
 /// « 950 », « 84 k », « 1,2 M », « 12 M », « 1,8 Md »: three significant figures at most,
-/// French decimal comma.
+/// French decimal comma. In English "950", "84k", "1.2M", "12M", "1.8B".
 pub fn short_count(n: u64) -> String {
+    let english = crate::i18n::current() == crate::i18n::Language::En;
     let scaled = |value: f64, unit: &str| {
         let text = if value < 10.0 {
             format!("{value:.1}")
         } else {
             format!("{value:.0}")
         };
-        let text = text.strip_suffix(".0").unwrap_or(&text).replace('.', ",");
-        format!("{text}\u{a0}{unit}")
+        let text = text.strip_suffix(".0").unwrap_or(&text);
+        if english {
+            format!("{text}{unit}")
+        } else {
+            format!("{}\u{a0}{unit}", text.replace('.', ","))
+        }
     };
     match n {
         0..1_000 => n.to_string(),
         1_000..999_500 => scaled(n as f64 / 1_000.0, "k"),
         999_500..999_500_000 => scaled(n as f64 / 1_000_000.0, "M"),
-        _ => scaled(n as f64 / 1_000_000_000.0, "Md"),
+        _ => scaled(n as f64 / 1_000_000_000.0, if english { "B" } else { "Md" }),
     }
 }
 
@@ -676,6 +693,11 @@ impl TokenMeter {
         merged.into_values().collect()
     }
 
+    /// The transcript was read already (its minutes are at hand for [`TokenMeter::activity`]).
+    pub fn knows(&self, transcript: &Path) -> bool {
+        self.files.contains_key(transcript)
+    }
+
     /// Forgets the files of the transcripts not in `kept` (older than the sessions shown).
     pub fn retain(&mut self, kept: &[PathBuf]) {
         let folders: Vec<PathBuf> = kept.iter().filter_map(|t| subagents_folder(t)).collect();
@@ -851,6 +873,7 @@ mod tests {
         );
         assert_eq!(second.last, nine + 90_000);
         assert!(second.cost > 0.0 && !second.unpriced);
+        assert_eq!((first.answers, second.answers), (1, 2));
         assert!(meter.activity(&path, nine + 120_000).is_empty());
     }
 
@@ -889,6 +912,22 @@ mod tests {
             tokens.detail(),
             "1,1\u{a0}M lus en cache · 60\u{a0}k écrits en cache · 45\u{a0}k produits · 2\u{a0}k envoyés · 120 réponses"
         );
+        crate::i18n::with_language(crate::i18n::Language::En, || {
+            assert_eq!(short_count(84_312), "84k");
+            assert_eq!(short_count(1_234_567), "1.2M");
+            assert_eq!(short_count(1_775_000_000), "1.8B");
+            assert_eq!(tokens.total_label(), "1.2M tokens");
+            assert_eq!(tokens.context_label().as_deref(), Some("context 84k"));
+            assert_eq!(
+                tokens.detail(),
+                "1.1M read from cache · 60k written to cache · 45k output · 2k input · 120 answers"
+            );
+            assert_eq!(
+                tokens.cost_label(),
+                "≈ $0.00 at API prices (excluding models with unknown prices)"
+            );
+            assert!(cost_note().contains("public prices of December 7, 2026."));
+        });
     }
 }
 

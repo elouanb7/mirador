@@ -37,9 +37,13 @@ fn append(path: &Path, lines: &[String]) {
     }
 }
 
+/// Tests run side by side in one process: each needs its own pipe name under Windows.
+static NEXT_PIPE: AtomicUsize = AtomicUsize::new(0);
+
 fn start(dir: &Path) -> (ServerHandle, String, Arc<AtomicUsize>) {
     let address = if cfg!(windows) {
-        format!("mirador-transcripts-{}", std::process::id())
+        let n = NEXT_PIPE.fetch_add(1, Ordering::SeqCst);
+        format!("mirador-transcripts-{}-{n}", std::process::id())
     } else {
         dir.join("m.sock").to_string_lossy().into_owned()
     };
@@ -58,6 +62,7 @@ fn start(dir: &Path) -> (ServerHandle, String, Arc<AtomicUsize>) {
             counter.fetch_add(1, Ordering::SeqCst);
         })),
         probe_usage: false,
+        fetch_rates: false,
     })
     .unwrap();
     let handle = server.handle();

@@ -8,6 +8,7 @@ import { Icon } from "../../components/Icon";
 import { Busy, Group, Help, Row, RowText, Section } from "../../components/Layout";
 import { Toggle } from "../../components/Toggle";
 import { cx } from "../../components/cx";
+import { t } from "../../i18n";
 import { DICTATION_ENGINES_ANCHOR, DICTATION_REVIEW_SUBTITLE, DICTATION_REVIEW_TITLE } from "../SettingsSearch";
 import "../../styles/settings.css";
 
@@ -20,7 +21,7 @@ export function DictationSection(props: {
   onOpenKey: (kind: ApiKeyKind) => void;
 }) {
   const { setting, settings } = props;
-  const reviewTitle = setting?.reviewTitle ?? DICTATION_REVIEW_TITLE;
+  const reviewTitle = setting?.reviewTitle ?? t(DICTATION_REVIEW_TITLE);
   const reviewAvailable = setting?.reviewAvailable ?? true;
   const choose = (engine: DictationEngine) => {
     if (engine !== setting?.chosen) props.change({ dictationEngine: engine });
@@ -28,11 +29,11 @@ export function DictationSection(props: {
 
   return (
     <>
-      <Section title="Dictée" trailing={<span className="mi-section-aside">Le micro du chat</span>}>
+      <Section title={t("Dictée")} trailing={<span className="mi-section-aside">{t("Le micro du chat")}</span>}>
         <div
           className="mi-engine-list"
           role="radiogroup"
-          aria-label="Moteur de dictée"
+          aria-label={t("Moteur de dictée")}
           data-settings-anchor={DICTATION_ENGINES_ANCHOR}
         >
           <Group>
@@ -53,24 +54,24 @@ export function DictationSection(props: {
               <Row>
                 <div className="mi-group-sub mi-settings-note">
                   <Busy />
-                  Lecture des réglages…
+                  {t("Lecture des réglages…")}
                 </div>
               </Row>
             )}
           </Group>
         </div>
         {setting && setting.chosen === null ? (
-          <Help>Aucun moteur choisi : le micro du chat attend un moteur en ligne et sa clé.</Help>
+          <Help>{t("Aucun moteur choisi : le micro du chat attend un moteur en ligne et sa clé.")}</Help>
         ) : null}
         <Help>
-          Le texte dicté s’écrit dans le champ du chat, au curseur ; rien ne part sans ↩.{" "}
+          {t("Le texte dicté s’écrit dans le champ du chat, au curseur ; rien ne part sans ↩.")}{" "}
           {setting?.superwhisperNote ?? ""}
         </Help>
       </Section>
-      <Section title="Relecture" trailing={<span className="mi-section-aside">Après chaque dictée</span>}>
+      <Section title={t("Relecture")} trailing={<span className="mi-section-aside">{t("Après chaque dictée")}</span>}>
         <Group>
           <Row>
-            <RowText title={reviewTitle} subtitle={setting?.reviewDetail ?? DICTATION_REVIEW_SUBTITLE} />
+            <RowText title={reviewTitle} subtitle={setting?.reviewDetail ?? t(DICTATION_REVIEW_SUBTITLE)} />
             {!reviewAvailable ? <KeyButton onClick={() => props.onOpenKey("anthropic")} /> : null}
             <Toggle
               label={reviewTitle}
@@ -90,7 +91,7 @@ export function KeyButton(props: { label?: string; onClick: () => void }) {
   return (
     <Button size="sm" variant="secondary" onClick={props.onClick}>
       <Icon name="key" size={12} />
-      {props.label ?? "Enregistrer la clé"}
+      {props.label ?? t("Enregistrer la clé")}
     </Button>
   );
 }

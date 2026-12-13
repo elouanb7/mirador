@@ -1,6 +1,6 @@
 // The open notch (the mockup « Encoche »), as the floating window shows it on Windows and Linux:
-// the notch's black, the signal square and the pending count, up to « Cartes affichées »
-// requests as black strips, then « + 2 dans Mirador ». It only shows the requests: each answer
+// the notch's black (or light, « Thème de la fenêtre flottante »), Mirador's symbol in the signal color and the pending count, up to « Cartes affichées »
+// requests as strips, then « + 2 dans Mirador ». It only shows the requests: each answer
 // is a click on a strip. Those of the conversation the chat shows in the focused main window are
 // answered there: left out here, and from the count.
 //
@@ -9,9 +9,10 @@
 // picked) and the others folded to a row; a click on a row opens it and folds the other. The
 // open request, if still too tall, scrolls between its head and its actions.
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { t, tn } from "../i18n";
 import type { AppState, RequestAction, RequestView } from "../types";
 import { cx } from "./cx";
-import { Mark } from "./Mark";
+import { Mark, MarkGlyph } from "./Mark";
 import { kindLabel, RequestCard } from "./RequestCard";
 
 /** The window's margins on its screen (`FLOAT_TOP`, above and below) and the frame's bottom padding. */
@@ -19,6 +20,8 @@ const WINDOW_MARGINS = 2 * 8 + 22;
 
 export function Notch(props: {
   state: AppState;
+  /** « Thème de la fenêtre flottante », resolved. */
+  scheme: "light" | "dark";
   error: string | null;
   onAction: (request: RequestView, action: RequestAction) => void;
   onOpenApp: () => void;
@@ -61,25 +64,25 @@ export function Notch(props: {
     <div className="mi-notch-head" data-tauri-drag-region>
       <span className="mi-notch-title">
         {pending.length > 0 ? (
-          <span className="mi-notch-square" aria-hidden="true" />
+          <MarkGlyph className="mi-notch-waiting" size={12} />
         ) : (
-          <Mark size={18} reverse tone="mono" />
+          <Mark size={18} reverse={props.scheme === "dark"} tone="mono" />
         )}
         {props.state.notchPendingLabel}
       </span>
       <span className="mi-row mi-row--tight">
         <button type="button" className="mi-notch-link" onClick={props.onOpenApp}>
-          Ouvrir Mirador
+          {t("Ouvrir Mirador")}
         </button>
         <button type="button" className="mi-notch-link" onClick={props.onCollapse}>
-          Réduire
+          {t("Réduire")}
         </button>
       </span>
     </div>
   );
   const notes = (
     <>
-      {more > 0 ? <div className="mi-notch-empty">+ {more} dans Mirador</div> : null}
+      {more > 0 ? <div className="mi-notch-empty">{t("+ {0} dans Mirador", more)}</div> : null}
       {props.error ? <div className="mi-notch-empty mi-notch-error">{props.error}</div> : null}
     </>
   );
@@ -100,7 +103,7 @@ export function Notch(props: {
         className={cx("mi-notch-open", queued && "is-queued")}
         style={queued ? { maxHeight: room } : undefined}
         role="dialog"
-        aria-label="Demandes Mirador"
+        aria-label={t("Demandes Mirador")}
       >
         {head}
         {props.state.startError ? <div className="mi-notch-empty">{props.state.startError}</div> : null}
@@ -146,7 +149,7 @@ function QueueRow(props: { request: RequestView; onOpen: () => void }) {
       type="button"
       className="mi-queue-row"
       aria-label={`${kind}, ${request.label}, ${request.receivedLabel}`}
-      title="Afficher cette demande"
+      title={t("Afficher cette demande")}
       onClick={props.onOpen}
     >
       <span className="mi-queue-row-tab">{request.callsign || request.project.toUpperCase()}</span>
@@ -169,10 +172,6 @@ function QueueRow(props: { request: RequestView; onOpen: () => void }) {
 
 function emptyText(running: number): string {
   const sessions =
-    running === 0
-      ? "Aucune session en cours."
-      : running === 1
-        ? "1 session en cours."
-        : `${running} sessions en cours.`;
-  return `Aucune demande en attente. ${sessions}`;
+    running === 0 ? t("Aucune session en cours.") : tn(running, "{0} session en cours.", "{0} sessions en cours.");
+  return t("Aucune demande en attente. {0}", sessions);
 }

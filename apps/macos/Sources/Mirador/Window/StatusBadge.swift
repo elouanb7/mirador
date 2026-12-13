@@ -6,7 +6,7 @@ import SwiftUI
 /// waits for the user; a deliberate exception to the charter's monochrome logo), « En cours » a
 /// ring with one gap in the accent, « À relire » a check, « Au repos » a dash, « Erreur » a
 /// triangle. Always next to its word in lists: the color never speaks alone. Nothing moves: the
-/// notch's pulsing dot is `PulsingDot`.
+/// notch's pulsing symbol is `PulsingMark`.
 struct StateGlyph: View {
     let state: SessionState
     /// Point size of the text it goes with.
@@ -20,7 +20,10 @@ struct StateGlyph: View {
     }
 
     /// The glyph's box: 12 pt next to 11 pt text.
-    private var box: CGFloat { (size * 1.1).rounded() }
+    private var box: CGFloat { Self.box(for: size) }
+
+    /// The width the glyph takes next to text of `size`: what sits under its word starts after it.
+    static func box(for size: CGFloat) -> CGFloat { (size * 1.1).rounded() }
 
     var body: some View {
         Group {
@@ -125,6 +128,6 @@ struct SignalCount: View {
             .font(.system(size: 12, weight: .medium, design: .monospaced))
             .foregroundStyle(ink ? Palette.ink : Palette.signalText)
             .fixedSize()
-            .accessibilityLabel(count == 1 ? "1 demande" : "\(count) demandes")
+            .accessibilityLabel(tr(count, one: "\(count) demande", other: "\(count) demandes"))
     }
 }

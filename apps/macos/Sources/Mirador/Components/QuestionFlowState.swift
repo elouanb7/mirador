@@ -49,7 +49,7 @@ struct QuestionFlowState {
     /// The words of a question's tab: its short title, else « Question 2 ».
     func title(of position: Int) -> String {
         if let header = questions[position].header, !header.isEmpty { return header }
-        return "Question \(position + 1)"
+        return tr("Question \(position + 1)")
     }
 
     /// What the current question shows: what was ticked or typed, else its recorded answer.

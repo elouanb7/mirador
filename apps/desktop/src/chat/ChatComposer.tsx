@@ -18,6 +18,7 @@ import { MenuButton } from "../components/Menu";
 import { DictationButton, DictationStatus, type DictationControl } from "./ChatDictation";
 import { ImageChip } from "./ChatImages";
 import { KeyCap } from "../components/Tower";
+import { t } from "../i18n";
 import type { ChatAttachment, ChatPopup, PopupKind } from "./model";
 import type { ProjectPick } from "./useProjectSuggestion";
 
@@ -330,7 +331,7 @@ export function ChatComposerCard(props: {
         </div>
         <div className="mi-chat-toolbar">
           <ToolbarIcon
-            label={tools.canAttach ? "Joindre un fichier ou une image" : "Joindre : projet à choisir d’abord"}
+            label={tools.canAttach ? t("Joindre un fichier ou une image") : t("Joindre : projet à choisir d’abord")}
             enabled={canAttach}
             onClick={() => picker.current?.click()}
           >
@@ -345,7 +346,9 @@ export function ChatComposerCard(props: {
             </svg>
           </ToolbarIcon>
           <ToolbarIcon
-            label={tools.canAttach ? "Mentionner un fichier du projet (@)" : "Mentionner : projet à choisir d’abord"}
+            label={
+              tools.canAttach ? t("Mentionner un fichier du projet (@)") : t("Mentionner : projet à choisir d’abord")
+            }
             enabled={canAttach}
             on={tools.popup?.kind === "files"}
             onClick={() => toggle("files")}
@@ -353,7 +356,7 @@ export function ChatComposerCard(props: {
             @
           </ToolbarIcon>
           <ToolbarIcon
-            label="Commandes (/)"
+            label={t("Commandes (/)")}
             enabled={props.editable}
             on={tools.popup?.kind === "commands"}
             className="is-mono"
@@ -383,7 +386,7 @@ export function ChatComposerCard(props: {
           {tools.info ? (
             <>
               <ToolbarMenu
-                title={tools.info.currentModel ?? "Modèle"}
+                title={tools.info.currentModel ?? t("Modèle")}
                 help={tools.info.modelAndEffortHelp}
                 on={tools.popup?.kind === "model"}
                 onClick={() => toggle("model")}
@@ -418,7 +421,7 @@ function pastedFiles(clipboard: DataTransfer): File[] {
 /** « Effort élevé », or « Effort ». */
 function effortTitle(info: ComposerInfoView): string {
   const effort = info.efforts.find((e) => e.level === info.currentEffort);
-  return effort ? `Effort ${effort.label.toLowerCase()}` : "Effort";
+  return effort ? t("Effort {0}", effort.label.toLowerCase()) : t("Effort");
 }
 
 /** A square button of the toolbar: transparent, `fill` when hovered or when its list is open. */
@@ -478,7 +481,7 @@ function ReplySuggestion(props: { id: string; text: string }) {
   return (
     <div className="mi-chat-suggestion" id={props.id}>
       <span className="mi-chat-suggestion-text">{props.text}</span>
-      <KeyCap text="Tab" label="Tab l’écrit dans le champ" />
+      <KeyCap text="Tab" label={t("Tab l’écrit dans le champ")} />
     </div>
   );
 }
@@ -499,7 +502,7 @@ export function ChatSendButton(props: {
       className={cx("mi-chat-send", live && "is-live", props.title && "has-title")}
       disabled={!props.enabled || props.sending}
       title={props.help}
-      aria-label={props.sending ? "Envoi en cours" : (props.title ?? "Envoyer")}
+      aria-label={props.sending ? t("Envoi en cours") : (props.title ?? t("Envoyer"))}
       onMouseDown={(event) => event.preventDefault()}
       onClick={props.onClick}
     >
@@ -536,7 +539,9 @@ function AttachmentChip(props: { attachment: ChatAttachment; onRemove: () => voi
       className="mi-chat-chip"
       title={attachment.kind === "image" ? undefined : attachment.path}
       aria-label={
-        attachment.kind === "mention" ? `Fichier mentionné : ${attachment.name}` : `Fichier joint : ${attachment.name}`
+        attachment.kind === "mention"
+          ? t("Fichier mentionné : {0}", attachment.name)
+          : t("Fichier joint : {0}", attachment.name)
       }
     >
       {attachment.kind === "image" ? (
@@ -564,8 +569,8 @@ function AttachmentChip(props: { attachment: ChatAttachment; onRemove: () => voi
       <button
         type="button"
         className="mi-chat-chip-remove"
-        title={`Retirer ${attachment.name}`}
-        aria-label={`Retirer ${attachment.name}`}
+        title={t("Retirer {0}", attachment.name)}
+        aria-label={t("Retirer {0}", attachment.name)}
         onMouseDown={(event) => event.preventDefault()}
         onClick={props.onRemove}
       >
@@ -584,12 +589,12 @@ function ChatPopupList(props: { popup: ChatPopup; info: ComposerInfoView | null;
   const { popup, info } = props;
   const title =
     popup.kind === "files"
-      ? "Fichiers du projet"
+      ? t("Fichiers du projet")
       : popup.kind === "commands"
-        ? "Commandes"
+        ? t("Commandes")
         : popup.kind === "model"
-          ? "Modèle"
-          : "Effort";
+          ? t("Modèle")
+          : t("Effort");
   return (
     <div className={cx("mi-chat-popup", `is-${popup.kind}`)} role="listbox" aria-label={title}>
       {popup.kind === "files" ? (
@@ -598,8 +603,8 @@ function ChatPopupList(props: { popup: ChatPopup; info: ComposerInfoView | null;
             text={
               popup.hasLoaded
                 ? popup.query === ""
-                  ? "Aucun fichier dans le projet"
-                  : `Aucun fichier pour « ${popup.query} »`
+                  ? t("Aucun fichier dans le projet")
+                  : t("Aucun fichier pour « {0} »", popup.query)
                 : null
             }
           />
@@ -633,7 +638,7 @@ function ChatPopupList(props: { popup: ChatPopup; info: ComposerInfoView | null;
         )
       ) : popup.kind === "commands" ? (
         popup.commands.length === 0 ? (
-          <EmptyRow text={popup.hasLoaded ? `Aucune commande pour « /${popup.query} »` : null} />
+          <EmptyRow text={popup.hasLoaded ? t("Aucune commande pour « /{0} »", popup.query) : null} />
         ) : (
           visible(popup.commands, popup.selected).map(([index, command]) => {
             const available = command.unavailable === null;
@@ -647,7 +652,7 @@ function ChatPopupList(props: { popup: ChatPopup; info: ComposerInfoView | null;
               >
                 <span className="mi-chat-popup-command">{command.name}</span>
                 <span className="mi-chat-popup-detail">{command.detail}</span>
-                {available ? null : <span className="mi-chat-popup-aside">dans l’éditeur</span>}
+                {available ? null : <span className="mi-chat-popup-aside">{t("dans l’éditeur")}</span>}
               </PopupRow>
             );
           })
@@ -766,7 +771,7 @@ function EmptyRow(props: { text: string | null }) {
       {props.text ?? (
         <>
           <Busy />
-          Lecture…
+          {t("Lecture…")}
         </>
       )}
     </div>
@@ -793,25 +798,25 @@ export function ChatProjectRow(props: {
   const current = pick.choices.find((c) => c.id === pick.selected) ?? null;
   const status = props.noWorkspace
     ? props.noWorkspaceFolder
-      ? `dans ${props.noWorkspaceFolder}`
-      : "choisi"
+      ? t("dans {0}", props.noWorkspaceFolder)
+      : t("choisi")
     : current
       ? pick.isPicked
-        ? "choisi"
-        : "détecté"
+        ? t("choisi")
+        : t("détecté")
       : pick.isSearching
-        ? "Recherche du projet…"
+        ? t("Recherche du projet…")
         : !pick.hasQuery
-          ? "Détecté à la saisie"
+          ? t("Détecté à la saisie")
           : pick.choices.length === 0
-            ? "Aucun projet trouvé"
-            : "Projet à choisir";
+            ? t("Aucun projet trouvé")
+            : t("Projet à choisir");
   // Orange when the user has to choose: it is their turn.
   const turn = !props.noWorkspace && current === null && pick.hasQuery && !pick.isSearching && pick.choices.length > 0;
   return (
-    <div className="mi-chat-project" role="group" aria-label="Projet de la demande">
+    <div className="mi-chat-project" role="group" aria-label={t("Projet de la demande")}>
       <span className="mi-chat-project-label">
-        Projet
+        {t("Projet")}
         {pick.isSearching ? <Busy /> : null}
       </span>
       <span className="mi-chat-project-choices">
@@ -838,7 +843,7 @@ export function ChatProjectRow(props: {
                 aria-expanded={open}
                 onClick={toggle}
               >
-                Autre projet
+                {t("Autre projet")}
                 <svg width="8" height="8" viewBox="0 0 16 16" fill="none" aria-hidden="true">
                   <path
                     d="M3.5 6 8 10.5 12.5 6"
@@ -856,11 +861,14 @@ export function ChatProjectRow(props: {
           type="button"
           className={cx("mi-chat-project-chip", props.noWorkspace && "is-on")}
           aria-pressed={props.noWorkspace}
-          title={`Une session ponctuelle, dans ${props.noWorkspaceFolder ?? "le dossier de Réglages › Workspaces"}, hors de tout workspace`}
+          title={t(
+            "Une session ponctuelle, dans {0}, hors de tout workspace",
+            props.noWorkspaceFolder ?? t("le dossier de Réglages › Workspaces"),
+          )}
           onMouseDown={(event) => event.preventDefault()}
           onClick={props.onPickNoWorkspace}
         >
-          Sans workspace
+          {t("Sans workspace")}
         </button>
       </span>
       <span className={cx("mi-chat-project-status", turn && "is-turn")}>{status}</span>

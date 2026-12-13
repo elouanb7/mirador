@@ -1,12 +1,23 @@
 import Foundation
 import MiradorCore
+import WebKit
 
-/// Réglages › Clés API, Choix du projet and Dictée on the real app: what `SettingsModel` asks, answered
-/// by the core (`ffi/src/keys.rs`). Saving a key waits on its service (network) and the keychain
+/// Réglages › Clés API, Choix du projet, Dictée and Stockage on the real app: what `SettingsModel`
+/// asks, answered by the core (`ffi/src/keys.rs`, `ffi/src/storage.rs`). Saving a key waits on its service (network) and the keychain
 /// may ask the user first: those calls run off the main thread.
 extension AppModel {
     /// Linear's connection, for Intégrations: the core's last reading.
     var linearConnection: LinearKeyStatus? { linear.keyStatus }
+
+    var linearConnections: [LinearConnectionView] { linear.connections }
+
+    func removeLinearKey(_ id: String) async -> String? {
+        guard let core else { return nil }
+        let result = await Task.detached { Result { try core.removeLinearKey(id: id) } }.value
+        refresh()
+        if case .failure(let error) = result { return coreErrorMessage(error) }
+        return nil
+    }
 
     /// No network, no keychain on the core's side (it read the keys in the background once);
     /// off the main thread all the same.
@@ -21,7 +32,7 @@ extension AppModel {
     }
 
     func saveApiKey(_ kind: ApiKeyKind, key: String) async -> String? {
-        guard let core else { return "Le cœur de Mirador n’a pas démarré." }
+        guard let core else { return tr("Le cœur de Mirador n’a pas démarré.") }
         let result = await Task.detached { Result { try core.saveApiKey(kind: kind, key: key) } }.value
         refresh()
         switch result {
@@ -62,6 +73,49 @@ extension AppModel {
         guard let core else { return nil }
         return await Task.detached { core.dictationSetting() }.value
     }
+
+    /// Réglages › Stockage: the core walks Mirador's folders, WebKit's cache and Claude Code's
+    /// conversations (gigabytes), off the main thread.
+    func storageReport() async -> StorageReport? {
+        guard let core else { return nil }
+        let cacheDir = Self.webCacheFolder?.path
+        return await Task.detached { core.storageReport(cacheDir: cacheDir) }.value
+    }
+
+    /// « Vider » : the core empties the pasted images; WebKit empties its own cache (it owns
+    /// those files: never deleted by hand).
+    func clearStorage(_ kind: StorageKind) async -> String? {
+        switch kind {
+        case .chatImages:
+            guard let core else { return tr("Le cœur de Mirador n’a pas démarré.") }
+            let result = await Task.detached { Result { try core.clearChatImages() } }.value
+            if case .failure(let error) = result { return coreErrorMessage(error) }
+            return nil
+        case .cache:
+            await WKWebsiteDataStore.default().removeData(ofTypes: Self.webCacheTypes, modifiedSince: .distantPast)
+            return nil
+        case .history, .claudeConversations:
+            return nil
+        }
+    }
+
+    /// Where WebKit keeps the web views' cache (Linear's page): `Caches/<bundle id>` of the
+    /// user's Library. nil outside the app bundle (no identifier, no cache row).
+    static var webCacheFolder: URL? {
+        guard let id = Bundle.main.bundleIdentifier,
+              let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+        else { return nil }
+        return caches.appendingPathComponent(id, isDirectory: true)
+    }
+
+    /// The cache only: cookies and local storage stay, so Linear stays signed in (« Effacer la
+    /// connexion », on the Linear page, removes those).
+    static let webCacheTypes: Set<String> = [
+        WKWebsiteDataTypeDiskCache,
+        WKWebsiteDataTypeMemoryCache,
+        WKWebsiteDataTypeFetchCache,
+        WKWebsiteDataTypeOfflineWebApplicationCache,
+    ]
 
     func setPickerStep(_ step: PickerStepKind, enabled: Bool) {
         guard var next = settings else { return }

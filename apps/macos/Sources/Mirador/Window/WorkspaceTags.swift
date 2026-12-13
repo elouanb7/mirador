@@ -1,78 +1,70 @@
-import AppKit
 import MiradorCore
 import SwiftUI
 
-/// The tags of a workspace: the user's own categories (« Freelance », « Perso »). The menus
-/// tick the tags in use; « Nouveau tag… » asks for a name.
+/// The tags of a workspace in its menus: the user's own categories (« Freelance », « Perso »),
+/// ticked when in use, then « Gérer les tags… », which opens the tag picker (TagPicker.swift).
 struct WorkspaceTagItems: View {
     let workspace: WorkspaceView
     let actions: WorkspaceActions
+    /// « Gérer les tags… » : the picker, where the menu came from.
+    let onManage: () -> Void
 
     var body: some View {
-        let offered = WorkspaceTags.merged(actions.allTags, workspace.tags)
+        let offered = WorkspaceTags.merged(actions.tags.map(\.name), workspace.tags)
+        let isFull = WorkspaceTags.isFull(workspace.tags)
         ForEach(offered, id: \.self) { tag in
+            let isOn = WorkspaceTags.contains(workspace.tags, tag)
             Toggle(tag, isOn: Binding(
-                get: { WorkspaceTags.contains(workspace.tags, tag) },
+                get: { isOn },
                 set: { isOn in
                     actions.setTags(workspace.id, isOn
                         ? workspace.tags + [tag]
                         : workspace.tags.filter { !WorkspaceTags.same($0, tag) })
                 }
             ))
+            .disabled(isFull && !isOn)
         }
         if !offered.isEmpty {
             Divider()
         }
-        Button("Nouveau tag…") {
-            // After the menu has closed: a modal from inside it would block its tracking.
-            DispatchQueue.main.async {
-                if let tag = WorkspaceTags.ask(for: workspace.name) {
-                    actions.setTags(workspace.id, workspace.tags + [tag])
-                }
-            }
+        Button(tr("Gérer les tags…")) {
+            // After the menu has closed: a bubble shown from inside it would not stay.
+            DispatchQueue.main.async { onManage() }
         }
     }
 }
 
-/// Small capsules with the workspace's tags (cards, page header).
-struct TagChips: View {
-    let tags: [String]
-    /// « × » on each chip, on the workspace page.
-    var onRemove: ((String) -> Void)?
+/// One of the workspace's tags in a small capsule (its page), with its « × » when it can be taken
+/// off.
+struct TagChip: View {
+    let tag: String
+    var onRemove: (() -> Void)?
 
     var body: some View {
-        HStack(spacing: 4) {
-            ForEach(tags, id: \.self) { tag in
-                HStack(spacing: 3) {
-                    Text(tag)
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(Palette.ink2)
-                        .lineLimit(1)
-                    if let onRemove {
-                        Button {
-                            onRemove(tag)
-                        } label: {
-                            Image(systemName: "xmark")
-                                .font(.system(size: 8, weight: .bold))
-                                .foregroundStyle(Palette.ink3)
-                        }
-                        .buttonStyle(.plain)
-                        .help("Retirer le tag")
-                        .accessibilityLabel("Retirer \(tag)")
-                    }
+        HStack(spacing: 3) {
+            Text(tag)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(Palette.ink2)
+                .lineLimit(1)
+            if let onRemove {
+                Button(action: onRemove) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 8, weight: .bold))
+                        .foregroundStyle(Palette.ink3)
                 }
-                .padding(.horizontal, 7)
-                .frame(height: 18)
-                .background(Capsule().strokeBorder(Palette.line, lineWidth: 1))
+                .buttonStyle(.plain)
+                .help(tr("Retirer le tag"))
+                .accessibilityLabel(tr("Retirer \(tag)"))
             }
         }
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("Tags : \(tags.joined(separator: ", "))")
+        .padding(.horizontal, 7)
+        .frame(height: 18)
+        .background(Capsule().strokeBorder(Palette.line, lineWidth: 1))
+        .fixedSize()
     }
 }
 
-/// Comparing and asking for tags. The core keeps one spelling per tag; here only what the
-/// menus need.
+/// Comparing tags. The core keeps one spelling per tag; here only what the menus need.
 @MainActor
 enum WorkspaceTags {
     /// Case and accents aside, as the core compares them.
@@ -98,20 +90,9 @@ enum WorkspaceTags {
             .trimmingCharacters(in: .whitespaces)
     }
 
-    /// « Nouveau tag » : a small dialog; nil when cancelled or empty.
-    static func ask(for workspaceName: String) -> String? {
-        let alert = NSAlert()
-        alert.messageText = "Nouveau tag"
-        alert.informativeText = "Pour « \(workspaceName) ». Par exemple « Freelance », « Perso », « Maison »."
-        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
-        field.placeholderString = "Nom du tag"
-        alert.accessoryView = field
-        alert.addButton(withTitle: "Ajouter")
-        alert.addButton(withTitle: "Annuler")
-        alert.window.initialFirstResponder = field
-        guard alert.runModal() == .alertFirstButtonReturn else { return nil }
-        let tag = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        return tag.isEmpty ? nil : tag
+    /// The workspace has as many tags as the core keeps: no other can be added.
+    static func isFull(_ tags: [String]) -> Bool {
+        tagQuery(query: "", all: [], chosen: tags).full
     }
 }
 
@@ -133,8 +114,8 @@ enum WorkspaceTagFilter {
 
     static func label(_ filter: String) -> String {
         switch filter {
-        case "": "Tous les tags"
-        case none: "Sans tag"
+        case "": tr("Tous les tags")
+        case none: tr("Sans tag")
         default: filter
         }
     }
@@ -146,7 +127,7 @@ struct TagFilterMenuItems: View {
     @Binding var filter: String
 
     var body: some View {
-        Button("Tous les tags") { filter = "" }
+        Button(tr("Tous les tags")) { filter = "" }
         Divider()
         ForEach(tags, id: \.self) { tag in
             Button {
@@ -160,7 +141,7 @@ struct TagFilterMenuItems: View {
             }
         }
         Divider()
-        Button("Sans tag") { filter = WorkspaceTagFilter.none }
+        Button(tr("Sans tag")) { filter = WorkspaceTagFilter.none }
     }
 }
 

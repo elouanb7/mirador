@@ -1,0 +1,533 @@
+/* « Activité » (pages/ActivityPage.tsx): a week or a month of Claude Code. The figures in boxes
+   ruled like the workspace's card, « Tokens par jour » (the page's main chart), « Tokens par
+   workspace » as a table, « Forfait Claude ». Quiet chrome: every bar is a neutral gray, today
+   alone takes the accent (`run`), the 5-hour windows that reached the limit the signal. Tabular
+   digits everywhere, nothing moves on its own. */
+
+.mi-recap {
+  /* The neutral bars, their hover, their empty track. */
+  --recap-bar: var(--segment-live);
+  --recap-bar-hover: var(--ink-3);
+  --recap-stub: var(--segment);
+  --recap-track: var(--grid);
+  /* The chart: the bars' height, and room over them for their figure. */
+  --recap-plot: 160px;
+  --recap-headroom: 18px;
+}
+
+/* ---------- Toolbar: « Semaine | Mois », ‹ › ---------- */
+.mi-recap-controls {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.mi-recap-arrows {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* ---------- The period, in a narrow window (the toolbar gives up its words, tower.css) ---------- */
+.mi-recap-period {
+  display: none;
+  margin: 0 0 12px;
+  font: 500 15px/20px var(--font-sans);
+  color: var(--ink);
+}
+.mi-recap-empty .mi-recap-period {
+  margin-bottom: 6px;
+}
+@container main (max-width: 620px) {
+  .mi-recap-period {
+    display: block;
+  }
+}
+
+/* ---------- The figures ---------- */
+.mi-recap-figures {
+  /* Each box rules its right and bottom edges; the last ones fall outside the panel. */
+  margin: 0 -1px -1px 0;
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+.mi-recap-figure {
+  min-width: 0;
+  padding: 14px 16px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  border-right: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+}
+.mi-recap-figure dt {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--ink-2);
+}
+.mi-recap-figure dd {
+  margin: 0;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.mi-recap-figure-value {
+  font: 600 24px/30px var(--font-sans);
+  letter-spacing: -0.01em;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mi-recap-figure-detail {
+  font-size: 12px;
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-3);
+}
+/* A day's span (« 09:12 – 23:40 », 6.5 em) is the longest value: in five boxes, a day's values
+   shrink together with the section (a box holds a fifth of it, less 34px of edges) so it keeps
+   one line. */
+.mi-recap-figures.is-day .mi-recap-figure-value {
+  font-size: min(24px, calc((20cqi - 34px) / 6.6));
+}
+/* Narrower: three boxes, then two. */
+@container section (max-width: 760px) {
+  .mi-recap-figures {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+  .mi-recap-figure {
+    grid-column: span 2;
+  }
+  .mi-recap-figure:nth-child(n + 4) {
+    grid-column: span 3;
+  }
+  .mi-recap-figure-value,
+  .mi-recap-figures.is-day .mi-recap-figure-value {
+    font-size: 20px;
+    line-height: 26px;
+  }
+}
+
+/* ---------- « Tokens par jour » ---------- */
+.mi-recap-chart-panel {
+  container: recap-chart / inline-size;
+  padding: 20px 16px 12px;
+}
+.mi-recap-chart {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(var(--days, 7), minmax(0, 1fr));
+  column-gap: 4px;
+}
+.mi-recap-chart.is-week {
+  column-gap: 12px;
+}
+/* The baseline, under every bar. */
+.mi-recap-chart::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: calc(var(--recap-headroom) + var(--recap-plot));
+  height: 1px;
+  background: var(--line);
+}
+.mi-recap-day {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  cursor: default;
+}
+.mi-recap-plot {
+  position: relative;
+  width: 100%;
+  height: calc(var(--recap-headroom) + var(--recap-plot));
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+}
+/* Every day has its track, the full height: the bar fills it from the baseline. */
+.mi-recap-day-track {
+  display: flex;
+  align-items: flex-end;
+  width: 100%;
+  max-width: 44px;
+  height: var(--recap-plot);
+  border-radius: 3px 3px 0 0;
+  background: var(--recap-track);
+  overflow: hidden;
+}
+.mi-recap-chart.is-month .mi-recap-day-track {
+  max-width: 20px;
+  border-radius: 2px 2px 0 0;
+}
+.mi-recap-bar {
+  display: block;
+  width: 100%;
+  height: max(3px, calc(var(--ratio, 0) * var(--recap-plot)));
+  border-radius: 3px 3px 0 0;
+  background: var(--recap-bar);
+}
+.mi-recap-chart.is-month .mi-recap-bar {
+  border-radius: 2px 2px 0 0;
+}
+.mi-recap-day:hover .mi-recap-bar {
+  background: var(--recap-bar-hover);
+}
+/* A past day without a token: a stub on the baseline. */
+.mi-recap-day.is-empty .mi-recap-bar {
+  height: 2px;
+  border-radius: 0;
+  background: var(--recap-stub);
+}
+/* A day to come: its track, empty. */
+.mi-recap-day.is-future .mi-recap-bar {
+  display: none;
+}
+.mi-recap-day.is-today .mi-recap-bar {
+  background: var(--run);
+}
+/* The tokens over the bar (each day of a week, the busiest of a month). */
+.mi-recap-bar-figure {
+  position: absolute;
+  left: 50%;
+  bottom: calc(max(3px, var(--ratio, 0) * var(--recap-plot)) + 4px);
+  transform: translateX(-50%);
+  font: 11px/14px var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+.mi-recap-day.is-today .mi-recap-bar-figure {
+  color: var(--ink);
+}
+.mi-recap-day-label {
+  max-width: 100%;
+  margin-top: 6px;
+  font-size: 11px;
+  line-height: 14px;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-3);
+  white-space: nowrap;
+}
+.mi-recap-chart.is-week .mi-recap-day-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mi-recap-day.is-today .mi-recap-day-label {
+  font-weight: 600;
+  color: var(--ink);
+}
+/* A month in a narrow window: the odd days' numbers (not today's neighbours), then 1, 5, 10…;
+   today's always. */
+@container recap-chart (max-width: 480px) {
+  .mi-recap-chart.is-month {
+    column-gap: 3px;
+  }
+  .mi-recap-chart.is-month .mi-recap-day:not(.is-odd) .mi-recap-day-label,
+  .mi-recap-chart.is-month .mi-recap-day.is-near-today .mi-recap-day-label {
+    visibility: hidden;
+  }
+}
+@container recap-chart (max-width: 260px) {
+  .mi-recap-chart.is-month .mi-recap-day:not(.is-tick) .mi-recap-day-label {
+    visibility: hidden;
+  }
+}
+@container recap-chart (max-width: 480px) {
+  .mi-recap-chart.is-month .mi-recap-day.is-today .mi-recap-day-label {
+    visibility: visible;
+  }
+}
+
+/* ---------- « Tokens par heure » (a day): the same chart, 24 narrow bars ---------- */
+.mi-recap-chart.is-day .mi-recap-day-track {
+  max-width: 20px;
+  border-radius: 2px 2px 0 0;
+}
+.mi-recap-chart.is-day .mi-recap-bar {
+  border-radius: 2px 2px 0 0;
+}
+/* Every third hour named, centered under its bar even when wider than it; every sixth when
+   narrow. */
+.mi-recap-chart.is-day .mi-recap-day-label {
+  max-width: none;
+}
+.mi-recap-chart.is-day .mi-recap-day:not(.is-tick) .mi-recap-day-label {
+  visibility: hidden;
+}
+@container recap-chart (max-width: 480px) {
+  .mi-recap-chart.is-day {
+    column-gap: 3px;
+  }
+  .mi-recap-chart.is-day .mi-recap-day:not(.is-major) .mi-recap-day-label {
+    visibility: hidden;
+  }
+}
+
+/* ---------- « Fil de la journée » (a day): a table, a 0–24 h thread in its second column ---------- */
+.mi-recap-timeline {
+  --timeline-columns: 136px minmax(120px, 1fr) 96px 88px;
+  /* Room on each side of the thread, so its ends stay clear of the columns around it. */
+  --timeline-inset: 12px;
+  position: relative;
+}
+.mi-recap-timeline .mi-table-row {
+  position: relative;
+  z-index: 1;
+  grid-template-columns: var(--timeline-columns);
+}
+@container section (max-width: 620px) {
+  .mi-recap-timeline {
+    --timeline-columns: 112px minmax(96px, 1fr) 84px 64px;
+    --timeline-inset: 8px;
+  }
+  .mi-recap-timeline .mi-cell {
+    padding: 0 8px;
+  }
+  .mi-recap-timeline .mi-cell.is-end {
+    padding-right: 12px;
+  }
+}
+.mi-recap-timeline .mi-cell.mi-recap-lane {
+  padding: 0 var(--timeline-inset);
+  overflow: visible;
+}
+/* The thread: 0 h at its left edge, 24 h at its right one. */
+.mi-recap-thread {
+  position: relative;
+  flex: 1;
+  align-self: stretch;
+  min-width: 0;
+}
+.mi-recap-axis-hour {
+  position: absolute;
+  top: 50%;
+  left: calc(var(--at) * 100%);
+  transform: translate(-50%, -50%);
+  font-variant-numeric: tabular-nums;
+}
+.mi-recap-axis-hour:first-child {
+  transform: translate(0, -50%);
+}
+.mi-recap-axis-hour:last-child {
+  transform: translate(-100%, -50%);
+}
+/* The layers under the rows (the hours' rules) and over them (the line of now), under the axis,
+   cut to the threads' column. */
+.mi-recap-timeline-layer {
+  position: absolute;
+  z-index: 0;
+  inset: 32px 0 0;
+  display: grid;
+  grid-template-columns: var(--timeline-columns);
+  pointer-events: none;
+}
+.mi-recap-timeline-layer.is-over {
+  z-index: 2;
+}
+.mi-recap-timeline-layer > .mi-recap-thread {
+  grid-column: 2;
+  margin: 0 var(--timeline-inset);
+}
+.mi-recap-hour-rule,
+.mi-recap-now {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: calc(var(--at) * 100%);
+  width: 1px;
+}
+.mi-recap-hour-rule {
+  background: var(--grid);
+}
+.mi-recap-now {
+  background: var(--ink);
+  opacity: 0.5;
+}
+/* A stretch at work: a rounded bar; a minute of work stays visible. */
+.mi-recap-segment {
+  position: absolute;
+  top: 50%;
+  left: calc(var(--at) * 100%);
+  width: max(2px, calc(var(--length) * 100%));
+  height: 10px;
+  margin-top: -5px;
+  border-radius: 3px;
+  background: var(--recap-bar);
+}
+.mi-table-row.is-button:hover .mi-recap-segment {
+  background: var(--recap-bar-hover);
+}
+
+/* ---------- « Tokens par workspace » ---------- */
+.mi-recap-ranking .mi-table-row {
+  grid-template-columns: 136px minmax(96px, 1fr) 88px 104px 96px;
+}
+.mi-recap-share .mi-recap-track {
+  flex: 1;
+}
+.mi-recap-track {
+  display: block;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--recap-track);
+  overflow: hidden;
+}
+.mi-recap-fill {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--recap-bar);
+}
+.mi-recap-fill.is-limit {
+  background: var(--signal);
+}
+.mi-table-row.is-button:hover .mi-recap-fill {
+  background: var(--recap-bar-hover);
+}
+@container section (max-width: 620px) {
+  .mi-recap-ranking .mi-table-row {
+    grid-template-columns: 112px minmax(40px, 1fr) 64px 92px 84px;
+  }
+  .mi-recap-ranking .mi-cell {
+    padding: 0 8px;
+  }
+  .mi-recap-ranking .mi-cell.is-end {
+    padding-right: 12px;
+  }
+}
+
+/* ---------- « Forfait Claude » ---------- */
+.mi-recap-quota {
+  display: grid;
+  grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
+}
+.mi-recap-quota-part {
+  min-width: 0;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.mi-recap-quota-part:only-child {
+  grid-column: 1 / -1;
+}
+.mi-recap-quota-part + .mi-recap-quota-part {
+  border-left: 1px solid var(--line);
+}
+@container section (max-width: 640px) {
+  .mi-recap-quota {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .mi-recap-quota-part + .mi-recap-quota-part {
+    border-left: 0;
+    border-top: 1px solid var(--line);
+  }
+}
+.mi-recap-quota-title {
+  margin: 0;
+  font: 500 12px/16px var(--font-sans);
+  color: var(--ink-2);
+}
+/* The 5-hour windows: a small track each, filled to its peak. */
+.mi-recap-windows {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 3px;
+}
+.mi-recap-window {
+  flex: none;
+  width: 8px;
+  height: 36px;
+  display: flex;
+  align-items: flex-end;
+  border-radius: 2px;
+  background: var(--recap-track);
+  overflow: hidden;
+}
+.mi-recap-window-fill {
+  display: block;
+  width: 100%;
+  background: var(--recap-bar);
+}
+.mi-recap-window:hover .mi-recap-window-fill {
+  background: var(--recap-bar-hover);
+}
+.mi-recap-window.is-limit .mi-recap-window-fill {
+  background: var(--signal);
+}
+.mi-recap-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12px;
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-3);
+}
+.mi-recap-limit {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+/* The limit's line names the signal color of the windows over it. */
+.mi-recap-key {
+  flex: none;
+  width: 6px;
+  height: 10px;
+  border-radius: 1px;
+  background: var(--signal);
+}
+.mi-recap-weeks {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.mi-recap-week {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.mi-recap-week-line {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--ink-2);
+}
+.mi-recap-week-percent {
+  flex: none;
+  margin-left: auto;
+  font: 12px/16px var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+
+/* ---------- Notes and empty periods ---------- */
+.mi-recap-note {
+  margin: 12px 0 0;
+  max-width: 760px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--ink-3);
+}
+/* The page's own note, closer to the last section. */
+.mi-recap > .mi-recap-note {
+  margin-top: -16px;
+}
+.mi-recap-empty {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.mi-recap-quiet {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--ink-3);
+}

@@ -3,6 +3,7 @@
 // billed by the API, model by model (the Mac app's `SessionTokensLabel`).
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { t } from "../i18n";
 import type { SessionTokensView } from "../types";
 
 const POPOVER_WIDTH = 340;
@@ -67,8 +68,8 @@ export function SessionTokens(props: {
         ref={button}
         type="button"
         className="mi-tokens"
-        title="Équivalent en coût d’API"
-        aria-label={`${full}. Équivalent en coût d’API`}
+        title={t("Équivalent en coût d’API")}
+        aria-label={t("{0}. Équivalent en coût d’API", full)}
         aria-expanded={open}
         onClick={() => setOpen(!open)}
       >
@@ -81,7 +82,7 @@ export function SessionTokens(props: {
               ref={popover}
               className="mi-root mi-popover mi-tokens-pop"
               role="dialog"
-              aria-label="Équivalent API"
+              aria-label={t("Équivalent API")}
               style={{
                 width: POPOVER_WIDTH,
                 top: position?.top ?? 0,
@@ -90,7 +91,7 @@ export function SessionTokens(props: {
               }}
             >
               <div className="mi-tokens-pop-head">
-                <span className="mi-tokens-pop-caption">Équivalent API</span>
+                <span className="mi-tokens-pop-caption">{t("Équivalent API")}</span>
                 <span className="mi-tokens-pop-cost">{tokens.costLabel}</span>
               </div>
               {tokens.costLines.length > 0 ? (

@@ -19,7 +19,7 @@ toml = "1"
 thiserror = "2"
 tempfile = "3"
 # Transcript dates (RFC 3339), and the local time a usage limit resets at.
-chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+chrono = { version = "0.4", default-features = false, features = ["clock", "std", "serde"] }
 # Plain HTTP to Ollama on this machine, HTTPS to Linear's API (rustls, Mozilla's roots): no
 # compression.
 ureq = { version = "3", default-features = false, features = ["json", "rustls"] }
@@ -36,6 +36,8 @@ vt100 = "0.18"
 uuid = { version = "1", features = ["v4"] }
 # A dictation's recording, sent to Wispr Flow inside JSON.
 base64 = "0.23"
+# The system's preferred languages, for « Langue » set to « Système » (MIT or Apache-2.0).
+sys-locale = "0.3"
 
 [target.'cfg(unix)'.dependencies]
 # A hosted session that ignores SIGHUP is stopped with SIGKILL.

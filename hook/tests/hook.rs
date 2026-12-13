@@ -40,6 +40,7 @@ fn start(dir: &tempfile::TempDir, tag: &str) -> String {
         },
         on_change: None,
         probe_usage: false,
+        fetch_rates: false,
     })
     .unwrap();
     std::thread::spawn(move || server.run());
@@ -224,6 +225,7 @@ fn the_status_line_runs_the_users_own_and_hands_the_usage_over() {
         },
         on_change: None,
         probe_usage: false,
+        fetch_rates: false,
     })
     .unwrap();
     let handle = server.handle();

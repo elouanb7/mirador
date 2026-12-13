@@ -4,8 +4,8 @@
 
 use super::{CoreError, MiradorCore, failed};
 use mirador_core::editor_windows::{self as rules, EditorWindow, WindowTarget};
-use mirador_core::editors;
 use mirador_core::follow_up::{self, SendKey};
+use mirador_core::{editors, tr};
 
 /// One editor window, as the system describes it. Lists of them go front to back.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -44,6 +44,15 @@ pub struct FollowUpPlan {
     pub input_label: String,
     /// Send with Cmd+Enter instead of Enter (the extension's `useCtrlEnterToSend`).
     pub send_with_modifier: bool,
+    /// The conversation's name, as its tab shows it (see [`window_shows_conversation`]).
+    pub conversation_title: Option<String>,
+}
+
+/// The editor window titled `window_title` shows the conversation `conversation_title` in front
+/// (`mirador_core::follow_up::window_shows_conversation`).
+#[uniffi::export]
+pub fn window_shows_conversation(window_title: String, conversation_title: String) -> bool {
+    follow_up::window_shows_conversation(&window_title, &conversation_title)
 }
 
 #[uniffi::export]
@@ -143,22 +152,22 @@ impl MiradorCore {
     ) -> Result<FollowUpPlan, CoreError> {
         if self.handle.hosted().is_running(&session_id) {
             // Its messages go into its own terminal (`send_to_hosted`), never pasted in an editor.
-            return Err(failed(super::hosted::RUNS_IN_MIRADOR));
+            return Err(failed(super::hosted::runs_in_mirador()));
         }
         let settings = self.handle.app_settings().map_err(failed)?;
         if !settings.follow_up_messages {
-            return Err(failed(
-                "Le message de suivi est désactivé dans Réglages › Fenêtres de Cursor.",
-            ));
+            return Err(failed(tr!(
+                "Le message de suivi est désactivé dans Réglages › Fenêtres de Cursor."
+            )));
         }
         let snapshot = self.handle.snapshot().map_err(failed)?;
         let session = snapshot
             .session(&session_id)
-            .ok_or_else(|| failed("Session introuvable."))?;
+            .ok_or_else(|| failed(tr!("Session introuvable.")))?;
         let editor = self.handle.editor_for_session(&session_id);
         if !follow_up::runs_in_editor(session.entrypoint.as_deref()) || !editor.can_launch() {
-            return Err(failed(format!(
-                "Cette session ne tourne pas dans l'extension de {} : le message ne peut pas y être tapé.",
+            return Err(failed(tr!(
+                "Cette session ne tourne pas dans l'extension de {0} : le message ne peut pas y être tapé.",
                 editor.name
             )));
         }
@@ -173,6 +182,7 @@ impl MiradorCore {
             editor_name: editor.name.clone(),
             input_label: follow_up::INPUT_LABEL.to_string(),
             send_with_modifier: follow_up::send_key(&editor) == SendKey::ModifiedEnter,
+            conversation_title: session.title.clone(),
         })
     }
 }

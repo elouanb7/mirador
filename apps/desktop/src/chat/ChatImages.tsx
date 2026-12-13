@@ -5,6 +5,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { api } from "../api";
 import { Busy } from "../components/Layout";
+import { t } from "../i18n";
 
 /** An image to show large. */
 export interface PreviewImage {
@@ -86,8 +87,10 @@ export function ImageChip(props: { image: PreviewImage; className?: string }) {
     <button
       type="button"
       className={props.className ?? "mi-chat-image-chip"}
-      title="Voir l’image"
-      aria-label={image.sizeLabel ? `Voir l’image ${image.name}, ${image.sizeLabel}` : `Voir l’image ${image.name}`}
+      title={t("Voir l’image")}
+      aria-label={
+        image.sizeLabel ? t("Voir l’image {0}, {1}", image.name, image.sizeLabel) : t("Voir l’image {0}", image.name)
+      }
       onClick={() => preview(image)}
     >
       <ImageThumb path={image.path} />
@@ -178,7 +181,7 @@ function ImagePreview(props: { image: PreviewImage; onClose: () => void }) {
               }}
             />
           ) : url === null ? (
-            <p className="mi-image-preview-missing">Image introuvable.</p>
+            <p className="mi-image-preview-missing">{t("Image introuvable.")}</p>
           ) : (
             <Busy />
           )}
@@ -192,8 +195,8 @@ function ImagePreview(props: { image: PreviewImage; onClose: () => void }) {
             ref={closeButton}
             type="button"
             className="mi-chat-icon-btn"
-            title="Fermer (Échap)"
-            aria-label="Fermer (Échap)"
+            title={t("Fermer (Échap)")}
+            aria-label={t("Fermer (Échap)")}
             onClick={onClose}
           >
             <svg width="11" height="11" viewBox="0 0 16 16" fill="none" aria-hidden="true">

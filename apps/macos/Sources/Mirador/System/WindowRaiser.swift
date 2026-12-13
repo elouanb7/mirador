@@ -6,7 +6,8 @@ import MiradorCore
 /// (`kAXWindowsAttribute`), let the caller pick one (the core matches titles and documents to
 /// workspaces, see `mirador_core::editor_windows`), then `AXRaise` it and activate the editor.
 ///
-/// Needs the Accessibility permission (System Settings › Privacy & Security › Accessibility).
+/// Needs the Accessibility permission (System Settings › Privacy & Security › Accessibility,
+/// named « Device Control and Data Access » from macOS 27).
 /// Without it, or when no window is picked, `raiseEditorWindow` returns false and the caller
 /// falls back to `open -a`, which opens the folder (and reuses its window when the editor has
 /// one).
@@ -14,6 +15,26 @@ import MiradorCore
 enum WindowRaiser {
     /// Whether Mirador may use the Accessibility API. Never shows a prompt.
     static var isTrusted: Bool { AXIsProcessTrusted() }
+
+    /// The permission's name in System Settings › Confidentialité et sécurité.
+    nonisolated static var permissionName: String {
+        ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 27
+            ? tr("Contrôle de l’appareil et accès aux données")
+            : tr("Accessibilité")
+    }
+
+    /// What Mirador shows when the permission is missing. A switch left on for an earlier build
+    /// signed otherwise no longer applies: macOS ties it to that build, hence the − then +.
+    nonisolated static var missingMessage: String {
+        tr("Mirador n’a pas l’autorisation « \(permissionName) ». À donner dans Réglages Système › Confidentialité et sécurité ; si Mirador y est déjà activé, le retirer (−) puis le rajouter (+).")
+    }
+
+    /// Opens System Settings on the permission's list.
+    static func openSystemSettings() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+            NSWorkspace.shared.open(url)
+        }
+    }
 
     /// Asks macOS for the Accessibility permission: shows the system prompt that leads to
     /// System Settings when Mirador is not trusted yet, and does nothing otherwise.

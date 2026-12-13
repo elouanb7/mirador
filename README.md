@@ -1,80 +1,314 @@
+<div align="center">
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/charte/logos/mirador-objectif-reverse.svg">
+  <img src="docs/charte/logos/mirador-objectif.svg" width="88" alt="Mirador logo">
+</picture>
+
 # Mirador
 
-La tour de contrôle de tes sessions Claude Code.
+**The control tower for your Claude Code sessions.**
 
-Mirador surveille toutes les sessions Claude Code ouvertes dans Cursor ou VS Code. Quand une session attend une autorisation ou une réponse, l'encoche du Mac te le dit, et tu réponds sans changer de fenêtre. Les sessions sont rangées par projet, et une nouvelle demande part directement dans le bon workspace.
+Answer permissions and questions from your Mac's notch, without hunting for the window that asked.
 
-Mirador ne fait pas travailler Claude à ta place : il écoute les hooks de Claude Code et ouvre l'éditeur au bon endroit. Tout reste dans ton abonnement Claude et sur ta machine.
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+![macOS 26+](https://img.shields.io/badge/macOS-26%2B-black)
+![Windows and Linux: experimental](https://img.shields.io/badge/Windows%20%7C%20Linux-experimental-orange)
+![Built with Rust and SwiftUI](https://img.shields.io/badge/built%20with-Rust%20%2B%20SwiftUI-f05a28)
 
-**État :** en construction. macOS d'abord, Windows et Linux ensuite.
+[Features](#features) · [Compatibility](#compatibility) · [Install](#install) · [Privacy](#privacy-and-safety) · [FAQ](#faq) · [Development](#development)
 
-## Ce qu'il y a dans le dépôt
+<img src="docs/images/notch-dark.webp" width="620" alt="The open notch: a permission with Allow, Always and Deny, a question with its choices, and a notification">
 
-| Dossier | Rôle |
+</div>
+
+You have five Claude Code sessions running across four projects. One has been waiting for a `y` for ten minutes, and you don't know which.
+
+Mirador watches every Claude Code session on your machine. When one needs you, the notch lights up with a soft sound. Hover over it, answer, and go back to what you were doing. The rest of the time, Mirador stays out of the way and keeps your sessions sorted by project.
+
+> [!NOTE]
+> Mirador is young and moving fast. Its packages are not signed yet, so macOS and Windows ask you to confirm before the first launch ([how](#install)). macOS is the main platform.
+
+## Features
+
+**Answer without switching windows.** Allow, always allow or deny a command. Pick an answer to Claude's question, or type your own. If you would rather reply in the editor, its own prompt stays open too.
+
+**See everything at a glance.** What is waiting, what is running, what is ready to review and what is idle, grouped by workspace. Workspaces are detected from the folders you open in your editor. Pin them, hide them or tag them.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/overview-dark.webp">
+  <img src="docs/images/overview-light.webp" alt="The Overview page: two requests waiting, then the list of sessions with their state, tokens and API cost">
+</picture>
+
+**Start work in the right project.** Press <kbd>⌘K</kbd> (or <kbd>⌃⌥Space</kbd> from any app), describe the task, and Mirador suggests the workspace. It opens your editor there with the prompt filled in. You press Enter.
+
+**Follow conversations in one place.** Read any recent session with its diffs, command output, images and links, and dictate with your Mac's own speech recognition.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/chat-dark.webp">
+  <img src="docs/images/chat-light.webp" alt="The chat: recent conversations on the left, Claude's plan and test results on the right">
+</picture>
+
+**Know where your plan goes.** Usage limits, tokens per day and per workspace, active time, and what the same tokens would have cost through the API, in your own currency (30 to choose from). Mirador keeps this history even after Claude Code cleans up its old conversations.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/activity-dark.webp">
+  <img src="docs/images/activity-light.webp" alt="The Activity page: weekly totals, tokens per day, tokens per workspace and Claude plan usage">
+</picture>
+
+**Light or dark.** The window follows your Mac or the theme you pick. The notch has its own setting: dark by default, light, or the same as the app.
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/images/notch-dark.webp" alt="The open notch in the dark theme"></td>
+    <td width="50%"><img src="docs/images/notch-light.webp" alt="The open notch in the light theme"></td>
+  </tr>
+  <tr>
+    <td><img src="docs/images/overview-dark.webp" alt="The Overview page in the dark theme"></td>
+    <td><img src="docs/images/overview-light.webp" alt="The Overview page in the light theme"></td>
+  </tr>
+</table>
+
+**And also:**
+
+- Task progress for each session, read from a `STATUS.md` that Claude keeps up to date (optional rule).
+- Linear issues labeled `claude`, started in the right workspace with one click: link a workspace to a Linear workspace, team or project, filter and sort what is left to start (macOS).
+- Live thumbnails of your editor windows (macOS, off by default).
+- Follow-up messages sent to an open session from Mirador (macOS, off by default).
+- Sessions that run inside Mirador, without an editor window (trial, off by default).
+- Your "Always allow" rules in one place: filter them, remove them, or paste several at once.
+- English and French.
+
+## Compatibility
+
+### Systems
+
+| | macOS | Windows and Linux |
+| --- | --- | --- |
+| **Status** | Main platform, used every day | Experimental: not yet tried on real machines |
+| **Version** | macOS 26 or later | Windows with WebView2, Linux with WebKitGTK 4.1 |
+| **Requests appear in** | The notch, the island of the 2026 OLED MacBook Pro, or a capsule at the top of the screen on other Macs | A floating window that stays on top |
+| **Overview, workspaces, chat, activity** | Yes | Yes |
+| **Dictation** | Apple (on your Mac), ElevenLabs, Wispr Flow | ElevenLabs, Wispr Flow |
+| **Linear, thumbnails, follow-up messages** | Yes | No |
+
+Mirador is developed and tested on Apple silicon, on a MacBook Pro with a notch. Support for the island is built from its owners' published measurements and checked on a simulated screen; it has not been tried on the real machine yet. The package is built for Apple silicon; on an Intel Mac, build from source (untested).
+
+### Editors and terminals
+
+| | What works |
 | --- | --- |
-| `core/` | `mirador-core`, le cœur en Rust : décodage des hooks, socket local, base SQLite, sessions et demandes, détection des workspaces. |
-| `hook/` | `mirador-hook`, appelé par Claude Code à chaque événement. Mirador fermé, il sort aussitôt sans rien décider. |
-| `cli/` | `mirador`, pour faire tourner le cœur et le tester sans l'app. |
-| `apps/desktop/` | L'app Windows et Linux (Tauri 2) : icône dans la zone de notification, fenêtre flottante des demandes, fenêtre principale, sur le même cœur. |
-| `docs/` | Vérifications de l'étape 1 et charte graphique. |
+| **Cursor, VS Code** (and Insiders), **Windsurf, VSCodium, Kiro, Antigravity, Trae** | Everything, with the Claude Code extension installed. Cursor is the most tested. |
+| **JetBrains IDEs** | Requests and session tracking. Mirador opens the project, but cannot fill in a prompt. |
+| **Terminal, iTerm, Ghostty, Warp, WezTerm, kitty, Alacritty** | Requests and session tracking. Mirador brings the terminal back to the front. |
 
-## Essayer le cœur
+### Claude Code
 
-Il faut Rust (stable).
+Mirador works with the Claude Code you already use, on your existing Claude plan. **You don't need an API key.** Install the `claude` command-line tool as well as the editor extension: plan usage and sessions without an editor rely on it. Mirador was first tested with Claude Code 2.1.333.
+
+## Install
+
+### macOS
+
+Mirador needs macOS 26 or later on a Mac with Apple silicon.
+
+1. Download `Mirador_<version>_aarch64.dmg` from the [latest release](https://github.com/elouanb7/mirador/releases/latest), open it and drag Mirador to Applications.
+2. The app is not signed yet, so macOS blocks its first launch. In Terminal, lift the download flag from the app and from the helper that Claude Code calls:
+
+   ```sh
+   xattr -dr com.apple.quarantine /Applications/Mirador.app
+   ```
+
+   Or open Mirador once, then click **Open Anyway** in System Settings › Privacy & Security. macOS may then ask again the first time Claude Code calls the helper.
+3. Open Mirador from Applications.
+
+Keep the app in Applications **before** connecting Claude Code: the hooks point to a program inside it. Unsigned, each new version asks again for access to the API keys in your keychain.
+
+#### Build from source
+
+You need:
+
+- macOS 26 or later
+- [Rust](https://rustup.rs) (stable)
+- Xcode 27, or the Command Line Tools with the macOS 26 SDK
 
 ```sh
-cargo build --release
-./target/release/mirador serve            # le cœur, comme le fera l'app
-./target/release/mirador status           # ce qui t'attend, et les sessions de la semaine
+git clone https://github.com/elouanb7/mirador.git
+cd mirador
+apps/macos/bundle.sh                          # builds the Rust core, then the app
+cp -R apps/macos/Mirador.app /Applications/
+open /Applications/Mirador.app
 ```
 
-Pour brancher Claude Code sur un seul dossier de test, sans toucher `~/.claude/settings.json` :
+Move the app to its final place **before** connecting Claude Code: the hooks point to a program inside it.
+
+> [!TIP]
+> Add a free "Apple Development" certificate in Xcode › Settings › Accounts before building. Without it, the app is signed ad hoc, and macOS may ask for keychain access and permissions again after each build.
+
+### First launch
+
+1. Mirador lists the editors it found. Keep the ones you use and choose where new sessions open.
+2. Optionally, add Mirador's rules to your `CLAUDE.md`, so that Claude tracks its tasks in `STATUS.md`.
+3. Click **Finish and connect Claude Code**. Mirador copies `~/.claude/settings.json` to `settings.json.bak`, then adds its hooks and its status line.
+4. Start a Claude Code session. The next time it needs permission, the notch lights up: hover over it to answer.
+
+macOS permissions are only needed for optional features:
+
+| Permission | Used for |
+| --- | --- |
+| Accessibility | Bringing the exact editor window to the front, sending follow-up messages |
+| Screen Recording | Live thumbnails |
+| Microphone | Dictation |
+
+### Windows and Linux
+
+Download the package for your system from the [latest release](https://github.com/elouanb7/mirador/releases/latest):
+
+- **Windows**: the `-setup.exe` installer, or the `.msi`. It is not signed yet: when Windows says it protected your PC, click **More info**, then **Run anyway**.
+- **Linux**: the `.AppImage` (make it executable, then run it), or the `.deb` for Debian and Ubuntu.
+
+Windows and Linux are experimental. If you try Mirador there, please [open an issue](https://github.com/elouanb7/mirador/issues) and say how it went.
+
+#### Build from source
+
+You need Rust 1.92 or later and Node 20.19 or later. On Debian or Ubuntu, also install the system libraries:
 
 ```sh
-./target/release/mirador hooks install --settings <dossier>/.claude/settings.local.json
+sudo apt-get install libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev \
+  libxdo-dev libssl-dev libasound2-dev patchelf file
 ```
 
-Ouvre ce dossier dans Cursor et lance une session Claude. Quand elle demande une autorisation, `mirador status` affiche la demande, et tu réponds avec `mirador allow <n°>`, `mirador always <n°>`, `mirador deny <n°>`, ou `mirador answer <n°> <choix>` pour une question. `mirador release <n°>` rend la demande à l'éditeur. `mirador hooks uninstall --settings …` retire les hooks ; une copie `.bak` est faite avant chaque écriture.
-
-`mirador workspaces` liste les workspaces détectés (récents de Cursor et de VS Code, dossiers de Claude Code). `mirador scan-roots ~/Code` ajoute un dossier de code à parcourir.
-
-Les variables `MIRADOR_DATA_DIR` et `MIRADOR_SOCKET` déplacent la base et le socket, pour essayer sans toucher l'installation habituelle.
-
-## L'app Mac
-
-Il faut macOS 26 et Xcode 27 (ou les Command Line Tools avec le SDK macOS 26).
+Then build the app:
 
 ```sh
-apps/macos/build-core.sh      # le cœur Rust et ses liaisons Swift (UniFFI)
-apps/macos/bundle.sh          # fabrique apps/macos/Mirador.app, mirador-hook rangé dedans
-open apps/macos/Mirador.app
-```
-
-Le code Swift s'ouvre dans Xcode par `apps/macos/Package.swift`. `Mirador --render-previews <dossier>` dessine l'encoche dans ses états, en PNG, sans toucher l'écran.
-
-Pour brancher un dossier de test sur l'app : `mirador hooks install --settings <dossier>/.claude/settings.local.json --hook apps/macos/Mirador.app/Contents/Helpers/mirador-hook`.
-
-## Windows et Linux
-
-L'app de `apps/desktop/` est une coquille Tauri 2 autour du même cœur Rust (`mirador-ffi`, pris comme bibliothèque Rust) ; l'interface (React, TypeScript, Vite) lit la charte directement dans `docs/charte/`. Il faut Rust 1.92 ou plus, Node 20.19 ou plus, et sous Linux les bibliothèques de WebKitGTK (`libwebkit2gtk-4.1-dev`, `libayatana-appindicator3-dev`, `librsvg2-dev`, `libxdo-dev`).
-
-```sh
-cd apps/desktop
+git clone https://github.com/elouanb7/mirador.git
+cd mirador/apps/desktop
 npm install
-npm run app:dev       # fabrique mirador-hook (le binaire livré avec l'app), puis lance l'app en développement
-npm run app:build     # paquets : AppImage et .deb sous Linux, NSIS et MSI sous Windows (sans signature)
+npm run app:build     # AppImage and .deb on Linux, NSIS and MSI installers on Windows
 ```
 
-Pour essayer à côté d'un Mirador déjà lancé, déplacer la base et le socket : `MIRADOR_DATA_DIR=<dossier> MIRADOR_SOCKET=<chemin court> npm run app:dev`. Sous macOS, l'app ne sert qu'au développement : elle n'y prend pas le raccourci global, que garde l'app Mac.
+The packages are not signed and land in `src-tauri/target/release/bundle/`.
 
-Contrôles : `npm run typecheck`, `npm run format:check`, et dans `src-tauri/` `cargo clippy --all-targets -- -D warnings` et `cargo test`. `src-tauri` n'est pas membre du workspace Cargo de la racine : il a son propre `target/` et son propre `Cargo.lock`. Le workflow `.github/workflows/desktop.yml` fabrique les paquets sur Ubuntu 22.04 et Windows, et les joint à un brouillon de release pour chaque tag `v*`.
+### Uninstall
 
-## Tests
+Go to **Settings › General › Uninstall Mirador** before deleting the app. It removes the hooks, the status line and the `CLAUDE.md` rules from your Claude Code files, after copying each one, then quits. Your "Always allow" rules stay, since they belong to Claude Code. So do Mirador's data folder and its keys in the keychain, which you can delete yourself.
+
+## How it works
+
+Claude Code can call a program at each step of a session: these are its [hooks](https://code.claude.com/docs/en/hooks). Mirador installs a small one, `mirador-hook`.
+
+```
+Claude Code ──▶ mirador-hook ──▶ local socket ──▶ Mirador ──▶ notch
+     ▲                                                          │
+     └──────────────────────── your click ◀─────────────────────┘
+```
+
+For a permission, the hook waits for your answer and hands it back to Claude Code. If Mirador is closed or something goes wrong, the hook exits without deciding, and Claude Code behaves as if Mirador were not there. After about ten minutes without an answer, it also hands the request back to the editor.
+
+## Privacy and safety
+
+- **Nothing is approved without your click.** Mirador's code contains no automatic approval.
+- **No message is sent to your sessions without you.** Suggestions and dictated text wait in the field until you press Enter.
+- **Your data stays on your machine.** Mirador has no server, no account and no telemetry. Its history is a SQLite file in `~/Library/Application Support/Mirador` (`%APPDATA%\Mirador` on Windows, `~/.local/share/mirador` on Linux).
+- **Your Claude Code files are only changed on request**, with a backup first for `settings.json` and `CLAUDE.md`.
+- **API keys live in the system keychain**, never in a file.
+
+Two features use Claude Code in the background, on your plan. You can turn both off in Settings:
+
+- **Project picking.** When keywords are not enough to find the right workspace, Claude Haiku gets your request and the names, clients, keywords, descriptions and folder names of your workspaces, never their paths. It uses a few hundred tokens.
+- **Plan usage.** Mirador asks Claude Code for your limits, as `/usage` does. No message is sent and no tokens are spent.
+
+If costs show in another currency than the US dollar, Mirador also downloads the European Central Bank's public exchange rates, when it starts and every few hours. The request says nothing about you. With US dollars chosen in Settings, it is never made.
+
+Everything below is optional, and only runs once you save a key:
+
+| Service | What for | What it receives |
+| --- | --- | --- |
+| Linear | Issues to start with Claude | Issue reads and status changes |
+| Anthropic | Faster project picking, suggested replies, dictation cleanup | Your request and workspace list, the end of Claude's message, the dictated text |
+| TypeSafe | Project picking, suggested replies | Your request and workspace list, the end of Claude's message |
+| ElevenLabs or Wispr Flow | Dictation | The audio of each dictation |
+
+Project picking can also run locally, with Apple's on-device model or [Ollama](https://ollama.com).
+
+## FAQ
+
+**Does Mirador replace Cursor or Claude Code?**
+No. It sits next to them. Claude Code does the work, your editor shows the code, and Mirador tells you who needs you.
+
+**Is Claude's work billed differently?**
+No. Your sessions run in Claude Code, on your plan. The amounts in Mirador only show what the same tokens would cost through the API.
+
+**A command ran without showing up in the notch. Why?**
+Claude Code only asks when it needs to. Commands that your rules or auto mode already allow never reach Mirador.
+
+**Requests no longer reach the notch.**
+The app was probably moved or rebuilt elsewhere. Open **Settings › Integrations** and reconnect Claude Code.
+
+**Accessibility is on, but Mirador says it isn't.**
+macOS ties the permission to the app's signature. Remove Mirador from the list with **−**, then add it again with **+**. Switching it off and on is not enough.
+
+## Development
+
+| Folder | What it is |
+| --- | --- |
+| [`core/`](core) | The Rust core: hooks, local socket, SQLite, sessions, workspaces, project picking |
+| [`hook/`](hook) | `mirador-hook`, the program Claude Code calls |
+| [`cli/`](cli) | `mirador`, to run and test the core without the app |
+| [`ffi/`](ffi) | The bridge between the core and the apps (UniFFI for Swift) |
+| [`apps/macos/`](apps/macos) | The macOS app, in SwiftUI |
+| [`apps/desktop/`](apps/desktop) | The Windows and Linux app, with Tauri 2 and React |
+| [`docs/`](docs) | Design system, decisions and technical checks (in French) |
+
+Anything that doesn't depend on the screen goes in the core, so that every app shares it.
+
+### Run the checks
 
 ```sh
+cargo fmt --all --check
+cargo clippy --all-targets -- -D warnings
 cargo test --all
 ```
 
-La CI lance le formatage, clippy et les tests sur macOS, Linux et Windows.
+For the Windows and Linux app, run `npm run typecheck` and `npm run format:check` in `apps/desktop/`, then `cargo clippy --all-targets -- -D warnings` and `cargo test` in `apps/desktop/src-tauri/`, which is a separate Cargo workspace.
 
-Licence MIT.
+### Work on the macOS app
+
+```sh
+apps/macos/build-core.sh      # after any change in core/ or ffi/
+open apps/macos/Package.swift # opens the project in Xcode
+```
+
+`Mirador --render-previews <folder>` draws the notch in all its states to PNG files, and `--render-window-previews <folder>` does the same for the main window. Neither starts the app.
+
+When a screen shown in this README changes, `scripts/readme-images/run.sh` redraws all its pictures, in English and with invented data.
+
+### Work on the Windows and Linux app
+
+`npm run app:dev` in `apps/desktop/` starts it in development, on macOS too.
+
+### Try the core from the terminal
+
+You can try Mirador on a single folder, without touching your global Claude Code settings:
+
+```sh
+cargo build --release
+./target/release/mirador hooks install --settings <folder>/.claude/settings.local.json
+./target/release/mirador serve       # leave it running
+```
+
+Start a Claude Code session in that folder. In another terminal, `mirador status` lists what is waiting, and `mirador allow <id>`, `deny <id>` or `answer <id> <choice>` replies. `mirador hooks uninstall --settings <file>` removes the hooks. The command line's help is in French for now.
+
+To run a second Mirador next to the one you use, give it its own data folder and socket with `MIRADOR_DATA_DIR` and `MIRADOR_SOCKET`.
+
+## Contributing
+
+Bug reports, ideas and pull requests are welcome in the [issues](https://github.com/elouanb7/mirador/issues). Reports from Windows and Linux are especially useful.
+
+- Code and comments are in English. Interface text is written in French and translated in [`core/locales/`](core/locales), where a test catches missing translations.
+- To add a language, follow [`core/locales/README.md`](core/locales/README.md) (in French).
+- Please run the checks above before opening a pull request.
+
+## License
+
+[MIT](LICENSE). Mirador is an independent project, not affiliated with Anthropic, Cursor or Linear.

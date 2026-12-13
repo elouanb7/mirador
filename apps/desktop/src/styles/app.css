@@ -72,6 +72,10 @@ textarea,
   gap: 4px;
   color: var(--danger);
 }
+/* Under a row's words as well, where `.mi-root .mi-group-sub` sets ink-3. */
+.mi-root .mi-group-sub.mi-error {
+  color: var(--danger);
+}
 .mi-row--nowrap {
   flex-wrap: nowrap;
   flex: none;
@@ -396,6 +400,8 @@ textarea,
   font-size: 13px;
   line-height: 18px;
   color: var(--ink-2);
+  /* A list of what goes (« Désinstaller Mirador ») keeps its lines. */
+  white-space: pre-line;
 }
 .mi-dialog-actions {
   justify-content: flex-end;
@@ -403,7 +409,7 @@ textarea,
 }
 
 /* ---------- Floating window ---------- */
-/* Transparent around the notch's black: only the panel and its shadow show. */
+/* Transparent around the notch: only the panel and its shadow show. */
 html.is-float-window,
 html.is-float-window body {
   background: transparent;
@@ -426,7 +432,7 @@ html.is-float-window body {
   cursor: default;
 }
 .mi-notch-error {
-  color: #ff8a84;
+  color: var(--notch-danger);
 }
 
 @media (prefers-reduced-motion: reduce) {

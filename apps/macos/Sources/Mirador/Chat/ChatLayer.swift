@@ -20,7 +20,7 @@ struct ChatLayer<Model: WindowModel>: View {
                     ChatHost(model: model, state: state)
                         .background(EscapeToClose { escape() })
                         .frame(
-                            width: ChatPanelSize.width(in: proxy.size, withLinks: linksShown),
+                            width: ChatPanelSize.width(in: proxy.size),
                             height: ChatPanelSize.height(in: proxy.size)
                         )
                         .padding(.top, Theme.Space.s3)
@@ -35,14 +35,6 @@ struct ChatLayer<Model: WindowModel>: View {
             reduceMotion ? .easeOut(duration: 0.15) : .spring(response: 0.3, dampingFraction: 0.86),
             value: state.chat.isOpen
         )
-        // « Images et liens » opens at once: the chat growing on both sides while the panel
-        // slid in made its header jump.
-        .transaction(value: linksShown) { $0.animation = nil }
-    }
-
-    /// « Images et liens » beside a conversation: the panel grows by its width.
-    private var linksShown: Bool {
-        state.chat.isLinksPanelOpen && state.chat.selection.sessionId != nil
     }
 
     /// Échap stops a dictation's recording first (its text goes into the field), then closes
@@ -96,15 +88,15 @@ struct ChatScrim: View {
 
 /// The chat's size in the window's content: about 960 × 640, more in a large window (mostly in
 /// height: more of the conversation in view; the reading column stays narrow), less in a small
-/// one; « Images et liens » adds its width.
+/// one; with room for « Images et liens » always: the panel slides in and out beside the thread,
+/// the chat keeping its size and place (its header does not move).
 enum ChatPanelSize {
     /// « Images et liens ».
     static let linksWidth: CGFloat = 300
 
-    static func width(in size: CGSize, withLinks: Bool = false) -> CGFloat {
+    static func width(in size: CGSize) -> CGFloat {
         let base = min(max(960, size.width * 0.72), 1200)
-        let wanted = withLinks ? base + linksWidth + 1 : base
-        return max(0, min(size.width - 32, wanted))
+        return max(0, min(size.width - 32, base + linksWidth + 1))
     }
 
     static func height(in size: CGSize) -> CGFloat {
@@ -142,7 +134,8 @@ private struct ChatHost<Model: WindowModel>: View {
               let conversation = chat.selectedConversation,
               chat.hosted[id]?.running == true || (conversation.inEditor && chatModel?.followUpEnabled == true)
         else { return nil }
-        return "\(id)|\(chat.messages.last?.id ?? "")|\(conversation.state)"
+        // Its stock replies (« Vas-y ») are in Mirador's language.
+        return "\(id)|\(chat.messages.last?.id ?? "")|\(conversation.state)|\(Localizer.shared.language)"
     }
 
     /// The shown conversation's suggestion, while Claude's turn is over.
@@ -161,10 +154,11 @@ private struct ChatHost<Model: WindowModel>: View {
         if chat.replySuggestions[id] != suggestion { chat.replySuggestions[id] = suggestion }
     }
 
-    /// What the shown conversation waits for: answered in the chat, as in Claude Code.
+    /// What the shown conversation waits for: answered in the chat, as in Claude Code. Its
+    /// terminal's screen shows on its own card, read with the session (`hosted`), at once.
     private var conversationRequests: [RequestView] {
         guard let id = chat.selection.sessionId else { return [] }
-        return model.snapshot.pending.filter { $0.sessionId == id }
+        return model.snapshot.pending.filter { $0.sessionId == id && $0.kind != .terminal }
     }
 
     private func perform(_ request: RequestView, _ action: RequestAction) {
@@ -175,6 +169,7 @@ private struct ChatHost<Model: WindowModel>: View {
             case .deny: model.deny(request.id)
             case .answer(let answers): model.answer(request.id, answers)
             case .open: model.openInEditor(request.id)
+            case .terminal(let index): model.answerTerminal(request.id, action: index)
             }
         }
     }
@@ -194,6 +189,7 @@ private struct ChatHost<Model: WindowModel>: View {
                 selected: chat.selectedConversation,
                 launched: chat.launched,
                 messages: chat.shownMessages,
+                messagesSession: chat.messagesSession,
                 isLoadingMessages: chat.isLoadingMessages,
                 usage: chat.usage,
                 usageMissing: chat.usageMissing,
@@ -201,9 +197,14 @@ private struct ChatHost<Model: WindowModel>: View {
                 tokens: chat.selection.sessionId.flatMap { id in
                     model.snapshot.sessions.first { $0.sessionId == id }?.tokens
                 },
+                // The sections of STATUS.md this session writes (TaskProgress.swift).
+                tasks: chat.selectedConversation.map { conversation in
+                    model.workspaces.first { $0.id == conversation.workspaceId }?
+                        .sessionTasks(sessionId: conversation.sessionId, cwd: conversation.folder) ?? []
+                } ?? [],
                 opensIn: chat.selection.sessionId.flatMap { id in
                     model.snapshot.sessions.first { $0.sessionId == id }?.opensIn
-                } ?? "l’éditeur",
+                } ?? tr("l’éditeur"),
                 launchEditor: launchEditor,
                 canLoadOlder: chat.canLoadOlder,
                 onLoadOlder: {
@@ -224,11 +225,18 @@ private struct ChatHost<Model: WindowModel>: View {
                 requests: conversationRequests,
                 onRequest: perform,
                 replySuggestion: replySuggestion,
-                dictation: chatModel == nil ? nil : chat.dictation
+                dictation: chatModel == nil ? nil : chat.dictation,
+                canContinueInMirador: chatModel?.hostedSessionsEnabled == true,
+                isContinuing: chat.selection.sessionId.map { chat.hostedBusy.contains($0) } ?? false
             )
         }
         .task(id: chat.selection) { await readLoop() }
         .task(id: replySuggestionKey) { await readReplySuggestion() }
+        // « Langue » changed: what was read in the old one is read again.
+        .onChange(of: Localizer.shared.language) {
+            chat.forgetReadings()
+            Task { await read() }
+        }
         // A conversation shown in the open chat counts as read.
         .onChange(of: shownSessionId, initial: true) {
             if let shownSessionId { chatModel?.markSessionRead(shownSessionId) }
@@ -244,6 +252,11 @@ private struct ChatHost<Model: WindowModel>: View {
         .onChange(of: model.snapshot) {
             guard !chat.isReading else { return }
             Task { await read() }
+        }
+        // Back from System Settings with the permission: the warnings go.
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            guard chat.outcomes.values.contains(.accessibilityMissing), WindowRaiser.isTrusted else { return }
+            chat.outcomes = chat.outcomes.filter { $0.value != .accessibilityMissing }
         }
     }
 
@@ -274,7 +287,7 @@ private struct ChatHost<Model: WindowModel>: View {
         guard let conversation = chat.selectedConversation, conversation.launchedInMirador, !conversation.inEditor
         else { return nil }
         if let view = chat.hosted[id] { return ChatHostedState(view: view, isBusy: isBusy) }
-        let editor = model.snapshot.sessions.first { $0.sessionId == id }?.opensIn ?? "l’éditeur"
+        let editor = model.snapshot.sessions.first { $0.sessionId == id }?.opensIn ?? tr("l’éditeur")
         return ChatHostedState(stoppedIn: editor, isBusy: isBusy)
     }
 
@@ -305,10 +318,10 @@ private struct ChatHost<Model: WindowModel>: View {
 
     /// The editor ↩ opens: the workspace's, the one of Réglages for « Sans workspace ».
     private var launchEditor: String {
-        if state.picksNoWorkspace { return noWorkspace?.editorName ?? "l’éditeur" }
+        if state.picksNoWorkspace { return noWorkspace?.editorName ?? tr("l’éditeur") }
         return state.selectedWorkspace.flatMap { id in
             model.workspaces.first { $0.id == id }?.launchEditorName
-        } ?? "l’éditeur"
+        } ?? tr("l’éditeur")
     }
 
     private var projectPick: ChatProjectPick {
@@ -581,12 +594,17 @@ private struct ChatHost<Model: WindowModel>: View {
             interrupt: { id in hostedAction(id) { await $0.interruptHosted(id) } },
             stop: { id in hostedAction(id) { await $0.stopHosted(id) } },
             resume: { id in
-                hostedAction(id, success: "\(chat.hosted[id]?.editorName ?? "L’éditeur") s’ouvre sur la conversation.") {
+                hostedAction(id, success: tr("\(chat.hosted[id]?.editorName ?? tr("L’éditeur")) s’ouvre sur la conversation.")) {
                     await $0.resumeHostedInEditor(id)
                 }
             },
-            answer: { id, kind, index in
-                hostedAction(id) { await $0.answerHostedDialog(id, kind: kind, action: index) }
+            continueHere: { id in
+                hostedAction(id, success: tr("La conversation continue dans Mirador.")) {
+                    await $0.continueInMirador(id)
+                }
+            },
+            answer: { id, dialogId, index in
+                hostedAction(id) { await $0.answerHostedDialog(id, dialogId: dialogId, action: index) }
             }
         )
     }
@@ -644,19 +662,22 @@ private struct ChatHost<Model: WindowModel>: View {
                 await readHosted(id, with: chatModel)
             }
             await readMessages(of: id, with: chatModel)
+            // Read together, set together: the panel is drawn once, not once for each.
             let label = await chatModel.conversationModel(id)
+            let links = await chatModel.conversationLinks(id)
+            let info = await chatModel.composerInfo(.session(sessionId: id))
             if chat.models[id] != label { chat.models[id] = label }
-            if let links = await chatModel.conversationLinks(id), chat.links[id] != links {
-                chat.links[id] = links
-            }
-            if let info = await chatModel.composerInfo(.session(sessionId: id)), chat.composerInfo[.session(sessionId: id)] != info {
+            if let links, chat.links[id] != links { chat.links[id] = links }
+            if let info, chat.composerInfo[.session(sessionId: id)] != info {
                 chat.composerInfo[.session(sessionId: id)] = info
             }
         }
         if now - chat.usageReadAt >= Self.usageInterval {
             chat.usageReadAt = now
-            chat.usage = await chatModel.usage()
-            chat.usageMissing = chat.usage == nil ? await chatModel.usageMissingLabel() : nil
+            let usage = await chatModel.usage()
+            let missing = usage == nil ? await chatModel.usageMissingLabel() : nil
+            if chat.usage != usage { chat.usage = usage }
+            if chat.usageMissing != missing { chat.usageMissing = missing }
         }
         await readAhead(with: chatModel)
     }
@@ -671,14 +692,22 @@ private struct ChatHost<Model: WindowModel>: View {
         }
     }
 
-    /// The most recent conversations, read ahead a few at a round: opening one shows it at once.
+    /// The most recent conversations, read ahead a few at a round: opening one shows it at once,
+    /// with its model, its links and its composer's tools.
     private func readAhead(with chatModel: any ChatModel) async {
         let recent = chat.conversations.prefix(Self.readAheadCount).map(\.sessionId)
         for id in chat.uncached(recent).prefix(Self.readAheadPerRound) {
             guard !Task.isCancelled else { return }
-            if let messages = await chatModel.conversationMessages(id, limit: UInt32(ChatState.messagePage)) {
-                chat.cache(messages: messages, for: id)
+            guard let messages = await chatModel.conversationMessages(id, limit: UInt32(ChatState.messagePage)) else {
+                continue
             }
+            chat.cache(messages: messages, for: id)
+            let details = ChatState.Details(
+                model: await chatModel.conversationModel(id),
+                links: await chatModel.conversationLinks(id),
+                composerInfo: await chatModel.composerInfo(.session(sessionId: id))
+            )
+            chat.keep(details, for: id)
         }
     }
 
@@ -751,7 +780,7 @@ private struct ChatHost<Model: WindowModel>: View {
             chat.launched = LaunchedRequest(
                 text: request,
                 workspaceId: workspace,
-                workspaceName: shown?.name ?? (noWorkspace ? "Sans workspace" : ""),
+                workspaceName: shown?.name ?? (noWorkspace ? tr("Sans workspace") : ""),
                 folder: scratch?.scratchFolder,
                 editorName: shown?.launchEditorName ?? scratch?.editorName ?? "Cursor",
                 at: Self.now(),
@@ -768,7 +797,7 @@ private struct ChatHost<Model: WindowModel>: View {
             }
             state.isLaunching = false
             if model.lastError == nil {
-                state.show(WindowToast(message: "Cursor s’ouvre avec la demande pré-remplie, prête à être envoyée."), for: 6)
+                state.show(WindowToast(message: tr("Cursor s’ouvre avec la demande pré-remplie, prête à être envoyée.")), for: 6)
             } else {
                 // Cursor did not open (the toast says why): the request goes back to the composer.
                 chat.launched = nil

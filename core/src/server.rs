@@ -16,6 +16,7 @@ use crate::engine::Engine;
 use crate::hook_event::HookEvent;
 use crate::launcher;
 use crate::model::{Channel, RequestKind, SessionState, Snapshot, Workspace, WorkspaceStatus};
+use crate::project_status;
 use crate::protocol::{ClientMessage, ServerMessage, read_message, write_message};
 use crate::settings::{self, AppSettings};
 use crate::store::{Store, StoreError};
@@ -23,7 +24,10 @@ use crate::transcript::tokens::{ActivityMinute, SessionTokens, TokenMeter};
 use crate::transcript::{feed, scan::Scanner};
 use crate::transport::{self, ListenError, LocalStream};
 use crate::util::now_ms;
-use crate::{chat_tools, conversation, editors, hosted, one_off, usage, usage_probe};
+use crate::{
+    chat_tools, conversation, currency, editors, hosted, live_sessions, one_off, recap, usage,
+    usage_probe,
+};
 use interprocess::local_socket::Listener;
 use interprocess::local_socket::traits::{ListenerExt, Stream as _};
 use serde_json::Value;
@@ -37,8 +41,9 @@ use std::thread;
 use std::time::Duration;
 
 /// Why a request of a hosted session is not handed to an editor.
-pub const HOSTED_REQUEST: &str =
-    "Cette demande vient d’une session lancée dans Mirador : elle se règle ici, dans le chat.";
+pub fn hosted_request() -> &'static str {
+    tr!("Cette demande vient d’une session lancée dans Mirador : elle se règle ici, dans le chat.")
+}
 
 /// A hook writes its event as soon as it connects.
 const FIRST_MESSAGE_TIMEOUT: Duration = Duration::from_secs(2);
@@ -47,14 +52,23 @@ const SCAN_ROOTS_SETTING: &str = "scan_roots";
 const TRANSCRIPT_INTERVAL: Duration = Duration::from_secs(10);
 /// The tokens of the conversations, read live.
 const TOKENS_INTERVAL: Duration = Duration::from_secs(3);
+/// How often the sessions Mirador runs are checked for another process opening them
+/// (`hosted::takeover`).
+const HOLDERS_INTERVAL: Duration = Duration::from_secs(2);
 /// The usage limits: first asked a few seconds after start, then checked every 20 s whether a
 /// new request is due.
 const USAGE_FIRST_DELAY: Duration = Duration::from_secs(5);
 const USAGE_TICK: Duration = Duration::from_secs(20);
+/// How often the exchange rates' age is looked at (`currency`).
+const RATES_TICK: Duration = Duration::from_secs(10 * 60);
 const USAGE_ACTIVE_EVERY_MS: i64 = 2 * 60 * 1000;
 const USAGE_IDLE_EVERY_MS: i64 = 20 * 60 * 1000;
 /// A session active this recently keeps the requests frequent.
 const USAGE_ACTIVE_WINDOW_MS: i64 = 15 * 60 * 1000;
+/// « Activité »: the history of the transcripts is first synced this long after start (the
+/// app's first screens come first), then this often (`recap::history`).
+const RECAP_FIRST_DELAY: Duration = Duration::from_secs(20);
+const RECAP_INTERVAL: Duration = Duration::from_secs(10 * 60);
 
 /// Called after every change of state (new event, answer, detection), outside any lock.
 pub type ChangeListener = Arc<dyn Fn() + Send + Sync>;
@@ -76,6 +90,9 @@ pub struct ServerConfig {
     /// Asks Claude Code for the plan's usage limits now and then (`usage_probe`), when the
     /// setting allows it. Off in tests: it starts the real Claude Code.
     pub probe_usage: bool,
+    /// Asks the European Central Bank for the day's exchange rates, when the amounts show in
+    /// another currency than the dollar (`currency`). Off in tests: it uses the network.
+    pub fetch_rates: bool,
 }
 
 impl ServerConfig {
@@ -86,6 +103,7 @@ impl ServerConfig {
             detect: DetectConfig::for_current_user(Vec::new()),
             on_change: None,
             probe_usage: true,
+            fetch_rates: true,
         }
     }
 }
@@ -122,6 +140,9 @@ struct Shared {
     probe_usage: bool,
     /// The last time Claude Code was asked for the usage limits, and how it went.
     usage_probe: Mutex<UsageProbe>,
+    fetch_rates: bool,
+    /// A reading of the exchange rates runs.
+    fetching_rates: AtomicBool,
     /// The editors and apps Mirador knows, those of this machine with their app (read at start
     /// and with each detection).
     editors: Mutex<Vec<editors::Editor>>,
@@ -134,14 +155,27 @@ struct Shared {
     activity: Mutex<HashMap<String, Vec<ActivityMinute>>>,
     /// « Sessions sans éditeur (essai) » : the Claude Code sessions Mirador runs itself.
     hosted: hosted::HostedSessions,
+    /// Claude Code's bookmarks files, kept by the transcripts' thread (`bookmarks`).
+    bookmark_reader: Mutex<crate::bookmarks::BookmarkReader>,
+    /// The sessions holding a bookmarked answer, as last read.
+    bookmarked: Mutex<BTreeSet<String>>,
+    /// Each workspace's `STATUS.md` as last read, read again when its date changes.
+    project_status: Mutex<project_status::StatusCache>,
+    /// The notices whose editor window the app should bring up, oldest first
+    /// ([`ServerHandle::take_editor_raises`]).
+    editor_raises: Mutex<Vec<i64>>,
+    /// « Activité »: a sync of the history runs (`recap::history`).
+    recap_syncing: AtomicBool,
+    /// A recap was read while a sync ran: the apps are told when it ends.
+    recap_shown_syncing: AtomicBool,
 }
 
 #[derive(Default)]
 struct UsageProbe {
     /// Milliseconds; `None`: to ask at the next round.
     asked_at: Option<i64>,
-    /// Why the last attempt gave nothing, in words for the interface.
-    error: Option<String>,
+    /// Why the last attempt gave nothing; worded when shown, in the language of the moment.
+    error: Option<usage_probe::ProbeError>,
 }
 
 /// Each workspace's editor and each session's app ([`ServerHandle::editor_map`]).
@@ -191,7 +225,10 @@ impl Server {
         let store = Store::open(&config.db_path)?;
         let now = now_ms();
         store.expire_all_pending(now)?;
-        let history_days = settings::load(&store)?.history_days;
+        let stored = settings::load(&store)?;
+        crate::i18n::apply(stored.language);
+        currency::apply(stored.currency.as_deref(), currency::load(&store)?.as_ref());
+        let history_days = stored.history_days;
         store.purge_closed_requests(now - i64::from(history_days) * 24 * 3600 * 1000)?;
         let listener = transport::listen(&config.address)?;
         let mut engine = Engine::new(store)?;
@@ -213,11 +250,19 @@ impl Server {
             picker: Mutex::new(None),
             probe_usage: config.probe_usage,
             usage_probe: Mutex::new(UsageProbe::default()),
+            fetch_rates: config.fetch_rates,
+            fetching_rates: AtomicBool::new(false),
             editors: Mutex::new(editors::all(&config.detect.home)),
             token_meter: Mutex::new(TokenMeter::default()),
             tokens: Mutex::new(HashMap::new()),
             activity: Mutex::new(HashMap::new()),
             hosted: hosted::HostedSessions::new(config.on_change.clone()),
+            bookmark_reader: Mutex::new(crate::bookmarks::BookmarkReader::default()),
+            bookmarked: Mutex::new(BTreeSet::new()),
+            project_status: Mutex::new(project_status::StatusCache::default()),
+            editor_raises: Mutex::new(Vec::new()),
+            recap_syncing: AtomicBool::new(false),
+            recap_shown_syncing: AtomicBool::new(false),
             detect: config.detect,
             detecting: AtomicBool::new(false),
             on_change: config.on_change,
@@ -226,9 +271,9 @@ impl Server {
         let weak = Arc::downgrade(&shared);
         shared
             .hosted
-            .set_exit_listener(Arc::new(move |session_id: &str| {
+            .set_exit_listener(Arc::new(move |session_id: &str, exit: &hosted::Exit| {
                 if let Some(shared) = weak.upgrade() {
-                    shared.close_hosted_session(session_id);
+                    shared.close_hosted_session(session_id, exit.taken_elsewhere);
                 }
             }));
         Ok(Self { shared, listener })
@@ -245,8 +290,17 @@ impl Server {
         Arc::clone(&self.shared).detect_in_background();
         self.shared.watch_transcripts();
         self.shared.watch_tokens();
+        self.shared.watch_hosted_holders();
+        // Only an app shows « En cours » and « Activité »: `mirador serve` has no one to tell.
+        if self.shared.on_change.is_some() {
+            self.shared.watch_project_status();
+            self.shared.watch_recap();
+        }
         if self.shared.probe_usage {
             self.shared.watch_usage();
+        }
+        if self.shared.fetch_rates {
+            self.shared.watch_rates();
         }
         for connection in self.listener.incoming() {
             let stream = match connection {
@@ -309,21 +363,56 @@ impl ServerHandle {
     /// in the app its session runs in. Never for a session Mirador hosts: released, the request
     /// would wait in a terminal nobody sees.
     pub fn open_in_editor(&self, request_id: i64, channel: Channel) -> Result<(), String> {
+        let (editor, target) = self.request_editor(request_id)?;
+        // Already answered elsewhere: opening the editor is still what the user wants.
+        let _ = self.shared.answer(request_id, Answer::Release, channel);
+        launcher::open_workspace(&editor, &target).map_err(|e| e.to_string())
+    }
+
+    /// « Ramener l'éditeur quand une autorisation l'attend » : the editor of the request's
+    /// session in front, on its workspace, the way « Ouvrir » opens it. The request stays as it
+    /// is: showing the window is never an answer.
+    pub fn show_request_editor(&self, request_id: i64) -> Result<(), String> {
+        let (editor, target) = self.request_editor(request_id)?;
+        launcher::open_workspace(&editor, &target).map_err(|e| e.to_string())
+    }
+
+    /// The notices whose editor window should come to the front now, each given once. The core
+    /// chose them as they arrived (the setting on, a permission shown in the editor, a session
+    /// with an editor); those already gone are left out. The app brings the window up, its own
+    /// way or with [`Self::show_request_editor`].
+    pub fn take_editor_raises(&self) -> Vec<i64> {
+        let ids = std::mem::take(&mut *lock(&self.shared.editor_raises));
+        if ids.is_empty() {
+            return ids;
+        }
+        let pending: std::collections::HashSet<i64> = self
+            .shared
+            .lock()
+            .engine
+            .store()
+            .pending_requests()
+            .map(|list| list.into_iter().map(|r| r.id).collect())
+            .unwrap_or_default();
+        ids.into_iter().filter(|id| pending.contains(id)).collect()
+    }
+
+    /// Where a request goes back to: its session's app and its workspace. Never for a session
+    /// Mirador hosts: released, the request would wait in a terminal nobody sees.
+    fn request_editor(&self, request_id: i64) -> Result<(editors::Editor, PathBuf), String> {
         let target = self.shared.editor_target(request_id)?;
         let session = self.request_session(request_id)?;
         if session
             .as_deref()
             .is_some_and(|id| self.shared.hosted.is_running(id))
         {
-            return Err(HOSTED_REQUEST.to_string());
+            return Err(hosted_request().to_string());
         }
         let editor = match session {
             Some(session_id) => self.editor_for_session(&session_id),
             None => self.default_editor(),
         };
-        // Already answered elsewhere: opening the editor is still what the user wants.
-        let _ = self.shared.answer(request_id, Answer::Release, channel);
-        launcher::open_workspace(&editor, &target).map_err(|e| e.to_string())
+        Ok((editor, target))
     }
 
     /// The session a request comes from.
@@ -492,6 +581,60 @@ impl ServerHandle {
         Ok(())
     }
 
+    // Names, pins and bookmarks (`session_names`, `pins`, `bookmarks`)
+
+    /// « Renommer » : the name is appended to the session's transcript as Claude Code's
+    /// extension writes it, and shows at once. Returns the name as written. Errors are
+    /// sentences to show as they are.
+    pub fn rename_session(&self, session_id: &str, name: &str) -> Result<String, String> {
+        use crate::session_names::{self, NameError, Names};
+        let name = session_names::clean_name(name).map_err(|e| e.to_string())?;
+        let session = self
+            .shared
+            .lock()
+            .engine
+            .store()
+            .session(session_id)
+            .map_err(internal)?
+            .ok_or_else(|| NameError::UnknownSession.to_string())?;
+        let path = match session.transcript_path.filter(|p| p.is_file()) {
+            Some(path) => path,
+            None => lock(&self.shared.transcripts)
+                .by_session(session_id)
+                .map(|t| t.path.clone())
+                .ok_or_else(|| NameError::NoTranscript.to_string())?,
+        };
+        let projects = self.shared.detect.claude_home.join("projects");
+        let name = session_names::rename(&projects, &path, session_id, &name)
+            .map_err(|e| e.to_string())?;
+        let renamed = Names {
+            custom_title: Some(name.clone()),
+            ai_title: None,
+        };
+        session_names::save(self.shared.lock().engine.store(), session_id, &renamed)
+            .map_err(internal)?;
+        self.shared.notify();
+        Ok(name)
+    }
+
+    /// « Épingler » (`true`) or « Retirer l’épingle » (`false`). The apps are told.
+    pub fn set_session_pinned(&self, session_id: &str, pinned: bool) -> Result<(), String> {
+        let changed = crate::pins::set(
+            self.shared.lock().engine.store(),
+            session_id,
+            pinned,
+            now_ms(),
+        )
+        .map_err(|error| match error {
+            crate::pins::PinError::Store(error) => internal(error),
+            other => other.to_string(),
+        })?;
+        if changed {
+            self.shared.notify();
+        }
+        Ok(())
+    }
+
     // « Ponctuelle » (`one_off`)
 
     /// « Marquer ponctuelle » (`true`) or « Remettre dans Non classé » (`false`) on a session
@@ -529,8 +672,8 @@ impl ServerHandle {
             one_off::remove_folder(state.engine.store(), folder).map_err(internal)?
         };
         if !removed {
-            return Err(format!(
-                "{} n'est plus dans les dossiers ponctuels.",
+            return Err(tr!(
+                "{0} n'est plus dans les dossiers ponctuels.",
                 crate::present::tilde(&folder.to_string_lossy())
             ));
         }
@@ -574,6 +717,22 @@ impl ServerHandle {
         self.shared.set_workspace_tags(id, &tags)
     }
 
+    /// Renames the tag `from` to `to` on every workspace carrying it (see
+    /// [`Store::rename_tag`]). A name that cleans to nothing is refused with a sentence. Returns
+    /// how many workspaces changed; the app is told when one did.
+    pub fn rename_tag(&self, from: &str, to: &str) -> Result<usize, String> {
+        if crate::tags::clean(to).is_none() {
+            return Err(tr!("Le nom ne peut pas être vide.").to_string());
+        }
+        self.shared.change_tags(|store| store.rename_tag(from, to))
+    }
+
+    /// Takes the tag `name` off every workspace. Returns how many changed; the app is told when
+    /// one did.
+    pub fn delete_tag(&self, name: &str) -> Result<usize, String> {
+        self.shared.change_tags(|store| store.delete_tag(name))
+    }
+
     /// Every workspace of the registry, the ignored ones too (the snapshot leaves them out).
     pub fn all_workspaces(&self) -> Result<Vec<Workspace>, String> {
         self.shared.workspaces()
@@ -590,7 +749,7 @@ impl ServerHandle {
             .store()
             .workspace(id)
             .map_err(internal)?
-            .ok_or_else(|| format!("Workspace n° {id} introuvable."))?;
+            .ok_or_else(|| tr!("Workspace n° {0} introuvable.", id))?;
         let editor = self.editor_for_workspace(id);
         launcher::open_workspace(&editor, &workspace.open_target()).map_err(|e| e.to_string())
     }
@@ -605,10 +764,10 @@ impl ServerHandle {
             .store()
             .workspace(id)
             .map_err(internal)?
-            .ok_or_else(|| format!("Workspace n° {id} introuvable."))?;
+            .ok_or_else(|| tr!("Workspace n° {0} introuvable.", id))?;
         if !workspace.folders.iter().any(|f| f == folder) {
-            return Err(format!(
-                "{} ne fait pas partie du workspace {}.",
+            return Err(tr!(
+                "{0} ne fait pas partie du workspace {1}.",
                 folder.display(),
                 workspace.name
             ));
@@ -650,6 +809,13 @@ impl ServerHandle {
     pub fn update_app_settings(&self, new: AppSettings) -> Result<AppSettings, String> {
         let new = new.validated()?;
         settings::save(self.shared.lock().engine.store(), &new).map_err(internal)?;
+        crate::i18n::apply(new.language);
+        self.shared.apply_currency();
+        if self.shared.fetch_rates {
+            // Another currency than the dollar, chosen for the first time: its rate at once.
+            let shared = Arc::clone(&self.shared);
+            thread::spawn(move || shared.fetch_rates_if_older(currency::RATES_MAX_AGE_MS));
+        }
         if new.usage_from_claude_code {
             // Switched on: ask at the next round rather than after the full delay.
             lock(&self.shared.usage_probe).asked_at = None;
@@ -662,6 +828,12 @@ impl ServerHandle {
     /// Claude Code settings file, for instance).
     pub fn notify_change(&self) {
         self.shared.notify();
+    }
+
+    /// `<folder>/STATUS.md`, as last read when that is recent (`project_status::StatusCache`):
+    /// the files of the workspaces at work are watched, the others looked at every 10 s at most.
+    pub fn project_status(&self, folder: &Path) -> Option<project_status::ProjectStatus> {
+        lock(&self.shared.project_status).get(folder, now_ms(), project_status::STATUS_MAX_AGE_MS)
     }
 
     // « Sessions sans éditeur (essai) »
@@ -677,9 +849,10 @@ impl ServerHandle {
     /// the first time: call it off the interface's thread. Errors are sentences.
     pub fn start_hosted_session(&self, folder: &Path, prompt: &str) -> Result<String, String> {
         if !self.app_settings()?.hosted_sessions {
-            return Err(
-                "Les sessions sans éditeur sont désactivées dans Réglages › Éditeurs.".to_string(),
-            );
+            return Err(tr!(
+                "Les sessions sans éditeur sont désactivées dans Réglages › Éditeurs."
+            )
+            .to_string());
         }
         let prompt = crate::follow_up::validate_with(prompt, |text| {
             chat_tools::commands::sendable(text, Some(folder))
@@ -687,6 +860,48 @@ impl ServerHandle {
         .map_err(|e| e.to_string())?;
         let spawn = hosted::command::claude_spawn(folder, &prompt).map_err(|e| e.to_string())?;
         self.host(spawn, &prompt)
+    }
+
+    /// « Continuer dans Mirador » : the conversation of an editor goes on in a terminal Mirador
+    /// owns (`claude --resume <id>`, same id, same transcript). The editor's tab holding it is
+    /// asked to leave first, only when Claude neither works nor waits there; a terminal or
+    /// another program holding it is left alone (`hosted::takeover`). Blocks a few seconds at
+    /// most: call it off the interface's thread. Errors are sentences.
+    pub fn continue_in_mirador(&self, session_id: &str) -> Result<(), String> {
+        if !self.app_settings()?.hosted_sessions {
+            return Err(tr!(
+                "Les sessions sans éditeur sont désactivées dans Réglages › Éditeurs."
+            )
+            .to_string());
+        }
+        if self.shared.hosted.is_running(session_id) {
+            return Ok(());
+        }
+        let session = self
+            .shared
+            .lock()
+            .engine
+            .store()
+            .session(session_id)
+            .map_err(internal)?
+            .ok_or_else(|| tr!("Session introuvable.").to_string())?;
+        let held = self.shared.holders_elsewhere(session_id);
+        let leaving = hosted::takeover::to_release(&held).map_err(|e| e.to_string())?;
+        // Everything that can fail is checked before the editor's tab is asked to leave.
+        let spawn = hosted::command::claude_resume_spawn(&session.cwd, session_id)
+            .map_err(|e| e.to_string())?;
+        for pid in leaving {
+            if !live_sessions::ask_to_leave(pid, hosted::STOP_GRACE) {
+                return Err(hosted::takeover::TakeoverError::NotReleased.to_string());
+            }
+        }
+        if !self.shared.holders_elsewhere(session_id).is_empty() {
+            return Err(hosted::takeover::TakeoverError::NotReleased.to_string());
+        }
+        self.shared.hosted.start(spawn).map_err(|e| e.to_string())?;
+        self.shared.reopen_session(session_id);
+        self.shared.notify();
+        Ok(())
     }
 
     /// Starts `spawn` as a hosted session (Claude Code; a harmless stand-in in the tests),
@@ -698,6 +913,13 @@ impl ServerHandle {
         self.shared.record_hosted_start(&session_id, &cwd, prompt);
         self.shared.notify();
         Ok(session_id)
+    }
+
+    /// A request of this session still waits on its hook (in its reveal delay or not): the
+    /// same permission prompt in its terminal is answered on the hook's card
+    /// (`hosted::waiting::held_by_hook`).
+    pub fn hook_waits(&self, session_id: &str) -> bool {
+        hook_waits(self.shared.lock().engine.store(), session_id)
     }
 
     /// Every session Mirador started, running or stopped (remembered across runs).
@@ -727,10 +949,43 @@ impl ServerHandle {
         lock(&self.shared.activity).clone()
     }
 
+    /// « Activité »: reads the transcripts that changed into the history now, in the background
+    /// (the page asks when it opens). Nothing when a sync runs already. The listener is told
+    /// when the history grew, and when a sync shown as running ends.
+    pub fn refresh_recap(&self) {
+        if self.shared.recap_syncing.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let shared = Arc::clone(&self.shared);
+        let spawned = thread::Builder::new()
+            .name("mirador-recap-now".into())
+            .spawn(move || shared.sync_recap_claimed());
+        if let Err(error) = spawned {
+            self.shared.recap_syncing.store(false, Ordering::Release);
+            eprintln!("mirador: cannot read the activity history: {error}");
+        }
+    }
+
+    /// True while a sync of the history runs (« Activité » may still grow). The sync then tells
+    /// the listener when it ends.
+    pub fn recap_syncing(&self) -> bool {
+        if !self.shared.recap_syncing.load(Ordering::SeqCst) {
+            return false;
+        }
+        self.shared
+            .recap_shown_syncing
+            .store(true, Ordering::SeqCst);
+        // Ended meanwhile, before it could see the mark: it is over.
+        self.shared.recap_syncing.load(Ordering::SeqCst)
+    }
+
     /// Why the last request to Claude Code for the usage limits gave nothing; `None` when it
     /// worked or was not made.
     pub fn usage_probe_error(&self) -> Option<String> {
-        lock(&self.shared.usage_probe).error.clone()
+        lock(&self.shared.usage_probe)
+            .error
+            .as_ref()
+            .map(ToString::to_string)
     }
 
     /// The chat's list: the sessions of the last 7 days, most recent first.
@@ -752,7 +1007,7 @@ impl ServerHandle {
         let (path, cwd) = self.transcript_of(session_id)?;
         lock(&self.shared.messages)
             .read(&path, cwd.as_deref(), limit)
-            .map_err(|e| format!("Conversation illisible : {e}"))
+            .map_err(|e| tr!("Conversation illisible : {0}", e))
     }
 
     /// « Opus 5.5 · effort très élevé »: the model and the effort of the session's latest
@@ -762,7 +1017,7 @@ impl ServerHandle {
         let mut reader = lock(&self.shared.messages);
         reader
             .read(&path, cwd.as_deref(), 50)
-            .map_err(|e| format!("Conversation illisible : {e}"))?;
+            .map_err(|e| tr!("Conversation illisible : {0}", e))?;
         let (model, effort) = reader.model_of(&path);
         Ok(conversation::model_line(
             model.as_deref(),
@@ -780,7 +1035,7 @@ impl ServerHandle {
         let mut reader = lock(&self.shared.messages);
         reader
             .read(&path, cwd.as_deref(), 50)
-            .map_err(|e| format!("Conversation illisible : {e}"))?;
+            .map_err(|e| tr!("Conversation illisible : {0}", e))?;
         Ok(reader.model_of(&path))
     }
 
@@ -794,7 +1049,7 @@ impl ServerHandle {
         let (path, cwd) = self.transcript_of(session_id)?;
         lock(&self.shared.links)
             .read(&path, cwd.as_deref(), filter)
-            .map_err(|e| format!("Conversation illisible : {e}"))
+            .map_err(|e| tr!("Conversation illisible : {0}", e))
     }
 
     /// The files of `folder` matching `query`, for `@` in the chat (listed again after 30 s).
@@ -832,7 +1087,7 @@ impl ServerHandle {
             }
         };
         let path = path.ok_or_else(|| {
-            "Conversation introuvable : Claude Code n'en a pas gardé le fil.".to_string()
+            tr!("Conversation introuvable : Claude Code n'en a pas gardé le fil.").to_string()
         })?;
         Ok((path, cwd))
     }
@@ -865,6 +1120,13 @@ impl ServerHandle {
     }
 }
 
+/// The history's sync writes through the server's lock, a batch at a time.
+impl recap::history::StoreAccess for Shared {
+    fn with_store<T>(&self, f: impl FnOnce(&Store) -> T) -> T {
+        f(self.lock().engine.store())
+    }
+}
+
 /// A hook waiting for the user's decision.
 struct Wait {
     request_id: i64,
@@ -887,7 +1149,8 @@ impl Shared {
             .spawn(move || {
                 while let Some(shared) = shared.upgrade() {
                     let scanned = shared.scan_transcripts();
-                    if scanned | shared.settle_reviews() {
+                    let bookmarked = shared.read_bookmarks();
+                    if scanned | shared.settle_reviews() | bookmarked {
                         shared.notify();
                     }
                     drop(shared);
@@ -897,6 +1160,21 @@ impl Shared {
         if let Err(error) = spawned {
             eprintln!("mirador: cannot watch the transcripts: {error}");
         }
+    }
+
+    /// Reads Claude Code's bookmarks again (`bookmarks`), in the user folders of every VS Code
+    /// editor Mirador knows (a folder that is not there costs nothing). Returns whether the
+    /// sessions holding one changed.
+    fn read_bookmarks(&self) -> bool {
+        let editors = lock(&self.editors).clone();
+        let dirs = crate::bookmarks::dirs(&self.detect.home, &editors);
+        let found = lock(&self.bookmark_reader).read(&dirs);
+        let mut kept = lock(&self.bookmarked);
+        if *kept == found {
+            return false;
+        }
+        *kept = found;
+        true
     }
 
     /// Reads the tokens appended to the transcripts every 3 s, in its own thread: the first
@@ -917,6 +1195,123 @@ impl Shared {
         if let Err(error) = spawned {
             eprintln!("mirador: cannot count the tokens: {error}");
         }
+    }
+
+    /// « Activité »: syncs the history of the transcripts 20 s after start (the first time, the
+    /// whole of Claude Code's folder, gently), then every 10 min, in its own thread.
+    fn watch_recap(self: &Arc<Self>) {
+        let shared = Arc::downgrade(self);
+        let spawned = thread::Builder::new()
+            .name("mirador-recap".into())
+            .spawn(move || {
+                thread::sleep(RECAP_FIRST_DELAY);
+                while let Some(shared) = shared.upgrade() {
+                    if !shared.recap_syncing.swap(true, Ordering::AcqRel) {
+                        shared.sync_recap_claimed();
+                    }
+                    drop(shared);
+                    thread::sleep(RECAP_INTERVAL);
+                }
+            });
+        if let Err(error) = spawned {
+            eprintln!("mirador: cannot keep the activity history: {error}");
+        }
+    }
+
+    /// Reads the transcripts that changed into the history. The caller set `recap_syncing`;
+    /// cleared here. The transcripts the tokens' thread holds are not read again.
+    fn sync_recap_claimed(&self) {
+        let source = recap::history::Source::new(
+            self.detect.claude_home.join("projects"),
+            &self.detect.ignored,
+        );
+        let live = |path: &Path| -> Option<Vec<ActivityMinute>> {
+            let mut meter = lock(&self.token_meter);
+            if !meter.knows(path) {
+                return None;
+            }
+            meter.update(path);
+            Some(meter.activity(path, 0))
+        };
+        let mut progress = || self.notify();
+        let result = recap::history::sync(
+            self,
+            &source,
+            &live,
+            recap::history::Pace::Gentle,
+            &mut progress,
+        );
+        self.recap_syncing.store(false, Ordering::SeqCst);
+        let report = result.unwrap_or_else(|error| {
+            eprintln!("mirador: cannot keep the activity history: {error}");
+            recap::history::SyncReport::default()
+        });
+        let shown = self.recap_shown_syncing.swap(false, Ordering::SeqCst);
+        if report.changed || shown {
+            self.notify();
+        }
+    }
+
+    /// Looks at the `STATUS.md` of the workspaces at work every 2 s, in its own thread (one
+    /// `stat` each, a read only when the date changed), and tells the apps when one changed:
+    /// « En cours » follows the boxes Claude ticks during a task.
+    fn watch_project_status(self: &Arc<Self>) {
+        let shared = Arc::downgrade(self);
+        let spawned = thread::Builder::new()
+            .name("mirador-status".into())
+            .spawn(move || {
+                while let Some(shared) = shared.upgrade() {
+                    if shared.check_project_status() {
+                        shared.notify();
+                    }
+                    drop(shared);
+                    thread::sleep(Duration::from_millis(project_status::WATCH_INTERVAL_MS));
+                }
+            });
+        if let Err(error) = spawned {
+            eprintln!("mirador: cannot watch the STATUS.md files: {error}");
+        }
+    }
+
+    /// True when the `STATUS.md` of a workspace at work changed. Which workspaces are at work
+    /// is asked of the store every 10 s only (`project_status::WATCH_LIST_MS`).
+    fn check_project_status(&self) -> bool {
+        let now = now_ms();
+        if lock(&self.project_status).watch_list_due(now) {
+            // Read without the cache's lock: the apps read it meanwhile.
+            let snapshot = self.lock().engine.snapshot(now);
+            if let Ok(snapshot) = snapshot {
+                let folders = project_status::watched_folders(&snapshot, now);
+                lock(&self.project_status).set_watched(folders, now);
+            }
+        }
+        let (changed, tasks) = {
+            let mut cache = lock(&self.project_status);
+            let changed = cache.check_watched_folders(now);
+            let tasks: Vec<(PathBuf, Vec<project_status::TaskProgress>)> = changed
+                .iter()
+                .map(|folder| {
+                    let tasks = cache
+                        .cached(folder)
+                        .map(|status| status.tasks.clone())
+                        .unwrap_or_default();
+                    (folder.join(project_status::STATUS_FILE), tasks)
+                })
+                .collect();
+            (!changed.is_empty(), tasks)
+        };
+        // A section gone from its file (taken out by hand, by `sed`) forgets its session.
+        if !tasks.is_empty() {
+            let state = self.lock();
+            for (file, tasks) in &tasks {
+                if let Err(error) =
+                    crate::task_owners::forget_missing(state.engine.store(), file, tasks)
+                {
+                    eprintln!("mirador: cannot update the « En cours » sessions: {error}");
+                }
+            }
+        }
+        changed
     }
 
     /// True when a session's tokens changed.
@@ -1011,7 +1406,7 @@ impl Shared {
                 false
             }
         };
-        let error = result.err().map(|error| error.to_string());
+        let error = result.err();
         {
             let mut probe = lock(&self.usage_probe);
             changed |= probe.error != error;
@@ -1020,6 +1415,69 @@ impl Shared {
         if changed {
             self.notify();
         }
+    }
+
+    /// Reads the day's exchange rates when Mirador starts, then when they are 6 h old, in its own
+    /// thread. A failure (no network yet) is tried again at the next round.
+    fn watch_rates(self: &Arc<Self>) {
+        let shared = Arc::downgrade(self);
+        let spawned = thread::Builder::new()
+            .name("mirador-rates".into())
+            .spawn(move || {
+                let mut max_age = 0;
+                while let Some(shared) = shared.upgrade() {
+                    if shared.fetch_rates_if_older(max_age) {
+                        max_age = currency::RATES_MAX_AGE_MS;
+                    }
+                    drop(shared);
+                    thread::sleep(RATES_TICK);
+                }
+            });
+        if let Err(error) = spawned {
+            eprintln!("mirador: cannot watch the exchange rates: {error}");
+        }
+    }
+
+    /// Asks for the rates when the setting needs some and the last ones are older than
+    /// `max_age` (milliseconds). Returns whether new ones were read.
+    fn fetch_rates_if_older(&self, max_age: i64) -> bool {
+        let due = {
+            let state = self.lock();
+            let store = state.engine.store();
+            let choice = settings::load(store).unwrap_or_default().currency;
+            let read_at = currency::load(store).ok().flatten().map(|r| r.read_at);
+            currency::needs_rates(choice.as_deref())
+                && read_at.is_none_or(|at| !(0..max_age).contains(&(now_ms() - at)))
+        };
+        if !due || self.fetching_rates.swap(true, Ordering::AcqRel) {
+            return false;
+        }
+        let result = currency::download(now_ms()).and_then(|rates| {
+            currency::save(self.lock().engine.store(), &rates).map_err(|e| e.to_string())
+        });
+        self.fetching_rates.store(false, Ordering::Release);
+        match result {
+            Ok(()) => {
+                if self.apply_currency() {
+                    self.notify();
+                }
+                true
+            }
+            Err(error) => {
+                eprintln!("mirador: exchange rates: {error}");
+                false
+            }
+        }
+    }
+
+    /// Applies the « Monnaie » setting with the last rates read. Returns whether the amounts
+    /// change.
+    fn apply_currency(&self) -> bool {
+        let state = self.lock();
+        let store = state.engine.store();
+        let choice = settings::load(store).unwrap_or_default().currency;
+        let rates = currency::load(store).ok().flatten();
+        currency::apply(choice.as_deref(), rates.as_ref())
     }
 
     /// Puts « Au repos » the sessions « À relire » for a day (`review`). Returns whether one
@@ -1114,10 +1572,80 @@ impl Shared {
         }
     }
 
+    /// The live Claude Code processes, other than Mirador's own, that hold `session_id`.
+    fn holders_elsewhere(&self, session_id: &str) -> Vec<live_sessions::LiveSession> {
+        let own: Vec<u32> = self
+            .hosted
+            .running_pids()
+            .into_iter()
+            .filter_map(|(_, pid)| pid)
+            .collect();
+        let listed = live_sessions::read_dir(&self.detect.claude_home.join("sessions"));
+        live_sessions::holders(&listed, session_id, &own, live_sessions::is_alive)
+            .into_iter()
+            .filter(|holder| !live_sessions::descends_from(holder.pid, &own))
+            .collect()
+    }
+
+    /// Every 2 s while Mirador runs a session: another process that opened one of them (the
+    /// editor's « Open here anyway ») gets it alone, Mirador's own leaves (`hosted::takeover`).
+    fn watch_hosted_holders(self: &Arc<Self>) {
+        let shared = Arc::downgrade(self);
+        let spawned = thread::Builder::new()
+            .name("mirador-hosted-holders".into())
+            .spawn(move || {
+                while let Some(shared) = shared.upgrade() {
+                    shared.let_go_of_taken_sessions();
+                    drop(shared);
+                    thread::sleep(HOLDERS_INTERVAL);
+                }
+            });
+        if let Err(error) = spawned {
+            eprintln!("mirador: cannot watch the hosted sessions: {error}");
+        }
+    }
+
+    fn let_go_of_taken_sessions(&self) {
+        for (session_id, _) in self.hosted.running_pids() {
+            let held = self.holders_elsewhere(&session_id);
+            if !hosted::takeover::taken_elsewhere(&held) {
+                continue;
+            }
+            if let Err(error) = self.hosted.let_go(&session_id, hosted::STOP_GRACE) {
+                eprintln!("mirador: cannot let a hosted session go: {error}");
+                continue;
+            }
+            // Back to the editor's: the chat follows it there again.
+            self.hosted.forget(&session_id);
+            self.notify();
+        }
+    }
+
+    /// A session goes on (« Continuer dans Mirador », or another process took it from
+    /// Mirador): no longer « ended », whatever the process that left reported.
+    fn reopen_session(&self, session_id: &str) {
+        let state = self.lock();
+        let store = state.engine.store();
+        let Ok(Some(mut session)) = store.session(session_id) else {
+            return;
+        };
+        session.ended_at = None;
+        session.last_activity_at = now_ms();
+        if let Err(error) = store.save_session(&session) {
+            eprintln!("mirador: cannot reopen a session: {error}");
+        }
+    }
+
     /// A hosted session's process ended. Its `SessionEnd` hook closes it when the hooks are
     /// connected and it left cleanly; otherwise the same end is recorded here: « Au repos »,
-    /// its pending requests expired (no process is left to answer).
-    fn close_hosted_session(&self, session_id: &str) {
+    /// its pending requests expired (no process is left to answer). Not when another process
+    /// took the conversation: it goes on there.
+    fn close_hosted_session(&self, session_id: &str, taken_elsewhere: bool) {
+        if taken_elsewhere {
+            self.reopen_session(session_id);
+            self.notify();
+            return;
+        }
         {
             let mut state = self.lock();
             let Ok(Some(session)) = state.engine.store().session(session_id) else {
@@ -1201,10 +1729,10 @@ impl Shared {
                 let handler = lock(&self.picker).clone();
                 match handler {
                     Some(pick) => pick(&text).map(|text| ServerMessage::Text { text }),
-                    None => Err(
+                    None => Err(tr!(
                         "Le choix du projet tourne dans l'app Mirador, pas dans `mirador serve`."
-                            .to_string(),
-                    ),
+                    )
+                    .to_string()),
                 }
             }
         };
@@ -1261,6 +1789,9 @@ impl Shared {
         if outcome.unknown_folder {
             Arc::clone(self).detect_in_background();
         }
+        if let Some(id) = outcome.editor_prompt {
+            self.queue_editor_raise(id, &event.session_id);
+        }
         if let Some(delay) = outcome.reveal_in {
             // The request shows once its delay is over, if it still waits: tell the app then.
             let shared = Arc::clone(self);
@@ -1272,8 +1803,21 @@ impl Shared {
         if wait.is_none() && event.is_blocking() {
             let _ = write_message(stream, &ServerMessage::Release);
         }
+        // A session at work outside the watched folders: listed again at the next look.
+        lock(&self.project_status).note_hook(&event.cwd);
         self.notify();
         wait
+    }
+
+    /// A permission Claude Code shows in the editor just arrived: with « Ramener l'éditeur
+    /// quand une autorisation l'attend » on, the app is told to bring that editor's window up.
+    /// Not for a session Mirador runs itself (its prompt is in Mirador).
+    fn queue_editor_raise(&self, request_id: i64, session_id: &str) {
+        let on = settings::load(self.lock().engine.store())
+            .is_ok_and(|settings| settings.raise_editor_for_prompts);
+        if on && !self.hosted.is_running(session_id) {
+            lock(&self.editor_raises).push(request_id);
+        }
     }
 
     fn wait_for_decision(&self, stream: Arc<LocalStream>, wait: Wait) {
@@ -1335,7 +1879,21 @@ impl Shared {
     }
 
     fn snapshot(&self) -> Result<Snapshot, String> {
-        self.lock().engine.snapshot(now_ms()).map_err(internal)
+        // The hosted sessions' screens first, never under the state's lock.
+        let blocked = self.hosted.dialogs();
+        let now = now_ms();
+        let (mut snapshot, dialogs) = {
+            let state = self.lock();
+            let snapshot = state.engine.snapshot(now).map_err(internal)?;
+            let store = state.engine.store();
+            let dialogs = hosted::waiting::listed(blocked, now, |id| hook_waits(store, id));
+            (snapshot, dialogs)
+        };
+        // Claude Code's bookmarks, as last read (`bookmarks`).
+        snapshot.bookmarked = lock(&self.bookmarked).clone();
+        // What a session Mirador runs waits for in its terminal, in the same queue.
+        hosted::waiting::apply(&mut snapshot, dialogs);
+        Ok(snapshot)
     }
 
     fn workspaces(&self) -> Result<Vec<Workspace>, String> {
@@ -1343,25 +1901,29 @@ impl Shared {
     }
 
     fn answer(&self, id: i64, answer: Answer, channel: Channel) -> Result<(), String> {
-        {
+        // The session whose permission prompt the hook's decision takes away.
+        let decided = {
             let mut state = self.lock();
             let request = state
                 .engine
                 .store()
                 .request(id)
                 .map_err(internal)?
-                .ok_or_else(|| format!("Demande n° {id} introuvable."))?;
+                .ok_or_else(|| tr!("Demande n° {0} introuvable.", id))?;
             let waiter = state.waiters.get(&id).cloned();
             let needs_hook = request.kind != RequestKind::Notice && answer != Answer::Release;
             if waiter.is_none() && needs_hook {
-                return Err(format!(
-                    "La demande n° {id} n'attend plus de réponse ici : elle se traite dans l'éditeur."
+                return Err(tr!(
+                    "La demande n° {0} n'attend plus de réponse ici : elle se traite dans l'éditeur.",
+                    id
                 ));
             }
             let output = state
                 .engine
                 .answer(id, &answer, channel, now_ms())
                 .map_err(|e| e.to_string())?;
+            let decided = (request.kind == RequestKind::Permission && output.is_some())
+                .then_some(request.session_id);
             if let Some(waiter) = waiter {
                 state.waiters.remove(&id);
                 let _ = waiter.send(match output {
@@ -1369,6 +1931,12 @@ impl Shared {
                     None => Resolution::Release,
                 });
             }
+            decided
+        };
+        // A session Mirador runs: the same prompt in its terminal is about to go, never listed
+        // as waiting meanwhile.
+        if let Some(session_id) = decided {
+            self.hosted.hook_answered(&session_id);
         }
         self.notify();
         Ok(())
@@ -1382,11 +1950,11 @@ impl Shared {
         let request = store
             .request(request_id)
             .map_err(internal)?
-            .ok_or_else(|| format!("Demande n° {request_id} introuvable."))?;
+            .ok_or_else(|| tr!("Demande n° {0} introuvable.", request_id))?;
         let session = store
             .session(&request.session_id)
             .map_err(internal)?
-            .ok_or_else(|| format!("Session de la demande n° {request_id} introuvable."))?;
+            .ok_or_else(|| tr!("Session de la demande n° {0} introuvable.", request_id))?;
         let workspace = match session.workspace_id {
             Some(id) => store.workspace(id).map_err(internal)?,
             None => None,
@@ -1407,7 +1975,7 @@ impl Shared {
             let session = store
                 .session(session_id)
                 .map_err(internal)?
-                .ok_or_else(|| "Session introuvable.".to_string())?;
+                .ok_or_else(|| tr!("Session introuvable.").to_string())?;
             (session.cwd, read_scan_roots(store).map_err(internal)?)
         };
         // The code folders of the settings hold projects: they never are one.
@@ -1424,8 +1992,8 @@ impl Shared {
             editor_rank: None,
         };
         let Some(candidate) = detect::merge(vec![sighting], &config).into_iter().next() else {
-            return Err(format!(
-                "{} ne peut pas devenir un workspace : dossier personnel, dossier de code ou dossier temporaire.",
+            return Err(tr!(
+                "{0} ne peut pas devenir un workspace : dossier personnel, dossier de code ou dossier temporaire.",
                 crate::present::tilde(&folder.to_string_lossy())
             ));
         };
@@ -1451,6 +2019,26 @@ impl Shared {
         self.change_workspace(id, |store| store.set_workspace_tags(id, tags))
     }
 
+    /// Applies a change to the tags of every workspace, then, when one changed, reloads the
+    /// workspaces and tells the app. How many changed.
+    fn change_tags(
+        &self,
+        change: impl FnOnce(&Store) -> Result<usize, StoreError>,
+    ) -> Result<usize, String> {
+        let changed = {
+            let mut state = self.lock();
+            let changed = change(state.engine.store()).map_err(internal)?;
+            if changed > 0 {
+                state.engine.reload_workspaces().map_err(internal)?;
+            }
+            changed
+        };
+        if changed > 0 {
+            self.notify();
+        }
+        Ok(changed)
+    }
+
     /// Applies a change to one workspace, then attaches the sessions again and tells the app.
     fn change_workspace(
         &self,
@@ -1460,7 +2048,7 @@ impl Shared {
         {
             let mut state = self.lock();
             if !change(state.engine.store()).map_err(internal)? {
-                return Err(format!("Workspace n° {id} introuvable."));
+                return Err(tr!("Workspace n° {0} introuvable.", id));
             }
             state.engine.reload_workspaces().map_err(internal)?;
         }
@@ -1581,7 +2169,15 @@ fn one_off_error(error: one_off::OneOffError) -> String {
     }
 }
 
+/// A request of this session still waits on its hook, in its reveal delay or not (a notice
+/// holds no hook).
+fn hook_waits(store: &Store, session_id: &str) -> bool {
+    store
+        .pending_for_session(session_id)
+        .is_ok_and(|pending| pending.iter().any(|r| r.kind != RequestKind::Notice))
+}
+
 fn internal(error: impl std::fmt::Display) -> String {
     eprintln!("mirador: {error}");
-    format!("Erreur interne de Mirador : {error}")
+    tr!("Erreur interne de Mirador : {0}", error)
 }

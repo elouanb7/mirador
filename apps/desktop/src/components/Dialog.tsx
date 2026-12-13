@@ -1,5 +1,6 @@
 // A confirmation before writing Claude Code's settings (the Mac app's alert), on `overlay`.
 import { useEffect } from "react";
+import { t } from "../i18n";
 import { Button } from "./Button";
 
 export interface Confirmation {
@@ -34,7 +35,7 @@ export function Dialog(props: { confirmation: Confirmation | null; onClose: () =
         <p className="mi-dialog-text">{confirmation.message}</p>
         <div className="mi-row mi-dialog-actions">
           <Button variant="secondary" onClick={onClose}>
-            Annuler
+            {t("Annuler")}
           </Button>
           <Button
             variant={confirmation.destructive ? "deny" : "accent"}

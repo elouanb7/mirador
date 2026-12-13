@@ -6,7 +6,7 @@ import SwiftUI
 /// the window to the front; a click on the line opens the workspace's page.
 struct WorkspaceTile: View {
     let workspace: WorkspaceView
-    /// Right click: pin, open in the editor, hide.
+    /// Right click: pin, tags, open in the editor, hide.
     var actions = WorkspaceActions()
     let onOpen: () -> Void
 
@@ -30,9 +30,9 @@ struct WorkspaceTile: View {
             }
             .buttonStyle(.plain)
             .onHover { isHovered = $0 }
-            .help("Voir le workspace \(workspace.name)")
+            .help(tr("Voir le workspace \(workspace.name)"))
         }
-        .contextMenu { WorkspaceContextMenu(workspace: workspace, actions: actions) }
+        .workspaceMenu(workspace, actions: actions, arrowEdge: .bottom)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("\(workspace.name), \(workspace.stateLabel)")
     }

@@ -27,7 +27,10 @@ struct MainWindowView<Model: WindowModel>: View {
                 hidesIdle: (model as? any SettingsModel)?.settings?.sidebarHideIdle ?? false,
                 onJump: { state.jump(to: $0) }
             )
-            .task { await pollUsage() }
+            // Rebuilt whole when « Langue » changes: no row keeps a word of the old one.
+            .id(Localizer.shared.language)
+            // Read again at once in the new language, then every minute.
+            .task(id: Localizer.shared.language) { await pollUsage() }
             // The sidebar and the page live in their own AppKit views: the chat's veil does not
             // stop their hover effects, so they stop taking the pointer while the chat is open.
             .allowsHitTesting(!state.chat.isOpen)
@@ -36,9 +39,14 @@ struct MainWindowView<Model: WindowModel>: View {
             detail
                 .allowsHitTesting(!state.chat.isOpen)
                 .frame(minWidth: 560, maxWidth: .infinity, maxHeight: .infinity)
-                .background { PageBackground() }
+                // Under the toolbar too: macOS 27 no longer runs the page there on its own.
+                .background { PageBackground().ignoresSafeArea() }
+                // What scrolls under the transparent toolbar goes under the page's own colour.
+                .overlay { ToolbarBackdrop() }
                 .toolbar { toolbar }
                 .toolbar(removing: .title)
+                // macOS 27 gives the toolbar its own darker band: the page runs under it, as before.
+                .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
                 .navigationTitle(title)
         }
         .environment(\.linearModel, model as? any LinearModel)
@@ -63,6 +71,30 @@ struct MainWindowView<Model: WindowModel>: View {
                 state.destination = .overview
             }
         }
+        // « Renommer… » and « Épingler » on every row of a session, the chat's too.
+        .environment(\.sessionNaming, sessionNaming)
+        // « Tags » in Réglages › Workspaces.
+        .environment(\.tagSettings, tagSettings)
+    }
+
+    /// The core renames or deletes a tag everywhere; a refused name shows under its field.
+    private var tagSettings: TagSettingsActions {
+        let tagModel = model as? any TagModel
+        return TagSettingsActions(
+            tags: model.workspaceTags,
+            setTags: { id, tags in model.setWorkspaceTags(id, tags) },
+            rename: { name, newName in tagModel?.renameTag(name, to: newName) },
+            delete: { name in tagModel?.deleteTag(name) }
+        )
+    }
+
+    /// The core writes the name as Claude Code does; its refusal shows as a toast (`lastError`).
+    private var sessionNaming: SessionNamingActions {
+        guard let naming = model as? any SessionNamingModel else { return SessionNamingActions() }
+        return SessionNamingActions(
+            rename: { id, name in naming.renameSession(id, to: name) },
+            setPinned: { id, pinned in withAnimation(.easeOut(duration: 0.2)) { naming.setSessionPinned(id, pinned) } }
+        )
     }
 
     // MARK: First setup
@@ -86,7 +118,9 @@ struct MainWindowView<Model: WindowModel>: View {
                     settingsModel.updateSettings(next)
                     SettingsNavigation.prepare(.integrations, highlight: .claudeCode)
                     state.destination = .settings
-                }
+                },
+                loadStatusRule: { settingsModel.statusRule() },
+                installClaudeRules: { settingsModel.installClaudeRules($0) }
             )
         }
     }
@@ -98,6 +132,12 @@ struct MainWindowView<Model: WindowModel>: View {
         switch state.destination ?? .overview {
         case .overview:
             overview
+        case .activity:
+            if let recapModel = model as? any RecapModel {
+                RecapScreen(model: recapModel, onOpenWorkspace: { state.destination = .workspace($0) })
+            } else {
+                overview
+            }
         case .linear:
             LinearScreen(
                 model: model as? any LinearModel,
@@ -191,10 +231,11 @@ struct MainWindowView<Model: WindowModel>: View {
 
     private var title: String {
         switch state.destination ?? .overview {
-        case .overview: "Vue d’ensemble"
+        case .overview: tr("Vue d’ensemble")
+        case .activity: (model as? any RecapModel)?.recap.view?.title ?? tr("Activité")
         case .linear: "Linear"
-        case .settings: "Réglages"
-        case .workspace(let id): model.workspaces.first { $0.id == id }?.name ?? "Vue d’ensemble"
+        case .settings: tr("Réglages")
+        case .workspace(let id): model.workspaces.first { $0.id == id }?.name ?? tr("Vue d’ensemble")
         }
     }
 
@@ -213,6 +254,9 @@ struct MainWindowView<Model: WindowModel>: View {
     private var toolbar: some ToolbarContent {
         ToolbarItem(placement: .navigation) {
             ToolbarTitle(title: title, subtitle: subtitle)
+                // macOS 27 sets the first item 4 pt from the sidebar: the title lines up with the
+                // page's own title (24 pt in).
+                .padding(.leading, Theme.Space.s4)
         }
         .sharedBackgroundVisibility(.hidden)
 
@@ -227,6 +271,8 @@ struct MainWindowView<Model: WindowModel>: View {
 
         ToolbarItem(placement: .primaryAction) {
             ToolbarCounters(snapshot: model.snapshot)
+                // macOS 27 puts the last item against the window's edge.
+                .padding(.trailing, Theme.Space.s4)
         }
         .sharedBackgroundVisibility(.hidden)
     }
@@ -250,6 +296,7 @@ struct MainWindowView<Model: WindowModel>: View {
             case .deny: model.deny(request.id)
             case .answer(let answers): model.answer(request.id, answers)
             case .open: model.openInEditor(request.id)
+            case .terminal(let index): model.answerTerminal(request.id, action: index)
             }
         }
     }
@@ -268,7 +315,7 @@ struct MainWindowView<Model: WindowModel>: View {
             setPinned: { id, pinned in withAnimation(.easeOut(duration: 0.2)) { model.setWorkspacePinned(id, pinned) } },
             hide: { hideWorkspace($0) },
             setTags: { id, tags in model.setWorkspaceTags(id, tags) },
-            allTags: model.workspaceTags.map(\.name)
+            tags: model.workspaceTags
         )
     }
 
@@ -304,14 +351,14 @@ struct MainWindowView<Model: WindowModel>: View {
                 withAnimation(.easeOut(duration: 0.2)) { model.setSessionOneOff(sessionId, oneOff) }
                 guard model.lastError == nil else { return }
                 state.show(WindowToast(message: oneOff
-                    ? "Session ponctuelle : hors de « Non classé ». Un clic droit dans Sessions l’y remet."
-                    : "Session remise dans « Non classé »."))
+                    ? tr("Session ponctuelle : hors de « Non classé ». Un clic droit dans Sessions l’y remet.")
+                    : tr("Session remise dans « Non classé ».")))
             },
             keepFolder: { sessionId in
                 var folder: String?
                 withAnimation(.easeOut(duration: 0.2)) { folder = model.keepFolderOneOff(forSession: sessionId) }
                 guard let folder else { return }
-                state.show(WindowToast(message: "Sessions de \(folder) toujours ponctuelles. Réglages › Workspaces garde la liste."), for: 6)
+                state.show(WindowToast(message: tr("Sessions de \(folder) toujours ponctuelles. Réglages › Workspaces garde la liste.")), for: 6)
             }
         )
     }
@@ -321,7 +368,7 @@ struct MainWindowView<Model: WindowModel>: View {
         let name = model.workspaces.first { $0.id == id }?.name
         withAnimation(.easeOut(duration: 0.2)) { model.ignoreWorkspace(id) }
         if let name, model.lastError == nil {
-            state.show(WindowToast(message: "« \(name) » est masqué. Réglages › Workspaces l’affiche de nouveau.", tone: .info))
+            state.show(WindowToast(message: tr("« \(name) » est masqué. Réglages › Workspaces l’affiche de nouveau."), tone: .info))
         }
     }
 
@@ -351,7 +398,7 @@ struct MainWindowView<Model: WindowModel>: View {
 
     /// ⌘K: opens the chat, or closes it.
     private var shortcuts: some View {
-        Button("Conversations avec Claude") {
+        Button(tr("Conversations avec Claude")) {
             if state.chat.isOpen { state.chat.close() } else { state.chat.open() }
         }
         .keyboardShortcut("k", modifiers: .command)
@@ -387,6 +434,51 @@ struct ToolbarTitle: View {
     }
 }
 
+/// The page's background under the toolbar, over what scrolls there: the toolbar is transparent
+/// (no band of its own), so without it the rows would run under the title and the counters.
+/// It fades out over its last points, as the system's scroll edge; glass stops square (a mask
+/// does not reach the blur behind the window).
+struct ToolbarBackdrop: View {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    /// The fade under the toolbar: no more than the pages' top margin (`WindowPage`), so a page
+    /// at rest is never dimmed.
+    private static let fade: CGFloat = Theme.Space.s2
+
+    var body: some View {
+        GeometryReader { proxy in
+            let top = proxy.safeAreaInsets.top
+            if top > 0 {
+                backdrop(top: top)
+                    .frame(height: top + Self.fade)
+                    .frame(maxHeight: .infinity, alignment: .top)
+            }
+        }
+        .ignoresSafeArea(edges: .top)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    @ViewBuilder
+    private func backdrop(top: CGFloat) -> some View {
+        if Surfaces.isGlass(reduceTransparency: reduceTransparency) {
+            PageBackground()
+                .frame(height: top)
+                .frame(maxHeight: .infinity, alignment: .top)
+        } else {
+            LinearGradient(
+                stops: [
+                    .init(color: Palette.paper, location: 0),
+                    .init(color: Palette.paper, location: top / (top + Self.fade)),
+                    .init(color: Palette.paper.opacity(0), location: 1),
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+        }
+    }
+}
+
 /// The counters at the right of the toolbar, as plain figures next to their shape: « ■ 2 en
 /// attente », « ◌ 3 en cours », « ✓ 1 à relire ». Only the states that count.
 struct ToolbarCounters: View {
@@ -394,9 +486,9 @@ struct ToolbarCounters: View {
 
     var body: some View {
         HStack(spacing: Theme.Space.s4) {
-            counter(.waiting, count: snapshot.pending.count, word: "en attente")
-            counter(.running, count: Int(snapshot.runningCount), word: "en cours")
-            counter(.review, count: snapshot.sessions.count(where: { $0.state == .review }), word: "à relire")
+            counter(.waiting, count: snapshot.pending.count, words: trKey("{0} en attente"))
+            counter(.running, count: Int(snapshot.runningCount), words: trKey("{0} en cours"))
+            counter(.review, count: snapshot.sessions.count(where: { $0.state == .review }), words: trKey("{0} à relire"))
         }
         .font(.system(size: 12))
         .foregroundStyle(Palette.ink2)
@@ -404,13 +496,20 @@ struct ToolbarCounters: View {
     }
 
     @ViewBuilder
-    private func counter(_ state: SessionState, count: Int, word: String) -> some View {
+    private func counter(_ state: SessionState, count: Int, words: String) -> some View {
         if count > 0 {
+            // The figure in mono where the language puts it in `words` (« {0} en attente »).
+            let parts = tr(key: words).components(separatedBy: "{0}").map { $0.trimmingCharacters(in: .whitespaces) }
             HStack(spacing: 6) {
                 StateGlyph(state: state, size: 11)
+                if let before = parts.first, !before.isEmpty {
+                    Text(before)
+                }
                 Text("\(count)")
                     .font(.system(size: 12, design: .monospaced))
-                Text(word)
+                if parts.count > 1, !parts[1].isEmpty {
+                    Text(parts[1])
+                }
             }
             .accessibilityElement(children: .combine)
         }

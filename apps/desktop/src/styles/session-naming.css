@@ -1,0 +1,63 @@
+/* « Renommer… » and « Épingler » (components/SessionNaming.tsx). */
+
+/* The right-click menu of a session's row, where the pointer is. */
+.mi-menu.mi-session-menu {
+  position: fixed;
+  z-index: 80;
+  min-width: 180px;
+}
+
+/* The title as a field, in the title's place: the field's look, the accent's ring. */
+.mi-session-rename {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  height: 22px;
+  margin: -2px 0;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 5px;
+  outline: none;
+  background: var(--paper);
+  box-shadow: inset 0 0 0 1.5px var(--run);
+  font: 13px/18px var(--font-sans);
+  color: var(--ink);
+}
+
+/* A pinned session's pin, Claude Code's bookmark: small, grey, never the signal color. */
+.mi-session-marks {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--ink-3);
+}
+.mi-session-mark {
+  display: inline-flex;
+}
+
+/* The chat's list: the marks at the end of the title's line. */
+.mi-chat-row-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.mi-chat-row-head > .mi-chat-row-title {
+  flex: 1;
+  min-width: 0;
+}
+.mi-chat-row.is-renaming {
+  cursor: default;
+}
+.mi-chat-section.is-pinned {
+  color: var(--ink-3);
+}
+
+/* The workspace page's sessions: the title and its marks on one line, the time under them. */
+.mi-session-title-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}

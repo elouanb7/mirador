@@ -5,8 +5,8 @@
 //! | SessionStart | creates the session, attaches it to its workspace by its cwd |
 //! | UserPromptSubmit | « En cours », first prompt kept as title |
 //! | PermissionRequest | creates a request (permission or question), « En attente », the hook waits |
-//! | PostToolUse(Failure) | the matching request was settled in the editor |
-//! | Notification | a wait no hook holds (MCP dialog…): a notice, « En attente » |
+//! | PostToolUse(Failure) | the matching request was settled in the editor; a STATUS.md written gives its « En cours » sections to the session |
+//! | Notification | a wait no hook holds (MCP dialog…): a notice, « En attente »; a permission shown in the editor gets the call it is about |
 //! | Stop | « À relire », summary from Claude's last message |
 //! | SessionEnd | « Au repos », what was pending goes away with the session |
 
@@ -31,12 +31,18 @@ pub const REVEAL_DELAY_AUTO_MS: i64 = 3000;
 /// A session's title: its first message, this long at most.
 pub const MAX_TITLE_CHARS: usize = 80;
 const MAX_REQUEST_TEXT_CHARS: usize = 4000;
+/// A permission Claude Code shows in the editor is told by a `permission_prompt` notification
+/// a few seconds after Mirador's hook let it go (in auto mode, about six). Only the calls let go
+/// this recently can be the one it is about.
+pub const EDITOR_PROMPT_WINDOW_MS: i64 = 2 * 60 * 1000;
+/// Tool calls remembered as finished (`PostToolUse`), at most.
+const MAX_FINISHED_CALLS: usize = 256;
 
 #[derive(Debug, thiserror::Error)]
 pub enum EngineError {
-    #[error("Demande n° {0} introuvable.")]
+    #[error("{}", tr!("Demande n° {0} introuvable.", .0))]
     NotFound(i64),
-    #[error("La demande n° {0} n'attend plus de réponse.")]
+    #[error("{}", tr!("La demande n° {0} n'attend plus de réponse.", .0))]
     NotPending(i64),
     #[error(transparent)]
     Answer(#[from] AnswerError),
@@ -55,6 +61,19 @@ pub struct Outcome {
     pub reveal_in: Option<i64>,
     /// The session runs in a folder no workspace covers yet.
     pub unknown_folder: bool,
+    /// A notice just arrived for a permission Claude Code shows in the editor: the server may
+    /// bring the editor's window up (« Ramener l'éditeur quand une autorisation l'attend »).
+    pub editor_prompt: Option<i64>,
+}
+
+/// A tool call Claude Code ran (`PostToolUse` or `PostToolUseFailure`): it no longer waits.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct FinishedCall {
+    session_id: String,
+    agent_id: Option<String>,
+    tool_name: Option<String>,
+    tool_input: u64,
+    at: i64,
 }
 
 pub struct Engine {
@@ -65,6 +84,9 @@ pub struct Engine {
     /// When each recent permission request shows; kept in memory only (after a restart, what
     /// still waits shows at once).
     reveal_at: std::collections::HashMap<i64, i64>,
+    /// The tool calls that ran lately, oldest first; in memory only. A call let go by the hook
+    /// that ran is not the one a `permission_prompt` is about.
+    finished: std::collections::VecDeque<FinishedCall>,
 }
 
 impl Engine {
@@ -75,6 +97,7 @@ impl Engine {
             workspaces,
             home: crate::paths::home(),
             reveal_at: Default::default(),
+            finished: Default::default(),
         })
     }
 
@@ -113,10 +136,16 @@ impl Engine {
 
     /// What the apps show. A request still in its reveal delay is left out, and its session
     /// keeps looking busy (« En cours ») rather than waiting. The sessions set apart from
-    /// « Non classé » are named (`one_off`).
+    /// « Non classé » are named (`one_off`), and the pinned ones (`pins`); each session goes by
+    /// the name Claude Code shows (`session_names`).
     pub fn snapshot(&self, now: i64) -> Result<Snapshot, StoreError> {
         let mut snapshot = self.store.snapshot(now - SESSION_WINDOW_MS)?;
         crate::one_off::apply(&self.store, &mut snapshot, &self.home)?;
+        // Claude Code's names over the first prompts, and the pins (`session_names`, `pins`).
+        crate::session_names::apply(&self.store, &mut snapshot)?;
+        crate::pins::apply(&self.store, &mut snapshot)?;
+        // Which session writes which « En cours » section of a STATUS.md.
+        crate::task_owners::apply_to(&self.store, &mut snapshot)?;
         let hidden = |r: &Request| self.reveal_at.get(&r.id).is_some_and(|at| *at > now);
         let held: std::collections::HashSet<String> = snapshot
             .pending
@@ -189,16 +218,18 @@ impl Engine {
                 session.ended_at = None;
                 session.last_prompt_at = Some(now);
                 if session.title.is_none() {
+                    // Not a note from Claude Code (`<task-notification>`) nor a slash command.
                     session.title = event
                         .text("prompt")
-                        .map(|p| first_line(&crate::transcript::clean_prompt(p), MAX_TITLE_CHARS))
+                        .and_then(crate::transcript::typed_prompt)
+                        .map(|p| first_line(&p, MAX_TITLE_CHARS))
                         .filter(|t| !t.is_empty());
                 }
             }
             PERMISSION_REQUEST => {
                 self.settle(
                     &session.session_id,
-                    |r| r.kind == RequestKind::Notice,
+                    |r| notice_moved_past(r, &event.agent_id),
                     now,
                     &mut outcome,
                 )?;
@@ -225,6 +256,9 @@ impl Engine {
             POST_TOOL_USE | POST_TOOL_USE_FAILURE => {
                 let tool = event.tool_name();
                 let input = event.tool_input();
+                self.remember_finished(event, now);
+                // An « En cours » section of a STATUS.md written: the session's own.
+                crate::task_owners::record(&self.store, &self.workspaces, event, now)?;
                 let pending = self.store.pending_for_session(&session.session_id)?;
                 let same_agent = |r: &Request| r.agent_id == event.agent_id;
                 let exact = pending.iter().any(|r| {
@@ -239,7 +273,7 @@ impl Engine {
                 self.settle(
                     &session.session_id,
                     |r| {
-                        r.kind == RequestKind::Notice
+                        notice_moved_past(r, &event.agent_id)
                             || (same_agent(r)
                                 && r.tool_name.as_deref() == tool
                                 && (r.tool_input == input || (!exact && by_tool)))
@@ -256,8 +290,9 @@ impl Engine {
                 }
             }
             NOTIFICATION => {
+                let kind = event.text("notification_type");
                 let waits = matches!(
-                    event.text("notification_type"),
+                    kind,
                     Some("permission_prompt" | "elicitation_dialog" | "agent_needs_input")
                 );
                 if waits
@@ -269,7 +304,7 @@ impl Engine {
                     let message = event
                         .text("message")
                         .unwrap_or("Claude attend une réponse.");
-                    let notice = Request {
+                    let mut notice = Request {
                         kind: RequestKind::Notice,
                         tool_name: None,
                         tool_input: Value::Null,
@@ -277,7 +312,21 @@ impl Engine {
                         text: truncate(message, MAX_REQUEST_TEXT_CHARS),
                         ..new_request(event, now)
                     };
-                    self.store.insert_request(&notice)?;
+                    // A permission the editor shows: given there only. Its call, when known,
+                    // makes the card read like a permission (never with Autoriser).
+                    if kind == Some("permission_prompt") {
+                        notice.in_editor = true;
+                        if let Some(call) = self.editor_prompt_call(event, message, now)? {
+                            notice.agent_id = call.agent_id;
+                            notice.tool_name = call.tool_name;
+                            notice.tool_input = call.tool_input;
+                            notice.text = call.text;
+                        }
+                    }
+                    let id = self.store.insert_request(&notice)?;
+                    if notice.in_editor {
+                        outcome.editor_prompt = Some(id);
+                    }
                     session.state = SessionState::Waiting;
                 }
             }
@@ -340,6 +389,84 @@ impl Engine {
         // An issue launched from Mirador waits for this session (Linear, V1.1).
         crate::linear::links::on_event(&self.store, event, &session, now)?;
         Ok(outcome)
+    }
+
+    /// The permission a `permission_prompt` notification is about: Mirador's hook let it go
+    /// (« settled in the editor », though Claude Code then showed it there), so the request it
+    /// made holds the call. The candidates are the session's permissions closed that way in the
+    /// last [`EDITOR_PROMPT_WINDOW_MS`]: by the notification's agent when it names one, of the
+    /// tool its message names (« …permission to use Bash »), whose call has not run since nor
+    /// been shown on an earlier notice. One call left: that one. None, or several different
+    /// calls: none, rather than a guess (the card then keeps Claude Code's words).
+    fn editor_prompt_call(
+        &self,
+        event: &HookEvent,
+        message: &str,
+        now: i64,
+    ) -> Result<Option<Request>, StoreError> {
+        let since = now - EDITOR_PROMPT_WINDOW_MS;
+        let recent = self
+            .store
+            .session_requests_since(&event.session_id, since)?;
+        let named_tool = prompt_tool(message);
+        let shown = |r: &Request| {
+            recent.iter().any(|n| {
+                n.is_editor_prompt_of_a_call() && n.received_at >= r.received_at && n.same_call(r)
+            })
+        };
+        // Most recently received first (the store's order).
+        let candidates: Vec<&Request> = recent
+            .iter()
+            .filter(|r| {
+                r.kind == RequestKind::Permission
+                    && r.status == RequestStatus::ResolvedElsewhere
+                    && r.answered_at.is_some_and(|at| (since..=now).contains(&at))
+                    && event
+                        .agent_id
+                        .as_ref()
+                        .is_none_or(|a| r.agent_id.as_ref() == Some(a))
+                    && r.tool_name
+                        .as_deref()
+                        .is_some_and(|tool| named_tool.is_none_or(|n| tool_named(n, tool)))
+                    && !shown(r)
+                    && !self.has_run(r)
+            })
+            .collect();
+        let Some(first) = candidates.first() else {
+            return Ok(None);
+        };
+        if candidates.iter().any(|r| !r.same_call(first)) {
+            return Ok(None);
+        }
+        Ok(Some((*first).clone()))
+    }
+
+    /// Keeps a finished tool call in mind for [`EDITOR_PROMPT_WINDOW_MS`].
+    fn remember_finished(&mut self, event: &HookEvent, now: i64) {
+        while self.finished.front().is_some_and(|c| {
+            c.at < now - EDITOR_PROMPT_WINDOW_MS || self.finished.len() >= MAX_FINISHED_CALLS
+        }) {
+            self.finished.pop_front();
+        }
+        self.finished.push_back(FinishedCall {
+            session_id: event.session_id.clone(),
+            agent_id: event.agent_id.clone(),
+            tool_name: event.tool_name().map(str::to_string),
+            tool_input: input_hash(&event.tool_input()),
+            at: now,
+        });
+    }
+
+    /// The request's call ran after it was made.
+    fn has_run(&self, request: &Request) -> bool {
+        let input = input_hash(&request.tool_input);
+        self.finished.iter().any(|c| {
+            c.session_id == request.session_id
+                && c.agent_id == request.agent_id
+                && c.tool_name == request.tool_name
+                && c.tool_input == input
+                && c.at >= request.received_at
+        })
     }
 
     /// Closes the session's pending requests that match: they were answered in the editor.
@@ -451,6 +578,49 @@ impl Engine {
     }
 }
 
+/// Whether an event of `agent` (`None`: the main agent) tells that Claude moved past a notice.
+/// A permission waiting in the editor whose call is known goes with that call's agent only:
+/// another agent working meanwhile (parallel subagents) does not tell it was given. Any other
+/// notice goes as soon as the session moves.
+fn notice_moved_past(request: &Request, agent: &Option<String>) -> bool {
+    request.kind == RequestKind::Notice
+        && (!request.is_editor_prompt_of_a_call() || request.agent_id == *agent)
+}
+
+/// The tool a `permission_prompt` names: « Claude needs your permission to use Bash » → `Bash`.
+pub(crate) fn prompt_tool(message: &str) -> Option<&str> {
+    const MARK: &str = "permission to use ";
+    let start = message.find(MARK)? + MARK.len();
+    let tool = message[start..]
+        .trim()
+        .trim_end_matches(['.', '?', '!'])
+        .trim();
+    (!tool.is_empty()).then_some(tool)
+}
+
+/// Whether the tool a message names is `tool`. Claude Code may name an MCP tool by its server
+/// and name (« linear - get_issue (MCP) ») rather than `mcp__linear__get_issue`.
+fn tool_named(named: &str, tool: &str) -> bool {
+    if named == tool {
+        return true;
+    }
+    match tool.strip_prefix("mcp__").and_then(|r| r.split_once("__")) {
+        Some((server, name)) => {
+            let named = named.to_lowercase();
+            named.contains(&server.to_lowercase()) && named.contains(&name.to_lowercase())
+        }
+        None => false,
+    }
+}
+
+/// A tool input, for comparing calls without keeping them.
+fn input_hash(input: &Value) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    input.to_string().hash(&mut hasher);
+    hasher.finish()
+}
+
 fn new_request(event: &HookEvent, now: i64) -> Request {
     let tool_name = event.tool_name().map(str::to_string);
     let tool_input = event.tool_input();
@@ -482,6 +652,7 @@ fn new_request(event: &HookEvent, now: i64) -> Request {
         answer: None,
         answered_at: None,
         channel: None,
+        in_editor: false,
     }
 }
 
@@ -556,6 +727,38 @@ mod tests {
         json!({"tool_name": "Bash", "tool_input": {"command": command},
                "permission_suggestions": [{"type": "addRules", "rules": [{"toolName": "Bash", "ruleContent": command}],
                                            "behavior": "allow", "destination": "localSettings"}]})
+    }
+
+    #[test]
+    fn a_note_from_claude_code_is_no_title() {
+        let mut e = engine();
+        let title = |e: &Engine| e.store().session("s1").unwrap().unwrap().title;
+        for (at, prompt) in [
+            (
+                1,
+                "<task-notification>\n<task-id>b1</task-id>\n</task-notification>",
+            ),
+            (2, "<command-name>/rename</command-name>"),
+            (3, "<system-reminder>x</system-reminder>"),
+        ] {
+            e.handle(
+                &event(USER_PROMPT_SUBMIT, json!({"prompt": prompt})),
+                None,
+                at,
+            )
+            .unwrap();
+            assert_eq!(title(&e), None, "{prompt}");
+        }
+        e.handle(
+            &event(
+                USER_PROMPT_SUBMIT,
+                json!({"prompt": "<pasted_content id=\"412f\">\nRefais le menu\nsuite"}),
+            ),
+            None,
+            4,
+        )
+        .unwrap();
+        assert_eq!(title(&e).as_deref(), Some("Refais le menu"));
     }
 
     #[test]
@@ -753,6 +956,232 @@ mod tests {
         assert!(e.store().pending_for_session("s1").unwrap().is_empty());
     }
 
+    /// Claude Code's notification for a permission it shows in the editor.
+    fn permission_prompt(tool: &str) -> HookEvent {
+        event(
+            NOTIFICATION,
+            json!({"notification_type": "permission_prompt",
+                   "message": format!("Claude needs your permission to use {tool}")}),
+        )
+    }
+
+    /// A subagent's call, let go by the hook as if settled in the editor (`answered_in_editor`).
+    fn let_go(e: &mut Engine, agent: Option<&str>, command: &str, at: i64) -> i64 {
+        let mut ask = bash(command);
+        ask["permission_mode"] = json!("auto");
+        if let Some(agent) = agent {
+            ask["agent_id"] = json!(agent);
+        }
+        let id = e
+            .handle(&event(PERMISSION_REQUEST, ask), None, at)
+            .unwrap()
+            .wait_for
+            .unwrap();
+        assert!(e.answered_in_editor(id, at + 800).unwrap());
+        id
+    }
+
+    fn finished(e: &mut Engine, agent: Option<&str>, tool_input: Value, tool: &str, at: i64) {
+        let mut raw = json!({"tool_name": tool, "tool_input": tool_input});
+        if let Some(agent) = agent {
+            raw["agent_id"] = json!(agent);
+        }
+        e.handle(&event(POST_TOOL_USE, raw), None, at).unwrap();
+    }
+
+    #[test]
+    fn a_permission_shown_in_the_editor_gets_the_call_the_hook_let_go() {
+        let mut e = engine();
+        e.handle(
+            &event(USER_PROMPT_SUBMIT, json!({"prompt": "Migre"})),
+            None,
+            500,
+        )
+        .unwrap();
+        let asked = let_go(&mut e, Some("agent-1"), "npm run migrate", 1_000);
+        assert!(e.store().pending_for_session("s1").unwrap().is_empty());
+
+        // Six seconds later Claude Code says the editor waits for a permission.
+        let outcome = e.handle(&permission_prompt("Bash"), None, 7_000).unwrap();
+        let pending = e.store().pending_for_session("s1").unwrap();
+        assert_eq!(pending.len(), 1);
+        let notice = &pending[0];
+        assert_eq!(outcome.editor_prompt, Some(notice.id));
+        assert_eq!(notice.kind, RequestKind::Notice);
+        assert!(notice.in_editor, "to give in the editor");
+        assert_eq!(notice.tool_name.as_deref(), Some("Bash"));
+        assert_eq!(notice.tool_input, json!({"command": "npm run migrate"}));
+        assert_eq!(notice.text, "npm run migrate");
+        assert_eq!(
+            notice.agent_id.as_deref(),
+            Some("agent-1"),
+            "the subagent's"
+        );
+        assert!(
+            notice.suggestions.is_empty(),
+            "nothing to « always allow » from here"
+        );
+        assert_ne!(notice.id, asked);
+        let words = crate::present::request_words(notice);
+        assert_eq!(words.sentence, "Claude veut lancer une commande.");
+        assert_eq!(words.detail.as_deref(), Some("npm run migrate"));
+        assert_eq!(state(&e), SessionState::Waiting);
+        // Never answerable: only handed back to the editor.
+        assert!(
+            e.answer(notice.id, &Answer::Allow, Channel::Notch, 7_100)
+                .is_err()
+        );
+
+        // The main agent working meanwhile does not tell it was given.
+        finished(
+            &mut e,
+            None,
+            json!({"file_path": "/w/app/a.rs"}),
+            "Read",
+            8_000,
+        );
+        e.handle(&event(PERMISSION_REQUEST, bash("ls")), None, 8_500)
+            .unwrap();
+        let ids: Vec<i64> = e
+            .store()
+            .pending_for_session("s1")
+            .unwrap()
+            .iter()
+            .map(|r| r.id)
+            .collect();
+        assert!(ids.contains(&notice.id), "still waits in the editor");
+        // Its agent running the command does: given in the editor.
+        let mut raw = json!({"tool_name": "Bash", "tool_input": {"command": "npm run migrate"},
+                             "agent_id": "agent-1"});
+        raw["tool_response"] = json!({"stdout": "ok"});
+        let done = e.handle(&event(POST_TOOL_USE, raw), None, 20_000).unwrap();
+        assert_eq!(done.settled, vec![notice.id]);
+        assert_eq!(
+            e.store().request(notice.id).unwrap().unwrap().status,
+            RequestStatus::ResolvedElsewhere
+        );
+    }
+
+    #[test]
+    fn a_permission_prompt_without_a_call_let_go_lately_keeps_claude_codes_words() {
+        let mut e = engine();
+        // Let go three minutes before: too long ago.
+        let_go(&mut e, None, "npm run migrate", 1_000);
+        let outcome = e
+            .handle(&permission_prompt("Bash"), None, 1_000 + 3 * 60_000)
+            .unwrap();
+        let pending = e.store().pending_for_session("s1").unwrap();
+        assert_eq!(pending.len(), 1);
+        let notice = &pending[0];
+        assert!(notice.in_editor);
+        assert_eq!(outcome.editor_prompt, Some(notice.id));
+        assert_eq!(notice.tool_name, None);
+        assert_eq!(notice.text, "Claude needs your permission to use Bash");
+        assert_eq!(notice.agent_id, None);
+        // As before: any step of the session moves past it.
+        let mut raw = json!({"tool_name": "Read", "tool_input": {"file_path": "/a"}});
+        raw["agent_id"] = json!("agent-2");
+        let done = e.handle(&event(POST_TOOL_USE, raw), None, 200_000).unwrap();
+        assert_eq!(done.settled, vec![notice.id]);
+
+        // Another kind of wait is no permission to give in the editor.
+        let outcome = e
+            .handle(
+                &event(
+                    NOTIFICATION,
+                    json!({"notification_type": "elicitation_dialog", "message": "Jeton MCP"}),
+                ),
+                None,
+                300_000,
+            )
+            .unwrap();
+        assert_eq!(outcome.editor_prompt, None);
+        assert!(!e.store().pending_for_session("s1").unwrap()[0].in_editor);
+    }
+
+    #[test]
+    fn a_permission_prompt_never_guesses_between_calls() {
+        let mut e = engine();
+        // Two calls let go, neither has run: which one waits is not known.
+        let_go(&mut e, Some("agent-1"), "npm run migrate", 1_000);
+        let_go(&mut e, Some("agent-2"), "rm -rf build", 2_000);
+        e.handle(&permission_prompt("Bash"), None, 8_000).unwrap();
+        let notice = e.store().pending_for_session("s1").unwrap().remove(0);
+        assert!(notice.in_editor);
+        assert_eq!(notice.tool_name, None, "no guess");
+        e.handle(
+            &event(USER_PROMPT_SUBMIT, json!({"prompt": "go"})),
+            None,
+            9_000,
+        )
+        .unwrap();
+
+        // One of them ran (the classifier allowed it): the other is the one waiting.
+        let mut e = engine();
+        let_go(&mut e, Some("agent-1"), "npm run migrate", 1_000);
+        let_go(&mut e, Some("agent-2"), "cargo build", 2_000);
+        finished(
+            &mut e,
+            Some("agent-2"),
+            json!({"command": "cargo build"}),
+            "Bash",
+            5_000,
+        );
+        e.handle(&permission_prompt("Bash"), None, 8_000).unwrap();
+        let notice = e.store().pending_for_session("s1").unwrap().remove(0);
+        assert_eq!(notice.text, "npm run migrate");
+        assert_eq!(notice.agent_id.as_deref(), Some("agent-1"));
+
+        // Shown once: the next prompt is not that call again.
+        e.handle(
+            &event(SUBAGENT_STOP, json!({"agent_id": "agent-1"})),
+            None,
+            9_000,
+        )
+        .unwrap();
+        assert!(e.store().pending_for_session("s1").unwrap().is_empty());
+        e.handle(&permission_prompt("Bash"), None, 10_000).unwrap();
+        let again = e.store().pending_for_session("s1").unwrap().remove(0);
+        assert_eq!(again.tool_name, None);
+        e.handle(&event(STOP, json!({})), None, 11_000).unwrap();
+
+        // The tool the message names must be the call's.
+        let mut e = engine();
+        let_go(&mut e, None, "npm run migrate", 1_000);
+        e.handle(&permission_prompt("Write"), None, 7_000).unwrap();
+        let other_tool = e.store().pending_for_session("s1").unwrap().remove(0);
+        assert_eq!(other_tool.tool_name, None);
+        // A notification that names its agent only takes that agent's call.
+        let mut e = engine();
+        let_go(&mut e, Some("agent-1"), "npm run migrate", 1_000);
+        let mut prompt = permission_prompt("Bash").raw;
+        prompt["agent_id"] = json!("agent-2");
+        e.handle(&HookEvent::parse(prompt).unwrap(), None, 7_000)
+            .unwrap();
+        let other_agent = e.store().pending_for_session("s1").unwrap().remove(0);
+        assert_eq!(other_agent.tool_name, None);
+    }
+
+    #[test]
+    fn reads_the_tool_a_permission_prompt_names() {
+        assert_eq!(
+            prompt_tool("Claude needs your permission to use Bash"),
+            Some("Bash")
+        );
+        assert_eq!(
+            prompt_tool("Claude needs your permission to use linear - get_issue (MCP)."),
+            Some("linear - get_issue (MCP)")
+        );
+        assert_eq!(prompt_tool("Claude is waiting for your input"), None);
+        assert!(tool_named("Bash", "Bash"));
+        assert!(!tool_named("Bash", "Write"));
+        assert!(tool_named(
+            "linear - get_issue (MCP)",
+            "mcp__linear__get_issue"
+        ));
+        assert!(!tool_named("Bash", "mcp__linear__get_issue"));
+    }
+
     #[test]
     fn unknown_folders_are_reported_then_attached() {
         let mut e = engine();
@@ -927,5 +1356,259 @@ mod tests {
             describe(Some("mcp__linear__get_issue"), &json!({"id": "ELO-1"})),
             r#"{"id":"ELO-1"}"#
         );
+    }
+
+    // « En cours » sections of a STATUS.md, each to the session that writes it (`task_owners`).
+
+    struct StatusRepo {
+        _dir: tempfile::TempDir,
+        folder: PathBuf,
+        engine: Engine,
+    }
+
+    impl StatusRepo {
+        fn new(text: &str) -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            let folder = dir.path().join("app");
+            std::fs::create_dir(&folder).unwrap();
+            std::fs::write(folder.join("STATUS.md"), text).unwrap();
+            let store = Store::open_in_memory().unwrap();
+            store
+                .upsert_candidates(
+                    &[Candidate {
+                        key: folder.clone(),
+                        name: "app".into(),
+                        folders: vec![folder.clone()],
+                        ..Candidate::default()
+                    }],
+                    0,
+                )
+                .unwrap();
+            Self {
+                _dir: dir,
+                folder,
+                engine: Engine::new(store).unwrap(),
+            }
+        }
+
+        fn file(&self) -> PathBuf {
+            self.folder.join("STATUS.md")
+        }
+
+        fn text(&self) -> String {
+            std::fs::read_to_string(self.file()).unwrap()
+        }
+
+        /// What Claude Code does: writes the file, then tells the hook. `tells_before`: with the
+        /// file before in `tool_response.originalFile`.
+        fn tool(
+            &mut self,
+            session: &str,
+            tool: &str,
+            input: Value,
+            after: &str,
+            tells_before: bool,
+            at: i64,
+        ) {
+            let before = self.text();
+            std::fs::write(self.file(), after).unwrap();
+            let mut input = input;
+            input["file_path"] = json!(self.file().to_string_lossy());
+            let mut raw = json!({
+                "session_id": session, "cwd": self.folder.join("src").to_string_lossy(),
+                "hook_event_name": "PostToolUse", "tool_name": tool, "tool_input": input,
+                "tool_response": {"filePath": self.file().to_string_lossy(), "success": true}
+            });
+            if tells_before {
+                raw["tool_response"]["originalFile"] = json!(before);
+            }
+            self.engine
+                .handle(&HookEvent::parse(raw).unwrap(), None, at)
+                .unwrap();
+        }
+
+        fn edit(&mut self, session: &str, old: &str, new: &str, tells_before: bool, at: i64) {
+            let after = self.text().replacen(old, new, 1);
+            let input = json!({"old_string": old, "new_string": new});
+            self.tool(session, "Edit", input, &after, tells_before, at);
+        }
+
+        fn write(&mut self, session: &str, content: &str, tells_before: bool, at: i64) {
+            let input = json!({"content": content});
+            self.tool(session, "Write", input, content, tells_before, at);
+        }
+
+        /// (title, session) of each section known to be written by one, and when.
+        fn owners(&self) -> Vec<(String, String, i64)> {
+            let snapshot = self.engine.snapshot(0).unwrap();
+            snapshot
+                .task_owners
+                .iter()
+                .inspect(|o| assert_eq!(o.file, self.file()))
+                .map(|o| (o.title.clone(), o.session_id.clone(), o.updated_at))
+                .collect()
+        }
+
+        fn owner(&self, title: &str) -> Option<String> {
+            self.owners()
+                .into_iter()
+                .find(|(t, _, _)| t == title)
+                .map(|(_, session, _)| session)
+        }
+    }
+
+    const STATUS_REST: &str = "# État du projet\n## Fait récemment\n- Icône en couches.\n";
+
+    #[test]
+    fn two_sessions_write_their_own_section_of_the_same_file() {
+        let mut repo = StatusRepo::new(STATUS_REST);
+        // Session a writes its steps first, without Claude Code telling the file before.
+        repo.edit(
+            "a",
+            "## Fait récemment",
+            "## En cours : Renommer les sessions\n- [ ] Cœur\n- [ ] Chat\n## Fait récemment",
+            false,
+            10,
+        );
+        // Session b adds its own under it, the file before told.
+        repo.edit(
+            "b",
+            "- [ ] Chat\n",
+            "- [ ] Chat\n## En cours : Jauge d'avancement\n- [ ] Parseur\n- [ ] FFI\n",
+            true,
+            20,
+        );
+        assert_eq!(repo.owner("Renommer les sessions").as_deref(), Some("a"));
+        assert_eq!(repo.owner("Jauge d'avancement").as_deref(), Some("b"));
+        // The sessions exist, the hook made them.
+        assert!(repo.engine.store().session("b").unwrap().is_some());
+    }
+
+    #[test]
+    fn a_session_ticks_a_box_of_its_own_section() {
+        let mut repo = StatusRepo::new(&format!(
+            "## En cours : Tâche A\n- [ ] a1\n- [ ] a2\n## En cours : Tâche B\n- [ ] b1\n{STATUS_REST}"
+        ));
+        repo.edit(
+            "a",
+            "## En cours : Tâche A\n- [ ] a1",
+            "## En cours : Tâche A\n- [x] a1",
+            false,
+            10,
+        );
+        repo.edit("b", "- [ ] b1", "- [x] b1", false, 20);
+        assert_eq!(repo.owner("Tâche A").as_deref(), Some("a"));
+        assert_eq!(repo.owner("Tâche B").as_deref(), Some("b"));
+        // a ticks its second box: its section only, at the new date.
+        repo.edit("a", "- [ ] a2", "- [x] a2", true, 30);
+        let owners = repo.owners();
+        assert!(owners.contains(&("Tâche A".into(), "a".into(), 30)));
+        assert!(owners.contains(&("Tâche B".into(), "b".into(), 20)));
+    }
+
+    #[test]
+    fn a_section_taken_out_forgets_its_session() {
+        let a = "## En cours : Tâche A\n- [x] a1\n";
+        let b = "## En cours : Tâche B\n- [ ] b1\n";
+        let mut repo = StatusRepo::new(&format!("{a}{b}{STATUS_REST}"));
+        repo.edit("a", "- [x] a1", "- [ ] a1", false, 5);
+        repo.edit("b", "- [ ] b1", "- [x] b1", false, 6);
+        assert_eq!(repo.owners().len(), 2);
+        // a's task is done: its section goes, « Fait récemment » gets a line.
+        repo.edit("a", "## En cours : Tâche A\n- [ ] a1\n", "", false, 10);
+        repo.edit(
+            "a",
+            "- Icône en couches.",
+            "- Icône en couches.\n- Tâche A.",
+            false,
+            11,
+        );
+        assert_eq!(repo.owner("Tâche A"), None);
+        assert_eq!(repo.owner("Tâche B").as_deref(), Some("b"));
+        // Taken out by hand (no hook): forgotten at the next write of the file.
+        let text = repo.text().replace("## En cours : Tâche B\n- [x] b1\n", "");
+        assert_ne!(text, repo.text());
+        std::fs::write(repo.file(), &text).unwrap();
+        repo.edit("a", "- Tâche A.", "- Tâche A, vérifiée.", false, 12);
+        assert!(repo.owners().is_empty());
+    }
+
+    #[test]
+    fn a_write_of_the_whole_file_takes_only_what_it_changed() {
+        let a = "## En cours : Tâche A\n- [x] a1\n- [ ] a2\n";
+        let mut repo = StatusRepo::new(&format!("{a}{STATUS_REST}"));
+        repo.edit("a", "- [x] a1", "- [x] a1", false, 1);
+        repo.edit("a", "- [ ] a2", "- [ ] a2", false, 2);
+        // The edits changed nothing: no owner yet. a ticks for real.
+        assert_eq!(repo.owner("Tâche A"), None);
+        repo.edit("a", "- [ ] a2", "- [x] a2", false, 3);
+        assert_eq!(repo.owner("Tâche A").as_deref(), Some("a"));
+        let a_done = "## En cours : Tâche A\n- [x] a1\n- [x] a2\n";
+
+        // b rewrites the whole file with its section added, Claude Code telling the file before:
+        // only its section changed.
+        let b = "## En cours : Tâche B\n- [ ] b1\n";
+        repo.write("b", &format!("{a_done}{b}{STATUS_REST}"), true, 10);
+        assert_eq!(repo.owner("Tâche A").as_deref(), Some("a"));
+        assert_eq!(repo.owner("Tâche B").as_deref(), Some("b"));
+
+        // c rewrites it again, without the file before, with a section of its own: it never
+        // takes a section another session writes.
+        let c = "## En cours : Tâche C\n- [ ] c1\n";
+        repo.write("c", &format!("{a_done}{b}{c}{STATUS_REST}"), false, 20);
+        assert_eq!(repo.owner("Tâche A").as_deref(), Some("a"));
+        assert_eq!(repo.owner("Tâche B").as_deref(), Some("b"));
+        assert_eq!(repo.owner("Tâche C").as_deref(), Some("c"));
+
+        // b rewrites it with its box ticked and a's section gone: b's section, a's forgotten.
+        repo.write(
+            "b",
+            &format!("## En cours : Tâche B\n- [x] b1\n{c}{STATUS_REST}"),
+            true,
+            30,
+        );
+        assert_eq!(repo.owner("Tâche A"), None);
+        assert!(repo.owners().contains(&("Tâche B".into(), "b".into(), 30)));
+        assert_eq!(repo.owner("Tâche C").as_deref(), Some("c"));
+    }
+
+    #[test]
+    fn a_section_nobody_writes_has_no_session() {
+        // Written before Mirador, or with `sed`: no hook tells of it.
+        let mut repo = StatusRepo::new(&format!(
+            "## En cours : Écrite à la main\n- [ ] Une étape\n{STATUS_REST}"
+        ));
+        let bash = json!({"tool_name": "Bash", "tool_input": {"command": "sed -i '' 's/\\[ \\]/[x]/' STATUS.md"},
+            "tool_response": {"stdout": ""}});
+        let mut raw = bash;
+        raw["session_id"] = json!("a");
+        raw["cwd"] = json!(repo.folder.to_string_lossy());
+        raw["hook_event_name"] = json!("PostToolUse");
+        std::fs::write(repo.file(), repo.text().replace("[ ]", "[x]")).unwrap();
+        repo.engine
+            .handle(&HookEvent::parse(raw).unwrap(), None, 10)
+            .unwrap();
+        assert!(repo.owners().is_empty());
+        // An edit elsewhere in the file leaves it without a session too.
+        repo.edit(
+            "a",
+            "- Icône en couches.",
+            "- Icône en couches, vérifiée.",
+            false,
+            11,
+        );
+        assert!(repo.owners().is_empty());
+        // A STATUS.md outside the workspace's folders is not read.
+        let other = repo._dir.path().join("ailleurs");
+        std::fs::create_dir(&other).unwrap();
+        let raw = json!({"session_id": "a", "cwd": other.to_string_lossy(),
+            "hook_event_name": "PostToolUse", "tool_name": "Write",
+            "tool_input": {"file_path": other.join("STATUS.md").to_string_lossy(),
+                "content": "## En cours : Ailleurs\n- [ ] x\n"}});
+        std::fs::write(other.join("STATUS.md"), "## En cours : Ailleurs\n- [ ] x\n").unwrap();
+        repo.engine
+            .handle(&HookEvent::parse(raw).unwrap(), None, 12)
+            .unwrap();
+        assert!(repo.owners().is_empty());
     }
 }

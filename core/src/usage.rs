@@ -136,7 +136,8 @@ pub fn load(store: &Store) -> Result<Option<Reading>, StoreError> {
 }
 
 /// Keeps a new reading. Returns whether the limits changed (the apps then redraw); the same
-/// limits only move the date forward, once a minute at most.
+/// limits only move the date forward, once a minute at most. A change also goes to the quotas'
+/// history (`recap::quota`).
 pub fn record(store: &Store, limits: &RateLimits, now: i64) -> Result<bool, StoreError> {
     let previous = load(store)?;
     let changed = previous.is_none_or(|p| p.limits != *limits);
@@ -148,6 +149,12 @@ pub fn record(store: &Store, limits: &RateLimits, now: i64) -> Result<bool, Stor
         };
         let text = serde_json::to_string(&reading).unwrap_or_default();
         store.set_setting(USAGE_SETTING, &text)?;
+    }
+    // « Activité » keeps every change; the reading stands without it.
+    if changed {
+        if let Err(error) = crate::recap::quota::record(store, limits, now) {
+            eprintln!("mirador: cannot keep the quota reading: {error}");
+        }
     }
     Ok(changed)
 }
@@ -203,10 +210,10 @@ fn present_in<Tz: TimeZone>(reading: &Reading, now: i64, tz: &Tz) -> Option<Usag
         Some(UsageWindow {
             kind,
             name: match kind {
-                WindowKind::FiveHours => "5 heures",
-                WindowKind::Week => "Semaine",
-                WindowKind::WeekOpus => "Semaine · Opus",
-                WindowKind::WeekSonnet => "Semaine · Sonnet",
+                WindowKind::FiveHours => tr!("5 heures"),
+                WindowKind::Week => tr!("Semaine"),
+                WindowKind::WeekOpus => tr!("Semaine · Opus"),
+                WindowKind::WeekSonnet => tr!("Semaine · Sonnet"),
             }
             .to_string(),
             used_percent: window.used_percentage,
@@ -246,9 +253,9 @@ fn capitalized(words: &str) -> String {
         .unwrap_or_default()
 }
 
-/// « 42 % ».
+/// « 42 % » (English: "42%").
 fn percent(value: f64) -> String {
-    format!("{} %", value.round() as i64)
+    tr!("{0} %", value.round() as i64)
 }
 
 /// « reprise à 16:00 » today, « reprise demain 01:00 », « reprise jeudi 09:00 ».
@@ -265,31 +272,29 @@ fn reset_words<Tz: TimeZone>(resets_at_s: i64, now_ms: i64, tz: &Tz) -> Option<S
         .signed_duration_since(now.date_naive())
         .num_days();
     Some(match days {
-        ..=0 => format!("reprise à {time}"),
-        1 => format!("reprise demain {time}"),
-        _ => format!("reprise {} {time}", weekday(at.weekday())),
+        ..=0 => tr!("reprise à {0}", time),
+        1 => tr!("reprise demain {0}", time),
+        _ => tr!(
+            "reprise {0} {1}",
+            crate::present::weekday_name(at.weekday()),
+            time
+        ),
     })
 }
 
-fn weekday(day: chrono::Weekday) -> &'static str {
-    match day {
-        chrono::Weekday::Mon => "lundi",
-        chrono::Weekday::Tue => "mardi",
-        chrono::Weekday::Wed => "mercredi",
-        chrono::Weekday::Thu => "jeudi",
-        chrono::Weekday::Fri => "vendredi",
-        chrono::Weekday::Sat => "samedi",
-        chrono::Weekday::Sun => "dimanche",
-    }
-}
-
 /// The status line Mirador prints in the terminal: « 5 h 42 % · semaine 18 % »; `None` when
-/// Claude Code sent no window.
+/// Claude Code sent no window. In French whatever the setting: `mirador-hook` prints it, in a
+/// process that does not read Mirador's settings.
 pub fn terminal_line(limits: &RateLimits, now: i64) -> Option<String> {
     let limits = limits.current(now);
     let parts: Vec<String> = [("5 h", limits.five_hour), ("semaine", limits.seven_day)]
         .into_iter()
-        .filter_map(|(name, window)| Some(format!("{name} {}", percent(window?.used_percentage?))))
+        .filter_map(|(name, window)| {
+            Some(format!(
+                "{name} {} %",
+                window?.used_percentage?.round() as i64
+            ))
+        })
         .collect();
     (!parts.is_empty()).then(|| parts.join(" · "))
 }
@@ -369,6 +374,43 @@ mod tests {
     }
 
     #[test]
+    fn words_in_english() {
+        use crate::i18n::{Language, with_language};
+        let paris = FixedOffset::east_opt(3600).unwrap();
+        let reading = Reading {
+            received_at: NOW,
+            limits: RateLimits {
+                five_hour: Some(RateWindow {
+                    used_percentage: Some(42.4),
+                    resets_at: Some(NOW / 1000 + 3600),
+                }),
+                seven_day: Some(RateWindow {
+                    used_percentage: Some(18.0),
+                    resets_at: Some(NOW / 1000 + 6 * 86_400 - 6 * 3600),
+                }),
+                ..RateLimits::default()
+            },
+        };
+        with_language(Language::En, || {
+            let usage = present_in(&reading, NOW, &paris).unwrap();
+            assert_eq!(usage.windows[0].name, "5 hours");
+            assert_eq!(usage.windows[0].detail, "42% · resets at 16:00");
+            assert_eq!(usage.windows[0].percent_label.as_deref(), Some("42%"));
+            assert_eq!(
+                usage.windows[0].reset_label.as_deref(),
+                Some("Resets at 16:00")
+            );
+            assert_eq!(usage.windows[1].name, "Week");
+            assert_eq!(usage.windows[1].detail, "18% · resets Thursday 09:00");
+            let night = RateWindow {
+                used_percentage: None,
+                resets_at: Some(NOW / 1000 + 10 * 3600),
+            };
+            assert_eq!(detail(night, NOW, &paris), "resets tomorrow 01:00");
+        });
+    }
+
+    #[test]
     fn the_terminal_line() {
         let limits = RateLimits {
             five_hour: Some(RateWindow {
@@ -418,5 +460,13 @@ mod tests {
         };
         assert!(record(&store, &more, 71_000).unwrap());
         assert_eq!(load(&store).unwrap().unwrap().limits, more);
+        // Each change is kept for « Activité »; the same limits are not.
+        let kept: Vec<i64> = store
+            .quota_readings(0, i64::MAX)
+            .unwrap()
+            .iter()
+            .map(|r| r.at)
+            .collect();
+        assert_eq!(kept, vec![1_000, 71_000]);
     }
 }

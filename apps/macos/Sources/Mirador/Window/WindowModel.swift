@@ -24,6 +24,8 @@ protocol WindowModel: AnyObject {
     func deny(_ id: Int64)
     func answer(_ id: Int64, _ answers: [String: String])
     func openInEditor(_ id: Int64)
+    /// A button of a terminal's screen (`RequestKind.terminal`), by its index.
+    func answerTerminal(_ id: Int64, action: Int)
 
     func validateWorkspace(_ id: Int64)
     /// « Masquer » : out of the lists; its sessions go to the workspace around it.
@@ -71,12 +73,23 @@ extension WindowModel {
     func restoreWorkspace(_ id: Int64) {}
     func setWorkspacePinned(_ id: Int64, _ pinned: Bool) {}
     func setWorkspaceTags(_ id: Int64, _ tags: [String]) {}
-    /// The previews: the tags of the sample workspaces.
+    /// The previews: the tags of the sample workspaces, each with its workspaces.
     var workspaceTags: [TagView] {
-        var counts: [String: UInt32] = [:]
-        for tag in workspaces.flatMap(\.tags) { counts[tag, default: 0] += 1 }
-        return counts.map { TagView(name: $0.key, count: $0.value) }
-            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        var carriers: [String: [WorkspaceView]] = [:]
+        for workspace in workspaces {
+            for tag in workspace.tags { carriers[tag, default: []].append(workspace) }
+        }
+        return carriers.map { name, list in
+            TagView(
+                name: name,
+                count: UInt32(list.count),
+                countLabel: tr(list.count, one: "\(list.count) workspace", other: "\(list.count) workspaces"),
+                workspaces: list
+                    .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+                    .map { TagWorkspaceView(id: $0.id, name: $0.name, callsign: $0.callsign) }
+            )
+        }
+        .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
     func createWorkspace(forSession sessionId: String) async -> Int64? { nil }
     func setAsideWorkspaces() async -> [WorkspaceView] { [] }
@@ -164,7 +177,7 @@ extension AppModel {
     }
 
     func setScratchFolder(_ path: String?) -> String? {
-        guard let core else { return "Le cœur de Mirador n’a pas démarré." }
+        guard let core else { return tr("Le cœur de Mirador n’a pas démarré.") }
         do {
             try core.setScratchFolder(path: path)
             refresh()
@@ -193,6 +206,8 @@ private final class CreatedWorkspace: @unchecked Sendable {
 /// A page of the window.
 enum WindowDestination: Hashable {
     case overview
+    /// « Activité »: a week or a month of Claude Code (RecapPage.swift).
+    case activity
     /// The issues labelled « claude » (Linear/).
     case linear
     case workspace(Int64)

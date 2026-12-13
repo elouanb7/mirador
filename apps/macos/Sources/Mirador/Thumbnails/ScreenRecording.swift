@@ -30,6 +30,7 @@ enum ScreenRecording {
     }
 
     /// What the settings show when the permission is missing.
-    static let missingMessage =
-        "Enregistrement de l’écran non autorisé. À autoriser dans Réglages Système › Confidentialité et sécurité › Enregistrement de l’écran, puis relancer Mirador."
+    static var missingMessage: String {
+        tr("Enregistrement de l’écran non autorisé. À autoriser dans Réglages Système › Confidentialité et sécurité › Enregistrement de l’écran, puis relancer Mirador.")
+    }
 }

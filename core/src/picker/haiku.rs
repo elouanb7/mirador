@@ -33,7 +33,7 @@ pub const CLI_TIMEOUT: Duration = Duration::from_secs(12);
 
 /// The system prompt of the API call: the shared instructions, and the way out.
 pub fn api_system_prompt() -> String {
-    format!("{MODEL_INSTRUCTIONS} Si aucun projet ne correspond, l'identifiant est {NONE}.")
+    format!("{MODEL_INSTRUCTIONS} If no project fits, the identifier is {NONE}.")
 }
 
 /// The Messages API body: the prompt of [`super::model_prompt`] as the user's message, the
@@ -300,7 +300,7 @@ mod tests {
 
     #[test]
     fn the_api_request_constrains_the_answer() {
-        let body = api_request("Projets : …\n\nDemande : export", &ids());
+        let body = api_request("Projects: …\n\nRequest: export", &ids());
         assert_eq!(body["model"], "claude-haiku-5-5");
         assert_eq!(body["max_tokens"], 1024);
         assert!(
@@ -313,11 +313,11 @@ mod tests {
             body["system"]
                 .as_str()
                 .unwrap()
-                .ends_with("l'identifiant est none.")
+                .ends_with("the identifier is none.")
         );
         assert_eq!(
             body["messages"],
-            json!([{"role": "user", "content": "Projets : …\n\nDemande : export"}])
+            json!([{"role": "user", "content": "Projects: …\n\nRequest: export"}])
         );
         assert_eq!(body["output_config"]["effort"], "low");
         let format = &body["output_config"]["format"];
@@ -371,7 +371,7 @@ mod tests {
             reply(r#"{"reason": "Bornes.", "workspace": "w3"}"#),
         );
         assert_eq!(
-            ask_api(&http, "sk-ant-test", "Demande : borne", &ids()),
+            ask_api(&http, "sk-ant-test", "Request: borne", &ids()),
             Ok(Some("w3".into()))
         );
         let sent = &http.sent()[0];

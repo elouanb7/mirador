@@ -8,6 +8,7 @@ import { Button } from "../components/Button";
 import { cx } from "../components/cx";
 import { Busy } from "../components/Layout";
 import { KeyCap, Strip } from "../components/Tower";
+import { t } from "../i18n";
 
 /** Where a new conversation starts while the trial is on: the editor, or Mirador. */
 export type LaunchPlace = "editor" | "mirador";
@@ -45,7 +46,7 @@ export function hostedState(view: HostedSessionView, sending: boolean, busy: boo
 export function stoppedHostedState(editorName: string, busy: boolean): HostedState {
   return {
     running: false,
-    statusLabel: "Lancée dans Mirador, arrêtée quand Mirador a quitté.",
+    statusLabel: t("Lancée dans Mirador, arrêtée quand Mirador a quitté."),
     dialog: null,
     screenTail: [],
     editorName,
@@ -96,14 +97,14 @@ export function ChatLaunchPlaceRow(props: {
 }) {
   const { place, editorName } = props;
   return (
-    <div className="mi-chat-project mi-chat-place" role="group" aria-label="Lieu de la session">
-      <span className="mi-chat-project-label">Lancer dans</span>
+    <div className="mi-chat-project mi-chat-place" role="group" aria-label={t("Lieu de la session")}>
+      <span className="mi-chat-project-label">{t("Lancer dans")}</span>
       <span className="mi-chat-project-choices">
         <button
           type="button"
           className={cx("mi-chat-project-chip", place === "editor" && "is-on")}
           aria-pressed={place === "editor"}
-          title={`${editorName} s’ouvre dans le projet, la demande pré-remplie ; l’envoi se fait depuis ${editorName}`}
+          title={t("{0} s’ouvre dans le projet, la demande pré-remplie ; l’envoi se fait depuis {0}", editorName)}
           onMouseDown={(event) => event.preventDefault()}
           onClick={() => props.onChoose("editor")}
         >
@@ -113,7 +114,10 @@ export function ChatLaunchPlaceRow(props: {
           type="button"
           className={cx("mi-chat-project-chip", place === "mirador" && "is-on")}
           aria-pressed={place === "mirador"}
-          title={`Claude Code tourne dans Mirador, sans fenêtre d’éditeur : la conversation se suit et se poursuit ici. La session s’arrête quand Mirador quitte ; « Reprendre dans ${editorName} » la continue dans l’éditeur.`}
+          title={t(
+            "Claude Code tourne dans Mirador, sans fenêtre d’éditeur : la conversation se suit et se poursuit ici. La session s’arrête quand Mirador quitte ; « Reprendre dans {0} » la continue dans l’éditeur.",
+            editorName,
+          )}
           onMouseDown={(event) => event.preventDefault()}
           onClick={() => props.onChoose("mirador")}
         >
@@ -121,7 +125,7 @@ export function ChatLaunchPlaceRow(props: {
         </button>
       </span>
       <span className={cx("mi-chat-project-status", place === "mirador" && "is-strong")}>
-        {place === "mirador" ? "s’arrête quand Mirador quitte" : `envoi depuis ${editorName}`}
+        {place === "mirador" ? t("s’arrête quand Mirador quitte") : t("envoi depuis {0}", editorName)}
       </span>
     </div>
   );
@@ -146,14 +150,16 @@ export function ChatTerminalDialogCard(props: {
   return (
     <Strip
       callsign={props.callsign}
-      word="Terminal"
+      word={t("Terminal")}
       tone="signal"
-      label={`Claude Code attend dans son terminal, ${dialog.title}`}
+      label={t("Claude Code attend dans son terminal, {0}", dialog.title)}
     >
       <div className="mi-strip-head">
         <span className="mi-strip-title">{dialog.title}</span>
       </div>
       <p className="mi-strip-text">{dialog.detail}</p>
+      {/* The command a permission asks for, as the terminal shows it. */}
+      {dialog.prompt.length > 0 ? <pre className="mi-strip-code is-wrap">{dialog.prompt.join("\n")}</pre> : null}
       <div className="mi-strip-actions">
         {dialog.actions.map((title, index) => (
           <Button
@@ -169,7 +175,7 @@ export function ChatTerminalDialogCard(props: {
         {props.busy ? <Busy /> : null}
         {dialog.actions.length === 0 ? (
           <Button variant="secondary" disabled={props.busy} onClick={props.onStop}>
-            Arrêter la session
+            {t("Arrêter la session")}
           </Button>
         ) : null}
       </div>
@@ -217,20 +223,20 @@ export function ChatHostedControls(props: {
         variant="quiet"
         size="sm"
         disabled={state.busy}
-        title={`Interrompre le tour de Claude, comme Échap dans son terminal (${props.interruptShortcut})`}
+        title={t("Interrompre le tour de Claude, comme Échap dans son terminal ({0})", props.interruptShortcut)}
         onClick={props.onInterrupt}
       >
-        Interrompre
+        {t("Interrompre")}
         <KeyCap text={props.interruptShortcut} />
       </Button>
       <Button
         variant="secondary"
         size="sm"
         disabled={state.busy}
-        title="Arrêter la session : Claude Code se ferme comme à la fermeture de son terminal"
+        title={t("Arrêter la session : Claude Code se ferme comme à la fermeture de son terminal")}
         onClick={props.onStop}
       >
-        Arrêter
+        {t("Arrêter")}
       </Button>
     </div>
   );
@@ -249,11 +255,11 @@ export function ChatHostedStopped(props: { state: HostedState; onResume: () => v
         <p>{state.statusLabel}</p>
         {state.busy ? <Busy /> : null}
         <button type="button" className="mi-chat-fill-btn" disabled={state.busy} onClick={props.onResume}>
-          Reprendre dans {state.editorName}
+          {t("Reprendre dans {0}", state.editorName)}
         </button>
       </div>
       {state.screenTail.length > 0 ? (
-        <pre className="mi-hosted-tail" aria-label="Dernières lignes du terminal">
+        <pre className="mi-hosted-tail" aria-label={t("Dernières lignes du terminal")}>
           {state.screenTail.join("\n")}
         </pre>
       ) : null}
@@ -268,10 +274,10 @@ export function HostedResumeButton(props: { state: HostedState; onResume: () => 
       type="button"
       className="mi-chat-fill-btn"
       disabled={props.state.busy}
-      title={`Arrêter la session dans Mirador, puis rouvrir la conversation dans ${props.state.editorName}`}
+      title={t("Arrêter la session dans Mirador, puis rouvrir la conversation dans {0}", props.state.editorName)}
       onClick={props.onResume}
     >
-      Reprendre dans {props.state.editorName}
+      {t("Reprendre dans {0}", props.state.editorName)}
     </button>
   );
 }

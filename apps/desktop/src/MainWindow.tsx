@@ -5,8 +5,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { api, errorText, performRequest } from "./api";
+import { t } from "./i18n";
 import type { AppState, RequestAction, RequestView, SessionState, SettingsView, WorkspaceView } from "./types";
-import { COMMAND_BAR_EVENT, isCommandKey, platformClass, shortcutText } from "./state";
+import { COMMAND_BAR_EVENT, isCommandKey, OPEN_CONVERSATION_EVENT, platformClass, shortcutText } from "./state";
 import { ChatLayer } from "./chat/ChatLayer";
 import type { ChatOpenRequest } from "./chat/model";
 import type { DictationFix } from "./types";
@@ -20,6 +21,7 @@ import { NewTaskButton } from "./components/NewTaskButton";
 import { Sidebar, type Destination, type TodaySection } from "./components/Sidebar";
 import { StateGlyph } from "./components/StatusBadge";
 import { Toast, type ToastMessage } from "./components/Toast";
+import { ActivityPage, RecapControls, useRecap } from "./pages/ActivityPage";
 import { Overview } from "./pages/Overview";
 import { SettingsPage, type SettingsTab } from "./pages/SettingsPage";
 import { SetupScreen } from "./pages/SetupScreen";
@@ -48,6 +50,8 @@ export function MainWindow(props: { state: AppState }) {
   const [settingsTarget, setSettingsTarget] = useState<{ tab: SettingsTab; count: number } | null>(null);
   const toastTimer = useRef<number | undefined>(undefined);
   const main = useRef<HTMLElement>(null);
+  // « Activité »: its period stays chosen while another page is open; read only while it shows.
+  const recap = useRecap(destination.page === "activity" && !state.startError, state);
 
   const show = useCallback((message: string, tone: "info" | "error" = "info") => {
     setToast({ id: Date.now(), message, tone });
@@ -66,6 +70,17 @@ export function MainWindow(props: { state: AppState }) {
   // The global shortcut, from any app: the chat, open.
   useEffect(() => {
     const unlisten = listen(COMMAND_BAR_EVENT, () => openChat({ kind: "open" }));
+    return () => {
+      void unlisten.then((stop) => stop());
+    };
+  }, [openChat]);
+
+  // « Ouvrir » on a session Mirador runs, from either window (src-tauri `show_conversation`): the
+  // chat on its conversation, as the Mac's `showConversation`.
+  useEffect(() => {
+    const unlisten = listen<string>(OPEN_CONVERSATION_EVENT, (event) =>
+      openChat({ kind: "conversation", sessionId: event.payload }),
+    );
     return () => {
       void unlisten.then((stop) => stop());
     };
@@ -123,7 +138,7 @@ export function MainWindow(props: { state: AppState }) {
   const hideWorkspace = (target: WorkspaceView) => {
     api
       .ignoreWorkspace(target.id)
-      .then(() => show(`« ${target.name} » est masqué. Réglages › Workspaces l’affiche de nouveau.`))
+      .then(() => show(t("« {0} » est masqué. Réglages › Workspaces l’affiche de nouveau.", target.name)))
       .catch((error) => fail(errorText(error)));
   };
   const startSession = (workspaceId: number) => openChat({ kind: "new", workspaceId });
@@ -173,7 +188,7 @@ export function MainWindow(props: { state: AppState }) {
     );
   }
 
-  let title = "Vue d’ensemble";
+  let title = t("Vue d’ensemble");
   let subtitle: string | null = state.dayLabel;
   let actions = (
     <>
@@ -195,12 +210,12 @@ export function MainWindow(props: { state: AppState }) {
     page = (
       <div className="mi-closed">
         <Mark size={56} tone="mono" />
-        <div className="mi-closed-title">Mirador ne peut pas démarrer</div>
+        <div className="mi-closed-title">{t("Mirador ne peut pas démarrer")}</div>
         <div className="mi-page-sub mi-closed-text">{state.startError}</div>
       </div>
     );
   } else if (destination.page === "settings") {
-    title = "Réglages";
+    title = t("Réglages");
     subtitle = null;
     page = (
       <SettingsPage
@@ -211,6 +226,17 @@ export function MainWindow(props: { state: AppState }) {
         onConfirm={setConfirmation}
         onError={fail}
         onSetup={() => setSetupMode("open")}
+      />
+    );
+  } else if (destination.page === "activity") {
+    title = recap.view?.title ?? t("Activité");
+    subtitle = recap.view?.label ?? null;
+    actions = <RecapControls recap={recap} />;
+    page = (
+      <ActivityPage
+        recap={recap}
+        workspaces={state.workspaces}
+        onOpenWorkspace={(id) => navigate({ page: "workspace", id })}
       />
     );
   } else if (workspace) {
@@ -235,6 +261,7 @@ export function MainWindow(props: { state: AppState }) {
         onOpenSession={(sessionId) => run(api.openSession(sessionId))}
         onOpenConversation={openConversation}
         onRevealFolder={(folder) => run(api.revealFolder(folder))}
+        onError={fail}
       />
     );
   } else {
@@ -260,8 +287,8 @@ export function MainWindow(props: { state: AppState }) {
             .then(() =>
               show(
                 oneOff
-                  ? "Session ponctuelle, hors de « Non classé ». Dans Sessions, le × de sa marque l’y remet."
-                  : "Session remise dans « Non classé ».",
+                  ? t("Session ponctuelle, hors de « Non classé ». Dans Sessions, le × de sa marque l’y remet.")
+                  : t("Session remise dans « Non classé »."),
               ),
             )
             .catch((error) => fail(errorText(error)))
@@ -269,9 +296,12 @@ export function MainWindow(props: { state: AppState }) {
         onKeepFolderOneOff={(sessionId) =>
           api
             .keepFolderOneOff(sessionId)
-            .then((folder) => show(`Sessions de ${folder} toujours ponctuelles. Réglages › Workspaces garde la liste.`))
+            .then((folder) =>
+              show(t("Sessions de {0} toujours ponctuelles. Réglages › Workspaces garde la liste.", folder)),
+            )
             .catch((error) => fail(errorText(error)))
         }
+        onError={fail}
       />
     );
   }
@@ -286,8 +316,8 @@ export function MainWindow(props: { state: AppState }) {
               <button
                 type="button"
                 className="mi-bar-back"
-                aria-label="Retour à la vue d’ensemble"
-                title="Vue d’ensemble"
+                aria-label={t("Retour à la vue d’ensemble")}
+                title={t("Vue d’ensemble")}
                 onClick={() => navigate({ page: "today" })}
               >
                 <Icon name="back" size={16} w={1.5} />
@@ -308,6 +338,7 @@ export function MainWindow(props: { state: AppState }) {
         onOpenIntegrations={openIntegrations}
         onOpenSettings={openDictationSettings}
         onToast={show}
+        onConfirm={setConfirmation}
       />
       <Toast toast={toast} />
       <Dialog confirmation={confirmation} onClose={() => setConfirmation(null)} />
@@ -322,9 +353,9 @@ export function MainWindow(props: { state: AppState }) {
 function Counters(props: { state: AppState }) {
   const { snapshot } = props.state;
   const counters: Array<{ state: SessionState; count: number; word: string }> = [
-    { state: "waiting", count: snapshot.pending.length, word: "en attente" },
-    { state: "running", count: snapshot.runningCount, word: "en cours" },
-    { state: "review", count: snapshot.reviewCount, word: "à relire" },
+    { state: "waiting", count: snapshot.pending.length, word: t("en attente") },
+    { state: "running", count: snapshot.runningCount, word: t("en cours") },
+    { state: "review", count: snapshot.reviewCount, word: t("à relire") },
   ];
   const shown = counters.filter((c) => c.count > 0);
   if (shown.length === 0) return null;
@@ -354,30 +385,30 @@ function WorkspaceActions(props: {
     <>
       <Button
         variant="ink"
-        title={`La demande se saisit ici, puis s’ouvre dans ${workspace.launchEditorName}, pré-remplie.`}
+        title={t("La demande se saisit ici, puis s’ouvre dans {0}, pré-remplie.", workspace.launchEditorName)}
         onClick={props.onNewSession}
       >
         <Icon name="plus" size={14} w={1.75} />
-        Nouvelle session
+        {t("Nouvelle session")}
       </Button>
       <Button
         variant="secondary"
-        title={`Ouvre le workspace entier dans ${workspace.editorName}.`}
+        title={t("Ouvre le workspace entier dans {0}.", workspace.editorName)}
         onClick={props.onOpen}
       >
-        Ouvrir dans {workspace.editorName}
+        {t("Ouvrir dans {0}", workspace.editorName)}
       </Button>
       <MenuButton
         align="end"
         items={[
-          { label: workspace.pinned ? "Désépingler" : "Épingler", onSelect: props.onTogglePin },
-          { label: "Masquer", destructive: true, onSelect: props.onHide },
+          { label: workspace.pinned ? t("Désépingler") : t("Épingler"), onSelect: props.onTogglePin },
+          { label: t("Masquer"), destructive: true, onSelect: props.onHide },
         ]}
         trigger={(open, toggle) => (
           <Button
             variant="secondary"
             className="mi-btn--icon"
-            ariaLabel="Plus d’actions"
+            ariaLabel={t("Plus d’actions")}
             selected={open}
             onClick={toggle}
           >

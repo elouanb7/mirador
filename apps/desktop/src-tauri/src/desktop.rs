@@ -5,7 +5,8 @@
 use crate::shortcut;
 use crate::tray_icon::{self, Look};
 use crate::views::{self, AppState, Platform};
-use mirador_core::present;
+use mirador_core::i18n::{self, Language};
+use mirador_core::{present, tr};
 use mirador_ffi as ffi;
 use std::collections::HashSet;
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
@@ -23,6 +24,8 @@ pub const FLOAT: &str = "float";
 pub const STATE_EVENT: &str = "state";
 pub const ARRIVED_EVENT: &str = "requests-arrived";
 pub const COMMAND_BAR_EVENT: &str = "focus-command-bar";
+/// Sent to the main window with a session id: its chat opens on that conversation.
+pub const OPEN_CONVERSATION_EVENT: &str = "open-conversation";
 /// Passed by the login item: start in the tray, without the window.
 pub const BACKGROUND_ARG: &str = "--background";
 
@@ -53,6 +56,8 @@ struct Applied {
     float_waits: bool,
     shortcut: Option<String>,
     shortcut_error: Option<String>,
+    /// The language `shortcut_error` is written in: a new one writes it again.
+    language: Option<Language>,
     launch_at_login: Option<bool>,
     look: Option<Look>,
     appearance: Option<views::Appearance>,
@@ -60,7 +65,9 @@ struct Applied {
 
 struct TrayParts {
     icon: TrayIcon,
+    open: MenuItem<tauri::Wry>,
     pending: MenuItem<tauri::Wry>,
+    quit: MenuItem<tauri::Wry>,
 }
 
 /// Tells the shell the core changed; called by the core from any thread.
@@ -130,6 +137,7 @@ impl Mirador {
             .and_then(|a| a.shortcut_error.clone());
         let Some(core) = &self.core else {
             return AppState {
+                language: ffi::interface_language(),
                 start_error: self.start_error.clone(),
                 snapshot: views::empty_snapshot(),
                 focused_conversation: None,
@@ -158,6 +166,7 @@ impl Mirador {
             ),
         };
         AppState {
+            language: ffi::interface_language(),
             start_error: None,
             snapshot,
             focused_conversation,
@@ -271,22 +280,52 @@ pub fn refresh(app: &AppHandle) {
     if let Some(settings) = &state.settings {
         apply_settings(app, &mirador, settings);
     }
+    show_editors(&mirador);
+}
+
+/// « Ramener l'éditeur quand une autorisation l'attend » : the core chose these requests (a
+/// permission Claude Code shows in the editor) as they arrived; their session's editor comes to
+/// the front, on its workspace. Only the window: the request stays as it is, nothing is
+/// answered. Off the refresh thread: the editor may take a moment.
+fn show_editors(mirador: &Mirador) {
+    let Some(core) = mirador.core.clone() else {
+        return;
+    };
+    for id in core.take_editor_raises() {
+        let core = Arc::clone(&core);
+        std::thread::spawn(move || {
+            if let Err(error) = core.show_request_editor(id) {
+                eprintln!("mirador: cannot bring the editor up for request {id}: {error}");
+            }
+        });
+    }
 }
 
 // MARK: - Settings applied by the shell
 
 fn apply_settings(app: &AppHandle, mirador: &Mirador, settings: &views::SettingsView) {
     // Each lock is taken alone, never inside another: the tray's click handler reads `applied`.
-    let (appearance_changed, shortcut_changed, login_changed) = {
+    let (appearance_changed, shortcut_changed, login_changed, language_changed) = {
         let mut applied = mirador.applied.lock().unwrap_or_else(|e| e.into_inner());
         let appearance = applied.appearance != Some(settings.appearance);
         let shortcut = applied.shortcut.as_deref() != Some(settings.global_shortcut.as_str());
         let login = applied.launch_at_login != Some(settings.launch_at_login);
+        let language = applied.language != Some(i18n::current());
         applied.appearance = Some(settings.appearance);
         applied.shortcut = Some(settings.global_shortcut.clone());
         applied.launch_at_login = Some(settings.launch_at_login);
-        (appearance, shortcut, login)
+        applied.language = Some(i18n::current());
+        // An error is written again in the new language.
+        let rewrite = language && applied.shortcut_error.is_some();
+        (appearance, shortcut || rewrite, login, language)
     };
+
+    if language_changed {
+        // Its title is read by screen readers: in the language of the moment.
+        if let Some(float) = app.get_webview_window(FLOAT) {
+            let _ = float.set_title(tr!("Mirador · demandes"));
+        }
+    }
 
     if appearance_changed {
         let theme = match settings.appearance {
@@ -340,9 +379,12 @@ fn register_shortcut(app: &AppHandle, stored: &str) -> Result<(), String> {
     let label = shortcut::label(stored);
     let hot_key = shortcut::parse(stored)
         .and_then(|keys| keys.shortcut())
-        .ok_or_else(|| format!("Le raccourci {label} n’est pas reconnu sur ce système."))?;
+        .ok_or_else(|| tr!("Le raccourci {0} n’est pas reconnu sur ce système.", label))?;
     manager.register(hot_key).map_err(|_| {
-        format!("Le raccourci {label} est déjà utilisé par une autre app. Un autre peut être choisi dans Réglages.")
+        tr!(
+            "Le raccourci {0} est déjà utilisé par une autre app. Un autre peut être choisi dans Réglages.",
+            label
+        )
     })
 }
 
@@ -352,7 +394,7 @@ pub fn on_shortcut(app: &AppHandle) {
     let _ = app.emit_to(MAIN, COMMAND_BAR_EVENT, ());
 }
 
-fn apply_launch_at_login(app: &AppHandle, enabled: bool) {
+pub(crate) fn apply_launch_at_login(app: &AppHandle, enabled: bool) {
     use tauri_plugin_autostart::ManagerExt;
     let launcher = app.autolaunch();
     if launcher.is_enabled().unwrap_or(false) == enabled {
@@ -376,6 +418,25 @@ pub fn show_main(app: &AppHandle) {
         let _ = main.show();
         let _ = main.set_focus();
     }
+}
+
+/// « Ouvrir » on a session Mirador runs, or on one of its requests (from the floating window
+/// too): the main window in front, its chat on the conversation (the Mac's
+/// `MainWindowController.showConversation`).
+pub fn show_conversation(app: &AppHandle, session_id: &str) {
+    show_main(app);
+    let _ = app.emit_to(MAIN, OPEN_CONVERSATION_EVENT, session_id);
+}
+
+/// Where « Ouvrir » takes a pending request: `Some(session)` when Mirador runs its session
+/// (Sessions sans éditeur, the core's `hosted`), whose conversation the chat shows; `None` for
+/// its editor, as before (and for a request no longer pending).
+pub fn chat_session_of_request(pending: &[ffi::RequestView], id: i64) -> Option<String> {
+    pending
+        .iter()
+        .find(|r| r.id == id)
+        .filter(|r| r.hosted)
+        .map(|r| r.session_id.clone())
 }
 
 /// Closing the window does not quit: Mirador keeps watching from the tray. With « Icône dans
@@ -461,9 +522,9 @@ const MENU_QUIT: &str = "quit";
 /// in its tooltip. Its menu: open the window, the pending requests, quit.
 pub fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     let pending_label = views::empty_snapshot().pending_label;
-    let open = MenuItem::with_id(app, MENU_OPEN, "Ouvrir Mirador", true, None::<&str>)?;
+    let open = MenuItem::with_id(app, MENU_OPEN, tr!("Ouvrir Mirador"), true, None::<&str>)?;
     let pending = MenuItem::with_id(app, MENU_PENDING, &pending_label, false, None::<&str>)?;
-    let quit = MenuItem::with_id(app, MENU_QUIT, "Quitter Mirador", true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, MENU_QUIT, tr!("Quitter Mirador"), true, None::<&str>)?;
     let menu = Menu::with_items(
         app,
         &[&open, &pending, &PredefinedMenuItem::separator(app)?, &quit],
@@ -504,7 +565,12 @@ pub fn build_tray(app: &AppHandle) -> tauri::Result<()> {
         })
         .build(app)?;
     if let Ok(mut tray) = app.state::<Mirador>().tray.lock() {
-        *tray = Some(TrayParts { icon, pending });
+        *tray = Some(TrayParts {
+            icon,
+            open,
+            pending,
+            quit,
+        });
     }
     Ok(())
 }
@@ -542,6 +608,9 @@ fn update_tray(mirador: &Mirador, state: &AppState) {
     let label = &state.snapshot.pending_label;
     let _ = tray.icon.set_tooltip(Some(format!("Mirador · {label}")));
     let _ = tray.pending.set_text(label);
+    // The language may have changed in Réglages.
+    let _ = tray.open.set_text(tr!("Ouvrir Mirador"));
+    let _ = tray.quit.set_text(tr!("Quitter Mirador"));
     let _ = tray.pending.set_enabled(count > 0);
     if cfg!(target_os = "macos") {
         let _ = tray.icon.set_title((count > 0).then(|| count.to_string()));
@@ -574,6 +643,9 @@ mod tests {
             session_id: session_id.into(),
             tool: Some("Bash".into()),
             callsign: "APP".into(),
+            hosted: false,
+            editor_prompt: None,
+            terminal: None,
         }
     }
 
@@ -587,5 +659,44 @@ mod tests {
         assert_eq!(ids(None), vec![1, 2, 3]);
         assert_eq!(ids(Some("s1")), vec![2]);
         assert_eq!(ids(Some("other")), vec![1, 2, 3]);
+    }
+
+    fn core_request(id: i64, session_id: &str, hosted: bool) -> ffi::RequestView {
+        ffi::RequestView {
+            id,
+            kind: ffi::RequestKind::Permission,
+            label: "app · session".into(),
+            workspace_id: Some(1),
+            project: "app".into(),
+            session: None,
+            sentence: "Claude veut lancer une commande.".into(),
+            detail: Some("npm test".into()),
+            questions: Vec::new(),
+            rules: Vec::new(),
+            from_subagent: false,
+            received_at: 0,
+            opens_in: if hosted { "Mirador" } else { "Cursor" }.into(),
+            session_id: session_id.into(),
+            tool: Some("Bash".into()),
+            callsign: "APP".into(),
+            hosted,
+            editor_prompt: None,
+            terminal: None,
+        }
+    }
+
+    #[test]
+    fn open_shows_the_chat_only_for_a_session_mirador_runs() {
+        let pending = vec![
+            core_request(1, "in-editor", false),
+            core_request(2, "hosted", true),
+        ];
+        assert_eq!(chat_session_of_request(&pending, 1), None);
+        assert_eq!(
+            chat_session_of_request(&pending, 2).as_deref(),
+            Some("hosted")
+        );
+        // No longer pending: the editor path (the core refuses it for a session Mirador runs).
+        assert_eq!(chat_session_of_request(&pending, 3), None);
     }
 }

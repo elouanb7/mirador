@@ -35,8 +35,8 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
 
-/// As Réglages names the setting.
-pub const SETTING_TITLE: &str = "Réponse proposée";
+/// As Réglages names the setting (translated where shown: [`crate::i18n::translate`]).
+pub const SETTING_TITLE: &str = tr_key!("Réponse proposée");
 /// Messages read back from the end of the transcript: the closing lines and a few prompts.
 pub const MESSAGES_READ: usize = 80;
 /// Each closing line sent is cut to this.
@@ -86,14 +86,28 @@ enum Label {
 impl Label {
     const ALL: [Label; 3] = [Label::Done, Label::ToCheck, Label::Next];
 
-    /// Lower case, accents kept: « à valider » or « a valider ».
+    /// Lower case, accents kept: « à valider » or « a valider ». French or English (« Done —
+    /// To check — Next »), whatever Mirador's language: the lines are Claude's. A longer word
+    /// before its own start (« next step » before « next »).
     fn words(self) -> &'static [&'static str] {
         match self {
-            Label::Done => &["fait"],
-            Label::ToCheck => &["à valider", "a valider"],
-            Label::Next => &["suite"],
+            Label::Done => &["fait", "done"],
+            Label::ToCheck => &[
+                "à valider",
+                "a valider",
+                "to validate",
+                "to check",
+                "to review",
+            ],
+            Label::Next => &["suite", "next step", "next"],
         }
     }
+}
+
+/// The words of « Fait », « À valider » and « Suite », in that order and in every language
+/// Mirador reads: `claude_rules` looks for a rule of the user's own asking for them.
+pub(crate) fn closing_label_words() -> [&'static [&'static str]; 3] {
+    Label::ALL.map(Label::words)
 }
 
 /// The closing lines at the very end of `text` (Markdown): the last non-empty lines that each
@@ -375,26 +389,27 @@ impl Expectation {
     /// For Haiku's prompt: what Jev read in the lines.
     fn hint(self) -> &'static str {
         match self {
-            Expectation::GoAhead => "un feu vert pour l'étape proposée dans « Suite »",
-            Expectation::Choose => "un choix entre les options proposées",
-            Expectation::Confirm => "une confirmation après vérification de « À valider »",
-            Expectation::Inform => "une information que seul l'utilisateur connaît",
-            Expectation::Nothing => "rien",
+            Expectation::GoAhead => "a go-ahead for the step proposed in “Next”",
+            Expectation::Choose => "a choice between the options proposed",
+            Expectation::Confirm => "a confirmation after checking “To check”",
+            Expectation::Inform => "information only the user has",
+            Expectation::Nothing => "nothing",
         }
     }
 
-    /// Without Haiku: a short reply in the user's voice, when one fits whatever the lines say.
+    /// Without Haiku: a short reply in the user's voice, when one fits whatever the lines say. In
+    /// Mirador's language (the conversation's cannot be known without a model).
     pub fn stock_reply(self) -> Option<&'static str> {
         match self {
-            Expectation::GoAhead => Some("Vas-y"),
-            Expectation::Confirm => Some("C'est validé, vas-y pour la suite"),
+            Expectation::GoAhead => Some(tr!("Vas-y")),
+            Expectation::Confirm => Some(tr!("C'est validé, vas-y pour la suite")),
             Expectation::Choose | Expectation::Inform | Expectation::Nothing => None,
         }
     }
 }
 
 /// The question to Jev: what does the closing note expect from the user?
-pub const JEV_INSTRUCTIONS: &str = "A coding assistant ended its turn with the closing note in `closing`, written in French: \
+pub const JEV_INSTRUCTIONS: &str = "A coding assistant ended its turn with the closing note in `closing`, in any language: \
 `closing.done` is what it did, `closing.to_check` what it asks the user to check, `closing.next` the step it proposes next. \
 What does the note expect from the user before the work can go on?";
 
@@ -473,15 +488,17 @@ pub fn parse_jev_reply(reply: &Value) -> Result<Verdict, StepError> {
 
 // MARK: - Haiku
 
-/// Haiku's instructions (in French: it answers in French, as the user).
-pub const HAIKU_SYSTEM: &str = "Tu écris la réponse qu'un développeur enverrait à Claude Code, son assistant de code, \
-qui vient de finir son tour par trois lignes : « Fait » (ce que Claude a fait), « À valider » (ce qu'il demande de vérifier) \
-et « Suite » (l'étape qu'il propose). Écris à la place du développeur une phrase courte, deux au plus, en français, \
-à la première personne, sur son ton (familier, tutoiement, sans salutation ni formule de politesse), \
-pour lancer ou orienter la suite. Appuie-toi seulement sur « Suite » et « À valider » : n'invente ni résultat de test, \
-ni chiffre, ni information que seul le développeur connaît. Si Claude propose plusieurs options et en recommande une, \
-prends celle-là. Si la réponse demande une information que seul le développeur a, ou si rien n'est attendu, \
-laisse la réponse vide.";
+/// Haiku's instructions, in English: the reply itself is in the developer's language, read from
+/// their last messages (or Claude's lines when there are none).
+pub const HAIKU_SYSTEM: &str = "You write the reply a developer would send to Claude Code, their coding assistant, \
+which just ended its turn with three lines: “Done” (what Claude did), “To check” (what it asks the developer to verify) \
+and “Next” (the step it proposes). In the developer's place, write a short sentence, two at most, \
+in the first person and in their tone (casual, no greeting or polite formula; the informal “you” in languages that have one), \
+to start or steer what comes next. Write in the developer's language: the language of their last messages, \
+or else the language of Claude's lines. Rely only on “Next” and “To check”: invent no test result, \
+no figure, no information only the developer has. If Claude offers several options and recommends one, \
+take that one. If the reply needs information only the developer has, or if nothing is expected, \
+leave the reply empty.";
 
 /// The user's message to Haiku: the lines, what Jev read in them, the user's last prompts.
 pub fn haiku_prompt(
@@ -489,11 +506,11 @@ pub fn haiku_prompt(
     expectation: Option<Expectation>,
     prompts: &[String],
 ) -> String {
-    let mut prompt = String::from("Fin du message de Claude :\n");
+    let mut prompt = String::from("End of Claude's message:\n");
     for (label, value) in [
-        ("Fait", &lines.done),
-        ("À valider", &lines.to_check),
-        ("Suite", &lines.next),
+        ("Done", &lines.done),
+        ("To check", &lines.to_check),
+        ("Next", &lines.next),
     ] {
         if let Some(value) = value {
             prompt.push_str(&format!("{label} — {value}\n"));
@@ -501,16 +518,16 @@ pub fn haiku_prompt(
     }
     if let Some(expectation) = expectation {
         prompt.push_str(&format!(
-            "\nCe que Claude attend, d'après un premier tri : {}.\n",
+            "\nWhat Claude expects, from a first sort: {}.\n",
             expectation.hint()
         ));
     }
     if !prompts.is_empty() {
         prompt.push_str(
-            "\nDerniers messages du développeur dans cette conversation (pour le ton) :\n",
+            "\nThe developer's last messages in this conversation (for the tone and the language):\n",
         );
         for p in prompts {
-            prompt.push_str(&format!("- « {p} »\n"));
+            prompt.push_str(&format!("- “{p}”\n"));
         }
     }
     prompt.trim_end().to_string()
@@ -613,24 +630,37 @@ pub fn suggest(
 
 /// « Réglages › Choix du projet › Réponse proposée » : what is sent where, with the keys saved.
 pub fn setting_detail(typesafe: KeyState, anthropic: KeyState) -> String {
-    let lines = "les lignes « Fait », « À valider » et « Suite » de Claude";
-    let prompts = format!(
-        "les {STYLE_PROMPTS} derniers messages envoyés à Claude dans la session (coupés à {MAX_PROMPT_CHARS} caractères)"
+    let lines = tr!("les lignes « Fait », « À valider » et « Suite » de Claude");
+    let prompts = tr!(
+        "les {0} derniers messages envoyés à Claude dans la session (coupés à {1} caractères)",
+        STYLE_PROMPTS,
+        MAX_PROMPT_CHARS
     );
-    let gist = "À la fin d'un tour de Claude, une réponse courte en italique dans le champ ; Tab l'écrit, rien ne part sans ↩.";
+    let gist = tr!(
+        "À la fin d'un tour de Claude, une réponse courte en italique dans le champ ; Tab l'écrit, rien ne part sans ↩. Il faut que Claude finisse par « Fait — À valider — Suite » : « Lignes de fin des réponses » dans Réglages › Intégrations."
+    );
     let sent = match (typesafe, anthropic) {
-        (KeyState::Present, KeyState::Present) => format!(
-            "Partent : {lines} chez TypeSafe (Jev, qui juge si une réponse est attendue), puis ces lignes et {prompts} chez Anthropic (Claude Haiku, qui l'écrit)."
+        (KeyState::Present, KeyState::Present) => tr!(
+            "Partent : {0} chez TypeSafe (Jev, qui juge si une réponse est attendue), puis ces lignes et {1} chez Anthropic (Claude Haiku, qui l'écrit).",
+            lines,
+            prompts
         ),
-        (KeyState::Present, _) => format!(
-            "Partent : {lines} chez TypeSafe (Jev) ; sans clé Anthropic, la réponse est une formule courte (« Vas-y »)."
+        (KeyState::Present, _) => tr!(
+            "Partent : {0} chez TypeSafe (Jev) ; sans clé Anthropic, la réponse est une formule courte (« Vas-y »).",
+            lines
         ),
         (_, KeyState::Present) => {
-            format!("Partent : {lines} et {prompts} chez Anthropic (Claude Haiku).")
+            tr!(
+                "Partent : {0} et {1} chez Anthropic (Claude Haiku).",
+                lines,
+                prompts
+            )
         }
-        (KeyState::Unknown, _) | (_, KeyState::Unknown) => "Lecture du trousseau…".to_string(),
-        _ => "Clé TypeSafe ou Anthropic à enregistrer dans Clés API. Sans clé, rien n'est envoyé."
-            .to_string(),
+        (KeyState::Unknown, _) | (_, KeyState::Unknown) => tr!("Lecture du trousseau…").to_string(),
+        _ => tr!(
+            "Clé TypeSafe ou Anthropic à enregistrer dans Clés API. Sans clé, rien n'est envoyé."
+        )
+        .to_string(),
     };
     format!("{gist} {sent}")
 }
@@ -645,6 +675,8 @@ struct CacheKey {
     lines: ClosingLines,
     typesafe: bool,
     anthropic: bool,
+    /// Mirador's: the replies written without Haiku (« Vas-y ») are in it.
+    language: crate::i18n::Language,
 }
 
 type Slot = Arc<OnceLock<Option<String>>>;
@@ -695,6 +727,7 @@ impl ReplySuggester {
             lines,
             typesafe: typesafe.is_some(),
             anthropic: anthropic.is_some(),
+            language: crate::i18n::current(),
         };
         let slot = {
             let mut cache = self.lock();
@@ -763,6 +796,20 @@ mod tests {
                 Some("Ajouter l'export PDF.")
             ))
         );
+    }
+
+    #[test]
+    fn reads_the_closing_lines_in_english() {
+        let expected = Some(lines(Some("A"), Some("B"), Some("C")));
+        for text in [
+            "Fixed it.\n\nDone — A\nTo check — B\nNext — C",
+            "**Done:** A\n**To validate:** B\n**Next step:** C",
+            "Done — A · To review — B · Next — C",
+        ] {
+            assert_eq!(closing_lines(text), expected, "{text}");
+        }
+        // A sentence that only starts like a label is not one.
+        assert_eq!(closing_lines("Nextly — A\nDone — B"), None);
     }
 
     #[test]
@@ -1003,17 +1050,14 @@ mod tests {
             json!(["reply"])
         );
         let prompt = body["messages"][0]["content"].as_str().unwrap();
-        assert!(prompt.starts_with("Fin du message de Claude :\nFait — Export corrigé.\nÀ valider — Ouvrir un export.\nSuite — Ajouter le PDF.\n"), "{prompt}");
-        assert!(
-            prompt.contains("une confirmation après vérification"),
-            "{prompt}"
-        );
-        assert!(prompt.ends_with("- « vas-y »\n- « ok go »"), "{prompt}");
+        assert!(prompt.starts_with("End of Claude's message:\nDone — Export corrigé.\nTo check — Ouvrir un export.\nNext — Ajouter le PDF.\n"), "{prompt}");
+        assert!(prompt.contains("a confirmation after checking"), "{prompt}");
+        assert!(prompt.ends_with("- “vas-y”\n- “ok go”"), "{prompt}");
         for field in ["temperature", "top_p", "top_k"] {
             assert!(body.get(field).is_none());
         }
         let bare = haiku_prompt(&sample(), None, &[]);
-        assert!(!bare.contains("premier tri") && !bare.contains("Derniers messages"));
+        assert!(!bare.contains("first sort") && !bare.contains("last messages"));
     }
 
     #[test]
@@ -1061,10 +1105,7 @@ mod tests {
             .as_str()
             .unwrap()
             .to_string();
-        assert!(
-            prompt.contains("un feu vert"),
-            "Jev's reading goes to Haiku"
-        );
+        assert!(prompt.contains("a go-ahead"), "Jev's reading goes to Haiku");
     }
 
     #[test]
@@ -1135,7 +1176,7 @@ mod tests {
             .as_str()
             .unwrap()
             .to_string();
-        assert!(!prompt.contains("premier tri"));
+        assert!(!prompt.contains("first sort"));
     }
 
     #[test]
@@ -1252,6 +1293,20 @@ mod tests {
             None
         );
         assert!(http.sent().is_empty());
+    }
+
+    #[test]
+    fn the_setting_reads_in_english() {
+        use crate::i18n::{Language, with_language};
+        let both = with_language(Language::En, || {
+            setting_detail(KeyState::Present, KeyState::Present)
+        });
+        assert!(
+            both.starts_with("At the end of Claude’s turn")
+                && both.contains("the last 3 messages sent to Claude")
+                && both.contains("to Anthropic (Claude Haiku, which writes it)."),
+            "{both}"
+        );
     }
 
     #[test]

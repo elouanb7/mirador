@@ -9,6 +9,7 @@ import { api, errorText } from "../api";
 import type { DictationFix, DictationSetupView, Platform } from "../types";
 import { cx } from "../components/cx";
 import { Busy } from "../components/Layout";
+import { currentLanguage, t, tk } from "../i18n";
 
 /** Where a dictation is. */
 export type DictationPhase =
@@ -59,18 +60,18 @@ interface Run {
   limit: number | null;
 }
 
-const NO_CORE: DictationIssue = { message: "Le cœur de Mirador n’a pas démarré.", fix: null };
-const NOTHING_HEARD: DictationIssue = { message: "Aucune parole reconnue.", fix: null };
+const NO_CORE: DictationIssue = { message: tk("Le cœur de Mirador n’a pas démarré."), fix: null };
+const NOTHING_HEARD: DictationIssue = { message: tk("Aucune parole reconnue."), fix: null };
 /** Between two readings of the voice's loudness. */
 const LEVEL_INTERVAL = 90;
 
-/** The language dictated: the system's (« fr-FR »), French when the web view does not tell. */
+/** The language dictated: the system's (« fr-FR »), the interface's when the web view does not tell. */
 function language(): string {
-  return navigator.language || "fr-FR";
+  return navigator.language || currentLanguage();
 }
 
 export function dictationShortcut(platform: Platform | undefined): string {
-  return platform === "macos" ? "⇧⌘D" : "Ctrl+Maj+D";
+  return platform === "macos" ? "⇧⌘D" : t("Ctrl+Maj+D");
 }
 
 /**
@@ -312,12 +313,12 @@ export function DictationButton(props: { dictation: DictationControl; enabled: b
   const { phase, shortcut } = props.dictation;
   const label =
     phase.kind === "recording"
-      ? `Arrêter la dictée (${shortcut} ou Échap) : le texte va dans le champ`
+      ? t("Arrêter la dictée ({0} ou Échap) : le texte va dans le champ", shortcut)
       : phase.kind === "preparing"
-        ? `Annuler la dictée (${shortcut})`
+        ? t("Annuler la dictée ({0})", shortcut)
         : phase.kind === "transcribing"
-          ? "Transcription en cours"
-          : `Dicter (${shortcut}) : le texte va dans le champ, rien n’est envoyé`;
+          ? t("Transcription en cours")
+          : t("Dicter ({0}) : le texte va dans le champ, rien n’est envoyé", shortcut);
   const on = phase.kind !== "idle" && phase.kind !== "reviewing";
   return (
     <button
@@ -362,14 +363,14 @@ export function DictationStatus(props: { dictation: DictationControl }) {
     case "idle":
       return null;
     case "preparing":
-      return <BusyLine text="Ouverture du micro…" />;
+      return <BusyLine text={t("Ouverture du micro…")} />;
     case "transcribing":
-      return <BusyLine text="Transcription…" />;
+      return <BusyLine text={t("Transcription…")} />;
     case "reviewing":
-      return <BusyLine text="Relecture…" />;
+      return <BusyLine text={t("Relecture…")} />;
     case "recording":
       return (
-        <span className="mi-dictation-status" role="status" aria-label="Dictée en cours">
+        <span className="mi-dictation-status" role="status" aria-label={t("Dictée en cours")}>
           <span className="mi-dictation-dot" aria-hidden="true" />
           <DictationTimer since={phase.since} />
           <span className="mi-dictation-meter" aria-hidden="true">
@@ -422,10 +423,10 @@ export function DictationIssueLine(props: { issue: DictationIssue; onFix: (fix: 
         <path d="M8 2.5 14 13H2Z" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
         <path d="M8 6.5v3M8 11.3v.01" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
       </svg>
-      <span className="mi-dictation-issue-text">{issue.message}</span>
+      <span className="mi-dictation-issue-text">{t(issue.message)}</span>
       {issue.fix ? (
         <button type="button" className="mi-dictation-issue-fix" onClick={() => props.onFix(issue.fix!)}>
-          {issue.fix === "apiKeys" ? "Clés API" : "Réglages › Dictée"}
+          {issue.fix === "apiKeys" ? t("Clés API") : t("Réglages › Dictée")}
         </button>
       ) : null}
     </div>

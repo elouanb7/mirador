@@ -8,6 +8,7 @@ use crate::desktop::Mirador;
 use crate::hook;
 use crate::views::{self, SessionState};
 use mirador_core::chat_tools::{self, compose, images, launched};
+use mirador_core::tr;
 use mirador_ffi as ffi;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -44,6 +45,10 @@ pub struct ConversationView {
     pub hosted: bool,
     /// Mirador started it, running or stopped since: « Reprendre dans Cursor » continues it.
     pub launched_in_mirador: bool,
+    /// Pinned in Mirador: listed under « Épinglées ».
+    pub pinned: bool,
+    /// Claude Code holds at least one bookmarked answer of it.
+    pub bookmarked: bool,
 }
 
 /// A request launched from the chat, as the chat noted it.
@@ -370,6 +375,8 @@ pub async fn chat_conversations(
                 callsign: c.callsign,
                 hosted: c.hosted,
                 launched_in_mirador: c.launched_in_mirador,
+                pinned: c.pinned,
+                bookmarked: c.bookmarked,
             })
             .collect();
         let launched = launched.map(|arg| follow_launch(&arg, &items, now));
@@ -758,7 +765,7 @@ const NAME_HEADER: &str = "x-file-name";
 #[tauri::command]
 pub async fn save_attachment(request: Request<'_>) -> CommandResult<AttachmentView> {
     let InvokeBody::Raw(bytes) = request.body() else {
-        return Err("Fichier illisible.".to_string());
+        return Err(tr!("Fichier illisible.").to_string());
     };
     let name = request
         .headers()
@@ -770,7 +777,7 @@ pub async fn save_attachment(request: Request<'_>) -> CommandResult<AttachmentVi
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .filter(|n| !n.trim().is_empty())
-        .unwrap_or_else(|| "fichier".to_string());
+        .unwrap_or_else(|| tr!("fichier").to_string());
     if bytes.len() as u64 > compose::MAX_ATTACHMENT_BYTES {
         return Err(compose::ComposeError::TooLarge(name).to_string());
     }
@@ -855,7 +862,7 @@ pub async fn attachment_preview(path: String) -> CommandResult<Response> {
         let file = Path::new(&path);
         let small = std::fs::metadata(file).is_ok_and(|m| m.is_file() && m.len() <= PREVIEW_BYTES);
         if !chat_tools::is_image_path(&path) || !small {
-            return Err("Pas d’aperçu.".to_string());
+            return Err(tr!("Pas d’aperçu.").to_string());
         }
         std::fs::read(file)
             .map(Response::new)
@@ -874,16 +881,16 @@ pub fn open_link(app: AppHandle, target: String) -> CommandResult<()> {
         return app
             .opener()
             .open_url(&target, None::<&str>)
-            .map_err(|e| format!("Impossible d’ouvrir {target} : {e}"));
+            .map_err(|e| tr!("Impossible d’ouvrir {0} : {1}", target, e));
     }
     let path = Path::new(&target);
     if path.is_absolute() && path.exists() {
         return app
             .opener()
             .open_path(&target, None::<&str>)
-            .map_err(|e| format!("Impossible d’ouvrir {target} : {e}"));
+            .map_err(|e| tr!("Impossible d’ouvrir {0} : {1}", target, e));
     }
-    Err(format!("{target} n’est plus là."))
+    Err(tr!("{0} n’est plus là.", target))
 }
 
 // MARK: - Requests and pages
@@ -977,6 +984,8 @@ mod tests {
             callsign: "APP".into(),
             hosted: false,
             launched_in_mirador: false,
+            pinned: false,
+            bookmarked: false,
         };
         let arg = LaunchArg {
             text: "Corrige le bug".into(),
@@ -1019,6 +1028,8 @@ mod tests {
             callsign: "MIRADOR".into(),
             hosted: false,
             launched_in_mirador: false,
+            pinned: false,
+            bookmarked: false,
         };
         let arg = LaunchArg {
             text: "Convertis ces factures".into(),

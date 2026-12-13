@@ -61,7 +61,7 @@ extension DictationServices {
     func dictationSetup() async -> DictationSetup? { nil }
 
     func transcribeDictation(_ audio: Data, language: String) async -> Result<String, ChatComposeError> {
-        .failure(ChatComposeError(message: "Le cœur de Mirador n’a pas démarré."))
+        .failure(ChatComposeError(message: tr("Le cœur de Mirador n’a pas démarré.")))
     }
 
     func reviewDictation(_ text: String) async -> DictationReviewView {
@@ -158,8 +158,8 @@ struct DictationIssue: Error, Equatable {
 
         var title: String {
             switch self {
-            case .systemSettings: "Ouvrir Réglages Système"
-            case .apiKey: "Clés API"
+            case .systemSettings: tr("Ouvrir Réglages Système")
+            case .apiKey: tr("Clés API")
             }
         }
     }
@@ -167,16 +167,16 @@ struct DictationIssue: Error, Equatable {
     let message: String
     var action: Action? = nil
 
-    static let microphoneDenied = DictationIssue(
-        message: "Micro refusé à Mirador. L’autorisation se donne dans Réglages Système › Confidentialité et sécurité › Micro.",
-        action: .systemSettings(Microphone.settingsURL))
+    static var microphoneDenied: DictationIssue { DictationIssue(
+        message: tr("Micro refusé à Mirador. L’autorisation se donne dans Réglages Système › Confidentialité et sécurité › Micro."),
+        action: .systemSettings(Microphone.settingsURL)) }
 
-    static let speechDenied = DictationIssue(
-        message: "Reconnaissance vocale refusée à Mirador. L’autorisation se donne dans Réglages Système › Confidentialité et sécurité › Reconnaissance vocale.",
-        action: .systemSettings(Microphone.speechSettingsURL))
+    static var speechDenied: DictationIssue { DictationIssue(
+        message: tr("Reconnaissance vocale refusée à Mirador. L’autorisation se donne dans Réglages Système › Confidentialité et sécurité › Reconnaissance vocale."),
+        action: .systemSettings(Microphone.speechSettingsURL)) }
 
-    static let nothingHeard = DictationIssue(message: "Aucune parole reconnue.")
-    static let noCore = DictationIssue(message: "Le cœur de Mirador n’a pas démarré.")
+    static var nothingHeard: DictationIssue { DictationIssue(message: tr("Aucune parole reconnue.")) }
+    static var noCore: DictationIssue { DictationIssue(message: tr("Le cœur de Mirador n’a pas démarré.")) }
 }
 
 /// One dictation, from the button to the text in the field.
@@ -291,7 +291,7 @@ final class DictationController {
         issue = nil
         let run = DictationRun(field: field, services: services, fallback: fallback)
         self.run = run
-        phase = .preparing("Ouverture du micro…")
+        phase = .preparing(tr("Ouverture du micro…"))
         run.task = Task { await self.prepare(run) }
     }
 
@@ -309,7 +309,7 @@ final class DictationController {
             case .apple:
                 recorder = try await AppleDictation.recorder(locale: DictationLanguage.locale) { [weak self] in
                     guard let self, self.isCurrent(run) else { return }
-                    self.phase = .preparing("Téléchargement du modèle de dictée…")
+                    self.phase = .preparing(tr("Téléchargement du modèle de dictée…"))
                 }
             case .elevenLabs, .wisprFlow:
                 recorder = SampleRecorder(sampleRate: Double(setup.sampleRate))
@@ -317,7 +317,7 @@ final class DictationController {
         } catch let issue as DictationIssue {
             return fail(run, issue)
         } catch {
-            return fail(run, DictationIssue(message: "Dictée impossible : \(error.localizedDescription)"))
+            return fail(run, DictationIssue(message: tr("Dictée impossible : \(error.localizedDescription)")))
         }
         guard isCurrent(run), !Task.isCancelled else {
             recorder.cancel()
@@ -337,7 +337,7 @@ final class DictationController {
         } catch let issue as DictationIssue {
             return fail(run, issue)
         } catch {
-            return fail(run, DictationIssue(message: "Micro indisponible : \(error.localizedDescription)"))
+            return fail(run, DictationIssue(message: tr("Micro indisponible : \(error.localizedDescription)")))
         }
         // Cancelled while the microphone opened: `cancel` stopped the recorder already, or will.
         guard isCurrent(run) else {
@@ -366,7 +366,7 @@ final class DictationController {
                 heard = text
             case .failure(let error):
                 let key = Self.key(of: setup.engine)
-                let action: DictationIssue.Action? = error.message.contains("Clés API") ? key.map { .apiKey($0) } : nil
+                let action: DictationIssue.Action? = error.message.contains(tr("Clés API")) ? key.map { .apiKey($0) } : nil
                 return fail(run, DictationIssue(message: error.message, action: action))
             }
         case .failure(let issue):
@@ -421,10 +421,10 @@ final class DictationController {
     }
 }
 
-/// The language dictated: the system's first one, French when Apple's engine does not know it
-/// (decided in `AppleDictation`).
+/// The language dictated: the system's first one (Mirador's own when one is chosen in Réglages ›
+/// Général › Langue), English when Apple's engine does not know it (decided in `AppleDictation`).
 enum DictationLanguage {
-    static var identifier: String { Locale.preferredLanguages.first ?? "fr-FR" }
+    static var identifier: String { Locale.preferredLanguages.first ?? "en-US" }
     static var locale: Locale { Locale(identifier: identifier) }
 }
 

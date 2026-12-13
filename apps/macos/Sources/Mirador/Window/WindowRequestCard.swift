@@ -10,6 +10,9 @@ enum RequestAction: Equatable {
     /// Question text → chosen label (several labels joined with ", ").
     case answer([String: String])
     case open
+    /// A button of a terminal's screen (`RequestKind.terminal`), by its index: its key goes to
+    /// the session's terminal.
+    case terminal(Int)
 }
 
 /// A request in the window, as a strip (« tour de contrôle »): the signal tab with the
@@ -62,8 +65,17 @@ struct WindowRequestCard: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
 
+                if request.kind == .terminal, let explanation = request.terminal?.detail, !explanation.isEmpty {
+                    Text(explanation)
+                        .font(.system(size: 13))
+                        .lineSpacing(Theme.LineSpacing.body)
+                        .foregroundStyle(Palette.ink2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
                 if let detail = request.detail, !detail.isEmpty {
-                    RequestCodeBlock(text: detail)
+                    // A terminal's prompt shows whole: its lines are what « Autoriser » accepts.
+                    RequestCodeBlock(text: detail, isExpanded: request.kind == .terminal)
                 }
 
                 switch request.kind {
@@ -79,10 +91,16 @@ struct WindowRequestCard: View {
                     )
                     .id(request.id)
                 case .notice:
-                    HStack {
-                        Spacer(minLength: 0)
-                        openButton("Ouvrir dans \(request.opensIn)")
+                    if let prompt = request.editorPrompt {
+                        editorPromptActions(prompt)
+                    } else {
+                        HStack {
+                            Spacer(minLength: 0)
+                            openButton(tr("Ouvrir dans \(request.opensIn)"))
+                        }
                     }
+                case .terminal:
+                    terminalActions
                 }
             }
         } meta: {
@@ -98,7 +116,9 @@ struct WindowRequestCard: View {
     private var currentContext: RequestContextState { context ?? previewContext }
 
     private var canShowContext: Bool {
-        !request.sessionId.isEmpty && (contextLoader != nil || previewContext != .hidden)
+        // A terminal's screen is no message of Claude's: nothing before it to read.
+        request.kind != .terminal && !request.sessionId.isEmpty
+            && (contextLoader != nil || previewContext != .hidden)
     }
 
     /// Opens (reading the transcript once more, it may have grown) or closes the context.
@@ -129,7 +149,7 @@ struct WindowRequestCard: View {
                 Text(text)
             }
             .buttonStyle(TitleLinkStyle())
-            .help("Voir le workspace \(request.project)")
+            .help(tr("Voir le workspace \(request.project)"))
         } else {
             Text(text)
                 .font(.system(size: 14, weight: .medium))
@@ -141,31 +161,59 @@ struct WindowRequestCard: View {
     /// « Bash · sous-agent · il y a 4 min ».
     private var meta: String {
         var parts: [String] = []
-        if let tool = request.tool, request.kind == .permission { parts.append(tool) }
-        if request.fromSubagent { parts.append("sous-agent") }
+        if let tool = request.tool, request.kind == .permission || request.editorPrompt != nil { parts.append(tool) }
+        if request.fromSubagent { parts.append(tr("sous-agent")) }
         parts.append(timeAgo(nowMs: now, atMs: request.receivedAt))
         return parts.joined(separator: " · ")
     }
 
-    private var kindLabel: String {
-        switch request.kind {
-        case .permission: "Autorisation"
-        case .question: "Question"
-        case .notice: "Notification"
+    private var kindLabel: String { RequestCard.kindWord(of: request) }
+
+    /// A permission waiting in the editor: no Autoriser nor Refuser, Mirador cannot give it.
+    /// The core's words where the decisions would be, then « Ouvrir dans Cursor » as the
+    /// strip's one filled button.
+    private func editorPromptActions(_ prompt: String) -> some View {
+        HStack(spacing: Theme.Space.s3) {
+            Text(prompt)
+                .font(.system(size: 13))
+                .foregroundStyle(Palette.ink2)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: Theme.Space.s2)
+            Button { onAction(.open) } label: {
+                OpenLinkLabel(title: tr("Ouvrir dans \(request.opensIn)"))
+            }
+            .buttonStyle(.window(.primary))
+            .fixedSize()
+        }
+    }
+
+    /// A terminal's screen: its buttons (the first one filled, the others say no, as in the
+    /// chat), and the way to the chat at the right. A screen answered in a terminal only has
+    /// the link.
+    private var terminalActions: some View {
+        HStack(spacing: Theme.Space.s2) {
+            FlowLayout(spacing: Theme.Space.s2) {
+                ForEach(Array((request.terminal?.actions ?? []).enumerated()), id: \.offset) { index, title in
+                    Button(title) { onAction(.terminal(index)) }
+                        .buttonStyle(.window(index == 0 ? .primary : .deny))
+                }
+            }
+            Spacer(minLength: Theme.Space.s2)
+            openButton(tr("Ouvrir dans \(request.opensIn)"))
         }
     }
 
     private var permissionActions: some View {
         HStack(spacing: Theme.Space.s2) {
             FlowLayout(spacing: Theme.Space.s2) {
-                Button("Autoriser") { onAction(.allow) }
+                Button(tr("Autoriser")) { onAction(.allow) }
                     .buttonStyle(.window(.primary))
                 alwaysButton
-                Button("Refuser") { onAction(.deny) }
+                Button(tr("Refuser")) { onAction(.deny) }
                     .buttonStyle(.window(.deny))
             }
             Spacer(minLength: Theme.Space.s2)
-            openButton("Ouvrir dans \(request.opensIn)")
+            openButton(tr("Ouvrir dans \(request.opensIn)"))
         }
     }
 
@@ -178,7 +226,7 @@ struct WindowRequestCard: View {
                     Button(rule) { onAction(.always(rule: UInt32(index))) }
                 }
             } label: {
-                Text("Toujours autoriser")
+                Text(tr("Toujours autoriser"))
             }
             .menuStyle(.button)
             .menuIndicator(.hidden)
@@ -186,7 +234,7 @@ struct WindowRequestCard: View {
             .fixedSize()
         } else {
             let rule = request.rules.first
-            Button("Toujours autoriser") { onAction(.always(rule: 0)) }
+            Button(tr("Toujours autoriser")) { onAction(.always(rule: 0)) }
                 .buttonStyle(.window(.secondary))
                 .disabled(rule == nil)
                 .help(rule ?? "")
@@ -242,7 +290,14 @@ private struct TitleLinkStyle: ButtonStyle {
 /// in the middle; a click shows it whole, and the tooltip always does.
 struct RequestCodeBlock: View {
     let text: String
-    @State private var isExpanded = false
+    @State private var isExpanded: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// `isExpanded`: shown whole from the start.
+    init(text: String, isExpanded: Bool = false) {
+        self.text = text
+        _isExpanded = State(initialValue: isExpanded)
+    }
 
     var body: some View {
         Text(text)
@@ -257,7 +312,9 @@ struct RequestCodeBlock: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(SunkenFill().clipShape(RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous)))
             .contentShape(Rectangle())
-            .onTapGesture { isExpanded.toggle() }
+            .onTapGesture {
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { isExpanded.toggle() }
+            }
             .help(text)
     }
 }
@@ -297,7 +354,7 @@ private struct WindowQuestionFlow: View {
             if let question = flow.current {
                 if flow.hasTabs {
                     SegmentedControl(
-                        label: "Questions",
+                        label: tr("Questions"),
                         options: flow.questions.indices.map { ($0, flow.title(of: $0)) },
                         selection: flow.index,
                         checked: Set(flow.questions.indices.filter(flow.isAnswered))
@@ -347,7 +404,7 @@ private struct WindowQuestionFlow: View {
                             .disabled(flow.shown.text(in: question) == nil)
                     }
                     if flow.hasTabs {
-                        Button("Envoyer les réponses") { sendAll() }
+                        Button(tr("Envoyer les réponses")) { sendAll() }
                             .buttonStyle(.window(.primary))
                             .disabled(!flow.isComplete)
                     }
@@ -447,7 +504,7 @@ private struct WindowQuestionFlow: View {
                         .fixedSize()
                 }
             } else {
-                Text("Autre réponse")
+                Text(tr("Autre réponse"))
                     .font(.system(size: 13))
                     .foregroundStyle(Palette.ink2)
                 Spacer(minLength: 0)
@@ -467,20 +524,20 @@ private struct WindowQuestionFlow: View {
             isOtherFocused = true
         }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Autre réponse")
+        .accessibilityLabel(tr("Autre réponse"))
     }
 
     @ViewBuilder
     private func otherField(of question: QuestionView) -> some View {
         let text = flow.shown.other
         if drawsFieldsAsText {
-            Text(text.isEmpty ? "Réponse libre" : text)
+            Text(text.isEmpty ? tr("Réponse libre") : text)
                 .font(.system(size: 13))
                 .foregroundStyle(text.isEmpty ? Palette.ink3 : Palette.ink)
                 .frame(maxWidth: .infinity, alignment: .leading)
         } else {
-            TextField("Réponse libre", text: Binding(get: { flow.shown.other }, set: { flow.setOther($0) }),
-                      prompt: Text("Réponse libre").foregroundStyle(Palette.ink3), axis: .vertical)
+            TextField(tr("Réponse libre"), text: Binding(get: { flow.shown.other }, set: { flow.setOther($0) }),
+                      prompt: Text(tr("Réponse libre")).foregroundStyle(Palette.ink3), axis: .vertical)
                 .textFieldStyle(.plain)
                 .font(.system(size: 13))
                 .foregroundStyle(Palette.ink)
@@ -498,7 +555,7 @@ private struct WindowQuestionFlow: View {
 
     private var openButton: some View {
         Button(action: onOpen) {
-            OpenLinkLabel(title: "Répondre dans \(opensIn)")
+            OpenLinkLabel(title: tr("Répondre dans \(opensIn)"))
         }
         .buttonStyle(.window(.quiet, size: .sm))
         .fixedSize()
@@ -506,8 +563,8 @@ private struct WindowQuestionFlow: View {
 
     /// One question: « Envoyer ». Several: « Suivant » while another waits, else « Valider ».
     private var confirmTitle: String {
-        if !flow.hasTabs { return "Envoyer" }
-        return flow.othersWait ? "Suivant" : "Valider"
+        if !flow.hasTabs { return tr("Envoyer") }
+        return flow.othersWait ? tr("Suivant") : tr("Valider")
     }
 
     /// The option whose preview shows: the one under the pointer, else the first with a preview.
@@ -585,7 +642,7 @@ struct QuestionPreviewBox: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Space.s2) {
-            Text(option.map { "Aperçu · \($0.label)" } ?? "Aperçu")
+            Text(option.map { tr("Aperçu · \($0.label)") } ?? tr("Aperçu"))
                 .font(.system(size: 11))
                 .foregroundStyle(Palette.ink3)
                 .lineLimit(1)
@@ -598,7 +655,7 @@ struct QuestionPreviewBox: View {
                     ScrollView(.horizontal) { previewText(preview, size: 10) }
                 }
             } else {
-                Text("Pas d’aperçu pour cette réponse.")
+                Text(tr("Pas d’aperçu pour cette réponse."))
                     .font(.system(size: 12))
                     .foregroundStyle(Palette.ink3)
             }

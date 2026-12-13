@@ -19,6 +19,10 @@ enum WindowPreviews {
         if ProcessInfo.processInfo.environment["MIRADOR_CHECK_REAL_WINDOW"] == "1" {
             checkRealWindow(data: data)
         }
+        if ProcessInfo.processInfo.environment["MIRADOR_CHECK_LANGUAGE"] == "1" {
+            LanguageSwitchCheck.run()
+            return
+        }
         for scheme in [ColorScheme.light, .dark] {
             let suffix = scheme == .dark ? "dark" : "light"
 
@@ -227,6 +231,8 @@ enum WindowPreviews {
             }
 
             try renderEditorWindows(data: data, scheme: scheme, suffix: suffix, to: directory)
+            try renderTaskProgressPreviews(data: data, scheme: scheme, suffix: suffix, to: directory)
+            try renderRecapPreviews(data: data, scheme: scheme, suffix: suffix, to: directory)
             try renderLinear(data: data, scheme: scheme, suffix: suffix, to: directory)
             try renderChat(data: data, scheme: scheme, suffix: suffix, to: directory)
             try renderTimelinePreviews(data: data, scheme: scheme, suffix: suffix, to: directory)
@@ -235,6 +241,12 @@ enum WindowPreviews {
             try renderSurfacesPreviews(data: data, scheme: scheme, suffix: suffix, to: directory)
             try renderQuestionPreviews(data: data, scheme: scheme, suffix: suffix, to: directory)
             try renderStatePreviews(data: data, scheme: scheme, suffix: suffix, to: directory)
+            try renderSessionNamingPreviews(data: data, scheme: scheme, suffix: suffix, to: directory)
+            try renderContinuePreviews(data: data, scheme: scheme, suffix: suffix, to: directory)
+            try renderAccentPreviews(data: data, scheme: scheme, suffix: suffix, to: directory)
+            try renderEditorPromptPreviews(data: data, scheme: scheme, suffix: suffix, to: directory)
+            try renderTerminalDialogPreviews(data: data, scheme: scheme, suffix: suffix, to: directory)
+            try renderTagPreviews(data: data, scheme: scheme, suffix: suffix, to: directory)
         }
     }
 
@@ -254,6 +266,244 @@ enum WindowPreviews {
         let items = window.toolbar?.items.map(\.itemIdentifier.rawValue) ?? []
         print("Toolbar items (\(items.count)): \(items)")
         checkChat(window: window, state: state)
+        window.orderOut(nil)
+        checkAddRules()
+        checkNotch()
+        checkIsland()
+    }
+
+    /// The real notch's panel on a made-up screen: its shadow never reaches the panel's edge
+    /// (it would be cut straight there), open, after an answer and while it closes; and it
+    /// closes by itself after the last answer.
+    @MainActor
+    private static func checkNotch() {
+        func wait(_ seconds: Double) { RunLoop.main.run(until: Date().addingTimeInterval(seconds)) }
+        func snapshot(_ pending: [RequestView]) -> CoreSnapshot {
+            CoreSnapshot(pending: pending, sessions: [], pendingLabel: "\(pending.count) demandes", runningCount: 3)
+        }
+        let directory = ProcessInfo.processInfo.environment["MIRADOR_CHECK_NOTCH_DIR"].map { URL(fileURLWithPath: $0) }
+        let model = AppModel()
+        let notch = NotchController(
+            model: model,
+            sample: .init(
+                frame: NSRect(x: -30_000, y: -30_000, width: 1512, height: 982), pointer: NSPoint(x: -30_000, y: -30_000)))
+        notch.closeDelay = .seconds(1)
+        var step = 0
+        func look(_ name: String) {
+            step += 1
+            guard let image = capture(notch.window) else { return print("Notch, \(name): no capture") }
+            let edge = edgeOpacity(of: image)
+            print("Notch, \(name): panel \(Int(notch.window.frame.width)) × \(Int(notch.window.frame.height)), open: \(notch.isExpanded), darkest at the sides \(edge.sides), at the bottom \(edge.bottom)")
+            if let directory {
+                try? NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?
+                    .write(to: directory.appendingPathComponent(String(format: "notch-%02d.png", step)))
+            }
+        }
+        model.showSample(snapshot([WindowSample.permission, WindowSample.question]))
+        wait(0.5)
+        notch.handle(.expand)
+        for moment in [0.08, 0.08, 0.1, 0.2] { wait(moment); look("opening") }
+        wait(0.6)
+        look("open")
+        model.showSample(snapshot([WindowSample.permission]))
+        for moment in [0.08, 0.1, 0.4] { wait(moment); look("one answered") }
+        wait(1.5)
+        look("one left to answer")
+        model.showSample(snapshot([]))
+        for moment in [0.08, 0.1, 0.4] { wait(moment); look("all answered") }
+        wait(0.55)
+        for _ in 0..<6 { look("closing"); wait(0.06) }
+        wait(0.8)
+        look("closed")
+        notch.window.orderOut(nil)
+    }
+
+    /// The same panel on a made-up screen with an island (the 2026 OLED MacBook Pro's, as its
+    /// owners measured it): unseen at rest, its signs clear of macOS's island even widened, and
+    /// opened by a pointer that macOS's island keeps for itself.
+    @MainActor
+    private static func checkIsland() {
+        func wait(_ seconds: Double) { RunLoop.main.run(until: Date().addingTimeInterval(seconds)) }
+        func say(_ name: String, _ isRight: Bool, _ detail: String = "") {
+            print("Island, \(name): \(isRight ? "ok" : "WRONG") \(detail)")
+        }
+        func snapshot(_ pending: [RequestView]) -> CoreSnapshot {
+            CoreSnapshot(pending: pending, sessions: [], pendingLabel: "\(pending.count) demandes", runningCount: 3)
+        }
+        let screens: [(CGFloat, CGFloat, Bool)] = [
+            (59, 40, true), (70, 47.5, true), (35, 24, true),
+            (185, 32, false), (110, 19, false), (220, 38, false), (0, 24, false),
+        ]
+        for (width, height, isIsland) in screens {
+            let geometry = NotchGeometry(hardwareNotchWidth: width, notchHeight: height)
+            say("\(width) × \(height)", geometry.isIsland == isIsland, "top \(geometry.islandTop), clear \(geometry.clearWidth)")
+        }
+
+        let screen = NSRect(x: -30_000, y: -30_000, width: 1512, height: 993)
+        let onIsland = NSPoint(x: screen.midX, y: screen.maxY - 22)
+        let away = NSPoint(x: screen.midX + 600, y: screen.midY)
+        let model = AppModel()
+        let notch = NotchController(
+            model: model,
+            sample: .init(frame: screen, geometry: .init(hardwareNotchWidth: 59, notchHeight: 40), pointer: away))
+        notch.closeDelay = .milliseconds(500)
+        notch.hoverDelay = .milliseconds(100)
+        let directory = ProcessInfo.processInfo.environment["MIRADOR_CHECK_NOTCH_DIR"].map { URL(fileURLWithPath: $0) }
+        /// What the panel draws, from the middle of the screen and its top edge; `lit`: only what
+        /// is not black.
+        func drawn(_ name: String, lit: Bool = false) -> [CGRect] {
+            guard let image = capture(notch.window) else { return [] }
+            let bitmap = NSBitmapImageRep(cgImage: image)
+            if let directory {
+                try? bitmap.representation(using: .png, properties: [:])?
+                    .write(to: directory.appendingPathComponent("island-\(name).png"))
+            }
+            var halves: [CGRect] = [.null, .null]
+            for y in 0..<image.height {
+                for x in 0..<image.width {
+                    guard let color = bitmap.colorAt(x: x, y: y), color.alphaComponent > 0.02 else { continue }
+                    if lit, max(color.redComponent, color.greenComponent, color.blueComponent) < 0.15 { continue }
+                    let place = CGRect(x: CGFloat(x) - CGFloat(image.width) / 2, y: CGFloat(y), width: 1, height: 1)
+                    halves[place.midX < 0 ? 0 : 1] = halves[place.midX < 0 ? 0 : 1].union(place)
+                }
+            }
+            return halves
+        }
+
+        model.showSample(snapshot([]))
+        wait(0.6)
+        let rest = drawn("rest").reduce(CGRect.null) { $0.union($1) }
+        say("at rest, under macOS's", CGRect(x: -30, y: 6, width: 60, height: 33).contains(rest), "\(rest)")
+
+        notch.movePointer(to: onIsland)
+        wait(0.8)
+        say("opens under the pointer", notch.isExpanded)
+        notch.movePointer(to: NSPoint(x: screen.midX, y: screen.maxY))
+        wait(0.6)
+        say("stays open at the very edge", notch.isExpanded)
+        let open = drawn("open-empty").reduce(CGRect.null) { $0.union($1) }
+        say("the panel holds the shadow", open.width > 600, "\(open)")
+        notch.movePointer(to: away)
+        wait(1)
+        say("closes when the pointer leaves", !notch.isExpanded)
+
+        notch.openOnHover = false
+        notch.movePointer(to: onIsland)
+        wait(0.6)
+        say("« Ouvrir au survol » off: stays closed", !notch.isExpanded)
+        notch.movePointer(to: onIsland, clicks: true)
+        wait(0.6)
+        say("opens on a click", notch.isExpanded)
+        notch.movePointer(to: away)
+        wait(1)
+        notch.openOnHover = true
+
+        model.showSample(snapshot([WindowSample.permission, WindowSample.question]))
+        wait(0.8)
+        let signs = drawn("signal", lit: true)
+        say("square and count clear of a 140 pt island", signs.count == 2 && !signs[0].isNull && !signs[1].isNull
+            && signs[0].maxX < -70 && signs[1].minX > 70, "\(signs)")
+        notch.movePointer(to: onIsland)
+        wait(1)
+        say("opens with two requests", notch.isExpanded)
+        _ = drawn("open")
+        model.showSample(snapshot([]))
+        wait(1.4)
+        say("closes by itself, the pointer still there", !notch.isExpanded)
+        notch.movePointer(to: onIsland)
+        wait(0.6)
+        say("does not open again until the pointer moves", !notch.isExpanded)
+        notch.movePointer(to: away)
+        notch.movePointer(to: onIsland)
+        wait(0.6)
+        say("opens again when the pointer comes back", notch.isExpanded)
+        notch.window.orderOut(nil)
+    }
+
+    /// The picture of one of Mirador's own windows, its transparency kept. (macOS hides the
+    /// function from Swift; ScreenCaptureKit would ask for the screen recording permission.)
+    @MainActor
+    private static func capture(_ window: NSWindow) -> CGImage? {
+        typealias Create = @convention(c) (CGRect, UInt32, UInt32, UInt32) -> Unmanaged<CGImage>?
+        guard let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGWindowListCreateImage") else { return nil }
+        // kCGWindowListOptionIncludingWindow; kCGWindowImageBoundsIgnoreFraming | NominalResolution.
+        return unsafeBitCast(symbol, to: Create.self)(.null, 8, UInt32(window.windowNumber), 1 | 16)?.takeRetainedValue()
+    }
+
+    /// The highest opacity (0 to 255) on the left and right edges, below the notch's own height,
+    /// and on the bottom edge.
+    private static func edgeOpacity(of image: CGImage) -> (sides: Int, bottom: Int) {
+        let bitmap = NSBitmapImageRep(cgImage: image)
+        func alpha(_ x: Int, _ y: Int) -> Int { Int(((bitmap.colorAt(x: x, y: y)?.alphaComponent ?? 0) * 255).rounded()) }
+        let rows = min(40, image.height)..<image.height
+        let sides = rows.map { max(alpha(0, $0), alpha(image.width - 1, $0)) }.max() ?? 0
+        let bottom = (0..<image.width).map { alpha($0, image.height - 1) }.max() ?? 0
+        return (sides, bottom)
+    }
+
+    /// Règles › « Ajouter », alive in an offscreen window: the field takes the focus, what is
+    /// typed is read for its file, and « Ajouter » sends exactly that; the lines to correct
+    /// come back in the field.
+    @MainActor
+    private static func checkAddRules() {
+        func wait(_ seconds: Double) { RunLoop.main.run(until: Date().addingTimeInterval(seconds)) }
+        func field(in view: NSView?) -> ComposerNSTextView? {
+            guard let view else { return nil }
+            if let found = view as? ComposerNSTextView { return found }
+            return view.subviews.lazy.compactMap { field(in: $0) }.first
+        }
+        let sample = SettingsSamples.addRules
+        final class Calls { var lines: [String] = [] }
+        let calls = Calls()
+        let form = AddRulesForm(
+            actions: AddRulesActions(
+                targets: { sample.targets },
+                draft: { file, text in
+                    calls.lines.append("read \(file) \(text.debugDescription)")
+                    return sample.draft!
+                },
+                add: { file, text in
+                    calls.lines.append("write \(file) \(text.debugDescription)")
+                    return AddedRulesView(message: "3 règles ajoutées · Tous les projets", left: "Write(docs/**)")
+                }),
+            onAdded: { message, isDone in calls.lines.append("added « \(message) », done: \(isDone)") },
+            onCancel: { calls.lines.append("cancelled") })
+        let window = NSWindow(
+            contentRect: NSRect(x: -30_000, y: -30_000, width: 640, height: 480),
+            styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let host = NSHostingView(rootView: form.frame(width: 640))
+        window.contentView = host
+        /// A click on « Ajouter », in the form's bottom right corner.
+        func clickAdd() {
+            window.setContentSize(NSSize(width: 640, height: host.fittingSize.height))
+            wait(0.3)
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                guard let event = NSEvent.mouseEvent(
+                    with: type, location: NSPoint(x: 590, y: 28), modifierFlags: [],
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                    context: nil, eventNumber: 0, clickCount: 1, pressure: 1) else { continue }
+                window.sendEvent(event)
+                wait(0.1)
+            }
+        }
+        window.orderFrontRegardless()
+        wait(1)
+        guard let text = field(in: window.contentView) else {
+            print("Add rules: no field found")
+            return
+        }
+        print("Add rules, field focused: \(window.firstResponder === text)")
+        text.insertText("echo \"a\" -- b", replacementRange: NSRange(location: NSNotFound, length: 0))
+        text.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        text.insertText("Write(docs/**)", replacementRange: NSRange(location: NSNotFound, length: 0))
+        wait(0.6)
+        clickAdd()
+        wait(0.6)
+        print("Add rules, left in the field: \(text.string.debugDescription)")
+        text.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+        wait(0.2)
+        calls.lines.forEach { print("Add rules, \($0)") }
         window.orderOut(nil)
     }
 
@@ -319,6 +569,12 @@ enum WindowPreviews {
         to directory: URL,
         @ViewBuilder content: () -> Content
     ) throws {
+        // `MIRADOR_PREVIEWS_ONLY=task-,setup-` : only the files whose names start so (fewer
+        // renders while checking one screen).
+        if let only = ProcessInfo.processInfo.environment["MIRADOR_PREVIEWS_ONLY"], !only.isEmpty,
+           !only.split(separator: ",").contains(where: { name.hasPrefix($0.trimmingCharacters(in: .whitespaces)) }) {
+            return
+        }
         let view = content()
             .environment(\.colorScheme, scheme)
             // The renderer cannot draw text fields: plain text instead.
@@ -419,6 +675,9 @@ struct WindowReplica<Page: View>: View {
                         replicaRow(isSelected: false) {
                             SidebarAnchorRows(pendingCount: 0, sessionCount: currentSnapshot.sessions.count, onJump: { _ in })
                         }
+                    }
+                    replicaRow(isSelected: selection == .activity) {
+                        SidebarActivityRow()
                     }
                     replicaRow(isSelected: selection == .linear) {
                         SidebarLinearRow(count: Int(LinearSamples.toLaunchCount))
@@ -662,6 +921,7 @@ private final class SampleModel: WindowModel {
     func deny(_ id: Int64) {}
     func answer(_ id: Int64, _ answers: [String: String]) {}
     func openInEditor(_ id: Int64) {}
+    func answerTerminal(_ id: Int64, action: Int) {}
     func validateWorkspace(_ id: Int64) {}
     func ignoreWorkspace(_ id: Int64) {}
     func detectWorkspaces() async {}
@@ -684,9 +944,13 @@ private final class SampleModel: WindowModel {
 
 /// The settings behind the settings page: they change in memory, nothing is written.
 @MainActor
-private final class SampleSettingsModel: SettingsModel {
+final class SampleSettingsModel: SettingsModel {
     var settings: SettingsView?
     let swatches = signalSwatches()
+    /// In euros, at a made-up rate.
+    let currency = CurrencyMenu(
+        systemLabel: tr("Système (\("EUR"))"), options: currencyMenu().options,
+        status: "Cours de la Banque centrale européenne : 1 $ = 0,919 € le 9 décembre 2026.")
     let integration: IntegrationStatus
     let rules: [AllowRuleView]
 
@@ -698,12 +962,32 @@ private final class SampleSettingsModel: SettingsModel {
 
     func updateSettings(_ settings: SettingsView) { self.settings = settings }
     func claudeIntegration() -> IntegrationStatus? { integration }
+    /// « Suivi des tâches dans STATUS.md », read by the core from a sample file.
+    func statusRule() -> StatusRuleView? { StatusRuleSamples.missing }
+    /// « Désinstaller Mirador », as the core words it for a connected Mac.
+    func uninstallView() -> UninstallView? {
+        UninstallView(
+            items: [
+                "Ses hooks et sa ligne d’état, dans ~/.claude/settings.json (copié d’abord en settings.json.bak)",
+                "Ses 2 règles, dans ~/.claude/CLAUDE.md (copié d’abord en CLAUDE.md.bak.<date>)",
+            ],
+            note: "Restent : les règles « Toujours autorisé », qui sont celles de Claude Code ; l’historique et les réglages de Mirador, dans ~/Library/Application Support/Mirador ; ses clés API, dans le trousseau. Il ne reste qu’à mettre Mirador à la corbeille.",
+            unreadable: [])
+    }
     func connectClaudeCode(replaceNotifications: Bool, removeOtherApps: Bool) {}
     func disconnectClaudeCode() {}
     func allowRules() -> [AllowRuleView] { rules }
     func removeAllowRule(_ rule: AllowRuleView) {}
+    /// The button shows; nothing is asked to a core.
+    var addRules: AddRulesActions? {
+        AddRulesActions(
+            targets: { SettingsSamples.addRules.targets },
+            draft: { _, _ in throw CancellationError() },
+            add: { _, _ in throw CancellationError() })
+    }
 
     var linearConnection: LinearKeyStatus? { LinearSamples.keyPresent }
+    var linearConnections: [LinearConnectionView] { LinearSamples.connections }
     func apiKeys() async -> [ApiKeyView] { SettingsSamples.keys }
     func saveApiKey(_ kind: ApiKeyKind, key: String) async -> String? { nil }
     func removeApiKey(_ kind: ApiKeyKind) async -> String? { nil }
@@ -754,10 +1038,13 @@ private final class SampleSettingsModel: SettingsModel {
         allowButtonStyle: AllowButtonStyle = .color,
         notchCards: UInt32 = 3,
         notchOpenOnHover: Bool = true,
-        fallbackPicker: FallbackPicker = .off
+        notchAppearance: NotchAppearance = .dark,
+        fallbackPicker: FallbackPicker = .off,
+        historyDays: UInt32 = 30
     ) -> SettingsView {
         SettingsView(
             appearance: .auto,
+            notchAppearance: notchAppearance,
             signalColor: signalColor,
             allowButtonStyle: allowButtonStyle,
             notchOpenOnHover: notchOpenOnHover,
@@ -766,7 +1053,7 @@ private final class SampleSettingsModel: SettingsModel {
             notchCards: notchCards,
             globalShortcut: "⌃⌥Space",
             editor: "cursor",
-            historyDays: 30,
+            historyDays: historyDays,
             launchAtLogin: true,
             showInDock: true,
             showInMenuBar: true,
@@ -1024,6 +1311,24 @@ struct WindowSample {
         state: .idle, label: "Au repos", lastLine: "Aucune session ouverte.", workspaceStatus: .suggested
     )
 
+    /// A long list for the pages of Réglages › Workspaces: 24 workspaces, two pinned.
+    static let manyWorkspaces: [WorkspaceView] = {
+        let names = [
+            "Portail client", "Bornes interactives", "Commissions", "Gestion de flotte", "Refonte du site",
+            "Référencement", "Recettes", "Application mobile", "API publique", "Back-office", "Catalogue",
+            "Facturation", "Newsletter", "Paiements", "Planning", "Réservations", "Statistiques", "Support",
+            "Tableau de bord", "Traductions", "Vitrine", "Wiki interne", "Zones de livraison", "Mirador",
+        ]
+        return names.enumerated().map { index, name in
+            let folder = name.lowercased().folding(options: .diacriticInsensitive, locale: nil)
+                .replacingOccurrences(of: " ", with: "-")
+            return workspace(
+                Int64(100 + index), name, index % 3 == 0 ? "Atelier Nord" : nil, folder,
+                state: .idle, label: "Au repos", lastLine: "Aucune session ouverte.",
+                pinned: name == "Mirador" || name == "Portail client")
+        }
+    }()
+
     /// « Écartés » in Réglages.
     static let setAside = [
         workspace(
@@ -1191,6 +1496,7 @@ private struct FollowUpSheet: View {
                 session: session, previewText: "/clear",
                 previewOutcome: .notSent("Une commande « / » se saisit directement dans Cursor : Mirador ne l’envoie pas."))
             FollowUpField(session: session, previewText: "Relance la migration.", previewOutcome: .unconfirmed)
+            FollowUpField(session: session, previewText: "Relance la migration.", previewOutcome: .accessibilityMissing)
         }
         .padding(28)
         .frame(width: 560, alignment: .leading)
@@ -1316,6 +1622,7 @@ extension WindowPreviews {
         let pages: [(String, LinearBoardView, LinearLayout, CGFloat)] = [
             ("board", board, .board, 900),
             ("list", board, .list, 760),
+            ("filtered", LinearSamples.filteredBoard(workspaces: data.workspaces), .board, 900),
             ("offline", LinearSamples.offlineBoard(workspaces: data.workspaces), .board, 900),
             ("empty", LinearSamples.emptyBoard, .board, 760),
         ]
@@ -1440,9 +1747,11 @@ extension WindowPreviews {
             // The core's words (core/src/hosted/screen.rs).
             kind: .folderTrust, title: "Claude Code demande s’il peut faire confiance à ce dossier",
             detail: "Première session de Claude Code dans ce dossier : il demande si son contenu est sûr avant d’en lire les réglages. « Faire confiance au dossier » répond oui, comme dans un terminal ; sinon, arrêter la session.",
-            actions: ["Faire confiance au dossier"])
-        // The session's state stays « En cours »: no hook tells of a terminal's screen.
-        let trustList = hostedList
+            actions: ["Faire confiance au dossier"], id: 1, prompt: [])
+        // The session waits on its terminal's screen: « En attente », as for a request.
+        var trustList = hostedList
+        trustList[0].state = .waiting
+        trustList[0].stateLabel = "En attente"
         // Ended on its own: how, and the terminal's last lines.
         var stoppedList = conversations
         stoppedList[0].launchedInMirador = true
@@ -1503,8 +1812,8 @@ extension WindowPreviews {
         data: WindowSample, scheme: ColorScheme, suffix: String, to directory: URL
     ) throws {
         let heights: [SettingsTab: CGFloat] = [
-            .general: 1000, .notch: 900, .workspaces: 1320, .cursor: 1120,
-            .integrations: 760, .apiKeys: 1100, .picker: 760, .dictation: 820, .rules: 640,
+            .general: 1400, .notch: 1240, .workspaces: 1320, .cursor: 1120,
+            .integrations: 1240, .apiKeys: 1100, .picker: 760, .dictation: 820, .storage: 760, .rules: 640,
         ]
         for tab in SettingsTab.allCases {
             var state = SettingsSamples.state
@@ -1512,17 +1821,49 @@ extension WindowPreviews {
             try writeSettings("window-settings-\(tab.rawValue)-\(suffix).png", state: state, height: heights[tab] ?? 800, data: data, scheme: scheme, to: directory)
         }
 
+        // « Thème de l’encoche : Clair »: the row and the picture under it.
+        var lightNotch = SettingsSamples.state
+        lightNotch.tab = .notch
+        try writeSettings(
+            "window-settings-notch-clear-\(suffix).png", state: lightNotch, height: heights[.notch] ?? 800, data: data,
+            scheme: scheme, to: directory,
+            model: SampleSettingsModel(
+                settings: SampleSettingsModel.settings(notchAppearance: .light),
+                integration: SampleSettingsModel.plain.integration, rules: []))
+
         if scheme == .light {
             // What a few searches find, to check the registry's words.
             let entries = SettingsIndex.entries(
                 keys: SettingsSamples.keys, steps: SettingsSamples.steps, dictation: DictationSamples.setting,
+                storage: SettingsSamples.storage.items,
                 workspaces: data.workspaces, rules: SampleSettingsModel.plain.rules,
                 oneOffFolders: SettingsSamples.oneOff.folders)
-            for query in ["raccourci", "clé", "dock", "son", "haiku", "jev", "linear", "apple", "règle", "ecran", "imprimante", "bornes", "atelier", "pnpm", "ponctuel", "sans workspace", "sauvegarde", "dictée", "micro", "wispr", "superwhisper"] {
+            for query in ["claude.md", "status", "jauge", "désinstaller", "fait", "raccourci", "clé", "dock", "son", "haiku", "jev", "linear", "apple", "règle", "ecran", "imprimante", "bornes", "atelier", "pnpm", "ponctuel", "sans workspace", "sauvegarde", "dictée", "micro", "wispr", "superwhisper", "espace", "disque", "cache", "vider", "historique", "cleanupperioddays"] {
                 let titles = SettingsIndex.search(query, in: entries).map { "\($0.tab.title) › \($0.title)" }
                 print("Search « \(query) » → \(titles.isEmpty ? "nothing" : titles.joined(separator: ", "))")
             }
         }
+
+        // Règles, « Ajouter » open: empty, then a pasted list.
+        var adding = SettingsSamples.state
+        adding.tab = .rules
+        adding.addRules = SettingsSamples.addRules
+        adding.addRules?.text = ""
+        adding.addRules?.draft = nil
+        try writeSettings("window-settings-rules-add-empty-\(suffix).png", state: adding, height: 900, data: data, scheme: scheme, to: directory)
+        adding.addRules = SettingsSamples.addRules
+        try writeSettings("window-settings-rules-add-\(suffix).png", state: adding, height: 1040, data: data, scheme: scheme, to: directory)
+
+        // « Suivi des tâches dans STATUS.md » : its text unfolded; a rule of the user's own.
+        var rule = SettingsSamples.state
+        rule.tab = .integrations
+        rule.showsRuleText = true
+        rule.highlight = .statusRule
+        try writeSettings("window-settings-status-rule-\(suffix).png", state: rule, height: 1500, data: data, scheme: scheme, to: directory)
+        rule.statusRule = StatusRuleSamples.personal
+        rule.showsRuleText = false
+        rule.highlight = nil
+        try writeSettings("window-settings-status-rule-personal-\(suffix).png", state: rule, height: 1240, data: data, scheme: scheme, to: directory)
 
         var search = SettingsSamples.state
         search.query = "clé"
@@ -1556,34 +1897,80 @@ extension WindowPreviews {
             var narrow = SettingsSamples.state
             narrow.tab = .picker
             try writeSettings("window-settings-narrow-\(suffix).png", state: narrow, height: 760, width: 800, data: data, scheme: scheme, to: directory)
+            narrow.tab = .storage
+            try writeSettings("window-settings-storage-narrow-\(suffix).png", state: narrow, height: 1180, width: 800, data: data, scheme: scheme, to: directory)
         }
 
-        // « Enregistrer la clé » on Jev: the TypeSafe key lit up; an Anthropic key refused.
+        // « Enregistrer la clé » on Jev: the TypeSafe key lit up; an Anthropic key refused, kept
+        // in its field; « Ajouter une clé » on Linear.
         var lit = SettingsSamples.state
         lit.tab = .apiKeys
         lit.highlight = .apiKey(.typeSafe)
         lit.keyErrors = [.anthropic: "Clé refusée par Anthropic : la clé n'est pas enregistrée."]
-        try writeSettings("window-settings-apikeys-lit-\(suffix).png", state: lit, height: 1100, data: data, scheme: scheme, to: directory)
+        lit.keyEditors = [
+            .anthropic: ApiKeyEditorPreview(text: "sk-ant-exemple-0000"),
+            .linear: ApiKeyEditorPreview(isFocused: false),
+        ]
+        try writeSettings("window-settings-apikeys-lit-\(suffix).png", state: lit, height: 1180, data: data, scheme: scheme, to: directory)
 
-        // « Enregistrer la clé » on ElevenLabs Scribe: its key lit up in Clés API.
+        // « Ajouter la clé » on Anthropic, its field focused; ElevenLabs checked by the core.
+        var editing = SettingsSamples.state
+        editing.tab = .apiKeys
+        editing.keyEditors = [
+            .anthropic: ApiKeyEditorPreview(),
+            .elevenLabs: ApiKeyEditorPreview(text: "sk_9f2c0e7a1b3d4f5a6b7c8d9e", isChecking: true),
+        ]
+        try writeSettings("window-settings-apikeys-editing-\(suffix).png", state: editing, height: 1180, data: data, scheme: scheme, to: directory)
+
+        // « Stockage » : measuring the first time; then a period saved before these choices
+        // (14 days), the images emptied, and a search result lit up.
+        var measuring = SettingsSamples.state
+        measuring.tab = .storage
+        measuring.storage = nil
+        try writeSettings("window-settings-storage-measuring-\(suffix).png", state: measuring, height: 760, data: data, scheme: scheme, to: directory)
+        var storageLit = SettingsSamples.state
+        storageLit.tab = .storage
+        storageLit.storage = SettingsSamples.storageEmptied
+        storageLit.highlight = .storage(.claudeConversations)
+        try writeSettings(
+            "window-settings-storage-lit-\(suffix).png", state: storageLit, height: 760, data: data, scheme: scheme, to: directory,
+            model: SampleSettingsModel(
+                settings: SampleSettingsModel.settings(historyDays: 14),
+                integration: SampleSettingsModel.plain.integration, rules: []))
+
+        // « Workspaces » with a long list: ten a page, « 1–10 sur 24 ‹ › » in the header; then a
+        // search result on the third page, which that page shows lit up.
+        var paged = SettingsSamples.state
+        paged.tab = .workspaces
+        try writeSettings(
+            "window-settings-workspaces-paged-\(suffix).png", state: paged, height: 1320, data: data, scheme: scheme,
+            to: directory, workspaces: WindowSample.manyWorkspaces)
+        paged.highlight = .workspace(WindowSample.manyWorkspaces[22].id)
+        try writeSettings(
+            "window-settings-workspaces-paged-lit-\(suffix).png", state: paged, height: 900, data: data, scheme: scheme,
+            to: directory, workspaces: WindowSample.manyWorkspaces)
+
+        // « Enregistrer la clé » on ElevenLabs Scribe: its key lit up in Clés API, its editor open.
         if scheme == .light {
             var dictationKey = SettingsSamples.state
             dictationKey.tab = .apiKeys
             dictationKey.highlight = .apiKey(.elevenLabs)
-            try writeSettings("window-settings-dictation-key-lit-\(suffix).png", state: dictationKey, height: 1100, data: data, scheme: scheme, to: directory)
+            dictationKey.keyEditors = [.elevenLabs: ApiKeyEditorPreview()]
+            try writeSettings("window-settings-dictation-key-lit-\(suffix).png", state: dictationKey, height: 1180, data: data, scheme: scheme, to: directory)
         }
     }
 
     @MainActor
     private static func writeSettings(
         _ name: String, state: SettingsPreviewState, height: CGFloat, width: CGFloat = 1180,
-        data: WindowSample, scheme: ColorScheme, to directory: URL
+        data: WindowSample, scheme: ColorScheme, to directory: URL, model: SampleSettingsModel = .plain,
+        workspaces: [WorkspaceView]? = nil
     ) throws {
         try write(name, scheme: scheme, to: directory) {
             WindowReplica(data: data, selection: .settings, title: "Réglages", width: width, height: height) {
                 SettingsPage(
-                    model: SampleSettingsModel.plain,
-                    workspaces: data.workspaces + [WindowSample.suggested],
+                    model: model,
+                    workspaces: workspaces ?? data.workspaces + [WindowSample.suggested],
                     setAside: WindowSample.setAside,
                     onValidate: { _ in },
                     onIgnore: { _ in },
@@ -1600,10 +1987,30 @@ extension WindowPreviews {
 /// The core's words for the keys and the cascade, as `ffi/src/keys.rs` sends them.
 @MainActor
 enum SettingsSamples {
+    /// « Ajouter des règles », in the core's words: a list pasted for every project.
+    static let addRules = AddRulesPreview(
+        text: "pnpm *\ncargo test\nBash(git commit *)\nWebFetch(domain:docs.rs)\nWrite(docs/**)",
+        targets: [
+            RuleTargetView(
+                title: "Tous les projets", file: "~/.claude/settings.json", fileLabel: "~/.claude/settings.json"),
+        ],
+        draft: RuleDraftView(
+            rules: [
+                RuleDraftLine(rule: "Bash(pnpm *)", state: .new, note: nil),
+                RuleDraftLine(rule: "Bash(cargo test)", state: .new, note: "Cette commande exacte, sans autre option"),
+                RuleDraftLine(rule: "Bash(git commit *)", state: .present, note: "Déjà là"),
+                RuleDraftLine(rule: "WebFetch(domain:docs.rs)", state: .new, note: nil),
+                RuleDraftLine(
+                    rule: "Write(docs/**)", state: .invalid,
+                    note: "Sans effet dans Claude Code : écrire Edit(docs/**)"),
+            ],
+            shown: 5, newCount: 3, addLabel: "Ajouter 3 règles", note: nil))
+
     static let keys: [ApiKeyView] = [
         ApiKeyView(
-            kind: .linear, name: "Linear", purpose: "Issues au label claude.",
-            saved: true, locked: false, status: "Enregistrée dans le trousseau.",
+            kind: .linear, name: "Linear",
+            purpose: "Issues au label claude. Une clé ouvre un seul workspace Linear : une clé pour chacun.",
+            saved: true, locked: false, status: "Connecté à Atelier Nord et Elouan.",
             whereToGet: "https://linear.app/settings/account/security"),
         ApiKeyView(
             kind: .anthropic, name: "Anthropic",
@@ -1645,9 +2052,45 @@ enum SettingsSamples {
         detail: "À la fin d'un tour de Claude, une réponse courte en italique dans le champ ; Tab l'écrit, rien ne part sans ↩. Clé TypeSafe ou Anthropic à enregistrer dans Clés API. Sans clé, rien n'est envoyé.",
         available: false)
 
+    /// « Stockage » as `ffi/src/storage.rs` sends it: a month of history, a week of pasted
+    /// images, Linear's cache, and Claude Code's conversations, much heavier.
+    static let storage = StorageReport(
+        items: [
+            StorageItemView(
+                kind: .history, name: "Historique de Mirador", detail: "Demandes, sessions, workspaces et réglages",
+                size: "6,8\u{a0}Mo", bytes: 6_800_000, purge: "Demandes réglées effacées après 30 jours",
+                keepDays: 30, canClear: false, isMirador: true),
+            StorageItemView(
+                kind: .chatImages, name: "Images collées dans le chat", detail: "14 images",
+                size: "3,2\u{a0}Mo", bytes: 3_200_000, purge: "Effacées après 7 jours",
+                keepDays: 7, canClear: true, isMirador: true),
+            StorageItemView(
+                kind: .cache, name: "Cache de l'app", detail: "Pages et images déjà affichées ; il se reconstruit tout seul",
+                size: "31\u{a0}Mo", bytes: 31_000_000, purge: "Pas de vidage automatique",
+                keepDays: nil, canClear: true, isMirador: true),
+            StorageItemView(
+                kind: .claudeConversations, name: "Conversations de Claude Code",
+                detail: "1284 conversations, lues par Mirador, gardées par Claude Code",
+                size: "4,7\u{a0}Go", bytes: 4_700_000_000,
+                purge: "Effacées par Claude Code après 30 jours sans activité (cleanupPeriodDays)",
+                keepDays: 30, canClear: false, isMirador: false),
+        ],
+        miradorTotal: "41\u{a0}Mo")
+
+    /// The same after « Vider » on the images, with a history kept 14 days.
+    static var storageEmptied: StorageReport {
+        var report = storage
+        report.items[0].purge = "Demandes réglées effacées après 14 jours"
+        report.items[1].detail = "0 image"
+        report.items[1].size = "0\u{a0}o"
+        report.items[1].bytes = 0
+        report.miradorTotal = "38\u{a0}Mo"
+        return report
+    }
+
     static var state: SettingsPreviewState {
         SettingsPreviewState(
             keys: keys, steps: steps, replySuggestion: replySuggestion, dictation: DictationSamples.setting,
-            editors: WindowPreviews.sampleEditors, oneOff: oneOff)
+            editors: WindowPreviews.sampleEditors, oneOff: oneOff, storage: storage)
     }
 }

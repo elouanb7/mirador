@@ -1,0 +1,22 @@
+{
+  "data": {
+    "issues": {
+      "nodes": [
+        {
+          "id": "issue-other-stu-3",
+          "identifier": "STU-3",
+          "title": "Refaire la page des tarifs",
+          "url": "https://linear.app/studio-bleu/issue/STU-3/refaire-la-page-des-tarifs",
+          "branchName": "elouan/stu-3-tarifs",
+          "priority": 1, "dueDate": "2026-12-11", "updatedAt": "2026-12-10T10:00:00.000Z",
+          "state": {"name": "Todo", "type": "unstarted"},
+          "team": {"id": "team-other-stu", "key": "STU", "name": "Studio"},
+          "project": null,
+          "labels": {"nodes": [{"name": "claude"}]},
+          "attachments": {"nodes": []}
+        }
+      ],
+      "pageInfo": {"hasNextPage": false, "endCursor": null}
+    }
+  }
+}

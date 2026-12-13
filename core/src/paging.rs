@@ -34,8 +34,8 @@ pub fn slice(total: u32, size: u32, page: u32) -> Slice {
     let end = start.saturating_add(size).min(total);
     let label = match total {
         0 => String::new(),
-        _ if end - start == 1 => format!("{end} sur {total}"),
-        _ => format!("{}–{end} sur {total}", start + 1),
+        _ if end - start == 1 => tr!("{0} sur {1}", end, total),
+        _ => tr!("{0}–{1} sur {2}", start + 1, end, total),
     };
     Slice {
         page,

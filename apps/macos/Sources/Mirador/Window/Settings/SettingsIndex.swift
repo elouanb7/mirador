@@ -14,21 +14,23 @@ enum SettingsTab: String, CaseIterable, Identifiable {
     case apiKeys
     case picker
     case dictation
+    case storage
     case rules
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
-        case .general: "Général"
-        case .notch: "Encoche"
-        case .workspaces: "Workspaces"
-        case .cursor: "Éditeurs"
-        case .integrations: "Intégrations"
-        case .apiKeys: "Clés API"
-        case .picker: "Choix du projet"
-        case .dictation: "Dictée"
-        case .rules: "Règles"
+        case .general: tr("Général")
+        case .notch: tr("Encoche")
+        case .workspaces: tr("Workspaces")
+        case .cursor: tr("Éditeurs")
+        case .integrations: tr("Intégrations")
+        case .apiKeys: tr("Clés API")
+        case .picker: tr("Choix du projet")
+        case .dictation: tr("Dictée")
+        case .storage: tr("Stockage")
+        case .rules: tr("Règles")
         }
     }
 
@@ -42,6 +44,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .apiKeys: "key"
         case .picker: "arrow.triangle.branch"
         case .dictation: "mic"
+        case .storage: "internaldrive"
         case .rules: "checkmark.shield"
         }
     }
@@ -51,11 +54,11 @@ enum SettingsTab: String, CaseIterable, Identifiable {
 
 /// What a search result scrolls to and lights up: one row, or one list.
 enum SettingsRowID: Hashable {
-    case appearance, signalColor, glass, allowButtonStyle
+    case language, currency, appearance, signalColor, glass, allowButtonStyle
     case sidebarHideIdle
-    case dockIcon, menuBarIcon, launchAtLogin, globalShortcut
-    case notchHover, notchDelay, notchSound, notchCards
-    case workspacesShown, workspacesHidden
+    case dockIcon, menuBarIcon, launchAtLogin, globalShortcut, uninstall
+    case notchAppearance, notchHover, notchDelay, notchClose, notchCloseDelay, notchSound, notchCards, notchRaiseEditor
+    case workspacesShown, workspacesHidden, workspaceTags
     /// One workspace's row, shown or hidden.
     case workspace(Int64)
     case oneOffFolders, scratchFolder
@@ -63,11 +66,13 @@ enum SettingsRowID: Hashable {
     case oneOffFolder(String)
     case editorList, defaultEditor, setupAgain
     case liveThumbnails, followUp, hostedSessions
-    case claudeCode, usageFromClaudeCode, linearConnection
+    case claudeCode, usageFromClaudeCode, statusRule, closingLinesRule, linearConnection
     case apiKey(ApiKeyKind)
     case pickerStep(PickerStepKind)
     case replySuggestion
     case dictationEngine, dictationReview
+    /// One row of « Stockage ».
+    case storage(StorageKind)
     case allowRules
     /// The rules of one project, below those of every project.
     case allowRulesGroup(String)
@@ -107,152 +112,216 @@ struct SettingsEntry: Identifiable, Hashable {
 /// below from here, so a search finds what the page shows. Keys and cascade steps take the
 /// core's words when it has sent them.
 enum SettingsIndex {
-    static let appearance = SettingsEntry(
-        anchor: .appearance, tab: .general, title: "Thème", subtitle: "Auto suit le réglage du Mac",
-        keywords: ["apparence", "clair", "sombre", "mode", "nuit", "auto"])
-    static let signalColor = SettingsEntry(
-        anchor: .signalColor, tab: .general, title: "Couleur",
-        subtitle: "Ce qui attend une réponse, « En cours », la sélection et les interrupteurs",
-        keywords: ["orange", "teinte", "nuancier", "accent", "signal", "thème", "personnaliser"])
-    static let glass = SettingsEntry(
-        anchor: .glass, tab: .general, title: "Verre",
-        subtitle: "Sur le contenu, il donne de la profondeur. « Réduire la transparence » du Mac le remplace par des fonds pleins.",
-        keywords: ["transparence", "flou", "profondeur", "matériau", "liquid glass"])
-    static let allowButtonStyle = SettingsEntry(
-        anchor: .allowButtonStyle, tab: .general, title: "Bouton Autoriser",
-        subtitle: "En couleur, ou à l’encre pour une app plus sobre",
-        keywords: ["style", "encre", "sobre"])
-    static let sidebarHideIdle = SettingsEntry(
-        anchor: .sidebarHideIdle, tab: .general, title: "Masquer les workspaces au repos",
-        subtitle: "Dans la barre latérale ; les épinglés et celui ouvert restent visibles",
-        keywords: ["inactifs", "barre latérale", "liste", "cacher", "fenêtre", "épinglés"])
-    static let dockIcon = SettingsEntry(
-        anchor: .dockIcon, tab: .general, title: "Icône dans le Dock",
-        subtitle: "Mirador reste dans le Dock quand sa fenêtre est fermée")
-    static let menuBarIcon = SettingsEntry(
-        anchor: .menuBarIcon, tab: .general, title: "Icône dans la barre des menus",
-        subtitle: "Le nombre de demandes en attente, en haut de l’écran",
-        keywords: ["compteur"])
-    static let launchAtLogin = SettingsEntry(
-        anchor: .launchAtLogin, tab: .general, title: "Ouvrir Mirador à la connexion",
-        subtitle: "Les demandes arrivent même avant la première ouverture",
-        keywords: ["démarrage", "démarrer", "lancement", "login", "session"])
-    static let globalShortcut = SettingsEntry(
-        anchor: .globalShortcut, tab: .general, title: "Raccourci global",
-        subtitle: "Ouvre les conversations depuis n’importe quelle app",
-        keywords: ["clavier", "touche", "barre de commande", "conversations", "chat"])
+    // Computed each time, in the interface's language: the rows and the search read the words
+    // shown. The keywords of an entry are one translated list, split into words by `words(of:)`.
+    static var language: SettingsEntry { SettingsEntry(
+        anchor: .language, tab: .general, title: tr("Langue de l’interface"),
+        subtitle: tr("Système : la langue du Mac, l’anglais si Mirador ne la parle pas."),
+        keywords: [tr("langue, langage, français, anglais, english, traduction, système")]) }
+    static var currency: SettingsEntry { SettingsEntry(
+        anchor: .currency, tab: .general, title: tr("Monnaie"),
+        subtitle: tr("Pour l’équivalent API des tokens. Système : celle de la région réglée sur le Mac."),
+        keywords: [tr("monnaie, devise, euro, dollar, livre, franc, conversion, taux, change, coût, prix, API")]) }
+    static var appearance: SettingsEntry { SettingsEntry(
+        anchor: .appearance, tab: .general, title: tr("Thème"), subtitle: tr("Auto suit le réglage du Mac"),
+        keywords: [tr("apparence, clair, sombre, mode, nuit, auto")]) }
+    static var signalColor: SettingsEntry { SettingsEntry(
+        anchor: .signalColor, tab: .general, title: tr("Couleur"),
+        subtitle: tr("Ce qui attend une réponse, « En cours », la sélection et les interrupteurs"),
+        keywords: [tr("orange, teinte, nuancier, accent, signal, thème, personnaliser, système, mac, multicolore")]) }
+    static var glass: SettingsEntry { SettingsEntry(
+        anchor: .glass, tab: .general, title: tr("Verre"),
+        subtitle: tr("Sur le contenu, il donne de la profondeur. « Réduire la transparence » du Mac le remplace par des fonds pleins."),
+        keywords: [tr("transparence, flou, profondeur, matériau, liquid glass")]) }
+    static var allowButtonStyle: SettingsEntry { SettingsEntry(
+        anchor: .allowButtonStyle, tab: .general, title: tr("Bouton Autoriser"),
+        subtitle: tr("En couleur, ou à l’encre pour une app plus sobre"),
+        keywords: [tr("style, encre, sobre")]) }
+    static var sidebarHideIdle: SettingsEntry { SettingsEntry(
+        anchor: .sidebarHideIdle, tab: .general, title: tr("Masquer les workspaces au repos"),
+        subtitle: tr("Dans la barre latérale ; les épinglés et celui ouvert restent visibles"),
+        keywords: [tr("inactifs, barre latérale, liste, cacher, fenêtre, épinglés")]) }
+    static var dockIcon: SettingsEntry { SettingsEntry(
+        anchor: .dockIcon, tab: .general, title: tr("Icône dans le Dock"),
+        subtitle: tr("Mirador reste dans le Dock quand sa fenêtre est fermée")) }
+    static var menuBarIcon: SettingsEntry { SettingsEntry(
+        anchor: .menuBarIcon, tab: .general, title: tr("Icône dans la barre des menus"),
+        subtitle: tr("Le nombre de demandes en attente, en haut de l’écran"),
+        keywords: [tr("compteur")]) }
+    static var launchAtLogin: SettingsEntry { SettingsEntry(
+        anchor: .launchAtLogin, tab: .general, title: tr("Ouvrir Mirador à la connexion"),
+        subtitle: tr("Les demandes arrivent même avant la première ouverture"),
+        keywords: [tr("démarrage, démarrer, lancement, login, session")]) }
+    static var uninstall: SettingsEntry { SettingsEntry(
+        anchor: .uninstall, tab: .general, title: tr("Désinstaller Mirador"),
+        subtitle: tr("Retire de Claude Code ce que Mirador y a ajouté (hooks, ligne d’état, règles de CLAUDE.md) et l’ouverture à la connexion, chaque fichier copié d’abord, puis quitte"),
+        keywords: [tr("supprimer, enlever, retirer, nettoyer, quitter, corbeille, hooks, claude.md")]) }
+    static var globalShortcut: SettingsEntry { SettingsEntry(
+        anchor: .globalShortcut, tab: .general, title: tr("Raccourci global"),
+        subtitle: tr("Ouvre les conversations depuis n’importe quelle app"),
+        keywords: [tr("clavier, touche, barre de commande, conversations, chat")]) }
 
-    static let notchHover = SettingsEntry(
-        anchor: .notchHover, tab: .notch, title: "Ouvrir au survol",
-        subtitle: "Sinon, un clic sur l’encoche l’ouvre",
-        keywords: ["pointeur", "souris"])
-    static let notchDelay = SettingsEntry(
-        anchor: .notchDelay, tab: .notch, title: "Délai avant ouverture",
-        subtitle: "Le temps que le pointeur reste sur l’encoche",
-        keywords: ["survol", "secondes", "attente"])
-    static let notchSound = SettingsEntry(
-        anchor: .notchSound, tab: .notch, title: "Son à l’arrivée d’une demande",
-        subtitle: "Joué une fois, même si l’encoche est déjà ouverte",
-        keywords: ["sonore", "alerte", "notification", "bruit", "tink", "glass"])
-    static let notchCards = SettingsEntry(
-        anchor: .notchCards, tab: .notch, title: "Cartes affichées",
-        subtitle: "Les demandes suivantes restent dans la fenêtre",
-        keywords: ["nombre", "aperçu"])
+    static var notchAppearance: SettingsEntry { SettingsEntry(
+        anchor: .notchAppearance, tab: .notch, title: tr("Thème de l’encoche"),
+        subtitle: tr("Sombre par défaut ; « Comme l’app » suit le thème de Général"),
+        keywords: [tr("apparence, clair, sombre, mode, nuit, couleur")]) }
+    static var notchHover: SettingsEntry { SettingsEntry(
+        anchor: .notchHover, tab: .notch, title: tr("Ouvrir au survol"),
+        subtitle: tr("Sinon, un clic sur l’encoche l’ouvre"),
+        keywords: [tr("pointeur, souris")]) }
+    static var notchDelay: SettingsEntry { SettingsEntry(
+        anchor: .notchDelay, tab: .notch, title: tr("Délai avant ouverture"),
+        subtitle: tr("Le temps que le pointeur reste sur l’encoche"),
+        keywords: [tr("survol, secondes, attente")]) }
+    static var notchClose: SettingsEntry { SettingsEntry(
+        anchor: .notchClose, tab: .notch, title: tr("Refermer après une réponse"),
+        subtitle: tr("Quand il ne reste rien à répondre, même si le pointeur est encore dessus"),
+        keywords: [tr("fermer, fermeture, replier, rentrer, autoriser, accepter")]) }
+    static var notchCloseDelay: SettingsEntry { SettingsEntry(
+        anchor: .notchCloseDelay, tab: .notch, title: tr("Délai avant fermeture"),
+        subtitle: tr("Le temps entre la dernière réponse et la fermeture"),
+        keywords: [tr("fermer, replier, secondes, attente")]) }
+    static var notchSound: SettingsEntry { SettingsEntry(
+        anchor: .notchSound, tab: .notch, title: tr("Son à l’arrivée d’une demande"),
+        subtitle: tr("Joué une fois, même si l’encoche est déjà ouverte"),
+        keywords: [tr("sonore, alerte, notification, bruit, tink, glass")]) }
+    static var notchCards: SettingsEntry { SettingsEntry(
+        anchor: .notchCards, tab: .notch, title: tr("Cartes affichées"),
+        subtitle: tr("Les demandes suivantes restent dans la fenêtre"),
+        keywords: [tr("nombre, aperçu")]) }
+    static var notchRaiseEditor: SettingsEntry { SettingsEntry(
+        anchor: .notchRaiseEditor, tab: .notch, title: tr("Ramener l’éditeur quand une autorisation l’attend"),
+        subtitle: tr("La fenêtre de la session passe devant, sans rien répondre"),
+        keywords: [tr("mode auto, autorisation, permission, cursor, fenêtre, premier plan, devant, focus")]) }
 
-    static let detectWorkspaces = SettingsEntry(
-        anchor: .workspacesShown, tab: .workspaces, title: "Détecter les workspaces",
-        subtitle: "Les dossiers récents de Cursor et de Claude Code, et les fichiers .code-workspace",
-        keywords: ["détection", "projets", "dossiers", "récents"])
-    static let pinWorkspace = SettingsEntry(
-        anchor: .workspacesShown, tab: .workspaces, title: "Épingler un workspace",
-        subtitle: "En tête de la barre latérale",
-        keywords: ["épinglés", "désépingler", "barre latérale"])
-    static let hideWorkspace = SettingsEntry(
-        anchor: .workspacesShown, tab: .workspaces, title: "Masquer un workspace",
-        subtitle: "Ses sessions vont au workspace qui le contient",
-        keywords: ["cacher", "retirer"])
-    static let hiddenWorkspaces = SettingsEntry(
-        anchor: .workspacesHidden, tab: .workspaces, title: "Workspaces masqués",
-        subtitle: "Un workspace affiché de nouveau reprend les sessions de ses dossiers",
-        keywords: ["afficher", "rétablir"])
-    static let oneOffFolders = SettingsEntry(
-        anchor: .oneOffFolders, tab: .workspaces, title: "Dossiers ponctuels",
-        subtitle: "Les sessions lancées dans ces dossiers quittent « Non classé » sans workspace",
-        keywords: ["ponctuel", "ponctuelle", "ponctuelles", "non classé", "toujours", "dossiers", "exclure", "ignorer", "scripts"])
-    static let scratchFolder = SettingsEntry(
-        anchor: .scratchFolder, tab: .workspaces, title: "Dossier des sessions sans workspace",
-        subtitle: "Où « Sans workspace » lance une nouvelle conversation ; créé au besoin",
-        keywords: ["sans workspace", "brouillon", "libre", "ponctuel", "ponctuelle", "nouvelle conversation", "chat", "mirador"])
+    static var detectWorkspaces: SettingsEntry { SettingsEntry(
+        anchor: .workspacesShown, tab: .workspaces, title: tr("Détecter les workspaces"),
+        subtitle: tr("Les dossiers récents de Cursor et de Claude Code, et les fichiers .code-workspace"),
+        keywords: [tr("détection, projets, dossiers, récents")]) }
+    static var pinWorkspace: SettingsEntry { SettingsEntry(
+        anchor: .workspacesShown, tab: .workspaces, title: tr("Épingler un workspace"),
+        subtitle: tr("En tête de la barre latérale"),
+        keywords: [tr("épinglés, désépingler, barre latérale")]) }
+    static var hideWorkspace: SettingsEntry { SettingsEntry(
+        anchor: .workspacesShown, tab: .workspaces, title: tr("Masquer un workspace"),
+        subtitle: tr("Ses sessions vont au workspace qui le contient"),
+        keywords: [tr("cacher, retirer")]) }
+    static var hiddenWorkspaces: SettingsEntry { SettingsEntry(
+        anchor: .workspacesHidden, tab: .workspaces, title: tr("Workspaces masqués"),
+        subtitle: tr("Un workspace affiché de nouveau reprend les sessions de ses dossiers"),
+        keywords: [tr("afficher, rétablir")]) }
+    static var workspaceTags: SettingsEntry { SettingsEntry(
+        anchor: .workspaceTags, tab: .workspaces, title: tr("Tags des workspaces"),
+        subtitle: tr("Renommer un tag, le supprimer, l’ajouter à un workspace ou l’en retirer"),
+        keywords: [tr("tag, étiquettes, catégories, ranger, trier, filtrer, freelance, perso")]) }
+    static var oneOffFolders: SettingsEntry { SettingsEntry(
+        anchor: .oneOffFolders, tab: .workspaces, title: tr("Dossiers ponctuels"),
+        subtitle: tr("Les sessions lancées dans ces dossiers quittent « Non classé » sans workspace"),
+        keywords: [tr("ponctuel, ponctuelle, ponctuelles, non classé, toujours, dossiers, exclure, ignorer, scripts")]) }
+    static var scratchFolder: SettingsEntry { SettingsEntry(
+        anchor: .scratchFolder, tab: .workspaces, title: tr("Dossier des sessions sans workspace"),
+        subtitle: tr("Où « Sans workspace » lance une nouvelle conversation ; créé au besoin"),
+        keywords: [tr("sans workspace, brouillon, libre, ponctuel, ponctuelle, nouvelle conversation, chat, mirador")]) }
 
-    static let editorList = SettingsEntry(
-        anchor: .editorList, tab: .cursor, title: "Éditeurs suivis",
-        subtitle: "Leurs fenêtres ont leur vignette et passent devant sur « Ouvrir »",
-        keywords: ["cursor", "vs code", "windsurf", "kiro", "antigravity", "extension"])
-    static let defaultEditor = SettingsEntry(
-        anchor: .defaultEditor, tab: .cursor, title: "Éditeur des nouvelles sessions",
-        subtitle: "Un workspace déjà ouvert ailleurs garde son éditeur",
-        keywords: ["lancer", "session", "défaut", "par défaut"])
-    static let setupAgain = SettingsEntry(
-        anchor: .setupAgain, tab: .cursor, title: "Relancer la configuration",
-        subtitle: "La fenêtre du premier lancement",
-        keywords: ["bienvenue", "premier lancement", "configuration"])
-    static let liveThumbnails = SettingsEntry(
-        anchor: .liveThumbnails, tab: .cursor, title: "Vignettes en direct",
-        subtitle: "Un aperçu de chaque fenêtre de l’éditeur sur la carte de son workspace",
-        keywords: ["aperçu", "capture", "écran", "enregistrement", "fenêtres"])
-    static let followUp = SettingsEntry(
-        anchor: .followUp, tab: .cursor, title: "Message de suivi depuis Mirador",
-        subtitle: "Fragile : dépend de la mise en page de l’extension Claude Code",
-        keywords: ["message à claude", "envoyer", "accessibilité", "fenêtres"])
-    static let hostedSessions = SettingsEntry(
-        anchor: .hostedSessions, tab: .cursor, title: "Sessions sans éditeur (essai)",
-        subtitle: "Le chat lance Claude Code dans Mirador, sans fenêtre d’éditeur",
-        keywords: ["terminal", "sans cursor", "lancer dans mirador", "essai", "pty", "claude code", "reprendre"])
+    static var editorList: SettingsEntry { SettingsEntry(
+        anchor: .editorList, tab: .cursor, title: tr("Éditeurs suivis"),
+        subtitle: tr("Leurs fenêtres ont leur vignette et passent devant sur « Ouvrir »"),
+        keywords: ["cursor", "vs code", "windsurf", "kiro", "antigravity", "extension"]) }
+    static var defaultEditor: SettingsEntry { SettingsEntry(
+        anchor: .defaultEditor, tab: .cursor, title: tr("Éditeur des nouvelles sessions"),
+        subtitle: tr("Un workspace déjà ouvert ailleurs garde son éditeur"),
+        keywords: [tr("lancer, session, défaut, par défaut")]) }
+    static var setupAgain: SettingsEntry { SettingsEntry(
+        anchor: .setupAgain, tab: .cursor, title: tr("Relancer la configuration"),
+        subtitle: tr("La fenêtre du premier lancement"),
+        keywords: [tr("bienvenue, premier lancement, configuration")]) }
+    static var liveThumbnails: SettingsEntry { SettingsEntry(
+        anchor: .liveThumbnails, tab: .cursor, title: tr("Vignettes en direct"),
+        subtitle: tr("Un aperçu de chaque fenêtre de l’éditeur sur la carte de son workspace"),
+        keywords: [tr("aperçu, capture, écran, enregistrement, fenêtres")]) }
+    static var followUp: SettingsEntry { SettingsEntry(
+        anchor: .followUp, tab: .cursor, title: tr("Message de suivi depuis Mirador"),
+        subtitle: tr("Fragile : dépend de la mise en page de l’extension Claude Code"),
+        keywords: [tr("message à claude, envoyer, accessibilité, fenêtres")]) }
+    static var hostedSessions: SettingsEntry { SettingsEntry(
+        anchor: .hostedSessions, tab: .cursor, title: tr("Sessions sans éditeur (essai)"),
+        subtitle: tr("Le chat lance Claude Code dans Mirador, sans fenêtre d’éditeur"),
+        keywords: [tr("terminal, sans cursor, lancer dans mirador, essai, pty, claude code, reprendre")]) }
 
-    static let usageFromClaudeCode = SettingsEntry(
-        anchor: .usageFromClaudeCode, tab: .integrations, title: "Quotas demandés à Claude Code",
-        subtitle: "Claude Code lancé sans message, comme « /usage » : aucun token dépensé",
-        keywords: ["quotas", "usage", "forfait", "limites", "5 heures", "semaine", "consommation"])
+    static var usageFromClaudeCode: SettingsEntry { SettingsEntry(
+        anchor: .usageFromClaudeCode, tab: .integrations, title: tr("Quotas demandés à Claude Code"),
+        subtitle: tr("Claude Code lancé sans message, comme « /usage » : aucun token dépensé"),
+        keywords: [tr("quotas, usage, forfait, limites, 5 heures, semaine, consommation")]) }
 
-    static let claudeCode = SettingsEntry(
+    static var claudeCode: SettingsEntry { SettingsEntry(
         anchor: .claudeCode, tab: .integrations, title: "Claude Code",
-        subtitle: "Les hooks qui envoient à Mirador les demandes d’autorisation et les questions, et la ligne d’état qui relève l’usage du forfait",
-        keywords: ["connecter", "déconnecter", "hooks", "settings.json", "notification", "usage", "forfait", "ligne d’état", "statusline"])
-    static let linearConnection = SettingsEntry(
+        subtitle: tr("Les hooks qui envoient à Mirador les demandes d’autorisation et les questions, et la ligne d’état qui relève l’usage du forfait"),
+        keywords: [tr("connecter, déconnecter, hooks, settings.json, notification, usage, forfait, ligne d’état, statusline")]) }
+    static var statusRule: SettingsEntry { SettingsEntry(
+        anchor: .statusRule, tab: .integrations, title: tr("Suivi des tâches dans STATUS.md"),
+        subtitle: tr("La règle de ~/.claude/CLAUDE.md qui fait tenir à Claude l’état du projet et les étapes de la tâche en cours"),
+        keywords: ["claude.md", "status.md", tr("règle, en cours, jauge, tâches, étapes, état du projet, instructions, mémoire")]) }
+    static var closingLinesRule: SettingsEntry { SettingsEntry(
+        anchor: .closingLinesRule, tab: .integrations, title: tr("Lignes de fin des réponses"),
+        subtitle: tr("En option : Claude finit ses réponses par « Fait — À valider — Suite », d’où viennent le résumé sous la session et « Réponse proposée »"),
+        keywords: ["claude.md", tr("règle, fait, à valider, suite, résumé, réponse proposée, option")]) }
+    static var linearConnection: SettingsEntry { SettingsEntry(
         anchor: .linearConnection, tab: .integrations, title: "Linear",
-        subtitle: "Les issues au label « claude », lancées avec Claude",
-        keywords: ["issues", "tickets"])
+        subtitle: tr("Les issues au label « claude », lancées avec Claude"),
+        keywords: ["issues", "tickets"]) }
 
     /// The core's title and words replace these once it has sent them.
-    static let replySuggestion = SettingsEntry(
-        anchor: .replySuggestion, tab: .picker, title: "Réponse proposée",
-        subtitle: "Dans le chat, une réponse courte quand Claude finit par « Fait, À valider, Suite »",
-        keywords: ["suggestion", "proposer", "répondre", "tab", "chat", "jev", "haiku", "fait", "suite", "valider"])
+    static var replySuggestion: SettingsEntry { SettingsEntry(
+        anchor: .replySuggestion, tab: .picker, title: tr("Réponse proposée"),
+        subtitle: tr("Dans le chat, une réponse courte quand Claude finit par « Fait, À valider, Suite »"),
+        keywords: [tr("suggestion, proposer, répondre, tab, chat, jev, haiku, fait, suite, valider")]) }
 
     /// The core's words replace these once it has sent them.
-    static let dictationEngine = SettingsEntry(
-        anchor: .dictationEngine, tab: .dictation, title: "Moteur de dictée",
-        subtitle: "Le micro du chat (⇧⌘D) : Apple sur le Mac, ou ElevenLabs et Wispr Flow avec leur clé",
-        keywords: ["dictée", "dicter", "micro", "microphone", "voix", "parole", "transcription", "apple", "elevenlabs", "scribe", "wispr", "superwhisper"])
-    static let dictationReview = SettingsEntry(
-        anchor: .dictationReview, tab: .dictation, title: "Relecture par Haiku",
-        subtitle: "Corrige les termes techniques, la ponctuation et les erreurs évidentes du texte dicté",
-        keywords: ["dictée", "relecture", "correction", "corriger", "haiku", "claude", "anthropic", "ponctuation"])
+    static var dictationEngine: SettingsEntry { SettingsEntry(
+        anchor: .dictationEngine, tab: .dictation, title: tr("Moteur de dictée"),
+        subtitle: tr("Le micro du chat (⇧⌘D) : Apple sur le Mac, ou ElevenLabs et Wispr Flow avec leur clé"),
+        keywords: [tr("dictée, dicter, micro, microphone, voix, parole, transcription, apple, elevenlabs, scribe, wispr, superwhisper")]) }
+    static var dictationReview: SettingsEntry { SettingsEntry(
+        anchor: .dictationReview, tab: .dictation, title: tr("Relecture par Haiku"),
+        subtitle: tr("Corrige les termes techniques, la ponctuation et les erreurs évidentes du texte dicté"),
+        keywords: [tr("dictée, relecture, correction, corriger, haiku, claude, anthropic, ponctuation")]) }
 
-    static let allowRules = SettingsEntry(
-        anchor: .allowRules, tab: .rules, title: "Toujours autorisé",
-        subtitle: "Les commandes que Claude Code ne fait plus valider",
-        keywords: ["règles", "autorisations", "permissions", "commandes", "allow", "settings.local.json"])
+    /// « Stockage », one row per place; the core's words replace these once it has measured.
+    static func storage(_ kind: StorageKind) -> SettingsEntry {
+        let common = tr("espace, disque, taille, place, effacer")
+        switch kind {
+        case .history: return SettingsEntry(
+            anchor: .storage(kind), tab: .storage, title: tr("Historique de Mirador"),
+            subtitle: tr("Demandes, sessions, workspaces et réglages"),
+            keywords: [common, tr("historique, durée, période, jours, conserver, base de données, demandes réglées")])
+        case .chatImages: return SettingsEntry(
+            anchor: .storage(kind), tab: .storage, title: tr("Images collées dans le chat"),
+            keywords: [common, tr("images, captures, chat, vider")])
+        case .cache: return SettingsEntry(
+            anchor: .storage(kind), tab: .storage, title: tr("Cache de l'app"),
+            subtitle: tr("Pages et images déjà affichées ; il se reconstruit tout seul"),
+            keywords: [common, tr("cache, pages, linear, webkit, vider")])
+        case .claudeConversations: return SettingsEntry(
+            anchor: .storage(kind), tab: .storage, title: tr("Conversations de Claude Code"),
+            keywords: [common, "cleanupPeriodDays", tr("conversations, transcriptions, claude code, durée, jours")])
+        }
+    }
+
+    static var allowRules: SettingsEntry { SettingsEntry(
+        anchor: .allowRules, tab: .rules, title: tr("Toujours autorisé"),
+        subtitle: tr("Les commandes que Claude Code ne fait plus valider"),
+        keywords: [tr("règles, autorisations, permissions, commandes, allow, settings.local.json"), tr("ajouter, règle")]) }
 
     /// Words that find a key besides its name and purpose.
     static func keywords(for kind: ApiKeyKind) -> [String] {
-        let common = ["clé", "clés", "api", "token", "trousseau", "secret"]
+        let common = [tr("clé, clés, api, token, trousseau, secret")]
+        let dictation = tr("dictée, micro, voix, transcription")
         switch kind {
         case .linear: return common + ["linear", "issues"]
         case .anthropic: return common + ["anthropic", "claude", "haiku"]
         case .typeSafe: return common + ["typesafe", "jev"]
-        case .elevenLabs: return common + ["elevenlabs", "scribe", "dictée", "micro", "voix", "transcription"]
-        case .wisprFlow: return common + ["wispr", "flow", "dictée", "micro", "voix", "transcription"]
+        case .elevenLabs: return common + ["elevenlabs", "scribe", dictation]
+        case .wisprFlow: return common + ["wispr", "flow", dictation]
         }
     }
 
@@ -268,9 +337,9 @@ enum SettingsIndex {
     }
 
     static func keywords(for step: PickerStepKind) -> [String] {
-        let common = ["choix du projet", "cascade", "modèle"]
+        let common = [tr("choix du projet, cascade, modèle")]
         switch step {
-        case .keywords: return common + ["mots-clés", "mots", "clés"]
+        case .keywords: return common + [tr("mots-clés, mots, clés")]
         case .apple: return common + ["apple", "intelligence", "local", "foundation"]
         case .jev: return common + ["jev", "typesafe"]
         case .haiku: return common + ["claude", "haiku", "anthropic"]
@@ -280,8 +349,8 @@ enum SettingsIndex {
 
     static func fallbackTitle(for step: PickerStepKind) -> String {
         switch step {
-        case .keywords: "Mots-clés"
-        case .apple: "Modèle d’Apple"
+        case .keywords: tr("Mots-clés")
+        case .apple: tr("Modèle d’Apple")
         case .jev: "Jev (TypeSafe)"
         case .haiku: "Claude Haiku"
         case .ollama: "Ollama"
@@ -293,7 +362,7 @@ enum SettingsIndex {
     /// commands as well).
     static func entries(
         keys: [ApiKeyView], steps: [PickerStepView], replySuggestion: ReplySuggestionSettingView? = nil,
-        dictation: DictationSettingView? = nil,
+        dictation: DictationSettingView? = nil, storage: [StorageItemView] = [],
         workspaces: [WorkspaceView] = [], setAside: [WorkspaceView] = [], rules: [AllowRuleView] = [],
         oneOffFolders: [OneOffFolderView] = []
     ) -> [SettingsEntry] {
@@ -302,7 +371,7 @@ enum SettingsIndex {
             let key = keys.first { $0.kind == kind }
             return SettingsEntry(
                 anchor: .apiKey(kind), tab: .apiKeys,
-                title: "Clé \(key?.name ?? fallbackTitle(for: kind))",
+                title: tr("Clé \(key?.name ?? fallbackTitle(for: kind))"),
                 subtitle: key?.purpose,
                 keywords: keywords(for: kind))
         }
@@ -316,17 +385,17 @@ enum SettingsIndex {
         }
         let workspacesTab: [SettingsEntry] = [detectWorkspaces, pinWorkspace, hideWorkspace, hiddenWorkspaces]
             + workspaceEntries(workspaces, hidden: false) + workspaceEntries(setAside, hidden: true)
-            + [Self.oneOffFolders, scratchFolder] + oneOffFolders.map(oneOffFolderEntry)
+            + [workspaceTags, Self.oneOffFolders, scratchFolder] + oneOffFolders.map(oneOffFolderEntry)
         let firstTabs: [SettingsEntry] = [
-            appearance, signalColor, glass, allowButtonStyle, sidebarHideIdle, dockIcon, menuBarIcon, launchAtLogin, globalShortcut,
-            notchHover, notchDelay, notchSound, notchCards,
+            language, currency, appearance, signalColor, glass, allowButtonStyle, sidebarHideIdle, dockIcon, menuBarIcon, launchAtLogin, globalShortcut, uninstall,
+            notchAppearance, notchHover, notchDelay, notchClose, notchCloseDelay, notchSound, notchCards, notchRaiseEditor,
         ]
         let lastTabs: [SettingsEntry] = [
             editorList, defaultEditor, setupAgain, liveThumbnails, followUp, hostedSessions,
-            claudeCode, usageFromClaudeCode, linearConnection,
+            claudeCode, usageFromClaudeCode, statusRule, closingLinesRule, linearConnection,
         ]
         return firstTabs + workspacesTab + lastTabs + keyEntries + stepEntries
-            + [replySuggestionEntry(replySuggestion)] + dictationEntries(dictation)
+            + [replySuggestionEntry(replySuggestion)] + dictationEntries(dictation) + storageEntries(storage)
             + [allowRules] + ruleEntries(rules)
     }
 
@@ -339,6 +408,20 @@ enum SettingsIndex {
                 keywords: review.keywords)
         }
         return [dictationEngine, review]
+    }
+
+    /// « Stockage », in the core's words once it has measured: only the rows it sent (no cache
+    /// row without a cache folder).
+    private static func storageEntries(_ items: [StorageItemView]) -> [SettingsEntry] {
+        guard !items.isEmpty else {
+            return [StorageKind.history, .chatImages, .cache, .claudeConversations].map(storage)
+        }
+        return items.map { item in
+            let entry = storage(item.kind)
+            return SettingsEntry(
+                anchor: entry.anchor, tab: entry.tab, title: item.name, subtitle: item.detail,
+                keywords: entry.keywords + [item.purge])
+        }
     }
 
     /// « Réponse proposée », in the core's words when it has sent them.
@@ -362,7 +445,7 @@ enum SettingsIndex {
             return SettingsEntry(
                 anchor: .workspace(workspace.id), tab: .workspaces,
                 title: workspace.name,
-                subtitle: hidden ? (detail.isEmpty ? "Masqué" : "Masqué · \(detail)") : (detail.isEmpty ? nil : detail),
+                subtitle: hidden ? (detail.isEmpty ? tr("Masqué") : tr("Masqué · \(detail)")) : (detail.isEmpty ? nil : detail),
                 keywords: [client, workspace.callsign].compactMap { $0 } + folders)
         }
     }
@@ -372,8 +455,8 @@ enum SettingsIndex {
         SettingsEntry(
             anchor: .oneOffFolder(folder.path), tab: .workspaces,
             title: folder.label,
-            subtitle: "Dossier ponctuel",
-            keywords: ["ponctuel", "ponctuelle", "dossier"])
+            subtitle: tr("Dossier ponctuel"),
+            keywords: [tr("ponctuel, ponctuelle, dossier")])
     }
 
     /// The rules of a project (or of every project), by its name and the commands it allows.
@@ -383,9 +466,9 @@ enum SettingsIndex {
             return SettingsEntry(
                 // The first card answers to the list's own anchor (see `AllowRulesTab`).
                 anchor: index == 0 ? .allowRules : .allowRulesGroup(group.title), tab: .rules,
-                title: "Règles · \(group.title)",
-                subtitle: group.total == 1 ? "1 règle" : "\(group.total) règles",
-                keywords: ["toujours", "autorisé", "autorisation"] + commands.sorted())
+                title: tr("Règles · \(group.title)"),
+                subtitle: tr(group.total, one: "\(group.total) règle", other: "\(group.total) règles"),
+                keywords: [tr("toujours, autorisé, autorisation")] + commands.sorted())
         }
     }
 
@@ -417,9 +500,9 @@ enum SettingsIndex {
     }
 
     /// Lower case, without accents, split on anything that is not a letter or a digit
-    /// (« l’encoche » gives « l » and « encoche »).
+    /// (« l’encoche » gives « l » and « encoche »), in the interface's language.
     static func words(of text: String) -> [String] {
-        text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: Locale(identifier: "fr_FR"))
+        text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: Localizer.shared.locale)
             .components(separatedBy: CharacterSet.alphanumerics.inverted)
             .filter { !$0.isEmpty }
     }

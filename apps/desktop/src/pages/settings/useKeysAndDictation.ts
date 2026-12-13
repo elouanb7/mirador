@@ -11,25 +11,32 @@ export function useKeysAndDictation(state: AppState): {
   keys: ApiKeyView[] | null;
   /** null while the core is read. */
   dictation: DictationSettingView | null;
-  reload: () => void;
+  /** Done once both are read again. */
+  reload: () => Promise<void>;
 } {
   const [keys, setKeys] = useState<ApiKeyView[] | null>(null);
   const [dictation, setDictation] = useState<DictationSettingView | null>(null);
 
-  const reload = useCallback(() => {
-    api
-      .apiKeys()
-      .then(setKeys)
-      .catch(() => setKeys(null));
-    api
-      .dictationSetting()
-      .then(setDictation)
-      .catch(() => setDictation(null));
-  }, []);
-  useEffect(reload, [reload, state]);
+  const reload = useCallback(
+    () =>
+      Promise.all([
+        api
+          .apiKeys()
+          .then(setKeys)
+          .catch(() => setKeys(null)),
+        api
+          .dictationSetting()
+          .then(setDictation)
+          .catch(() => setDictation(null)),
+      ]).then(() => undefined),
+    [],
+  );
+  useEffect(() => {
+    void reload();
+  }, [reload, state]);
   useEffect(() => {
     const unlisten = getCurrentWindow().onFocusChanged(({ payload: focused }) => {
-      if (focused) reload();
+      if (focused) void reload();
     });
     return () => {
       void unlisten.then((stop) => stop());

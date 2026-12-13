@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api } from "../api";
+import { t } from "../i18n";
 import type { EditorView, SettingsView } from "../types";
 import { Check } from "./Check";
 import { cx } from "./cx";
@@ -81,14 +82,14 @@ export function EditorRows(props: {
     return (
       <Row>
         <Busy />
-        <div className="mi-group-sub">Recherche des éditeurs…</div>
+        <div className="mi-group-sub">{t("Recherche des éditeurs…")}</div>
       </Row>
     );
   }
   if (props.editors.length === 0) {
     return (
       <Row>
-        <div className="mi-group-sub">Aucun éditeur trouvé.</div>
+        <div className="mi-group-sub">{t("Aucun éditeur trouvé.")}</div>
       </Row>
     );
   }
@@ -106,17 +107,21 @@ export function EditorRows(props: {
               checked={checked}
               label={editor.name}
               disabled={isDefault}
-              title={isDefault ? "Éditeur des nouvelles sessions : toujours suivi." : undefined}
+              title={isDefault ? t("Éditeur des nouvelles sessions : toujours suivi.") : undefined}
               onChange={toggle}
             />
             <div className={cx("mi-group-main", !isDefault && "mi-clickable")} onClick={toggle}>
               <div className="mi-group-title">{editor.name}</div>
-              {isDefault ? <div className="mi-group-sub">Éditeur des nouvelles sessions, toujours suivi.</div> : null}
+              {isDefault ? (
+                <div className="mi-group-sub">{t("Éditeur des nouvelles sessions, toujours suivi.")}</div>
+              ) : null}
             </div>
             <span className="mi-row mi-row--tight mi-row--nowrap">
-              {editor.claudeExtension ? <span className="mi-badge mi-badge--idle">Extension Claude Code</span> : null}
+              {editor.claudeExtension ? (
+                <span className="mi-badge mi-badge--idle">{t("Extension Claude Code")}</span>
+              ) : null}
               <span className={cx("mi-badge", editor.installed ? "mi-badge--idle" : "mi-badge--off")}>
-                {editor.installed ? "Installé" : "Non installé"}
+                {editor.installed ? t("Installé") : t("Non installé")}
               </span>
             </span>
           </Row>
@@ -138,17 +143,19 @@ export function DefaultEditorRow(props: {
   const installed = all.filter((e) => e.canLaunch && (e.installed || e.id === props.value));
   const options = (installed.length > 0 ? installed : all.filter((e) => e.canLaunch)).map((e) => ({
     value: e.id,
-    label: e.installed ? e.name : `${e.name} (non installé)`,
+    label: e.installed ? e.name : t("{0} (non installé)", e.name),
   }));
   if (!options.some((o) => o.value === props.value)) options.unshift({ value: props.value, label: props.valueName });
   return (
     <Row>
       <RowText
-        title="Éditeur des nouvelles sessions"
-        subtitle="Une demande lancée depuis Mirador s’y ouvre, pré-remplie ; un workspace déjà ouvert ailleurs garde son éditeur."
+        title={t("Éditeur des nouvelles sessions")}
+        subtitle={t(
+          "Une demande lancée depuis Mirador s’y ouvre, pré-remplie ; un workspace déjà ouvert ailleurs garde son éditeur.",
+        )}
       />
       <Select
-        label="Éditeur des nouvelles sessions"
+        label={t("Éditeur des nouvelles sessions")}
         value={props.value}
         options={options}
         disabled={props.editors === null}

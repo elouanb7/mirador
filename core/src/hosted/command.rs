@@ -39,6 +39,12 @@ pub fn claude_args(session_id: &str, prompt: &str) -> Vec<String> {
     ]
 }
 
+/// `claude --resume <id>`: the same conversation goes on, under the same id (no
+/// `--fork-session`), in the interactive session; nothing is typed into it.
+pub fn claude_resume_args(session_id: &str) -> Vec<String> {
+    vec!["--resume".to_string(), session_id.to_string()]
+}
+
 /// Variables that must not reach the hosted session: a parent Claude Code (`claude` refuses
 /// to nest), an editor or terminal Mirador itself was started from (the hook would take the
 /// session for theirs), the shell's own folder.
@@ -92,6 +98,22 @@ pub fn find_claude(path_var: Option<&OsStr>, home: &Path) -> Option<PathBuf> {
 /// Everything to start Claude Code for `prompt` in `folder`. Reads the login environment the
 /// first time (up to a few seconds): call it off the interface's thread.
 pub fn claude_spawn(folder: &Path, prompt: &str) -> Result<Spawn, HostedError> {
+    let session_id = new_session_id();
+    let args = claude_args(&session_id, prompt);
+    spawn_in(folder, session_id, args)
+}
+
+/// Everything to resume the conversation `session_id` in `folder` (« Continuer dans
+/// Mirador »). Same environment as [`claude_spawn`]: call it off the interface's thread.
+pub fn claude_resume_spawn(folder: &Path, session_id: &str) -> Result<Spawn, HostedError> {
+    spawn_in(
+        folder,
+        session_id.to_string(),
+        claude_resume_args(session_id),
+    )
+}
+
+fn spawn_in(folder: &Path, session_id: String, args: Vec<String>) -> Result<Spawn, HostedError> {
     if !folder.is_dir() {
         return Err(HostedError::NoFolder(folder.to_path_buf()));
     }
@@ -102,9 +124,8 @@ pub fn claude_spawn(folder: &Path, prompt: &str) -> Result<Spawn, HostedError> {
         .map(|(_, value)| std::ffi::OsString::from(value));
     let program = find_claude(path_var.as_deref(), &crate::paths::home())
         .ok_or(HostedError::ClaudeCodeMissing)?;
-    let session_id = new_session_id();
     Ok(Spawn {
-        args: claude_args(&session_id, prompt),
+        args,
         session_id,
         program,
         cwd: folder.to_path_buf(),
@@ -124,6 +145,7 @@ mod tests {
             !args.iter().any(|a| a == "-p" || a == "--print"),
             "never -p"
         );
+        assert_eq!(claude_resume_args("0a1b"), ["--resume", "0a1b"]);
         let id = new_session_id();
         assert!(uuid::Uuid::parse_str(&id).is_ok() && id.len() == 36);
         assert_ne!(id, new_session_id());
@@ -177,6 +199,10 @@ mod tests {
     fn a_missing_folder_is_refused() {
         assert!(matches!(
             claude_spawn(Path::new("/nonexistent/mirador-hosted"), "Bonjour"),
+            Err(HostedError::NoFolder(_))
+        ));
+        assert!(matches!(
+            claude_resume_spawn(Path::new("/nonexistent/mirador-hosted"), "0a1b"),
             Err(HostedError::NoFolder(_))
         ));
     }

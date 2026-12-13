@@ -30,15 +30,16 @@ const MAX_FOLDERS: usize = 200;
 
 #[derive(Debug, thiserror::Error)]
 pub enum OneOffError {
-    #[error("Session introuvable.")]
+    #[error("{}", tr!("Session introuvable."))]
     UnknownSession,
     #[error(
-        "« {0} » n'est pas un chemin complet : il faut la forme ~/Mirador ou /chemin/du/dossier."
+        "{}",
+        tr!("« {0} » n'est pas un chemin complet : il faut la forme ~/Mirador ou /chemin/du/dossier.", .0)
     )]
     NotAbsolute(String),
-    #[error("Le dossier racine ne peut pas servir de dossier sans workspace.")]
+    #[error("{}", tr!("Le dossier racine ne peut pas servir de dossier sans workspace."))]
     Root,
-    #[error("Impossible de créer {folder} : {source}")]
+    #[error("{}", tr!("Impossible de créer {0} : {1}", .folder, .source))]
     Create {
         folder: String,
         #[source]
@@ -449,17 +450,20 @@ mod tests {
     #[test]
     fn the_scratch_folder_is_one_off_and_set_in_the_settings() {
         let store = Store::open_in_memory().unwrap();
-        let home = Path::new(HOME);
-        assert_eq!(
-            scratch_folder(&store, home).unwrap(),
-            PathBuf::from("/home/u/Mirador")
-        );
+        // `/home/u` and `/` are no absolute paths under Windows.
+        let (home, root) = if cfg!(windows) {
+            (Path::new(r"C:\Users\u"), r"C:\")
+        } else {
+            (Path::new(HOME), "/")
+        };
+        let scratch = home.join("Mirador");
+        assert_eq!(scratch_folder(&store, home).unwrap(), scratch);
         assert!(scratch_is_default(&store).unwrap());
         store
-            .save_session(&session("s", "/home/u/Mirador", None))
+            .save_session(&session("s", &scratch.to_string_lossy(), None))
             .unwrap();
         store
-            .save_session(&session("t", "/home/u/Mirador/sub", None))
+            .save_session(&session("t", &scratch.join("sub").to_string_lossy(), None))
             .unwrap();
         assert_eq!(
             snapshot(&store, home).one_off,
@@ -468,7 +472,7 @@ mod tests {
 
         assert_eq!(
             set_scratch_folder(&store, Some("~/brouillons/"), home).unwrap(),
-            PathBuf::from("/home/u/brouillons")
+            home.join("brouillons")
         );
         assert!(!scratch_is_default(&store).unwrap());
         assert!(snapshot(&store, home).one_off.is_empty());
@@ -477,17 +481,14 @@ mod tests {
             Err(OneOffError::NotAbsolute(_))
         ));
         assert!(matches!(
-            set_scratch_folder(&store, Some("/"), home),
+            set_scratch_folder(&store, Some(root), home),
             Err(OneOffError::Root)
         ));
         // The default typed out, or nothing: back to the default.
         set_scratch_folder(&store, Some("~/Mirador"), home).unwrap();
         assert!(scratch_is_default(&store).unwrap());
         set_scratch_folder(&store, None, home).unwrap();
-        assert_eq!(
-            never_workspaces(&store, home).unwrap(),
-            vec![PathBuf::from("/home/u/Mirador")]
-        );
+        assert_eq!(never_workspaces(&store, home).unwrap(), vec![scratch]);
     }
 
     #[test]

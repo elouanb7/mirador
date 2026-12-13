@@ -88,11 +88,13 @@ enum ChatSamples {
         ]
     }
 
+    /// Its names in the interface's language, as the core writes them: the language check sees
+    /// them follow a change.
     static func usage(now: Int64) -> UsageView {
         UsageView(
             windows: [
-                UsageWindowView(name: "5 heures", usedPercent: 42, resetsAt: now + 90 * minute, detail: "42 % · reprise à 16:00"),
-                UsageWindowView(name: "Semaine", usedPercent: 18, resetsAt: now + 4 * 24 * 60 * minute, detail: "18 % · reprise lundi"),
+                UsageWindowView(name: tr("5 heures"), usedPercent: 42, resetsAt: now + 90 * minute, detail: "42 % · reprise à 16:00"),
+                UsageWindowView(name: tr("Semaine"), usedPercent: 18, resetsAt: now + 4 * 24 * 60 * minute, detail: "18 % · reprise lundi"),
             ],
             updatedAt: now
         )
@@ -125,7 +127,6 @@ struct ChatPreviewOverlay: View {
     let panel: ChatPanel
     /// The window's content below the toolbar.
     let contentSize: CGSize
-    var withLinks = false
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
@@ -134,7 +135,7 @@ struct ChatPreviewOverlay: View {
             Color.black.opacity(colorScheme == .dark ? 0.28 : 0.1)
             panel
                 .frame(
-                    width: ChatPanelSize.width(in: contentSize, withLinks: withLinks),
+                    width: ChatPanelSize.width(in: contentSize),
                     height: ChatPanelSize.height(in: contentSize)
                 )
                 .padding(.top, Theme.Space.s3)
