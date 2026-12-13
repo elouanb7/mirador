@@ -641,3 +641,9 @@ Mirador est une surcouche à Claude Code : son chat doit offrir les mêmes geste
 - **Comparaison** : avec la période d'avant, sur autant de jours qu'il s'en est écoulé dans celle en cours. Un mardi se compare donc à lundi et mardi derniers, pas à la semaine entière ; aujourd'hui se compare à hier jusqu'à la même heure.
 - **« Jour »** (10 décembre) : les tokens heure par heure et le fil de la journée, une ligne par workspace. Les heures n'étaient pas gardées avant la migration 14, qui fait relire une fois les conversations encore présentes. Un jour dont les conversations sont déjà effacées garde ses totaux, sans ses heures : ses barres montrent alors le temps actif, et la page le dit.
 - **Forfait Claude** : chaque relevé de quota est gardé quand il change. Une fenêtre de 5 h sans relevé (Claude Code fermé) est inconnue, pas vide.
+
+## CI plus courte (13 décembre)
+
+- **Une seule fois par changement** : la CI tourne sur une pull request, ou sur `main` après la fusion, plus pour chaque push d'une branche (elle tournait deux fois par push quand une pull request était ouverte). Un nouveau push arrête la CI du précédent. Un changement de texte seul (`*.md`, `docs/`) ne lance pas les tests Rust.
+- **Tests sur les trois systèmes à chaque pull request**, comme le voulait le plan ; la compilation finale (LTO, la plus lente) seulement sur `main`, sans informations de débogage dans les compilations de test.
+- **Paquets Windows et Linux** sur `main`, une version `v…` ou à la demande (Actions › Desktop › Run workflow, sur n'importe quelle branche) ; sur une pull request, seulement les contrôles de l'app Tauri sous Linux. Une erreur propre à Windows dans l'app Tauri se voit donc à la fusion, ou plus tôt en lançant le workflow à la main. Copies des paquets gardées 14 jours.
