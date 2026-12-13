@@ -27,7 +27,7 @@ You have five Claude Code sessions running across four projects. One has been wa
 Mirador watches every Claude Code session on your machine. When one needs you, the notch lights up with a soft sound. Hover over it, answer, and go back to what you were doing. The rest of the time, Mirador stays out of the way and keeps your sessions sorted by project.
 
 > [!NOTE]
-> Mirador is young and moving fast. There is no packaged release yet: for now, you [build it from source](#install), which takes a few commands. macOS is the main platform.
+> Mirador is young and moving fast. Its packages are not signed yet, so macOS and Windows ask you to confirm before the first launch ([how](#install)). macOS is the main platform.
 
 ## Features
 
@@ -92,7 +92,7 @@ Mirador watches every Claude Code session on your machine. When one needs you, t
 | **Dictation** | Apple (on your Mac), ElevenLabs, Wispr Flow | ElevenLabs, Wispr Flow |
 | **Linear, thumbnails, follow-up messages** | Yes | No |
 
-Mirador is developed and tested on Apple silicon, on a MacBook Pro with a notch. Support for the island is built from its owners' published measurements and checked on a simulated screen; it has not been tried on the real machine yet. Intel Macs are untested.
+Mirador is developed and tested on Apple silicon, on a MacBook Pro with a notch. Support for the island is built from its owners' published measurements and checked on a simulated screen; it has not been tried on the real machine yet. The package is built for Apple silicon; on an Intel Mac, build from source (untested).
 
 ### Editors and terminals
 
@@ -109,6 +109,22 @@ Mirador works with the Claude Code you already use, on your existing Claude plan
 ## Install
 
 ### macOS
+
+Mirador needs macOS 26 or later on a Mac with Apple silicon.
+
+1. Download `Mirador_<version>_aarch64.dmg` from the [latest release](https://github.com/elouanb7/mirador/releases/latest), open it and drag Mirador to Applications.
+2. The app is not signed yet, so macOS blocks its first launch. In Terminal, lift the download flag from the app and from the helper that Claude Code calls:
+
+   ```sh
+   xattr -dr com.apple.quarantine /Applications/Mirador.app
+   ```
+
+   Or open Mirador once, then click **Open Anyway** in System Settings › Privacy & Security. macOS may then ask again the first time Claude Code calls the helper.
+3. Open Mirador from Applications.
+
+Keep the app in Applications **before** connecting Claude Code: the hooks point to a program inside it. Unsigned, each new version asks again for access to the API keys in your keychain.
+
+#### Build from source
 
 You need:
 
@@ -146,6 +162,15 @@ macOS permissions are only needed for optional features:
 
 ### Windows and Linux
 
+Download the package for your system from the [latest release](https://github.com/elouanb7/mirador/releases/latest):
+
+- **Windows**: the `-setup.exe` installer, or the `.msi`. It is not signed yet: when Windows says it protected your PC, click **More info**, then **Run anyway**.
+- **Linux**: the `.AppImage` (make it executable, then run it), or the `.deb` for Debian and Ubuntu.
+
+Windows and Linux are experimental. If you try Mirador there, please [open an issue](https://github.com/elouanb7/mirador/issues) and say how it went.
+
+#### Build from source
+
 You need Rust 1.92 or later and Node 20.19 or later. On Debian or Ubuntu, also install the system libraries:
 
 ```sh
@@ -162,7 +187,7 @@ npm install
 npm run app:build     # AppImage and .deb on Linux, NSIS and MSI installers on Windows
 ```
 
-The packages are not signed and land in `src-tauri/target/release/bundle/`. If you try one, please [open an issue](https://github.com/elouanb7/mirador/issues) and say how it went.
+The packages are not signed and land in `src-tauri/target/release/bundle/`.
 
 ### Uninstall
 

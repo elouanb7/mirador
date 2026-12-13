@@ -1,8 +1,9 @@
-# Mirador for Windows and Linux (apps/desktop, Tauri 2).
-# Pull requests: the checks, on Linux only (a few minutes). On `main`, a tag `v*` or a manual run
-# (Actions › Desktop › Run workflow, any branch): the unsigned packages too. Linux: AppImage and
-# .deb. Windows: NSIS installer and MSI. Tags `v*` also draft a release.
-name: Desktop
+# The packages of Mirador: macOS (the SwiftUI app, apps/macos) and Windows and Linux (Tauri 2,
+# apps/desktop). None is signed yet.
+# Pull requests: the Tauri checks only, on Linux (a few minutes). On `main`, a tag `v*` or a manual
+# run (Actions › Paquets › Run workflow, any branch): the three packages. A tag `v*` also drafts
+# one release with all of them, to publish by hand.
+name: Paquets
 
 on:
   push:
@@ -10,12 +11,13 @@ on:
     tags: ["v*"]
     paths:
       - "apps/desktop/**"
+      - "apps/macos/**"
       - "core/**"
       - "ffi/**"
       - "hook/**"
       - "docs/charte/**"
       - "Cargo.lock"
-      - ".github/workflows/desktop.yml"
+      - ".github/workflows/packages.yml"
   pull_request:
     paths:
       - "apps/desktop/**"
@@ -23,7 +25,7 @@ on:
       - "ffi/**"
       - "hook/**"
       - "docs/charte/**"
-      - ".github/workflows/desktop.yml"
+      - ".github/workflows/packages.yml"
   workflow_dispatch:
 
 permissions:
@@ -91,7 +93,7 @@ jobs:
           cargo clippy --all-targets -- -D warnings
           cargo test
 
-  package:
+  tauri:
     name: Paquets · ${{ matrix.name }}
     if: github.event_name != 'pull_request'
     strategy:
@@ -170,13 +172,85 @@ jobs:
           # A version keeps its packages on its release page; these copies are for trying a build.
           retention-days: 14
 
-      - name: Draft release
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
+  macos:
+    name: Paquets · macOS
+    if: github.event_name != 'pull_request'
+    # macOS 26 and its Xcode: the app's minimum, and actool for the layered icon.
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Tools
+        run: |
+          xcodebuild -version
+          swift --version
+
+      # Signed ad hoc: no certificate on the runner. MIRADOR_SIGN_IDENTITY (a Developer ID
+      # imported into the keychain) is the place for a real signature later.
+      - name: Mirador.app
+        run: apps/macos/bundle.sh
+
+      - name: Check the bundle
+        run: |
+          app=apps/macos/Mirador.app
+          codesign --verify --deep --strict "$app"
+          test -x "$app/Contents/Helpers/mirador-hook"
+          lipo -archs "$app/Contents/MacOS/Mirador"
+          /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$app/Contents/Info.plist"
+
+      # The window people see when they open it: the app and a link to Applications.
+      - name: Disk image
+        run: |
+          version=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" \
+            apps/macos/Mirador.app/Contents/Info.plist)
+          stage=$(mktemp -d)
+          cp -R apps/macos/Mirador.app "$stage/"
+          ln -s /Applications "$stage/Applications"
+          mkdir -p dist
+          hdiutil create -volname Mirador -srcfolder "$stage" -format UDZO \
+            "dist/Mirador_${version}_aarch64.dmg"
+          hdiutil verify "dist/Mirador_${version}_aarch64.dmg"
+          ls -l dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mirador-macOS
+          path: dist/*.dmg
+          if-no-files-found: error
+          retention-days: 14
+
+  # One draft release for a tag, with the three packages: published by hand from the Releases page.
+  release:
+    name: Brouillon de la version
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [tauri, macos]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: The tag matches the version
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          for found in \
+            "$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)" \
+            "$(jq -r .version apps/desktop/src-tauri/tauri.conf.json)" \
+            "$(jq -r .version apps/desktop/package.json)"; do
+            if [ "$found" != "$tag" ]; then
+              echo "::error::Tag $GITHUB_REF_NAME, but a version file says $found"
+              exit 1
+            fi
+          done
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - uses: softprops/action-gh-release@v2
         with:
           draft: true
-          files: |
-            apps/desktop/src-tauri/target/release/bundle/appimage/*.AppImage
-            apps/desktop/src-tauri/target/release/bundle/deb/*.deb
-            apps/desktop/src-tauri/target/release/bundle/nsis/*.exe
-            apps/desktop/src-tauri/target/release/bundle/msi/*.msi
+          files: dist/*
