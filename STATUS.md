@@ -15,6 +15,6 @@
 - Langue : passer de Français à English puis à Système dans Réglages › Général, sans quitter la page : tout doit suivre aussitôt, barre latérale comprise (« Forfait Claude », « Semaine », « Reprise … »), et Système revenir au français ; ouvrir le chat (⌘K) après le changement. En English, relire le ton ; Réglages › Intégrations › « Règles dans CLAUDE.md » doit proposer de réécrire en anglais, et chez toi « Lignes de fin des réponses » dire « Règle personnelle détectée » ; « Désinstaller… » (Général) : lire la confirmation puis Annuler ; « Réponse proposée » en français pour toi.
 ## Prochaine étape
 - Première version : fusionner la pull request #1, poser le tag `v0.1.0` sur `main` (avec l'accord d'Elouan), relire puis publier le brouillon dans Releases, et l'installer comme un inconnu en suivant le README. Le README parle déjà de téléchargement : publier peu après la fusion. Plus tard : compte Apple Developer (`MIRADOR_SIGN_IDENTITY`), paquet Mac pour Intel, mises à jour automatiques.
-- Fusionner la pull request #1 dans `main` (décision d'Elouan). Cahier des charges : il est dans un doc Claude, pas dans `docs/` ; `CLAUDE.md` est à corriger. MacBook Pro 2026 à îlot, Windows et Linux : essai réel à trouver.
+- Cahier des charges : il est dans un doc Claude, pas dans `docs/` ; `CLAUDE.md` est à corriger. MacBook Pro 2026 à îlot, Windows et Linux : essai réel à trouver.
 ## Bloquants
 - Pas de machine Windows ni Linux pour l'essai réel.
