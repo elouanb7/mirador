@@ -124,7 +124,7 @@ Mirador needs macOS 26 or later on a Mac with Apple silicon.
 
 Keep the app in Applications **before** connecting Claude Code: the hooks point to a program inside it. Unsigned, each new version asks again for access to the API keys in your keychain.
 
-**Updates.** From version 0.2.0 on, Mirador updates itself. At launch and then once a day, it looks for a new version on GitHub and downloads it in the background. Then **Install and relaunch** shows in the sidebar, the menu bar item and **Settings › General › Updates**. If you don't click it, the update installs when you quit Mirador. Before installing, Mirador checks each update against its own signing key. You can turn this off with **Automatic updates** in Settings. **Check for updates…** stays in the Mirador menu and in Settings. Version 0.1.0 can't update itself: install 0.2.0 by hand once.
+**Updates.** From version 0.2.0 on, Mirador updates itself. At launch and then once a day, it looks for a new version on GitHub and downloads it in the background. Then **Install and relaunch** shows in the sidebar, the menu bar item and **Settings › General › Updates**. If you don't click it, the update installs when you quit Mirador. Before installing, Mirador checks each update against its own signing key. You can turn this off with **Automatic updates** in Settings. **Check for updates…** stays in the Mirador menu and in Settings. Version 0.1.0 can't update itself: install the latest version by hand once.
 
 #### Build from source
 
