@@ -119,6 +119,15 @@ protocol LinearModel: AnyObject {
     func refreshLinear()
     /// The page's filters and order: the board is worked out again at once (no network).
     func showLinear(_ shown: LinearShown)
+    /// The end of a column was reached: its next page is read in the background.
+    func loadMoreLinear(_ column: String)
+    /// An issue dropped in another column (« Passer en »): it moves at once, then Linear is told.
+    /// Returns the error to show when Linear refused (the issue went back), nil otherwise.
+    func moveLinearIssue(_ issueId: String, to column: String) async -> String?
+    /// The Linear key's words and page, for « Ajouter un workspace Linear ».
+    func linearKeyInfo() async -> ApiKeyView?
+    /// Checks a pasted key with Linear, then saves it next to the others.
+    func addLinearKey(_ key: String) async -> LinearKeyOutcome
     /// Puts the workspace's editor window in front, opens it with the prompt filled in, moves
     /// the issue to « In Progress ». Returns the sentence to show, nil on failure (the error goes
     /// to the window's toast).
@@ -154,6 +163,31 @@ extension AppModel: LinearModel {
         core?.refreshLinear()
     }
 
+    func loadMoreLinear(_ column: String) {
+        core?.loadMoreLinear(column: column)
+    }
+
+    func moveLinearIssue(_ issueId: String, to column: String) async -> String? {
+        guard let core else { return nil }
+        let result = await Task.detached { Result { try core.moveLinearIssue(issueId: issueId, column: column) } }.value
+        if case .failure(let error) = result { return coreErrorMessage(error) }
+        return nil
+    }
+
+    func linearKeyInfo() async -> ApiKeyView? {
+        await apiKeys().first { $0.kind == .linear }
+    }
+
+    func addLinearKey(_ key: String) async -> LinearKeyOutcome {
+        guard let core else { return .refused(tr("Le cœur de Mirador n’a pas démarré.")) }
+        let result = await Task.detached { Result { try core.saveLinearKey(key: key) } }.value
+        refresh()
+        switch result {
+        case .success(let message): return .connected(message)
+        case .failure(let error): return .refused(coreErrorMessage(error))
+        }
+    }
+
     /// The main window opened or closed: Linear is read every 60 s, or every 5 min.
     func setLinearWindowOpen(_ open: Bool) {
         core?.setLinearWindowOpen(open: open)
@@ -184,6 +218,13 @@ extension AppModel: LinearModel {
                 team: settings.team, project: settings.project, label: settings.label)
         }
     }
+}
+
+/// What a key pasted in « Ajouter un workspace Linear » gave: the core's sentence either way.
+enum LinearKeyOutcome: Equatable {
+    /// « Connecté à Atelier Nord. »
+    case connected(String)
+    case refused(String)
 }
 
 /// Carries the core's sentence out of `background` (written there, read after the await).

@@ -1,11 +1,12 @@
-//! Linear (V1.1), as Swift sees it: the board in words ready to draw, its filters and order, the
-//! keys (one per Linear workspace), « Lancer avec Claude », what each workspace is linked to.
+//! Linear (V1.1), as Swift sees it: the board in words ready to draw (a column per state, read a
+//! page at a time), its filters and order, moving an issue, the keys (one per Linear workspace),
+//! « Lancer avec Claude », what each workspace is linked to.
 //! The work is in `mirador_core::linear`; this file only crosses the bridge.
 
 use super::{CoreError, MiradorCore, SessionState, WorkspaceChoice, failed, open_then_link, state};
 use mirador_core::launcher;
 use mirador_core::linear::api::HttpTransport;
-use mirador_core::linear::board::{self, Board, Card, Column, Shown};
+use mirador_core::linear::board::{self, Board, Card, Shown};
 use mirador_core::linear::choices::LinkSettings;
 use mirador_core::linear::filter::{Facet, FacetKind, Filter, Sort};
 use mirador_core::linear::secret::Keychain;
@@ -18,14 +19,17 @@ use std::sync::{Arc, OnceLock};
 /// One service per process, like the core it reads.
 static SERVICE: OnceLock<Arc<LinearService>> = OnceLock::new();
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
-pub enum LinearColumn {
-    /// « À lancer ».
-    ToLaunch,
-    /// « Avec Claude ».
-    WithClaude,
-    /// « En review ».
-    InReview,
+/// Linear's category of a state: what its column and its cards look like.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, uniffi::Enum)]
+pub enum LinearStateKind {
+    Triage,
+    Backlog,
+    /// « Todo ».
+    Unstarted,
+    Started,
+    Completed,
+    Canceled,
+    Other,
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
@@ -37,9 +41,11 @@ pub struct LinearIssueView {
     pub title: String,
     /// The issue in Linear.
     pub url: String,
-    pub column: LinearColumn,
+    /// Its column's key (`LinearColumnView::key`).
+    pub column: String,
     /// Linear's state: « Todo », « In Progress ».
     pub state_label: String,
+    pub state_kind: LinearStateKind,
     /// The workspace it goes to; `None`: to choose (`choices`).
     pub workspace_id: Option<i64>,
     pub workspace_name: Option<String>,
@@ -50,22 +56,27 @@ pub struct LinearIssueView {
     /// The session linked to the issue.
     pub session_id: Option<String>,
     pub session_state: Option<SessionState>,
-    /// The badge: « En cours », « Session attendue », « PR #12 », « In Review ». `None` in
-    /// « À lancer ».
+    /// The badge: « En cours », « Session attendue », « PR #12 »; `None` without a session nor
+    /// a pull request.
     pub status_label: Option<String>,
     pub pull_request_url: Option<String>,
     /// « Produit ».
     pub team_name: String,
     /// Its Linear workspace, when several are read.
     pub organization_name: Option<String>,
+    /// Who it is assigned to.
+    pub assignee_name: Option<String>,
+    pub labels: Vec<String>,
     /// « Urgente », « Haute », « Moyenne », « Basse ».
     pub priority_label: Option<String>,
     pub urgent: bool,
     /// « Pour le 12 décembre », « En retard, 3 décembre ».
     pub due_label: Option<String>,
     pub overdue: bool,
-    /// « Lancer avec Claude » is offered.
+    /// Open and without a session: « Lancer avec Claude » is offered.
     pub can_launch: bool,
+    /// The columns its team has (their keys): where it can be dropped, in its team's order.
+    pub columns: Vec<String>,
 }
 
 /// The page's order.
@@ -90,6 +101,8 @@ pub struct LinearShown {
     pub organizations: Vec<String>,
     pub teams: Vec<String>,
     pub projects: Vec<String>,
+    pub labels: Vec<String>,
+    pub assignees: Vec<String>,
     pub sort: LinearSort,
 }
 
@@ -99,6 +112,9 @@ pub enum LinearFacetKind {
     Organization,
     Team,
     Project,
+    Label,
+    /// « Moi », « Sans assignation », the members.
+    Assignee,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -110,7 +126,6 @@ pub struct LinearFacetOption {
     pub detail: Option<String>,
     /// Its Linear workspace, when several are read: a title over its options.
     pub section: Option<String>,
-    pub count: u32,
     pub selected: bool,
 }
 
@@ -126,34 +141,40 @@ pub struct LinearFacet {
     pub options: Vec<LinearFacetOption>,
 }
 
+/// A column: a state of the teams' workflows (the states of one name merged).
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct LinearColumnView {
-    pub column: LinearColumn,
-    /// « À lancer », « Avec Claude », « En review ».
+    /// For `load_more_linear` and `move_linear_issue`.
+    pub key: String,
+    /// « Todo », « In Progress », as the teams named it.
     pub title: String,
-    /// « Aucune issue à lancer. »
+    pub kind: LinearStateKind,
+    /// « Aucune issue. », « Lecture… »
     pub empty_label: String,
     pub issues: Vec<LinearIssueView>,
+    /// Linear has more: its next page comes with `load_more_linear`.
+    pub more: bool,
+    /// A page is being read.
+    pub loading: bool,
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct LinearBoardView {
     /// A key is saved (or the keychain is still being read).
     pub connected: bool,
-    /// « Issues au label « claude », lues il y a 2 min. »
+    /// « Issues lues il y a 2 min. »
     pub subtitle: String,
     /// The last reading failed: the issues shown are the previous reading's.
     pub error: Option<String>,
     pub syncing: bool,
-    /// Always three: « À lancer », « Avec Claude », « En review ».
+    /// A column per state, in the workflow's order.
     pub columns: Vec<LinearColumnView>,
-    /// For the sidebar: whatever the filters.
+    /// For the sidebar, whatever the filters: the issues assigned to the user, still to do,
+    /// that no session took.
     pub to_launch_count: u32,
     /// The filters worth showing, Linear workspaces first.
     pub facets: Vec<LinearFacet>,
     pub sorts: Vec<LinearSortOption>,
-    /// « 3 issues masquées », by the filters.
-    pub hidden_label: Option<String>,
     /// Without a key: « Aucune clé Linear enregistrée. » and where to save one.
     pub empty_title: String,
     pub empty_message: String,
@@ -238,8 +259,9 @@ pub struct LinearWorkspaceSettings {
 
 #[uniffi::export]
 impl MiradorCore {
-    /// The Linear page, from the last readings, filtered and in order. No network: call it with
-    /// the rest of the state, and at each change of filter.
+    /// The Linear page, from the pages read, in order. No network: call it with the rest of the
+    /// state, and at each change of filter (the pages are then read again in the background,
+    /// and the listener told).
     pub fn linear_board(&self, shown: LinearShown) -> Result<LinearBoardView, CoreError> {
         let board = self
             .linear()
@@ -277,6 +299,19 @@ impl MiradorCore {
     /// « Actualiser »: Linear is read again in the background; the listener is told.
     pub fn refresh_linear(&self) {
         self.linear().request_refresh();
+    }
+
+    /// The end of a column was reached: its next page is read in the background; the listener
+    /// is told.
+    pub fn load_more_linear(&self, column: String) {
+        self.linear().load_more(&column);
+    }
+
+    /// An issue dropped in another column (`LinearColumnView::key`): it moves at once, then
+    /// Linear is told; back where it was if Linear refuses (the error says so). Waits for
+    /// Linear: call it off the main thread.
+    pub fn move_linear_issue(&self, issue_id: String, column: String) -> Result<(), CoreError> {
+        self.linear().move_issue(&issue_id, &column).map_err(failed)
     }
 
     /// The main window opened or closed: Linear is read every 60 s, or every 5 min.
@@ -381,11 +416,15 @@ impl MiradorCore {
     }
 }
 
-fn column(column: Column) -> LinearColumn {
-    match column {
-        Column::ToLaunch => LinearColumn::ToLaunch,
-        Column::WithClaude => LinearColumn::WithClaude,
-        Column::InReview => LinearColumn::InReview,
+fn state_kind(kind: &str) -> LinearStateKind {
+    match kind {
+        "triage" => LinearStateKind::Triage,
+        "backlog" => LinearStateKind::Backlog,
+        "unstarted" => LinearStateKind::Unstarted,
+        "started" => LinearStateKind::Started,
+        "completed" => LinearStateKind::Completed,
+        "canceled" => LinearStateKind::Canceled,
+        _ => LinearStateKind::Other,
     }
 }
 
@@ -395,6 +434,8 @@ fn shown_of(shown: LinearShown) -> Shown {
             organizations: shown.organizations,
             teams: shown.teams,
             projects: shown.projects,
+            labels: shown.labels,
+            assignees: shown.assignees,
         },
         sort: match shown.sort {
             LinearSort::Updated => Sort::Updated,
@@ -423,6 +464,8 @@ fn facet_view(facet: Facet) -> LinearFacet {
             FacetKind::Organization => LinearFacetKind::Organization,
             FacetKind::Team => LinearFacetKind::Team,
             FacetKind::Project => LinearFacetKind::Project,
+            FacetKind::Label => LinearFacetKind::Label,
+            FacetKind::Assignee => LinearFacetKind::Assignee,
         },
         title: facet.title,
         label: facet.label,
@@ -435,7 +478,6 @@ fn facet_view(facet: Facet) -> LinearFacet {
                 title: o.title,
                 detail: o.detail,
                 section: o.section,
-                count: o.count as u32,
                 selected: o.selected,
             })
             .collect(),
@@ -467,8 +509,9 @@ fn issue_view(card: Card, workspaces: &[Workspace]) -> LinearIssueView {
         identifier: card.identifier,
         title: card.title,
         url: card.url,
-        column: column(card.column),
+        column: card.column,
         state_label: card.state_label,
+        state_kind: state_kind(&card.state_kind),
         workspace_id: card.workspace_id,
         workspace_name: card.workspace_name,
         route_label: card.route_label,
@@ -478,11 +521,14 @@ fn issue_view(card: Card, workspaces: &[Workspace]) -> LinearIssueView {
         pull_request_url: card.pull_request_url,
         team_name: card.team_name,
         organization_name: card.organization_name,
+        assignee_name: card.assignee_name,
+        labels: card.labels,
         priority_label: card.priority_label,
         urgent: card.urgent,
         due_label: card.due_label,
         overdue: card.overdue,
         can_launch: card.can_launch,
+        columns: card.columns,
     }
 }
 
@@ -495,12 +541,12 @@ fn board_view(board: Board, workspaces: &[Workspace]) -> LinearBoardView {
         to_launch_count: board.to_launch as u32,
         facets: board.facets.into_iter().map(facet_view).collect(),
         sorts: Sort::ALL.into_iter().map(sort_view).collect(),
-        hidden_label: board.hidden_label,
         columns: board
             .columns
             .into_iter()
             .map(|c| LinearColumnView {
-                column: column(c.column),
+                kind: state_kind(&c.kind),
+                key: c.key,
                 title: c.title,
                 empty_label: c.empty_label,
                 issues: c
@@ -508,6 +554,8 @@ fn board_view(board: Board, workspaces: &[Workspace]) -> LinearBoardView {
                     .into_iter()
                     .map(|card| issue_view(card, workspaces))
                     .collect(),
+                more: c.more,
+                loading: c.loading,
             })
             .collect(),
         empty_title: mirador_core::i18n::translate(board::NO_KEY),
@@ -595,8 +643,9 @@ mod tests {
             identifier: "ELO-142".into(),
             title: "Ajouter le scope studio".into(),
             url: "https://linear.app/a/issue/ELO-142".into(),
-            column: Column::WithClaude,
+            column: "started:in progress".into(),
             state_label: "In Progress".into(),
+            state_kind: "started".into(),
             workspace_id: None,
             workspace_name: None,
             route_label: board::NO_WORKSPACE.into(),
@@ -607,11 +656,14 @@ mod tests {
             pull_request_url: None,
             team_name: "Elouan".into(),
             organization_name: Some("Atelier Nord".into()),
+            assignee_name: Some("Elouan".into()),
+            labels: vec!["claude".into()],
             priority_label: Some("Urgente".into()),
             urgent: true,
             due_label: None,
             overdue: false,
             can_launch: false,
+            columns: vec!["unstarted:todo".into(), "started:in progress".into()],
         }
     }
 
@@ -619,28 +671,34 @@ mod tests {
     fn cards_cross_the_bridge() {
         let workspaces = vec![workspace(1, "Portail"), workspace(2, "Bornes")];
         let view = issue_view(card(), &workspaces);
-        assert_eq!(view.column, LinearColumn::WithClaude);
+        assert_eq!(view.column, "started:in progress");
+        assert_eq!(view.state_kind, LinearStateKind::Started);
+        assert_eq!(view.columns.len(), 2);
         assert_eq!(view.session_state, Some(SessionState::Waiting));
         assert_eq!(view.choices.len(), 1, "unknown workspaces are left out");
         assert_eq!(view.choices[0].name, "Bornes");
 
         let board = Board {
             connected: true,
-            subtitle: "Issues au label « claude », lues à l'instant.".into(),
+            subtitle: "Issues lues à l'instant.".into(),
             error: None,
             syncing: false,
             columns: vec![ColumnView {
-                column: Column::WithClaude,
-                title: "Avec Claude".into(),
-                empty_label: "Aucune issue avec Claude.".into(),
+                key: "started:in progress".into(),
+                title: "In Progress".into(),
+                kind: "started".into(),
+                empty_label: "Aucune issue.".into(),
                 cards: vec![card()],
+                more: true,
+                loading: false,
             }],
             to_launch: 0,
             facets: vec![],
-            hidden_label: None,
         };
         let view = board_view(board, &workspaces);
         assert_eq!(view.columns[0].issues[0].identifier, "ELO-142");
+        assert_eq!(view.columns[0].kind, LinearStateKind::Started);
+        assert!(view.columns[0].more);
         assert_eq!(view.empty_title, "Aucune clé Linear enregistrée.");
         assert_eq!(view.sorts[0].title, "Dernière modification");
     }
@@ -655,7 +713,7 @@ mod tests {
         let view = settings_view(linear::choices::settings(route, Some(&w), &[]));
         assert_eq!((view.workspace_id, view.team.as_str()), (1, ""));
         assert_eq!(view.link_label, "JAL (mirador.json)");
-        assert_eq!(view.label_placeholder, "claude");
+        assert_eq!(view.label_placeholder, "Aucun");
         assert!(!view.linked && view.links.is_empty());
     }
 

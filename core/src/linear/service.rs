@@ -1,26 +1,31 @@
-//! The Linear side of the core: the last issues read, the polling, the keys (one per Linear
-//! workspace), « Lancer avec Claude ».
+//! The Linear side of the core: the pages read, the polling, the keys (one per Linear
+//! workspace), moving an issue, « Lancer avec Claude ».
 //!
-//! Polling (cahier des charges, « Lecture »): every 60 s while the main window is open, every
-//! 5 min otherwise; the interface says which ([`LinearService::set_window_open`]). No webhook:
-//! it would need a public address. A failed reading keeps the issues of the last one and
-//! shows a short sentence.
+//! Reading (cahier des charges, « Lecture »): the first page of each column as soon as the board
+//! asks, the next one when the user reaches its end; then, every 60 s while the main window is
+//! open (every 5 min otherwise), only the issues changed since: they move from column to column,
+//! and an archived one leaves. The interface says when the window opens
+//! ([`LinearService::set_window_open`]). No webhook: it would need a public address. A failed
+//! reading keeps what was read and shows a short sentence.
 //!
 //! The keys are read from the keychain once, by the polling thread (never on the interface's
 //! thread: the system may ask the user first), then kept in memory.
 
-use super::api::{ApiError, Catalog, Client, Transport, Viewer};
-use super::board::{self, Board, Card, Shown, SyncInfo};
+use super::api::{self, ApiError, Catalog, Client, Transport, WorkflowState};
+use super::board::{self, Board, Card, Loaded, Shown, SyncInfo};
 use super::choices::{self, LinkSettings};
-use super::filter::Source;
+use super::columns;
+use super::filter::{self, Source};
 use super::keys::{self, SavedKey};
 use super::routing::{self, Target};
 use super::secret::{self, SecretStore};
-use super::{Issue, Link, Organization, Route, launch_prompt};
+use super::{Issue, IssueState, Link, Organization, Route, launch_prompt};
 use crate::model::{Session, Workspace, WorkspaceStatus};
 use crate::server::ServerHandle;
 use crate::store::{Store, StoreError};
 use crate::util::now_ms;
+use serde_json::Value;
+use std::collections::HashMap;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -28,10 +33,13 @@ use std::time::Duration;
 pub const ACTIVE_INTERVAL_MS: i64 = 60_000;
 /// Between two readings otherwise.
 pub const IDLE_INTERVAL_MS: i64 = 5 * 60_000;
-/// Between two readings of the teams and projects: they seldom change.
+/// Between two readings of the teams, their workflows, the projects: they seldom change.
 const CATALOG_INTERVAL_MS: i64 = 60 * 60_000;
 /// Issues read one by one for the embedded Linear tab, kept for « Lancer avec Claude ».
 const MAX_EXTRA_ISSUES: usize = 20;
+/// The changes are asked from a little before the last reading: the Mac's clock and Linear's
+/// may differ, and an issue read twice is placed the same.
+const CHANGES_MARGIN_MS: i64 = 2 * 60_000;
 
 /// The store, under whatever lock guards it, and the interface's change notice. The server
 /// provides it; tests use a plain store.
@@ -76,44 +84,11 @@ fn opens(organization: Option<&Organization>, url_key: &str) -> bool {
     organization.is_none_or(|o| o.url_key.eq_ignore_ascii_case(url_key))
 }
 
-/// Puts a reading away, unless its key was removed or replaced meanwhile. True when Linear told
-/// something to keep with the key.
-fn take_reading(state: &mut State, reading: Reading, now: i64) -> bool {
-    let Some(connection) = state
-        .connections
-        .iter_mut()
-        .flatten()
-        .find(|c| c.saved.key == reading.key)
-    else {
-        return false;
-    };
-    let mut learned = false;
-    if let Some(viewer) = reading.viewer {
-        connection.checked = true;
-        let (organization, name) = (Some(viewer.organization), Some(viewer.name));
-        learned = connection.saved.organization != organization || connection.saved.viewer != name;
-        connection.saved.organization = organization;
-        connection.saved.viewer = name;
-    }
-    if let Some(catalog) = reading.catalog {
-        connection.catalog = catalog;
-        connection.catalog_at = Some(now);
-    }
-    match reading.issues {
-        Ok(mut issues) => {
-            for issue in &mut issues {
-                issue.organization = connection.saved.organization.clone();
-            }
-            connection.issues = issues;
-            connection.fetched_at = Some(now);
-            connection.error = None;
-        }
-        Err(error) => {
-            eprintln!("mirador: linear: {error:?}");
-            connection.error = Some(error);
-        }
-    }
-    learned
+/// Linear's date format, from a time in milliseconds.
+fn iso(at_ms: i64) -> String {
+    chrono::DateTime::from_timestamp_millis(at_ms)
+        .unwrap_or_default()
+        .to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
 }
 
 /// Whether a key is saved, as far as the core knows.
@@ -143,15 +118,34 @@ struct BoardInputs {
     sessions: Vec<Session>,
 }
 
+/// A column's issues read in one Linear workspace.
+#[derive(Debug, Default)]
+struct Page {
+    issues: Vec<Issue>,
+    /// The next page's cursor; `None`: Linear has no more.
+    cursor: Option<String>,
+    /// The reading it comes from ([`State::generation`]); `None`: never read.
+    read_in: Option<u64>,
+    /// « Voir plus »: the next page is wanted.
+    wanted: bool,
+}
+
 /// A key and what was read with it: one Linear workspace.
 struct Connection {
     saved: SavedKey,
     /// Linear said whose key it is since Mirador started (a workspace can be renamed).
     checked: bool,
-    issues: Vec<Issue>,
+    /// The key's owner: « Moi » among the assignees.
+    viewer_id: Option<String>,
     catalog: Catalog,
     catalog_at: Option<i64>,
-    /// Last successful reading of the issues.
+    /// By column ([`columns::key`]).
+    pages: HashMap<String, Page>,
+    /// When the pages or the changes were last read: the next changes are asked from there.
+    since: Option<i64>,
+    /// The issues assigned to the key's owner and still to do.
+    mine: Vec<String>,
+    /// Last successful reading.
     fetched_at: Option<i64>,
     /// Last failure; worded when shown, in the language of the moment.
     error: Option<ApiError>,
@@ -162,9 +156,12 @@ impl Connection {
         Self {
             saved,
             checked: false,
-            issues: Vec::new(),
+            viewer_id: None,
             catalog: Catalog::default(),
             catalog_at: None,
+            pages: HashMap::new(),
+            since: None,
+            mine: Vec::new(),
             fetched_at: None,
             error: None,
         }
@@ -184,6 +181,53 @@ impl Connection {
             _ => tr!("Workspace Linear").to_string(),
         }
     }
+
+    fn source(&self) -> Option<Source> {
+        Some(Source {
+            organization: self.saved.organization.clone()?,
+            catalog: self.catalog.clone(),
+        })
+    }
+
+    fn issues(&self) -> impl Iterator<Item = &Issue> {
+        self.pages.values().flat_map(|p| p.issues.iter())
+    }
+
+    /// Puts an issue in the column of its state, out of any other: the most recently changed
+    /// version wins. `keep: false` only takes it out (archived, or no longer kept by the
+    /// filters).
+    fn place(&mut self, mut issue: Issue, keep: bool) {
+        let mut newer_known = false;
+        for page in self.pages.values_mut() {
+            page.issues.retain(|known| {
+                if known.id != issue.id {
+                    true
+                } else if known.updated_at > issue.updated_at {
+                    newer_known = true;
+                    true
+                } else {
+                    false
+                }
+            });
+        }
+        if newer_known || !keep || issue.archived {
+            return;
+        }
+        issue.organization = self.saved.organization.clone();
+        if let Some(page) = self.pages.get_mut(&columns::key_of(&issue.state)) {
+            page.issues.push(issue);
+        }
+    }
+
+    /// Its team's states, as read with the teams.
+    fn team_states(&self, team_id: &str) -> Vec<WorkflowState> {
+        self.catalog
+            .states
+            .iter()
+            .filter(|s| s.team_id == team_id)
+            .cloned()
+            .collect()
+    }
 }
 
 /// A Linear workspace in « Réglages › Clés API ».
@@ -199,12 +243,22 @@ pub struct ConnectionView {
     pub error: Option<String>,
 }
 
+/// A page to ask Linear for.
+struct Job {
+    column: String,
+    filter: Value,
+    first: u32,
+    after: Option<String>,
+}
+
 /// What one reading of a Linear workspace brought.
+#[derive(Default)]
 struct Reading {
-    key: String,
-    viewer: Option<Viewer>,
-    catalog: Option<Catalog>,
-    issues: Result<Vec<Issue>, ApiError>,
+    pages: Vec<(Job, Vec<Issue>, Option<String>)>,
+    /// The changes, and whether they were all read.
+    changes: Option<(Vec<Issue>, bool)>,
+    mine: Option<Vec<String>>,
+    error: Option<ApiError>,
 }
 
 #[derive(Default)]
@@ -213,11 +267,17 @@ struct State {
     connections: Option<Vec<Connection>>,
     /// Read one by one (embedded Linear), most recent last.
     extra: Vec<Issue>,
+    /// What the board shows: the pages are read for it.
+    shown: Shown,
+    /// Counts the times the pages had to be read again (other filters, « Actualiser »).
+    generation: u64,
     attempted_at: Option<i64>,
     /// The keychain's last failure.
     keychain_error: Option<String>,
     window_open: bool,
     refresh_requested: bool,
+    /// A page is to be read now: new filters, « Voir plus ».
+    pages_pending: bool,
     syncing: bool,
     polling: bool,
 }
@@ -225,6 +285,21 @@ struct State {
 impl State {
     fn connections(&self) -> &[Connection] {
         self.connections.as_deref().unwrap_or_default()
+    }
+
+    fn connections_mut(&mut self) -> impl Iterator<Item = &mut Connection> {
+        self.connections.iter_mut().flatten()
+    }
+
+    fn connection_mut(&mut self, key: &str) -> Option<&mut Connection> {
+        self.connections_mut().find(|c| c.saved.key == key)
+    }
+
+    fn sources(&self) -> Vec<Source> {
+        self.connections()
+            .iter()
+            .filter_map(Connection::source)
+            .collect()
     }
 
     /// One sentence for the page: the workspace is named when several are read and they do not
@@ -247,6 +322,19 @@ impl State {
             .map(|(c, e)| tr!("{0} : {1}", c.name(), e))
             .collect();
         Some(sentences.join(" "))
+    }
+
+    /// An issue read, by id or identifier (« ELO-142 », case ignored); in the Linear workspace
+    /// of `url_key` when it is given.
+    fn issue(&self, id: &str, url_key: Option<&str>) -> Option<&Issue> {
+        self.connections()
+            .iter()
+            .flat_map(Connection::issues)
+            .chain(self.extra.iter().rev())
+            .find(|i| {
+                (i.id == id || i.identifier.eq_ignore_ascii_case(id))
+                    && url_key.is_none_or(|key| opens(i.organization.as_ref(), key))
+            })
     }
 }
 
@@ -296,7 +384,8 @@ impl LinearService {
         }
     }
 
-    /// Starts reading Linear in the background (once): right away, then at the interval.
+    /// Starts reading Linear in the background (once): right away, then at the interval, and
+    /// a page as soon as one is wanted.
     pub fn start_polling(self: &Arc<Self>) {
         {
             let mut state = self.lock();
@@ -317,7 +406,7 @@ impl LinearService {
 
     fn poll_forever(&self) {
         loop {
-            {
+            let full = {
                 let mut state = self.lock();
                 loop {
                     let now = now_ms();
@@ -329,7 +418,12 @@ impl LinearService {
                     let due = state.attempted_at.map_or(0, |at| at + interval);
                     if state.refresh_requested || now >= due {
                         state.refresh_requested = false;
-                        break;
+                        state.pages_pending = false;
+                        break true;
+                    }
+                    if state.pages_pending {
+                        state.pages_pending = false;
+                        break false;
                     }
                     let wait = Duration::from_millis((due - now) as u64);
                     state = self
@@ -338,8 +432,8 @@ impl LinearService {
                         .map(|(guard, _)| guard)
                         .unwrap_or_else(|poisoned| poisoned.into_inner().0);
                 }
-            }
-            let _ = self.sync(now_ms());
+            };
+            let _ = self.read_linear(now_ms(), full);
         }
     }
 
@@ -349,10 +443,59 @@ impl LinearService {
         self.wake.notify_all();
     }
 
-    /// « Actualiser »: the polling thread reads Linear now.
+    /// « Actualiser »: the polling thread reads Linear again now, every column from its start
+    /// (as far as it was read), the teams and their workflows too.
     pub fn request_refresh(&self) {
-        self.lock().refresh_requested = true;
+        {
+            let mut state = self.lock();
+            state.refresh_requested = true;
+            state.generation += 1;
+            for connection in state.connections_mut() {
+                connection.catalog_at = None;
+            }
+        }
         self.wake.notify_all();
+    }
+
+    /// Other filters, another order: the pages are read again for them, at once. What they
+    /// showed goes: those were other issues.
+    fn show(&self, shown: &Shown) {
+        {
+            let mut state = self.lock();
+            if state.shown == *shown {
+                return;
+            }
+            state.shown = shown.clone();
+            state.generation += 1;
+            state.pages_pending = true;
+            for connection in state.connections_mut() {
+                connection.pages.clear();
+            }
+        }
+        self.wake.notify_all();
+    }
+
+    /// « Voir plus » at the end of a column ([`columns::key`]): its next page, in every Linear
+    /// workspace that has more.
+    pub fn load_more(&self, column: &str) {
+        {
+            let mut state = self.lock();
+            let mut wanted = false;
+            for connection in state.connections_mut() {
+                if let Some(page) = connection.pages.get_mut(column)
+                    && page.cursor.is_some()
+                {
+                    page.wanted = true;
+                    wanted = true;
+                }
+            }
+            if !wanted {
+                return;
+            }
+            state.pages_pending = true;
+        }
+        self.wake.notify_all();
+        self.store.notify();
     }
 
     /// The keys, read from the keychain the first time.
@@ -389,9 +532,19 @@ impl LinearService {
         }
     }
 
-    /// Reads every Linear workspace once. Blocks on the network: never on the interface's
-    /// thread. One that fails keeps its last issues and does not stop the others.
+    /// A full reading of every Linear workspace: the pages wanted, the changes since the last
+    /// reading, the issues to do. Blocks on the network: never on the interface's thread. One
+    /// that fails keeps what it read and does not stop the others.
     pub fn sync(&self, now: i64) -> Result<(), String> {
+        self.read_linear(now, true)
+    }
+
+    /// Only the pages wanted (new filters, « Voir plus »).
+    pub fn read_pages(&self, now: i64) -> Result<(), String> {
+        self.read_linear(now, false)
+    }
+
+    fn read_linear(&self, now: i64, full: bool) -> Result<(), String> {
         let keys = match self.keys() {
             Ok(keys) => keys,
             Err(error) => {
@@ -404,8 +557,7 @@ impl LinearService {
                 return Err(error);
             }
         };
-        // Per key: whether Linear still has to say whose it is, and to list its teams.
-        let wanted: Vec<(String, bool, bool)> = {
+        {
             let mut state = self.lock();
             state.keychain_error = None;
             if keys.is_empty() {
@@ -416,53 +568,22 @@ impl LinearService {
                 return Ok(());
             }
             state.syncing = true;
-            state
-                .connections()
-                .iter()
-                .map(|c| {
-                    let stale = c
-                        .catalog_at
-                        .is_none_or(|at| now - at >= CATALOG_INTERVAL_MS);
-                    (c.saved.key.clone(), !c.checked, stale)
-                })
-                .collect()
-        };
+        }
         self.store.notify();
 
-        let labels = self.labels();
-        let readings: Vec<Reading> = wanted
-            .into_iter()
-            .map(|(key, check, stale)| {
-                let client = self.client(&key);
-                let viewer = check.then(|| client.viewer().ok()).flatten();
-                let issues = client.issues(&labels);
-                // Its teams and projects only once the issues came: a refused key or a cut
-                // network is not asked twice. A failure here is not worth a sentence.
-                let catalog = (stale && issues.is_ok())
-                    .then(|| client.catalog())
-                    .and_then(|read| {
-                        read.inspect_err(|e| eprintln!("mirador: linear: catalog: {e:?}"))
-                            .ok()
-                    });
-                Reading {
-                    viewer,
-                    catalog,
-                    issues,
-                    key,
-                }
-            })
-            .collect();
+        let mut learned = false;
+        for saved in &keys {
+            learned |= self.read_workspace(&saved.key, now, full);
+            self.store.notify();
+        }
 
-        let learned = {
+        {
             let mut state = self.lock();
             state.syncing = false;
-            state.attempted_at = Some(now);
-            let mut learned = false;
-            for reading in readings {
-                learned |= take_reading(&mut state, reading, now);
+            if full {
+                state.attempted_at = Some(now);
             }
-            learned
-        };
+        }
         if learned {
             self.save_learned_names();
         }
@@ -471,6 +592,183 @@ impl LinearService {
             Some(error) => Err(error),
             None => Ok(()),
         }
+    }
+
+    /// Reads one Linear workspace: whose key it is (once), its teams (once an hour), the pages
+    /// wanted, then on a full reading the changes and the issues to do. True when Linear told
+    /// something to keep with the key.
+    fn read_workspace(&self, key: &str, now: i64, full: bool) -> bool {
+        let (check, catalog_due) = {
+            let mut state = self.lock();
+            let Some(connection) = state.connection_mut(key) else {
+                return false;
+            };
+            let stale = connection
+                .catalog_at
+                .is_none_or(|at| now - at >= CATALOG_INTERVAL_MS);
+            (
+                !connection.checked,
+                connection.catalog_at.is_none() || (full && stale),
+            )
+        };
+        let client = self.client(key);
+        let viewer = check.then(|| client.viewer().ok()).flatten();
+        // The teams before the pages: the columns are their states.
+        let catalog = if catalog_due {
+            match client.catalog() {
+                Ok(catalog) => Some(catalog),
+                Err(error) => {
+                    eprintln!("mirador: linear: catalog: {error:?}");
+                    if let Some(connection) = self.lock().connection_mut(key) {
+                        connection.error = Some(error);
+                    }
+                    return false;
+                }
+            }
+        } else {
+            None
+        };
+
+        let (learned, jobs, generation, sort, since) = {
+            let mut guard = self.lock();
+            let state = &mut *guard;
+            let sources_before = state.sources();
+            let Some(connection) = state.connection_mut(key) else {
+                return false;
+            };
+            let mut learned = false;
+            if let Some(viewer) = viewer {
+                connection.checked = true;
+                connection.viewer_id = Some(viewer.id);
+                let (organization, name) = (Some(viewer.organization), Some(viewer.name));
+                learned = connection.saved.organization != organization
+                    || connection.saved.viewer != name;
+                connection.saved.organization = organization;
+                connection.saved.viewer = name;
+            }
+            if let Some(catalog) = catalog {
+                connection.catalog = catalog;
+                connection.catalog_at = Some(now);
+            }
+            let since = connection.since;
+            let mut sources = sources_before;
+            if let Some(source) = connection.source() {
+                sources.retain(|s| s.organization.id != source.organization.id);
+                sources.push(source);
+            }
+            let filter = filter::effective(&state.shown.filter, &sources);
+            let generation = state.generation;
+            let sort = state.shown.sort.input();
+            let connection = state
+                .connections_mut()
+                .find(|c| c.saved.key == key)
+                .expect("found above");
+            let jobs = plan(connection, &filter, generation);
+            (learned, jobs, generation, sort, since)
+        };
+
+        let mut reading = Reading::default();
+        for job in jobs {
+            match client.issues(&job.filter, &sort, job.first, job.after.as_deref()) {
+                Ok((issues, next)) => reading.pages.push((job, issues, next)),
+                Err(error) => {
+                    reading.error = Some(error);
+                    break;
+                }
+            }
+        }
+        if full && reading.error.is_none() {
+            if let Some(since) = since {
+                match client.changes(&iso(since - CHANGES_MARGIN_MS)) {
+                    Ok(changes) => reading.changes = Some(changes),
+                    Err(error) => reading.error = Some(error),
+                }
+            }
+            if reading.error.is_none() {
+                match client.mine() {
+                    Ok(mine) => reading.mine = Some(mine),
+                    Err(error) => reading.error = Some(error),
+                }
+            }
+        }
+
+        let mut guard = self.lock();
+        let state = &mut *guard;
+        let current = state.generation == generation;
+        let filter = filter::effective(&state.shown.filter, &state.sources());
+        let extra = &mut state.extra;
+        let Some(connection) = state
+            .connections
+            .iter_mut()
+            .flatten()
+            .find(|c| c.saved.key == key)
+        else {
+            return learned;
+        };
+        let read_something = !reading.pages.is_empty() || reading.changes.is_some();
+        // Pages read for other filters are dropped: the new ones are on their way.
+        if current {
+            for (job, issues, next) in reading.pages {
+                let page = connection.pages.entry(job.column).or_default();
+                if job.after.is_none() {
+                    page.issues.clear();
+                }
+                page.cursor = next;
+                page.read_in = Some(generation);
+                page.wanted = false;
+                for issue in issues {
+                    connection.place(issue, true);
+                }
+            }
+        }
+        if let Some((changes, complete)) = reading.changes {
+            let viewer = connection.viewer_id.clone();
+            for issue in changes {
+                let kept = filter::matches(
+                    &Issue {
+                        organization: connection.saved.organization.clone(),
+                        ..issue.clone()
+                    },
+                    &filter,
+                    viewer.as_deref(),
+                );
+                if let Some(known) = extra.iter_mut().find(|i| i.id == issue.id) {
+                    *known = Issue {
+                        organization: known.organization.clone(),
+                        ..issue.clone()
+                    };
+                }
+                connection.place(issue, kept);
+            }
+            if !complete {
+                // Too much changed: every column from its start.
+                for page in connection.pages.values_mut() {
+                    page.read_in = None;
+                }
+                state.pages_pending = true;
+            }
+        }
+        let connection = state
+            .connections_mut()
+            .find(|c| c.saved.key == key)
+            .expect("found above");
+        if let Some(mine) = reading.mine {
+            connection.mine = mine;
+        }
+        if read_something && reading.error.is_none() {
+            connection.since = Some(now);
+        }
+        match reading.error {
+            Some(error) => {
+                eprintln!("mirador: linear: {error:?}");
+                connection.error = Some(error);
+            }
+            None => {
+                connection.error = None;
+                connection.fetched_at = Some(now);
+            }
+        }
+        learned
     }
 
     /// Linear said which workspace a key opens, or its new name: kept with the key. Not being
@@ -495,12 +793,6 @@ impl LinearService {
         if let Err(error) = self.write_keys(&keys) {
             eprintln!("mirador: linear: {error}");
         }
-    }
-
-    /// The labels to ask for: « claude » and each workspace's own.
-    fn labels(&self) -> Vec<String> {
-        let (workspaces, routes) = self.registry().unwrap_or_default();
-        routing::labels(&routing::targets(&workspaces, &routes))
     }
 
     /// The workspaces not set aside (most recently opened first) and their Linear settings.
@@ -578,38 +870,63 @@ impl LinearService {
 
     /// The Linear workspaces read, with their teams and projects.
     fn sources(&self) -> Vec<Source> {
-        self.lock()
-            .connections()
-            .iter()
-            .filter_map(|c| {
-                Some(Source {
-                    organization: c.saved.organization.clone()?,
-                    catalog: c.catalog.clone(),
-                })
-            })
-            .collect()
+        self.lock().sources()
     }
 
-    /// The board, from the last readings and the registry. No network.
+    /// The board, from the pages read and the registry. No network: `shown` other than last
+    /// time has its pages read in the background, and the board says so.
     pub fn board(&self, shown: &Shown, now: i64) -> Result<Board, String> {
-        let issues: Vec<Issue> = self
-            .lock()
-            .connections()
-            .iter()
-            .flat_map(|c| c.issues.iter().cloned())
-            .collect();
+        self.show(shown);
         let sync = self.sync_info();
-        let sources = self.sources();
         let inputs = self.board_inputs()?;
         let targets = routing::targets(&inputs.workspaces, &inputs.routes);
+        let (sources, loaded, mine) = {
+            let state = self.lock();
+            let sources = state.sources();
+            let filter = filter::effective(&state.shown.filter, &sources);
+            let loaded: Vec<Loaded> =
+                columns::columns(&sources, |o, t| filter::keeps_team(&filter, o, t))
+                    .into_iter()
+                    .map(|column| {
+                        let mut issues = Vec::new();
+                        let (mut more, mut loading) = (false, false);
+                        for connection in state.connections() {
+                            if column.state_ids(connection.id()).is_empty() {
+                                continue;
+                            }
+                            let page = connection.pages.get(&column.key);
+                            if let Some(page) = page {
+                                issues.extend(page.issues.iter().cloned());
+                                more |= page.cursor.is_some();
+                            }
+                            let unread = page
+                                .is_none_or(|p| p.read_in != Some(state.generation) || p.wanted);
+                            loading |= unread && connection.error.is_none();
+                        }
+                        Loaded {
+                            column,
+                            issues,
+                            more,
+                            loading,
+                        }
+                    })
+                    .collect();
+            let mine: Vec<String> = state
+                .connections()
+                .iter()
+                .flat_map(|c| c.mine.iter().cloned())
+                .collect();
+            (sources, loaded, mine)
+        };
         Ok(board::build(
             &board::Input {
-                issues: &issues,
+                columns: &loaded,
                 sources: &sources,
                 targets: &targets,
                 links: &inputs.links,
                 sessions: &inputs.sessions,
                 sync: &sync,
+                mine: &mine,
             },
             shown,
             now,
@@ -639,17 +956,20 @@ impl LinearService {
     /// An issue already read, by id or identifier (« ELO-142 », case ignored); in the Linear
     /// workspace of `url_key` when it is given.
     fn known_issue(&self, id: &str, url_key: Option<&str>) -> Option<Issue> {
-        let state = self.lock();
-        state
+        self.lock().issue(id, url_key).cloned()
+    }
+
+    /// The states of an issue's Linear workspace, as read with its teams.
+    fn states_of(&self, issue: &Issue) -> Vec<WorkflowState> {
+        self.lock()
             .connections()
             .iter()
-            .flat_map(|c| c.issues.iter())
-            .chain(state.extra.iter().rev())
-            .find(|i| {
-                (i.id == id || i.identifier.eq_ignore_ascii_case(id))
-                    && url_key.is_none_or(|key| opens(i.organization.as_ref(), key))
+            .find(|c| {
+                c.saved.organization.is_some()
+                    && id_of(&c.saved.organization) == id_of(&issue.organization)
             })
-            .cloned()
+            .map(|c| c.catalog.states.clone())
+            .unwrap_or_default()
     }
 
     /// The card of one issue (embedded Linear: the issue open in the web view), read from
@@ -677,6 +997,7 @@ impl LinearService {
             &targets,
             link,
             &inputs.sessions,
+            &self.states_of(&issue),
             now,
         )))
     }
@@ -745,11 +1066,16 @@ impl LinearService {
                     // Another account may not see the same issues; they show until then.
                     connection.saved = saved;
                     connection.checked = true;
+                    connection.viewer_id = Some(viewer.id);
                     connection.catalog_at = None;
                     connection.error = None;
+                    for page in connection.pages.values_mut() {
+                        page.read_in = None;
+                    }
                 }
                 None => connections.push(Connection {
                     checked: true,
+                    viewer_id: Some(viewer.id),
                     ..Connection::new(saved)
                 }),
             }
@@ -785,6 +1111,78 @@ impl LinearService {
         }
         self.store.notify();
         Ok(())
+    }
+
+    /// Gives an issue another state where it was read: it changes column at once.
+    fn set_state(&self, issue_id: &str, state: &IssueState) {
+        let mut guard = self.lock();
+        let all = &mut *guard;
+        for connection in all.connections.iter_mut().flatten() {
+            let found = connection.issues().find(|i| i.id == issue_id).cloned();
+            if let Some(mut issue) = found {
+                issue.state = state.clone();
+                connection.place(issue, true);
+            }
+        }
+        for issue in all.extra.iter_mut().filter(|i| i.id == issue_id) {
+            issue.state = state.clone();
+        }
+    }
+
+    /// An issue dropped in another column ([`columns::key`]): it moves there at once, then
+    /// Linear is told (its team's state of that name); back where it was if Linear refuses.
+    /// Blocks on the network: never on the interface's thread. The error is the sentence to
+    /// show.
+    pub fn move_issue(&self, issue_id: &str, column: &str) -> Result<(), String> {
+        let (issue, key, target) = {
+            let state = self.lock();
+            let issue = state.issue(issue_id, None).cloned().ok_or_else(|| {
+                tr!("Issue introuvable : une nouvelle lecture de Linear peut la ramener.")
+                    .to_string()
+            })?;
+            let connection = state
+                .connections()
+                .iter()
+                .find(|c| id_of(&c.saved.organization) == id_of(&issue.organization))
+                .ok_or_else(|| {
+                    tr!("Aucune clé pour le workspace Linear de cette issue.").to_string()
+                })?;
+            let states = connection.team_states(&issue.team.id);
+            let target = columns::state_for(&states, &issue.team.id, column)
+                .cloned()
+                .ok_or_else(|| {
+                    tr!(
+                        "L'équipe {0} n'a pas cet état : {1} reste en {2}.",
+                        issue.team.name,
+                        issue.identifier,
+                        issue.state.name
+                    )
+                })?;
+            (issue, connection.saved.key.clone(), target)
+        };
+        if target.id == issue.state.id || columns::key_of(&issue.state) == column {
+            return Ok(());
+        }
+        self.set_state(&issue.id, &target.issue_state());
+        self.store.notify();
+        let moved = self.client(&key).move_to(&issue.id, &target);
+        let result = match moved {
+            Ok(state) => {
+                self.set_state(&issue.id, &state);
+                Ok(())
+            }
+            Err(error) => {
+                self.set_state(&issue.id, &issue.state);
+                Err(tr!(
+                    "{0} reste en {1} : {2}",
+                    issue.identifier,
+                    issue.state.name,
+                    error
+                ))
+            }
+        };
+        self.store.notify();
+        result
     }
 
     /// « Lancer avec Claude »: records the launch (the session that starts in this workspace
@@ -824,24 +1222,30 @@ impl LinearService {
             return Err(error);
         }
 
-        // With the key of the issue's own Linear workspace.
-        let moved = self.keys().and_then(|keys| {
-            keys.iter()
-                .find(|k| id_of(&k.organization) == id_of(&issue.organization))
-                .map_or(Ok(None), |saved| {
-                    self.client(&saved.key)
-                        .start(&issue)
-                        .map_err(|e| e.to_string())
-                })
-        });
+        // With the key of the issue's own Linear workspace, and its team's states if read.
+        let found = {
+            let state = self.lock();
+            state
+                .connections()
+                .iter()
+                .find(|c| id_of(&c.saved.organization) == id_of(&issue.organization))
+                .map(|c| (c.saved.key.clone(), c.team_states(&issue.team.id)))
+        };
+        let moved = match &found {
+            Some((key, states)) => self
+                .client(key)
+                .start(&issue, states)
+                .map_err(|e| e.to_string()),
+            None => self.keys().map(|_| None),
+        };
         let message = match moved {
             Ok(Some(state)) => {
-                self.set_cached_state(&issue.id, &state);
+                self.set_state(&issue.id, &state);
                 tr!(
                     "{0} s'ouvre avec la demande pré-remplie. {1} passe en {2}.",
                     editor_label,
                     issue.identifier,
-                    state
+                    state.name
                 )
             }
             Ok(None) => tr!(
@@ -859,21 +1263,6 @@ impl LinearService {
         };
         self.store.notify();
         Ok(message)
-    }
-
-    fn set_cached_state(&self, issue_id: &str, name: &str) {
-        let mut guard = self.lock();
-        let state = &mut *guard;
-        let read = state.connections.iter_mut().flatten();
-        for issue in read
-            .flat_map(|c| c.issues.iter_mut())
-            .chain(state.extra.iter_mut())
-        {
-            if issue.id == issue_id {
-                issue.state.name = name.to_string();
-                issue.state.kind = "started".to_string();
-            }
-        }
     }
 
     /// What a workspace's page shows and edits.
@@ -923,15 +1312,63 @@ impl LinearService {
     }
 }
 
+/// The pages a Linear workspace has to read for the board: each column's first page when it was
+/// not read for these filters, the next one when « Voir plus » asked. A column the filters keep
+/// nothing of is empty without asking. Columns gone (a team filtered out, a state removed) go.
+fn plan(connection: &mut Connection, filter: &filter::Filter, generation: u64) -> Vec<Job> {
+    let Some(source) = connection.source() else {
+        return Vec::new();
+    };
+    let conditions = filter::query(filter, &source);
+    let columns = columns::columns(std::slice::from_ref(&source), |o, t| {
+        filter::keeps_team(filter, o, t)
+    });
+    connection
+        .pages
+        .retain(|key, _| columns.iter().any(|c| &c.key == key));
+    let mut jobs = Vec::new();
+    for column in columns {
+        let page = connection.pages.entry(column.key.clone()).or_default();
+        let Some(conditions) = &conditions else {
+            *page = Page {
+                read_in: Some(generation),
+                ..Page::default()
+            };
+            continue;
+        };
+        let filter = filter::with_states(conditions, &column.state_ids(&source.organization.id));
+        if page.read_in != Some(generation) {
+            // As far as it was read: « Actualiser » keeps the column as long.
+            let read = u32::try_from(page.issues.len()).unwrap_or(u32::MAX);
+            jobs.push(Job {
+                column: column.key,
+                filter,
+                first: read.clamp(api::PAGE_SIZE, api::MAX_PAGE_SIZE),
+                after: None,
+            });
+        } else if page.wanted
+            && let Some(cursor) = &page.cursor
+        {
+            jobs.push(Job {
+                column: column.key,
+                filter,
+                first: api::PAGE_SIZE,
+                after: Some(cursor.clone()),
+            });
+        }
+    }
+    jobs
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::detect::Candidate;
     use crate::linear::api::tests::{
-        AUTH_ERROR, CATALOG, FakeTransport, ISSUE_MOVED, ISSUES_LAST_PAGE, ONE_ISSUE, TEAM_STATES,
+        AUTH_ERROR, CATALOG, FakeTransport, ISSUE_MOVED, ISSUES_LAST_PAGE, ISSUES_PAGE, ONE_ISSUE,
         VIEWER,
     };
-    use crate::linear::board::Column;
+    use crate::linear::filter::{Filter, ME};
     use crate::linear::secret::MemorySecret;
     use std::collections::BTreeSet;
     use std::path::PathBuf;
@@ -988,6 +1425,8 @@ mod tests {
 
     const VIEWER_OTHER: &str = include_str!("fixtures/viewer_other.json");
     const ISSUES_OTHER: &str = include_str!("fixtures/issues_other.json");
+    const CATALOG_OTHER: &str = include_str!("fixtures/catalog_other.json");
+    const NO_ISSUES: &str = r#"{"data": {"issues": {"nodes": [], "pageInfo": {"hasNextPage": false, "endCursor": null}}}}"#;
 
     fn saved_keys(service: &LinearService) -> Vec<String> {
         let item = service.secrets.read().unwrap().unwrap_or_default();
@@ -998,22 +1437,263 @@ mod tests {
             .collect()
     }
 
+    /// The answers of « Atelier Nord » for any key: its teams, `issues` for every column (each
+    /// issue goes to its own), nothing changed, STU-3 to do.
+    fn atelier(transport: &FakeTransport, issues: &str) {
+        transport.reply("MiradorViewer", 200, VIEWER);
+        transport.reply("MiradorCatalog", 200, CATALOG);
+        transport.reply("MiradorIssues", 200, issues);
+        transport.reply("MiradorChanges", 200, NO_ISSUES);
+        transport.reply("MiradorMine", 200, ISSUES_LAST_PAGE);
+    }
+
+    /// From now on, `operation` answers this.
+    fn only(transport: &FakeTransport, operation: &str, status: u16, body: &str) {
+        transport
+            .replies
+            .lock()
+            .unwrap()
+            .retain(|r| r.0 != operation);
+        transport.reply(operation, status, body);
+    }
+
+    fn column<'a>(board: &'a Board, title: &str) -> &'a board::ColumnView {
+        board.columns.iter().find(|c| c.title == title).unwrap()
+    }
+
+    fn identifiers(board: &Board, title: &str) -> Vec<String> {
+        column(board, title)
+            .cards
+            .iter()
+            .map(|c| c.identifier.clone())
+            .collect()
+    }
+
+    fn asked(transport: &FakeTransport, name: &str) -> usize {
+        transport
+            .operations()
+            .iter()
+            .filter(|op| *op == name)
+            .count()
+    }
+
     /// « Atelier Nord » (STU-3, project Portail client) and « Studio Bleu » (STU-3 too, no
     /// project), both read once.
     fn two_workspaces() -> (Arc<LinearService>, Arc<FakeTransport>, Arc<TestStore>, i64) {
         let (service, transport, access, workspace) = setup(None);
         transport.reply_to("lin_api_a", "MiradorViewer", 200, VIEWER);
-        transport.reply_to("lin_api_a", "MiradorIssues", 200, ISSUES_LAST_PAGE);
         transport.reply_to("lin_api_a", "MiradorCatalog", 200, CATALOG);
+        transport.reply_to("lin_api_a", "MiradorIssues", 200, ISSUES_LAST_PAGE);
+        transport.reply_to("lin_api_a", "MiradorMine", 200, NO_ISSUES);
         transport.reply_to("lin_api_b", "MiradorViewer", 200, VIEWER_OTHER);
+        transport.reply_to("lin_api_b", "MiradorCatalog", 200, CATALOG_OTHER);
         transport.reply_to("lin_api_b", "MiradorIssues", 200, ISSUES_OTHER);
+        transport.reply_to("lin_api_b", "MiradorMine", 200, ISSUES_OTHER);
         service.save_key("lin_api_a").unwrap();
         assert_eq!(
             service.save_key("lin_api_b").unwrap(),
             "Connecté à Atelier Nord et Studio Bleu."
         );
+        service.board(&Shown::default(), NOW).unwrap();
         service.sync(NOW).unwrap();
         (service, transport, access, workspace)
+    }
+
+    #[test]
+    fn reads_each_column_then_only_the_changes() {
+        let (service, transport, _, _) = setup(Some("k"));
+        atelier(&transport, ISSUES_LAST_PAGE);
+        service.sync(NOW).unwrap();
+        // The teams first, then a page per column, then the issues to do.
+        let operations = transport.operations();
+        assert_eq!(operations[..2], ["MiradorViewer", "MiradorCatalog"]);
+        assert_eq!(asked(&transport, "MiradorIssues"), 7, "seven columns");
+        assert_eq!(
+            asked(&transport, "MiradorChanges"),
+            0,
+            "nothing read before"
+        );
+        let board = service.board(&Shown::default(), NOW).unwrap();
+        assert_eq!(board.columns.len(), 7);
+        assert_eq!(identifiers(&board, "Todo"), ["STU-3"]);
+        assert_eq!(identifiers(&board, "Done"), Vec::<String>::new());
+        assert!(board.columns.iter().all(|c| !c.loading && !c.more));
+        assert_eq!(board.to_launch, 1);
+        let todo = &column(&board, "Todo").cards[0];
+        assert_eq!(todo.workspace_name.as_deref(), Some("portail"));
+        // Each column asks for its own states, in Linear's order.
+        let calls = transport.calls.lock().unwrap().clone();
+        let todo_call = calls
+            .iter()
+            .find(|(op, c)| {
+                op == "MiradorIssues"
+                    && c["body"]["variables"]["filter"]
+                        .to_string()
+                        .contains("state-stu-todo")
+            })
+            .unwrap();
+        let variables = &todo_call.1["body"]["variables"];
+        assert_eq!(variables["first"], 50);
+        assert_eq!(variables["sort"], filter::Sort::Updated.input());
+
+        // A minute later: the changes since, not the pages.
+        service.sync(NOW + 60_000).unwrap();
+        assert_eq!(asked(&transport, "MiradorIssues"), 7);
+        assert_eq!(asked(&transport, "MiradorChanges"), 1);
+        let calls = transport.calls.lock().unwrap().clone();
+        let changes = calls.iter().find(|(op, _)| op == "MiradorChanges").unwrap();
+        assert_eq!(
+            changes.1["body"]["variables"]["filter"]["updatedAt"]["gt"],
+            iso(NOW - CHANGES_MARGIN_MS)
+        );
+        // Asked once per launch; the teams, once an hour.
+        assert_eq!(asked(&transport, "MiradorViewer"), 1);
+        assert_eq!(asked(&transport, "MiradorCatalog"), 1);
+    }
+
+    #[test]
+    fn changes_move_issues_and_archived_ones_leave() {
+        let (service, transport, _, _) = setup(Some("k"));
+        atelier(&transport, ISSUES_PAGE);
+        service.sync(NOW).unwrap();
+        let board = service.board(&Shown::default(), NOW).unwrap();
+        assert_eq!(identifiers(&board, "Todo"), ["ELO-142"]);
+        assert_eq!(identifiers(&board, "In Review"), ["JAL-12"]);
+
+        // ELO-142 went to In Progress; JAL-12 was archived.
+        let changed = ISSUES_PAGE
+            .replace(
+                r#""updatedAt": "2026-12-10T09:00:00.000Z",
+          "state": {"id": "state-todo", "name": "Todo", "type": "unstarted"}"#,
+                r#""updatedAt": "2026-12-11T09:00:00.000Z",
+          "state": {"id": "state-progress", "name": "In Progress", "type": "started"}"#,
+            )
+            .replace(
+                r#""updatedAt": "2026-12-09T18:00:00.000Z","#,
+                r#""updatedAt": "2026-12-11T18:00:00.000Z", "archivedAt": "2026-12-11T18:00:00.000Z","#,
+            );
+        assert_ne!(changed, ISSUES_PAGE);
+        only(&transport, "MiradorChanges", 200, &changed);
+        service.sync(NOW + 60_000).unwrap();
+        let board = service.board(&Shown::default(), NOW + 60_000).unwrap();
+        assert!(identifiers(&board, "Todo").is_empty());
+        assert_eq!(identifiers(&board, "In Progress"), ["ELO-142", "MIR-7"]);
+        assert!(identifiers(&board, "In Review").is_empty());
+    }
+
+    #[test]
+    fn other_filters_read_the_pages_again_for_them() {
+        let (service, transport, _, _) = setup(Some("k"));
+        atelier(&transport, ISSUES_LAST_PAGE);
+        service.sync(NOW).unwrap();
+        let mine = Shown {
+            filter: Filter {
+                assignees: vec![ME.into()],
+                teams: vec!["team-jal".into()],
+                ..Filter::default()
+            },
+            ..Shown::default()
+        };
+        let board = service.board(&mine, NOW).unwrap();
+        // JAL's five columns, read again: nothing shows meanwhile.
+        assert_eq!(board.columns.len(), 5);
+        assert!(
+            board
+                .columns
+                .iter()
+                .all(|c| c.loading && c.cards.is_empty())
+        );
+        assert_eq!(board.columns[0].empty_label, "Lecture…");
+        only(&transport, "MiradorIssues", 200, NO_ISSUES);
+        service.read_pages(NOW).unwrap();
+        assert_eq!(asked(&transport, "MiradorIssues"), 7 + 5);
+        let calls = transport.calls.lock().unwrap().clone();
+        let last = &calls.last().unwrap().1["body"]["variables"]["filter"];
+        assert_eq!(
+            last["and"][0],
+            serde_json::json!({ "assignee": { "isMe": { "eq": true } } })
+        );
+        let board = service.board(&mine, NOW).unwrap();
+        assert!(
+            board
+                .columns
+                .iter()
+                .all(|c| !c.loading && c.cards.is_empty())
+        );
+        assert_eq!(
+            board.columns[0].empty_label,
+            "Aucune issue avec ces filtres."
+        );
+    }
+
+    #[test]
+    fn see_more_reads_the_next_page_of_a_column() {
+        let (service, transport, _, _) = setup(Some("k"));
+        atelier(&transport, ISSUES_PAGE);
+        service.sync(NOW).unwrap();
+        let board = service.board(&Shown::default(), NOW).unwrap();
+        assert!(column(&board, "Todo").more);
+        let before = asked(&transport, "MiradorIssues");
+        only(&transport, "MiradorIssues", 200, ISSUES_LAST_PAGE);
+        service.load_more("unstarted:todo");
+        assert!(column(&service.board(&Shown::default(), NOW).unwrap(), "Todo").loading);
+        service.read_pages(NOW).unwrap();
+        assert_eq!(asked(&transport, "MiradorIssues"), before + 1);
+        let calls = transport.calls.lock().unwrap().clone();
+        assert_eq!(
+            calls.last().unwrap().1["body"]["variables"]["after"],
+            "cursor-2"
+        );
+        let board = service.board(&Shown::default(), NOW).unwrap();
+        let todo = column(&board, "Todo");
+        assert!(!todo.more && !todo.loading);
+        assert_eq!(identifiers(&board, "Todo"), ["ELO-142", "STU-3"]);
+        // Nothing more anywhere: nothing asked.
+        service.load_more("unstarted:todo");
+        service.read_pages(NOW).unwrap();
+        assert_eq!(asked(&transport, "MiradorIssues"), before + 1);
+    }
+
+    #[test]
+    fn a_dropped_issue_moves_at_once_and_back_if_linear_refuses() {
+        let (service, transport, access, _) = setup(Some("k"));
+        atelier(&transport, ISSUES_LAST_PAGE);
+        service.sync(NOW).unwrap();
+        transport.reply("MiradorMoveIssue", 200, r#"{"data":{"issueUpdate":{"success":true,"issue":{"state":{"id":"state-stu-progress","name":"In Progress","type":"started"}}}}}"#);
+        let notices = access.notices.load(Ordering::SeqCst);
+        service
+            .move_issue("issue-stu-3", "started:in progress")
+            .unwrap();
+        assert!(access.notices.load(Ordering::SeqCst) >= notices + 2);
+        let calls = transport.calls.lock().unwrap().clone();
+        assert_eq!(
+            calls.last().unwrap().1["body"]["variables"],
+            serde_json::json!({"id": "issue-stu-3", "stateId": "state-stu-progress"})
+        );
+        let board = service.board(&Shown::default(), NOW).unwrap();
+        assert!(identifiers(&board, "Todo").is_empty());
+        assert_eq!(identifiers(&board, "In Progress"), ["STU-3"]);
+
+        // Team STU has no « Bloquée ».
+        let error = service
+            .move_issue("issue-stu-3", "started:bloquée")
+            .unwrap_err();
+        assert_eq!(
+            error,
+            "L'équipe Studio n'a pas cet état : STU-3 reste en In Progress."
+        );
+        // Linear refuses: back in its column.
+        only(&transport, "MiradorMoveIssue", 401, AUTH_ERROR);
+        let error = service
+            .move_issue("issue-stu-3", "completed:done")
+            .unwrap_err();
+        assert!(
+            error.starts_with("STU-3 reste en In Progress : "),
+            "{error}"
+        );
+        let board = service.board(&Shown::default(), NOW).unwrap();
+        assert_eq!(identifiers(&board, "In Progress"), ["STU-3"]);
+        assert!(identifiers(&board, "Done").is_empty());
     }
 
     #[test]
@@ -1021,11 +1701,12 @@ mod tests {
         let (service, transport, _, _) = two_workspaces();
         assert_eq!(saved_keys(&service), ["lin_api_a", "lin_api_b"]);
         let board = service.board(&Shown::default(), NOW).unwrap();
-        let cards = &board.columns[0].cards;
+        let cards = &column(&board, "Todo").cards;
         assert_eq!(cards.len(), 2);
         // The other workspace's was changed last.
         assert_eq!(cards[0].organization_name.as_deref(), Some("Studio Bleu"));
         assert_eq!(cards[1].organization_name.as_deref(), Some("Atelier Nord"));
+        assert_eq!(board.to_launch, 1, "Studio Bleu's");
 
         // A new key for the same workspace takes the old one's place.
         transport.reply_to("lin_api_a2", "MiradorViewer", 200, VIEWER);
@@ -1040,16 +1721,21 @@ mod tests {
         assert_eq!(connections[0].name, "Atelier Nord");
         assert_eq!(connections[0].label, "Clé enregistrée pour Elouan.");
         let board = service.board(&Shown::default(), NOW).unwrap();
-        assert_eq!(board.columns[0].cards.len(), 1);
+        assert_eq!(column(&board, "Todo").cards.len(), 1);
     }
 
     #[test]
     fn a_refused_key_does_not_stop_the_others() {
         let (service, transport, _, _) = two_workspaces();
-        transport.replace("lin_api_a", "MiradorIssues", 401, AUTH_ERROR);
+        transport.replace("lin_api_a", "MiradorChanges", 401, AUTH_ERROR);
+        transport.reply_to("lin_api_b", "MiradorChanges", 200, NO_ISSUES);
         assert!(service.sync(NOW + 60_000).is_err());
         let board = service.board(&Shown::default(), NOW + 60_000).unwrap();
-        assert_eq!(board.columns[0].cards.len(), 2, "its last issues stay");
+        assert_eq!(
+            column(&board, "Todo").cards.len(),
+            2,
+            "its last issues stay"
+        );
         assert_eq!(
             board.error.as_deref(),
             Some(
@@ -1072,7 +1758,7 @@ mod tests {
         let (service, transport, _, workspace) = two_workspaces();
         let card_of = |title: &str| {
             let board = service.board(&Shown::default(), NOW).unwrap();
-            let cards = board.columns[0].cards.clone();
+            let cards = column(&board, "Todo").cards.clone();
             cards.into_iter().find(|c| c.title == title).unwrap()
         };
         let link = |organization: &str, team: Option<&str>, project: Option<&str>| {
@@ -1104,9 +1790,14 @@ mod tests {
         link("org-atelier", None, Some("Refonte"));
         assert_eq!(service.route(workspace).unwrap().project, None);
 
-        // The issue moves with its own workspace's key.
-        transport.reply_to("lin_api_b", "MiradorTeamStates", 200, TEAM_STATES);
-        transport.reply_to("lin_api_b", "MiradorMoveIssue", 200, ISSUE_MOVED);
+        // The issue moves with its own workspace's key, to its team's state read with the
+        // teams: no need to ask for them.
+        transport.reply_to(
+            "lin_api_b",
+            "MiradorMoveIssue",
+            200,
+            r#"{"data":{"issueUpdate":{"success":true,"issue":{"state":{"id":"state-other-progress","name":"In Progress","type":"started"}}}}}"#,
+        );
         let message = service
             .launch(
                 "issue-other-stu-3",
@@ -1120,6 +1811,11 @@ mod tests {
             )
             .unwrap();
         assert!(message.contains("In Progress"), "{message}");
+        assert_eq!(asked(&transport, "MiradorTeamStates"), 0);
+        let calls = transport.calls.lock().unwrap().clone();
+        let (_, call) = calls.last().unwrap();
+        assert_eq!(call["key"], "lin_api_b");
+        assert_eq!(call["body"]["variables"]["stateId"], "state-other-progress");
     }
 
     #[test]
@@ -1142,8 +1838,7 @@ mod tests {
     #[test]
     fn a_key_saved_alone_learns_its_workspace() {
         let (service, transport, _, _) = setup(Some("lin_api_old"));
-        transport.reply("MiradorViewer", 200, VIEWER);
-        transport.reply("MiradorIssues", 200, ISSUES_LAST_PAGE);
+        atelier(&transport, ISSUES_LAST_PAGE);
         service.sync(NOW).unwrap();
         let item = service.secrets.read().unwrap().unwrap();
         let saved = keys::decode(&item).unwrap();
@@ -1152,14 +1847,6 @@ mod tests {
             saved[0].organization.as_ref().map(|o| o.name.as_str()),
             Some("Atelier Nord")
         );
-        // Asked once per launch; the teams, once an hour.
-        service.sync(NOW + 60_000).unwrap();
-        let asked = |name: &str| {
-            let operations = transport.operations();
-            operations.iter().filter(|op| *op == name).count()
-        };
-        assert_eq!(asked("MiradorViewer"), 1);
-        assert_eq!(asked("MiradorIssues"), 2);
     }
 
     #[test]
@@ -1184,22 +1871,16 @@ mod tests {
         assert_eq!(status.label, "Aucune clé enregistrée.");
         let board = service.board(&Shown::default(), NOW).unwrap();
         assert!(!board.connected);
-        assert_eq!(board.subtitle, "Issues au label « claude ».");
+        assert_eq!(board.subtitle, "Issues de Linear.");
     }
 
     #[test]
     fn a_failed_reading_keeps_the_last_issues() {
         let (service, transport, access, _) = setup(Some("lin_api_ok"));
-        transport.reply("MiradorViewer", 200, VIEWER);
-        transport.reply("MiradorIssues", 200, ISSUES_LAST_PAGE);
+        atelier(&transport, ISSUES_LAST_PAGE);
         service.sync(NOW).unwrap();
         let board = service.board(&Shown::default(), NOW).unwrap();
-        assert_eq!(board.columns[0].cards.len(), 1);
-        assert_eq!(board.columns[0].cards[0].identifier, "STU-3");
-        assert_eq!(
-            board.columns[0].cards[0].workspace_name.as_deref(),
-            Some("portail")
-        );
+        assert_eq!(identifiers(&board, "Todo"), ["STU-3"]);
         assert_eq!(service.key_status().label, "Connecté à Atelier Nord.");
         assert!(access.notices.load(Ordering::SeqCst) >= 2);
         let calls = transport.calls.lock().unwrap().clone();
@@ -1209,15 +1890,12 @@ mod tests {
         *transport.offline.lock().unwrap() = true;
         assert!(service.sync(NOW + 60_000).is_err());
         let board = service.board(&Shown::default(), NOW + 60_000).unwrap();
-        assert_eq!(board.columns[0].cards.len(), 1);
+        assert_eq!(identifiers(&board, "Todo"), ["STU-3"]);
         assert_eq!(
             board.error.as_deref(),
             Some("Linear injoignable : vérifier la connexion.")
         );
-        assert_eq!(
-            board.subtitle,
-            "Issues au label « claude », lues il y a 1 min."
-        );
+        assert_eq!(board.subtitle, "Issues lues il y a 1 min.");
     }
 
     #[test]
@@ -1249,10 +1927,12 @@ mod tests {
     #[test]
     fn launching_links_opens_then_moves_the_issue() {
         let (service, transport, access, workspace) = setup(Some("k"));
-        transport.reply("MiradorViewer", 200, VIEWER);
-        transport.reply("MiradorIssues", 200, ISSUES_LAST_PAGE);
-        transport.reply("MiradorTeamStates", 200, TEAM_STATES);
-        transport.reply("MiradorMoveIssue", 200, ISSUE_MOVED);
+        atelier(&transport, ISSUES_LAST_PAGE);
+        transport.reply(
+            "MiradorMoveIssue",
+            200,
+            r#"{"data":{"issueUpdate":{"success":true,"issue":{"state":{"id":"state-stu-progress","name":"In Progress","type":"started"}}}}}"#,
+        );
         service.sync(NOW).unwrap();
 
         let mut opened = None;
@@ -1277,22 +1957,20 @@ mod tests {
         let links = read(access.as_ref() as &dyn StoreAccess, |s| s.linear_links()).unwrap();
         assert_eq!(links.len(), 1);
         assert_eq!(links[0].workspace_id, Some(workspace));
-        assert_eq!(
-            transport.operations()[3..],
-            ["MiradorTeamStates", "MiradorMoveIssue"]
-        );
+        assert_eq!(transport.operations().last().unwrap(), "MiradorMoveIssue");
         let board = service.board(&Shown::default(), NOW + 1000).unwrap();
-        let card = &board.columns[1].cards[0];
-        assert_eq!(card.column, Column::WithClaude);
+        let card = &column(&board, "In Progress").cards[0];
+        assert_eq!(card.identifier, "STU-3");
         assert_eq!(card.state_label, "In Progress");
+        assert!(!card.can_launch);
         assert_eq!(card.status_label.as_deref(), Some(board::SESSION_EXPECTED));
+        assert_eq!(board.to_launch, 0, "a session is coming");
     }
 
     #[test]
     fn a_launch_that_cannot_open_is_forgotten() {
         let (service, transport, access, workspace) = setup(Some("k"));
-        transport.reply("MiradorViewer", 200, VIEWER);
-        transport.reply("MiradorIssues", 200, ISSUES_LAST_PAGE);
+        atelier(&transport, ISSUES_LAST_PAGE);
         service.sync(NOW).unwrap();
         let error = service
             .launch("STU-3", workspace, "Cursor", NOW, |_, _| {
@@ -1326,6 +2004,7 @@ mod tests {
         // Kept: no second request.
         service.issue_card("ELO-150", None, NOW).unwrap();
         assert_eq!(transport.operations(), ["MiradorIssue"]);
+        let _ = ISSUE_MOVED;
     }
 
     #[test]
@@ -1360,8 +2039,7 @@ mod tests {
     #[test]
     fn polling_reads_at_once_then_waits() {
         let (service, transport, _, _) = setup(Some("k"));
-        transport.reply("MiradorViewer", 200, VIEWER);
-        transport.reply("MiradorIssues", 200, ISSUES_LAST_PAGE);
+        atelier(&transport, ISSUES_LAST_PAGE);
         service.set_window_open(true);
         service.start_polling();
         service.start_polling();
@@ -1372,21 +2050,33 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
         }
         assert!(service.sync_info().fetched_at.is_some());
-        let issues_calls = || {
-            transport
-                .operations()
-                .iter()
-                .filter(|op| *op == "MiradorIssues")
-                .count()
-        };
-        assert_eq!(issues_calls(), 1);
+        let catalog_calls = || asked(&transport, "MiradorCatalog");
+        assert_eq!(catalog_calls(), 1);
         service.request_refresh();
         for _ in 0..200 {
-            if issues_calls() == 2 {
+            if catalog_calls() == 2 {
                 break;
             }
             std::thread::sleep(Duration::from_millis(10));
         }
-        assert_eq!(issues_calls(), 2);
+        assert_eq!(catalog_calls(), 2, "« Actualiser » reads the teams again");
+        // « Voir plus » wakes the thread too, without waiting a minute.
+        only(&transport, "MiradorIssues", 200, ISSUES_PAGE);
+        service.request_refresh();
+        for _ in 0..200 {
+            if column(&service.board(&Shown::default(), NOW).unwrap(), "Todo").more {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let before = asked(&transport, "MiradorIssues");
+        service.load_more("unstarted:todo");
+        for _ in 0..200 {
+            if asked(&transport, "MiradorIssues") > before {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(asked(&transport, "MiradorIssues") > before);
     }
 }

@@ -4,17 +4,17 @@
 //! workspace.
 //!
 //! What a workspace is linked to narrows: a Linear workspace, one of its teams, a project. An
-//! issue must match all of it. A workspace only receives the issues carrying its label
-//! (« claude » unless it sets another one); an issue without any of the labels, opened in the
-//! embedded Linear, follows the links all the same. An issue launched from Mirador stays in the
-//! workspace it was launched in.
+//! issue must match all of it. A workspace that sets a label (on its page or in `mirador.json`)
+//! takes the issues carrying it first: two workspaces on one team can split it by label. An
+//! issue carrying none of them goes among the workspaces without a label, else follows the
+//! links all the same. An issue launched from Mirador stays in the workspace it was launched in.
 
-use super::{DEFAULT_LABEL, Issue, Link, Route};
+use super::{Issue, Link, Route};
 use crate::model::Workspace;
 use crate::picker;
 
 /// A workspace with its Linear settings resolved: what the user set on its page, else its
-/// `mirador.json`, else the default label.
+/// `mirador.json`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Target<'a> {
     pub workspace: &'a Workspace,
@@ -24,7 +24,8 @@ pub struct Target<'a> {
     pub team: Option<String>,
     /// Project name or id.
     pub project: Option<String>,
-    pub label: String,
+    /// `None`: any issue, whatever its labels.
+    pub label: Option<String>,
 }
 
 /// The workspaces as routing sees them, in the registry's order (most recently opened first:
@@ -50,23 +51,10 @@ pub fn targets<'a>(workspaces: &'a [Workspace], routes: &[Route]) -> Vec<Target<
                 team: team.or_else(|| set(workspace.linear_team.as_ref()).filter(|_| !linked)),
                 project,
                 label: set(route.and_then(|r| r.label.as_ref()))
-                    .or_else(|| set(workspace.linear_label.as_ref()))
-                    .unwrap_or_else(|| DEFAULT_LABEL.to_string()),
+                    .or_else(|| set(workspace.linear_label.as_ref())),
             }
         })
         .collect()
-}
-
-/// The labels to ask Linear for: the default one, then each workspace's, without duplicates
-/// (case ignored).
-pub fn labels(targets: &[Target]) -> Vec<String> {
-    let mut labels = vec![DEFAULT_LABEL.to_string()];
-    for target in targets {
-        if !labels.iter().any(|l| l.eq_ignore_ascii_case(&target.label)) {
-            labels.push(target.label.clone());
-        }
-    }
-    labels
 }
 
 /// Why an issue went to its workspace.
@@ -129,30 +117,43 @@ pub fn route(issue: &Issue, targets: &[Target], link: Option<&Link>) -> Routing 
         .iter()
         .filter(|t| in_organization(issue, t.organization.as_deref()))
         .collect();
-    let mut pool: Vec<&Target> = open
-        .iter()
-        .copied()
-        .filter(|t| has_label(issue, &t.label))
-        .collect();
-    if !targets.iter().any(|t| has_label(issue, &t.label)) {
-        pool = open;
-    }
+    let accepting: Vec<&Target> = open.iter().copied().filter(|t| t.accepts(issue)).collect();
+    let mut pool = if accepting.is_empty() {
+        open.clone()
+    } else {
+        accepting.clone()
+    };
 
-    for reason in [Reason::Project, Reason::Team, Reason::Organization] {
-        let linked: Vec<&Target> = pool
-            .iter()
-            .copied()
-            .filter(|t| t.link() == Some(reason) && t.takes(issue))
-            .collect();
-        if linked.is_empty() {
-            continue;
+    // The links of the workspaces that accept the issue (no label, or one it carries), then of
+    // all: an issue without their labels follows the links all the same.
+    'links: for (candidates, by_label) in [(&accepting, true), (&open, false)] {
+        for reason in [Reason::Project, Reason::Team, Reason::Organization] {
+            let linked: Vec<&Target> = candidates
+                .iter()
+                .copied()
+                .filter(|t| t.link() == Some(reason) && t.takes(issue))
+                .collect();
+            if linked.is_empty() {
+                continue;
+            }
+            // A workspace that asked for one of the issue's labels comes first.
+            let labelled: Vec<&Target> = linked
+                .iter()
+                .copied()
+                .filter(|t| by_label && t.label.is_some())
+                .collect();
+            let linked = if labelled.is_empty() {
+                linked
+            } else {
+                labelled
+            };
+            if let Some(id) = single(issue, &linked) {
+                return Routing::to(id, reason);
+            }
+            // Several workspaces share the link: the keywords decide among them only.
+            pool = linked;
+            break 'links;
         }
-        if let Some(id) = single(issue, &linked) {
-            return Routing::to(id, reason);
-        }
-        // Several workspaces share the link: the keywords decide among them only.
-        pool = linked;
-        break;
     }
     let workspaces: Vec<Workspace> = pool.iter().map(|t| t.workspace.clone()).collect();
     let suggestion = picker::suggest_by_keywords(&issue.title, &workspaces);
@@ -190,6 +191,11 @@ pub fn has_label(issue: &Issue, label: &str) -> bool {
 }
 
 impl Target<'_> {
+    /// No label asked, or the issue carries it.
+    fn accepts(&self, issue: &Issue) -> bool {
+        self.label.as_deref().is_none_or(|l| has_label(issue, l))
+    }
+
     /// The narrowest thing the workspace is linked to.
     fn link(&self) -> Option<Reason> {
         if self.project.is_some() {
@@ -369,20 +375,30 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_workspace_only_takes_issues_with_its_label() {
-        let workspaces = registry();
-        let mut own = routes();
-        own.push(Route {
-            workspace_id: 3,
-            label: Some("ia".into()),
+    fn a_label_splits_a_team_between_workspaces() {
+        let workspaces = vec![
+            workspace(1, "Front", &[], Some("ELO")),
+            workspace(2, "Back", &[], Some("ELO")),
+        ];
+        let routes = vec![Route {
+            workspace_id: 2,
+            label: Some("feature".into()),
             ..Route::default()
-        });
-        let targets = targets(&workspaces, &own);
-        assert_eq!(labels(&targets), ["claude", "ia"]);
+        }];
+        let targets = targets(&workspaces, &routes);
+        assert_eq!(targets[0].label, None);
+        assert_eq!(targets[1].label.as_deref(), Some("feature"));
         let issues = issues();
-        // MIR-7 carries « claude », not « ia »: workspace 3 does not take it.
-        let routing = route(find(&issues, "MIR-7"), &targets, None);
-        assert_ne!(routing.workspace_id, Some(3));
+        // ELO-142 carries « Feature »: the workspace of that label takes it.
+        assert_eq!(
+            route(find(&issues, "ELO-142"), &targets, None),
+            Routing::to(2, Reason::Team)
+        );
+        // ELO-143 does not: the workspace without a label.
+        assert_eq!(
+            route(find(&issues, "ELO-143"), &targets, None),
+            Routing::to(1, Reason::Team)
+        );
     }
 
     #[test]
@@ -408,9 +424,12 @@ pub(crate) mod tests {
     #[test]
     fn an_issue_without_the_label_follows_the_links() {
         let workspaces = registry();
-        let targets = targets(&workspaces, &routes());
+        let mut own = routes();
+        own[1].label = Some("ia".into());
+        let targets = targets(&workspaces, &own);
         let mut issue = find(&issues(), "JAL-12").clone();
         issue.labels.clear();
+        // Only workspace 4 is linked to JAL, and it wants « ia »: it takes the issue anyway.
         assert_eq!(route(&issue, &targets, None), Routing::to(4, Reason::Team));
     }
 

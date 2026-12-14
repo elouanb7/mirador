@@ -72,7 +72,7 @@ Mirador watches every Claude Code session on your machine. When one needs you, t
 **And also:**
 
 - Task progress for each session, read from a `STATUS.md` that Claude keeps up to date (optional rule).
-- Linear issues labeled `claude`, started in the right workspace with one click: link a workspace to a Linear workspace, team or project, filter and sort what is left to start (macOS).
+- Your Linear board inside Mirador: every issue, one column per state, drag a card to change its state in Linear, start an issue with Claude in the right workspace with one click. Link a workspace to a Linear workspace, team or project; filter by team, project, label or assignee (macOS).
 - Live thumbnails of your editor windows (macOS, off by default).
 - Follow-up messages sent to an open session from Mirador (macOS, off by default).
 - Sessions that run inside Mirador, without an editor window (trial, off by default).
@@ -232,7 +232,7 @@ Everything below is optional, and only runs once you save a key:
 
 | Service | What for | What it receives |
 | --- | --- | --- |
-| Linear | Issues to start with Claude | Issue reads and status changes |
+| Linear | Your issues, and the ones to start with Claude | Issue reads and status changes |
 | Anthropic | Faster project picking, suggested replies, dictation cleanup | Your request and workspace list, the end of Claude's message, the dictated text |
 | TypeSafe | Project picking, suggested replies | Your request and workspace list, the end of Claude's message |
 | ElevenLabs or Wispr Flow | Dictation | The audio of each dictation |

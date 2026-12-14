@@ -146,7 +146,7 @@ struct MainWindowView<Model: WindowModel>: View {
                     SettingsNavigation.prepare(.apiKeys, highlight: .apiKey(.linear))
                     state.destination = .settings
                 },
-                onToast: { state.show(WindowToast(message: $0), for: 6) }
+                onToast: { state.show($0, for: 6) }
             )
         case .workspace(let id):
             if let workspace = model.workspaces.first(where: { $0.id == id }) {
