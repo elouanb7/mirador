@@ -5,6 +5,7 @@
 
 uniffi::setup_scaffolding!();
 
+mod app_links;
 mod chat_tools;
 mod conversation;
 mod currency;

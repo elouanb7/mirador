@@ -1,4 +1,4 @@
 /* What macOS shows for Mirador in English (« Langue » in Réglages › Général, or the system's). */
-NSHumanReadableCopyright = "MIT License";
+NSHumanReadableCopyright = "© 2026 Elouan Bessettes · MIT License";
 NSMicrophoneUsageDescription = "Mirador listens to the microphone only during a dictation in the chat, started with the microphone button or ⇧⌘D. The text goes into the field; nothing is sent without ↩.";
 NSSpeechRecognitionUsageDescription = "Apple’s dictation transcribes your voice on the Mac, to write in the chat’s field.";

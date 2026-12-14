@@ -34,7 +34,7 @@
 	<key>LSUIElement</key>
 	<true/>
 	<key>NSHumanReadableCopyright</key>
-	<string>Licence MIT</string>
+	<string>© 2026 Elouan Bessettes · Licence MIT</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Mirador écoute le micro seulement pendant une dictée dans le chat, lancée par le bouton micro ou ⇧⌘D. Le texte va dans le champ ; rien n’est envoyé sans ↩.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>

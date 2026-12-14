@@ -311,7 +311,7 @@ To run a second Mirador next to the one you use, give it its own data folder and
 
 ## Contributing
 
-Bug reports, ideas and pull requests are welcome in the [issues](https://github.com/elouanb7/mirador/issues). Reports from Windows and Linux are especially useful.
+Bug reports, ideas and pull requests are welcome in the [issues](https://github.com/elouanb7/mirador/issues). On the Mac, **Help › Report a problem…** opens one with the version and build already filled in. Reports from Windows and Linux are especially useful.
 
 - Code and comments are in English. Interface text is written in French and translated in [`core/locales/`](core/locales), where a test catches missing translations.
 - To add a language, follow [`core/locales/README.md`](core/locales/README.md) (in French).
