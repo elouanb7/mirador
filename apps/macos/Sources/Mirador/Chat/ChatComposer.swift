@@ -835,10 +835,10 @@ struct ChatProjectRow: View {
     /// The label's column, shared with « Lancer dans » when it shows (the chips line up).
     var labelWidth: CGFloat = 0
 
-    @Environment(\.chatStaticRendering) private var isStatic
-
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: Theme.Space.s2) {
+        // Lined up by their tops, all 24 pt high, rather than by text baseline: « Autre projet »
+        // gives none, and the label and the status rose 2 pt above the chips' text.
+        HStack(alignment: .top, spacing: Theme.Space.s2) {
             HStack(spacing: 6) {
                 Text(tr("Projet"))
                     .font(.system(size: 12, weight: .medium))
@@ -870,6 +870,7 @@ struct ChatProjectRow: View {
                 .foregroundStyle(statusColor)
                 .lineLimit(1)
                 .fixedSize()
+                .frame(height: 24)
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(tr("Projet de la demande"))
@@ -880,15 +881,7 @@ struct ChatProjectRow: View {
     private var otherProject: some View {
         let others = pick.all.filter { choice in !pick.choices.contains { $0.id == choice.id } }
         if !others.isEmpty {
-            if isStatic {
-                Text(tr("Autre projet"))
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(Palette.run)
-                    .padding(.horizontal, 6)
-                    .frame(height: 24)
-            } else {
-                ChatOtherProjectButton(projects: others, onPick: onPick)
-            }
+            ChatOtherProjectButton(projects: others, onPick: onPick)
         }
     }
 
