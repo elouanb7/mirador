@@ -56,7 +56,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
 enum SettingsRowID: Hashable {
     case language, currency, appearance, signalColor, glass, allowButtonStyle
     case sidebarHideIdle
-    case dockIcon, menuBarIcon, launchAtLogin, globalShortcut, uninstall
+    case dockIcon, menuBarIcon, launchAtLogin, globalShortcut, updateCheck, checkForUpdates, uninstall
     case notchAppearance, notchHover, notchDelay, notchClose, notchCloseDelay, notchSound, notchCards, notchRaiseEditor
     case workspacesShown, workspacesHidden, workspaceTags
     /// One workspace's row, shown or hidden.
@@ -152,6 +152,14 @@ enum SettingsIndex {
         anchor: .launchAtLogin, tab: .general, title: tr("Ouvrir Mirador à la connexion"),
         subtitle: tr("Les demandes arrivent même avant la première ouverture"),
         keywords: [tr("démarrage, démarrer, lancement, login, session")]) }
+    static var updateCheck: SettingsEntry { SettingsEntry(
+        anchor: .updateCheck, tab: .general, title: tr("Rechercher une mise à jour"),
+        subtitle: tr("Les nouvelles versions viennent de GitHub, vérifiées par la signature de Mirador avant l’installation"),
+        keywords: [tr("version, nouvelle, installer, télécharger, à propos, github")]) }
+    static var checkForUpdates: SettingsEntry { SettingsEntry(
+        anchor: .checkForUpdates, tab: .general, title: tr("Mises à jour automatiques"),
+        subtitle: tr("À l’ouverture puis chaque jour, Mirador cherche une nouvelle version sur GitHub et la télécharge. Elle s’installe sur un clic, ou en quittant Mirador"),
+        keywords: [tr("version, automatique, chaque jour, télécharger, réseau, github")]) }
     static var uninstall: SettingsEntry { SettingsEntry(
         anchor: .uninstall, tab: .general, title: tr("Désinstaller Mirador"),
         subtitle: tr("Retire de Claude Code ce que Mirador y a ajouté (hooks, ligne d’état, règles de CLAUDE.md) et l’ouverture à la connexion, chaque fichier copié d’abord, puis quitte"),
@@ -387,8 +395,8 @@ enum SettingsIndex {
             + workspaceEntries(workspaces, hidden: false) + workspaceEntries(setAside, hidden: true)
             + [workspaceTags, Self.oneOffFolders, scratchFolder] + oneOffFolders.map(oneOffFolderEntry)
         let firstTabs: [SettingsEntry] = [
-            language, currency, appearance, signalColor, glass, allowButtonStyle, sidebarHideIdle, dockIcon, menuBarIcon, launchAtLogin, globalShortcut, uninstall,
-            notchAppearance, notchHover, notchDelay, notchClose, notchCloseDelay, notchSound, notchCards, notchRaiseEditor,
+            updateCheck, checkForUpdates, language, currency, appearance, signalColor, glass, allowButtonStyle, sidebarHideIdle, dockIcon, menuBarIcon,
+            launchAtLogin, globalShortcut, uninstall, notchAppearance, notchHover, notchDelay, notchClose, notchCloseDelay, notchSound, notchCards, notchRaiseEditor,
         ]
         let lastTabs: [SettingsEntry] = [
             editorList, defaultEditor, setupAgain, liveThumbnails, followUp, hostedSessions,

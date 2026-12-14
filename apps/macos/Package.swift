@@ -13,6 +13,10 @@ let package = Package(
     name: "Mirador",
     platforms: [.macOS("26.0")],
     products: [.executable(name: "Mirador", targets: ["Mirador"])],
+    dependencies: [
+        // Updates from inside the app (Mac only): checked against our own EdDSA key.
+        .package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.10.1"),
+    ],
     targets: [
         // C header of the Rust core (generated); the code is in the static library.
         .target(
@@ -33,8 +37,10 @@ let package = Package(
         ),
         .executableTarget(
             name: "Mirador",
-            dependencies: ["MiradorCore"],
-            path: "Sources/Mirador"
+            dependencies: ["MiradorCore", .product(name: "Sparkle", package: "Sparkle")],
+            path: "Sources/Mirador",
+            // bundle.sh puts Sparkle.framework in Contents/Frameworks.
+            linkerSettings: [.unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks"])]
         ),
     ]
 )

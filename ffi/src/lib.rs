@@ -1289,6 +1289,13 @@ pub fn notch_sounds() -> Vec<String> {
         .collect()
 }
 
+/// Mirador's version (the workspace's `Cargo.toml`, which `bundle.sh` writes into Info.plist):
+/// Réglages › Général › « Mises à jour ».
+#[uniffi::export]
+pub fn app_version() -> String {
+    mirador_core::VERSION.to_string()
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum Appearance {
     /// Follows the Mac.
@@ -1431,6 +1438,10 @@ pub struct SettingsView {
     /// On by default (it only runs once the key is saved).
     #[uniffi(default = true)]
     pub dictation_review: bool,
+    /// « Mises à jour automatiques » : at launch then once a day, Sparkle looks for a new
+    /// version, downloads it and offers it; without a click it installs when Mirador quits.
+    #[uniffi(default = true)]
+    pub check_for_updates: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -1634,6 +1645,7 @@ fn settings_view(s: AppSettings) -> SettingsView {
         hosted_sessions: s.hosted_sessions,
         dictation_engine: dictation::engine_view(s.dictation_engine),
         dictation_review: s.dictation_review,
+        check_for_updates: s.check_for_updates,
     }
 }
 
@@ -1692,6 +1704,7 @@ fn app_settings(v: SettingsView) -> AppSettings {
         hosted_sessions: v.hosted_sessions,
         dictation_engine: dictation::engine(v.dictation_engine),
         dictation_review: v.dictation_review,
+        check_for_updates: v.check_for_updates,
     }
 }
 
@@ -2473,6 +2486,7 @@ mod tests {
             suggest_replies: true,
             dictation_engine: mirador_core::dictation::Engine::WisprFlow,
             dictation_review: false,
+            check_for_updates: false,
             ..AppSettings::default()
         }
         .sanitized();
@@ -2484,6 +2498,7 @@ mod tests {
         assert!(view.raise_editor_for_prompts);
         assert!(view.sidebar_hide_idle);
         assert!(view.suggest_replies);
+        assert!(!view.check_for_updates);
         assert_eq!(view.signal_color.as_deref(), Some("#3f9a5c"));
         assert!(view.follow_system_accent);
         assert_eq!(view.editor, "vscode");
@@ -2504,6 +2519,7 @@ mod tests {
         assert!(!defaults.suggest_replies);
         assert_eq!(defaults.dictation_engine, DictationEngine::Apple);
         assert!(defaults.dictation_review);
+        assert!(defaults.check_for_updates);
         assert_eq!(view_engine(&core), DictationEngine::WisprFlow);
     }
 

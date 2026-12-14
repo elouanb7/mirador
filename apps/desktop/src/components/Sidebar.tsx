@@ -7,7 +7,9 @@
 import type { ReactNode } from "react";
 import { api } from "../api";
 import { t } from "../i18n";
-import type { AppState, UsageView, WorkspaceView } from "../types";
+import type { AppState, UpdateStatus, UsageView, WorkspaceView } from "../types";
+import { useUpdateStatus } from "../updates";
+import { Button } from "./Button";
 import { cx } from "./cx";
 import { Icon, type IconName } from "./Icon";
 import { Mark } from "./Mark";
@@ -37,6 +39,7 @@ export function Sidebar(props: {
   const pendingCount = snapshot.pending.length;
   // The one-off sessions are not in « Non classé ».
   const unsorted = snapshot.sessions.filter((s) => s.workspaceId === null && !s.oneOff).length;
+  const update = useUpdateStatus();
 
   const item = (workspace: WorkspaceView) => {
     const active = destination.page === "workspace" && destination.id === workspace.id;
@@ -121,6 +124,7 @@ export function Sidebar(props: {
           </div>
         ) : null}
       </div>
+      {update?.ready ? <UpdateNotice status={update} /> : null}
       <div className="mi-side-foot">
         {state.usage ? <PlanUsage usage={state.usage} /> : null}
         <NavItem
@@ -156,6 +160,26 @@ function NavItem(props: {
       <span className="mi-nav-label">{props.label}</span>
       {props.trailing}
     </button>
+  );
+}
+
+/**
+ * A version downloaded in the background (src-tauri/src/updates.rs), at the foot of the sidebar
+ * where it is seen: « Installer et relancer ».
+ */
+function UpdateNotice(props: { status: UpdateStatus }) {
+  const { status } = props;
+  return (
+    <div className="mi-update-notice" role="status">
+      <div className="mi-update-notice-title">
+        <Icon name="refresh" size={14} className="mi-update-notice-icon" />
+        {t("Mirador {0} est prêt", status.ready ?? "")}
+      </div>
+      <div className="mi-update-notice-sub">{t("Téléchargé : un clic l’installe et relance Mirador.")}</div>
+      <Button size="sm" variant="accent" disabled={status.installing} onClick={() => void api.installUpdate()}>
+        {status.installing ? t("Installation…") : t("Installer et relancer")}
+      </Button>
+    </div>
   );
 }
 

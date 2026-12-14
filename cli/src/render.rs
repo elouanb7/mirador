@@ -322,6 +322,10 @@ pub fn settings(s: &AppSettings) -> String {
             tr!("Icône dans la barre des menus"),
             yes_no(s.show_in_menu_bar).to_string(),
         ),
+        (
+            tr!("Mises à jour automatiques"),
+            yes_no(s.check_for_updates).to_string(),
+        ),
         (tr!("Choix du projet"), picker),
         (
             tr!("Dictée"),

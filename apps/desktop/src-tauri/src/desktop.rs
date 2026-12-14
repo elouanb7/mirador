@@ -67,6 +67,11 @@ struct TrayParts {
     icon: TrayIcon,
     open: MenuItem<tauri::Wry>,
     pending: MenuItem<tauri::Wry>,
+    /// « Rechercher une mise à jour… », or « Installer la version … et relancer » once one is
+    /// downloaded.
+    update: MenuItem<tauri::Wry>,
+    /// The version downloaded (`updates`), kept to write the item again in a new language.
+    update_ready: Option<String>,
     quit: MenuItem<tauri::Wry>,
 }
 
@@ -516,18 +521,26 @@ fn place_float<R: Runtime>(float: &WebviewWindow<R>) {
 
 const MENU_OPEN: &str = "open";
 const MENU_PENDING: &str = "pending";
+const MENU_UPDATE: &str = "update";
 const MENU_QUIT: &str = "quit";
 
 /// The icon in the notification area: the mark, a signal dot while something waits, the count
-/// in its tooltip. Its menu: open the window, the pending requests, quit.
+/// in its tooltip. Its menu: open the window, the pending requests, the updates, quit.
 pub fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     let pending_label = views::empty_snapshot().pending_label;
     let open = MenuItem::with_id(app, MENU_OPEN, tr!("Ouvrir Mirador"), true, None::<&str>)?;
     let pending = MenuItem::with_id(app, MENU_PENDING, &pending_label, false, None::<&str>)?;
+    let update = MenuItem::with_id(app, MENU_UPDATE, update_text(None), true, None::<&str>)?;
     let quit = MenuItem::with_id(app, MENU_QUIT, tr!("Quitter Mirador"), true, None::<&str>)?;
     let menu = Menu::with_items(
         app,
-        &[&open, &pending, &PredefinedMenuItem::separator(app)?, &quit],
+        &[
+            &open,
+            &pending,
+            &PredefinedMenuItem::separator(app)?,
+            &update,
+            &quit,
+        ],
     )?;
     let icon = TrayIconBuilder::with_id("mirador")
         // A template image on a Mac (development only); the drawn icon as is elsewhere.
@@ -538,6 +551,7 @@ pub fn build_tray(app: &AppHandle) -> tauri::Result<()> {
         .on_menu_event(|app, event| match event.id().as_ref() {
             MENU_OPEN => show_main(app),
             MENU_PENDING => show_float(app),
+            MENU_UPDATE => on_update_item(app),
             MENU_QUIT => app.exit(0),
             _ => {}
         })
@@ -569,10 +583,48 @@ pub fn build_tray(app: &AppHandle) -> tauri::Result<()> {
             icon,
             open,
             pending,
+            update,
+            update_ready: None,
             quit,
         });
     }
     Ok(())
+}
+
+fn update_text(ready: Option<&str>) -> String {
+    match ready {
+        Some(version) => tr!("Installer la version {0} et relancer", version),
+        None => tr!("Rechercher une mise à jour…").to_string(),
+    }
+}
+
+/// The version downloaded, in the tray's menu (none: « Rechercher une mise à jour… »).
+pub fn show_update_in_tray(app: &AppHandle, ready: Option<&str>) {
+    let mirador = app.state::<Mirador>();
+    let Ok(mut tray) = mirador.tray.lock() else {
+        return;
+    };
+    if let Some(tray) = tray.as_mut() {
+        tray.update_ready = ready.map(str::to_string);
+        let _ = tray.update.set_text(update_text(ready));
+    }
+}
+
+/// The tray's update item: installs and relaunches the version downloaded; otherwise
+/// Réglages › Général at « Mises à jour », and a check.
+fn on_update_item(app: &AppHandle) {
+    let ready = app.state::<Mirador>().tray.lock().is_ok_and(|tray| {
+        tray.as_ref()
+            .is_some_and(|tray| tray.update_ready.is_some())
+    });
+    let handle = app.clone();
+    if ready {
+        tauri::async_runtime::spawn(crate::updates::install_update(handle));
+        return;
+    }
+    show_main(app);
+    let _ = app.emit_to(MAIN, crate::updates::OPEN_UPDATES_EVENT, ());
+    tauri::async_runtime::spawn(crate::updates::check_for_update(handle));
 }
 
 fn tray_image(look: Look) -> Image<'static> {
@@ -611,6 +663,9 @@ fn update_tray(mirador: &Mirador, state: &AppState) {
     // The language may have changed in Réglages.
     let _ = tray.open.set_text(tr!("Ouvrir Mirador"));
     let _ = tray.quit.set_text(tr!("Quitter Mirador"));
+    let _ = tray
+        .update
+        .set_text(update_text(tray.update_ready.as_deref()));
     let _ = tray.pending.set_enabled(count > 0);
     if cfg!(target_os = "macos") {
         let _ = tray.icon.set_title((count > 0).then(|| count.to_string()));

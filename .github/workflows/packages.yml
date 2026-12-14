@@ -17,6 +17,7 @@ on:
       - "hook/**"
       - "docs/charte/**"
       - "Cargo.lock"
+      - "scripts/release/**"
       - ".github/workflows/packages.yml"
   pull_request:
     paths:
@@ -108,6 +109,8 @@ jobs:
             os: windows-latest
             bundles: nsis,msi
     runs-on: ${{ matrix.os }}
+    # A runner that hangs (npm ci stuck 47 min on the v0.1.0 tag) fails instead of waiting.
+    timeout-minutes: 40
     defaults:
       run:
         working-directory: apps/desktop
@@ -157,17 +160,35 @@ jobs:
           cargo clippy --all-targets -- -D warnings
           cargo test
 
-      - name: Packages (unsigned)
-        run: npx tauri build --bundles ${{ matrix.bundles }}
+      # Not signed for Windows or Linux themselves (no certificate), but for Mirador's updates:
+      # each installer gets a .sig made with TAURI_SIGNING_PRIVATE_KEY, which latest.json carries
+      # and the app checks against plugins.updater.pubkey (tauri.updater.conf.json turns the
+      # .sig files on; a build without the key, on a fork, makes none).
+      - name: Packages
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        shell: bash
+        run: |
+          if [ -n "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+            npx tauri build --bundles ${{ matrix.bundles }} --config src-tauri/tauri.updater.conf.json
+          else
+            echo "::warning::No TAURI_SIGNING_PRIVATE_KEY: packages without update signatures"
+            npx tauri build --bundles ${{ matrix.bundles }}
+          fi
 
       - uses: actions/upload-artifact@v4
         with:
           name: mirador-${{ runner.os }}
           path: |
             apps/desktop/src-tauri/target/release/bundle/appimage/*.AppImage
+            apps/desktop/src-tauri/target/release/bundle/appimage/*.AppImage.sig
             apps/desktop/src-tauri/target/release/bundle/deb/*.deb
+            apps/desktop/src-tauri/target/release/bundle/deb/*.deb.sig
             apps/desktop/src-tauri/target/release/bundle/nsis/*.exe
+            apps/desktop/src-tauri/target/release/bundle/nsis/*.exe.sig
             apps/desktop/src-tauri/target/release/bundle/msi/*.msi
+            apps/desktop/src-tauri/target/release/bundle/msi/*.msi.sig
           if-no-files-found: error
           # A version keeps its packages on its release page; these copies are for trying a build.
           retention-days: 14
@@ -177,6 +198,7 @@ jobs:
     if: github.event_name != 'pull_request'
     # macOS 26 and its Xcode: the app's minimum, and actool for the layered icon.
     runs-on: macos-26
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
 
@@ -216,10 +238,28 @@ jobs:
           hdiutil verify "dist/Mirador_${version}_aarch64.dmg"
           ls -l dist
 
+      # Signed with Mirador's EdDSA key for Sparkle: the appcast carries the signature, which the
+      # app checks against Info.plist's SUPublicEDKey before installing. sign_update comes with
+      # the Sparkle package bundle.sh resolved; the key goes through stdin, never to disk.
+      - name: Update signature
+        env:
+          SPARKLE_ED_PRIVATE_KEY: ${{ secrets.SPARKLE_ED_PRIVATE_KEY }}
+        run: |
+          if [ -z "$SPARKLE_ED_PRIVATE_KEY" ]; then
+            echo "::warning::No SPARKLE_ED_PRIVATE_KEY: the disk image has no update signature"
+            exit 0
+          fi
+          dmg=$(ls dist/*.dmg)
+          printf '%s' "$SPARKLE_ED_PRIVATE_KEY" \
+            | apps/macos/.build/artifacts/sparkle/Sparkle/bin/sign_update --ed-key-file - "$dmg" > "$dmg.edsig"
+          cat "$dmg.edsig"
+
       - uses: actions/upload-artifact@v4
         with:
           name: mirador-macOS
-          path: dist/*.dmg
+          path: |
+            dist/*.dmg
+            dist/*.dmg.edsig
           if-no-files-found: error
           retention-days: 14
 
@@ -250,7 +290,37 @@ jobs:
           path: dist
           merge-multiple: true
 
+      # The Tauri artifacts keep their bundle folders (appimage/, nsis/…): every file to dist/.
+      - name: Flatten
+        run: |
+          find dist -mindepth 2 -type f -exec mv {} dist/ \;
+          find dist -mindepth 1 -type d -empty -delete
+          ls -l dist
+
+      # The tag's message (git tag -a) is the version's notes: on the release page and in the
+      # update windows.
+      - name: Notes
+        run: |
+          git fetch --force origin "refs/tags/$GITHUB_REF_NAME:refs/tags/$GITHUB_REF_NAME"
+          git for-each-ref --format='%(contents)' "refs/tags/$GITHUB_REF_NAME" > "$RUNNER_TEMP/notes.md"
+          cat "$RUNNER_TEMP/notes.md"
+
+      # appcast.xml (Sparkle, Mac) and latest.json (Tauri, Windows and Linux): the apps read them
+      # at releases/latest/download/, so the version is offered once this draft is published.
+      - name: Update notices
+        run: |
+          python3 scripts/release/update_manifests.py dist "${GITHUB_REF_NAME#v}" "$GITHUB_REF_NAME" \
+            "$GITHUB_REPOSITORY" "$RUNNER_TEMP/notes.md"
+
       - uses: softprops/action-gh-release@v2
         with:
           draft: true
-          files: dist/*
+          body_path: ${{ runner.temp }}/notes.md
+          files: |
+            dist/*.dmg
+            dist/*.exe
+            dist/*.msi
+            dist/*.AppImage
+            dist/*.deb
+            dist/appcast.xml
+            dist/latest.json

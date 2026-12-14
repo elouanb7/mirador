@@ -142,6 +142,9 @@ final class MainWindowController: NSObject, NSWindowDelegate {
 
         let app = NSMenu(title: "Mirador")
         app.addItem(withTitle: tr("À propos de Mirador"), action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        // Its title follows the state (`AppUpdater.validateMenuItem`): « Installer la version … ».
+        let update = app.addItem(withTitle: tr("Rechercher une mise à jour…"), action: #selector(AppUpdater.runFromMenu(_:)), keyEquivalent: "")
+        update.target = AppUpdater.shared
         app.addItem(.separator())
         app.addItem(withTitle: tr("Masquer Mirador"), action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         let others = app.addItem(withTitle: tr("Masquer les autres"), action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h")

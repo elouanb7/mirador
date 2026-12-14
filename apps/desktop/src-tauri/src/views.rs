@@ -371,6 +371,9 @@ pub struct SettingsView {
     pub dictation_engine: mirador_core::dictation::Engine,
     /// « Relecture par Haiku » : Claude Haiku corrects the dictated text, with an Anthropic key.
     pub dictation_review: bool,
+    /// « Mises à jour automatiques » : at launch then once a day, the app looks for a new
+    /// version on GitHub and downloads it; it installs on a click (`updates`).
+    pub check_for_updates: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -880,6 +883,7 @@ pub fn settings(view: ffi::SettingsView) -> SettingsView {
         hosted_sessions: view.hosted_sessions,
         dictation_engine: crate::dictation_settings::engine(view.dictation_engine),
         dictation_review: view.dictation_review,
+        check_for_updates: view.check_for_updates,
     }
 }
 
@@ -930,6 +934,7 @@ pub fn apply_settings(target: &mut ffi::SettingsView, from: SettingsView) {
     target.hosted_sessions = from.hosted_sessions;
     target.dictation_engine = crate::dictation_settings::ffi_engine(from.dictation_engine);
     target.dictation_review = from.dictation_review;
+    target.check_for_updates = from.check_for_updates;
 }
 
 pub fn palette(p: ffi::SignalPalette) -> SignalPalette {

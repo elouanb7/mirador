@@ -1,5 +1,6 @@
 #!/bin/sh
-# Builds Mirador.app: the Rust core, the app, and mirador-hook in Contents/Helpers.
+# Builds Mirador.app: the Rust core, the app, mirador-hook in Contents/Helpers and Sparkle (the
+# updates) in Contents/Frameworks.
 # Signed ad hoc (no Apple Developer account in V1): fine on this Mac.
 set -eu
 APP_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -15,6 +16,10 @@ rm -rf "$BUNDLE"
 mkdir -p "$BUNDLE/Contents/MacOS" "$BUNDLE/Contents/Helpers" "$BUNDLE/Contents/Resources"
 cp "$BIN/Mirador" "$BUNDLE/Contents/MacOS/Mirador"
 cp "$APP_DIR/.core/mirador-hook" "$BUNDLE/Contents/Helpers/mirador-hook"
+# Sparkle, found through the rpath @executable_path/../Frameworks (Package.swift). ditto keeps the
+# framework's symbolic links.
+mkdir -p "$BUNDLE/Contents/Frameworks"
+ditto "$BIN/Sparkle.framework" "$BUNDLE/Contents/Frameworks/Sparkle.framework"
 cp "$APP_DIR/Resources/AppIcon.icns" "$BUNDLE/Contents/Resources/AppIcon.icns"
 # The languages macOS knows the app in (its own menus, panels, the texts of Info.plist). The
 # app's texts are translated by the core's catalogs (core/locales), not by these folders.
@@ -43,8 +48,20 @@ rm -rf "$ICON_WORK"
 IDENTITY="${MIRADOR_SIGN_IDENTITY:-$(security find-identity -v -p codesigning 2>/dev/null \
     | sed -n 's/.*"\(Apple Development: [^"]*\)".*/\1/p' | head -n 1)}"
 BUNDLE_ID=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$BUNDLE/Contents/Info.plist")
+# Sparkle comes signed by its authors: signed again with the app's identity, from the inside out
+# (no --deep), each helper keeping its entitlements.
+sign_sparkle() {
+    SPARKLE="$BUNDLE/Contents/Frameworks/Sparkle.framework"
+    for part in XPCServices/Installer.xpc XPCServices/Downloader.xpc Autoupdate Updater.app; do
+        if [ -e "$SPARKLE/Versions/B/$part" ]; then
+            codesign --force --sign "$1" --preserve-metadata=entitlements "$SPARKLE/Versions/B/$part"
+        fi
+    done
+    codesign --force --sign "$1" "$SPARKLE"
+}
 if [ -n "$IDENTITY" ]; then
     # A certificate gives a team: the keychain and the permissions recognise every build.
+    sign_sparkle "$IDENTITY"
     codesign --force --sign "$IDENTITY" "$BUNDLE/Contents/Helpers/mirador-hook"
     codesign --force --sign "$IDENTITY" "$BUNDLE"
 else
@@ -52,6 +69,7 @@ else
     # keys after every build. The permissions (screen recording, Accessibility) are kept by
     # naming the app by its identifier.
     echo "bundle.sh: no « Apple Development » certificate, signed ad hoc (the keychain will ask again)." >&2
+    sign_sparkle -
     codesign --force --sign - "$BUNDLE/Contents/Helpers/mirador-hook"
     codesign --force --sign - --requirements "=designated => identifier \"$BUNDLE_ID\"" "$BUNDLE"
 fi

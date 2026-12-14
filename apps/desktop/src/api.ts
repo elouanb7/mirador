@@ -2,6 +2,7 @@
 // press: nothing here answers a request on its own.
 import { invoke } from "@tauri-apps/api/core";
 import type {
+  UpdateStatus,
   AddedRulesView,
   AllowRuleView,
   ApiKeyKind,
@@ -120,6 +121,10 @@ export const api = {
   languages: () => invoke<LanguageOption[]>("interface_languages"),
   /** « Monnaie » : the currencies after « Système » (`SettingsView.currency` null), and the rate. */
   currencyMenu: () => invoke<CurrencyMenu>("currency_menu"),
+  /** « Mises à jour » (src-tauri/src/updates.rs): the status, a check, the install. */
+  updateStatus: () => invoke<UpdateStatus>("update_status"),
+  checkForUpdate: () => invoke<void>("check_for_update"),
+  installUpdate: () => invoke<void>("install_update"),
   editors: () => invoke<EditorView[]>("editors"),
   claudeIntegration: () => invoke<IntegrationStatus>("claude_integration"),
   connectClaudeCode: (replaceNotifications: boolean, removeOtherApps: boolean) =>

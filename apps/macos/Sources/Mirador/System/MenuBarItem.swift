@@ -10,12 +10,19 @@ final class MenuBarItem: NSObject {
     private let onOpenApp: () -> Void
     private let onQuit: () -> Void
     private var onOpenRequest: ((Int64) -> Void)?
+    /// « Installer la version … » : shown once a version is downloaded (or found), read each
+    /// time the menu opens (`AppUpdater`).
+    private let updateItem = NSMenuItem()
 
     init(onOpenApp: @escaping () -> Void, onQuit: @escaping () -> Void) {
         self.onOpenApp = onOpenApp
         self.onQuit = onQuit
         super.init()
         menu.autoenablesItems = false
+        menu.delegate = self
+        updateItem.action = #selector(AppUpdater.runFromMenu(_:))
+        updateItem.target = AppUpdater.shared
+        updateItem.image = NSImage(systemSymbolName: "arrow.down.circle", accessibilityDescription: nil)
         statusItem.menu = menu
         if let button = statusItem.button {
             button.image = Self.symbolImage
@@ -56,6 +63,8 @@ final class MenuBarItem: NSObject {
             menu.addItem(item)
         }
         menu.addItem(.separator())
+        menu.addItem(updateItem)
+        menuNeedsUpdate(menu)
 
         let open = NSMenuItem(
             title: tr("Ouvrir Mirador"), action: #selector(openApp), keyEquivalent: "")
@@ -113,4 +122,12 @@ final class MenuBarItem: NSObject {
         image.accessibilityDescription = "Mirador"
         return image
     }()
+}
+
+extension MenuBarItem: NSMenuDelegate {
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        let updater = AppUpdater.shared
+        updateItem.isHidden = updater.ready == nil && updater.available == nil
+        updateItem.title = updater.actionTitle
+    }
 }
