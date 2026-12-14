@@ -302,6 +302,9 @@ private struct SettingsContent: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             reload()
         }
+        .onReceive(NotificationCenter.default.publisher(for: SettingsNavigation.requested)) { _ in
+            followNavigation()
+        }
         .task(id: model?.settings) { await reloadCore() }
         .task(id: tab) {
             // The core reads the keychain, and learns from the cascade, in the background: read
@@ -610,6 +613,13 @@ private struct SettingsContent: View {
         guard page.preview == nil, let anchor = SettingsNavigation.pendingHighlight else { return }
         SettingsNavigation.pendingHighlight = nil
         jump = Jump(anchor: anchor)
+    }
+
+    /// The same, asked while Réglages is already on screen (a menu item): its tab, then the row.
+    private func followNavigation() {
+        guard page.preview == nil, let anchor = SettingsNavigation.pendingHighlight else { return }
+        SettingsNavigation.pendingHighlight = nil
+        go(to: SettingsNavigation.storedTab, highlight: anchor)
     }
 
     // MARK: Reading

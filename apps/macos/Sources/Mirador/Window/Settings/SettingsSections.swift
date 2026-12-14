@@ -156,18 +156,17 @@ struct GeneralTab: View {
     // MARK: Updates
 
     /// « Mises à jour », first: the version, the button that looks (or installs the version
-    /// downloaded), and the automatic updates.
+    /// downloaded), and the automatic updates. A check runs in the row, without a window: the
+    /// button turns while it looks or downloads, the line under the version gives the answer.
     private var updatesSection: some View {
         ControlSection(title: tr("Mises à jour")) {
             SettingsPanel {
                 SettingsRow {
-                    SettingText(title: tr("Mirador \(updater.version)"), subtitle: updateSubtitle)
-                    Button(updater.ready == nil ? updater.actionTitle : tr("Installer et relancer")) {
-                        updater.run()
-                    }
-                    .buttonStyle(.window(updater.ready == nil && updater.available == nil ? .secondary : .accent, size: .sm))
-                    .fixedSize()
-                    .disabled(updater.ready == nil && !updater.canCheck)
+                    SettingText(
+                        title: tr("Mirador \(updater.version)"), subtitle: updateSubtitle,
+                        error: updater.phase == .failed ? tr("La mise à jour a échoué. Réessayer dans un moment.") : nil)
+                        .help(updater.failure ?? "")
+                    UpdateButton(updater: updater)
                 }
                 .settingsAnchor(.updateCheck)
                 SettingsRow {
@@ -182,13 +181,24 @@ struct GeneralTab: View {
     }
 
     private var updateSubtitle: String? {
-        if let ready = updater.ready {
-            return tr("La version \(ready) est téléchargée : elle s’installe en quittant Mirador, ou tout de suite")
+        switch updater.phase {
+        case .idle, .failed:
+            SettingsIndex.updateCheck.subtitle
+        case .checking:
+            tr("Recherche d’une nouvelle version…")
+        case .upToDate:
+            tr("Mirador est à jour.")
+        case .needsNewerSystem(let version):
+            tr("La version \(version) demande une version plus récente de macOS")
+        case .available(let version):
+            tr("La version \(version) est disponible")
+        case .downloading(let version, _):
+            tr("Téléchargement de la version \(version)…")
+        case .ready(let version):
+            tr("La version \(version) est téléchargée : elle s’installe en quittant Mirador, ou tout de suite")
+        case .installing:
+            tr("Installation…")
         }
-        if let available = updater.available {
-            return tr("La version \(available) est disponible")
-        }
-        return SettingsIndex.updateCheck.subtitle
     }
 
     // MARK: Uninstall

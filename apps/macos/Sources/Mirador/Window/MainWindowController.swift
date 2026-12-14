@@ -39,6 +39,13 @@ final class MainWindowController: NSObject, NSWindowDelegate {
         state.chat.open()
     }
 
+    /// The window in front on Réglages › Général, « Mises à jour » lit up.
+    func showUpdates() {
+        SettingsNavigation.prepare(.general, highlight: .updateCheck)
+        state.destination = .settings
+        show()
+    }
+
     /// The window in front with the chat open on a session's conversation (one Mirador runs).
     func showConversation(_ sessionId: String) {
         show()

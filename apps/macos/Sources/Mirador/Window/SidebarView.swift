@@ -82,7 +82,7 @@ struct SidebarView: View {
             }
             .listStyle(.sidebar)
 
-            if updater.ready != nil || updater.available != nil {
+            if updater.incoming != nil {
                 UpdateNotice(updater: updater)
                     .padding(.horizontal, 10)
                     .padding(.bottom, Theme.Space.s2)
@@ -373,7 +373,8 @@ struct SidebarSettingsButton: View {
 }
 
 /// A new version at the foot of the sidebar, where it is seen: « Installer et relancer » once
-/// downloaded (Sparkle installs it anyway when Mirador quits), « Voir » when only found.
+/// found or downloaded (Sparkle installs a downloaded one anyway when Mirador quits), then the
+/// download and the install in the button.
 struct UpdateNotice: View {
     let updater: AppUpdater
 
@@ -385,6 +386,7 @@ struct UpdateNotice: View {
                 Text(title)
                     .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(Palette.ink)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             if updater.ready != nil {
                 Text(tr("Téléchargé : il s’installera en quittant Mirador."))
@@ -392,9 +394,7 @@ struct UpdateNotice: View {
                     .foregroundStyle(Palette.ink3)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            Button(updater.ready == nil ? tr("Voir…") : tr("Installer et relancer")) { updater.run() }
-                .buttonStyle(.window(.accent, size: .sm))
-                .fixedSize()
+            UpdateButton(updater: updater)
         }
         .padding(Theme.Space.s3)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -410,8 +410,99 @@ struct UpdateNotice: View {
     }
 
     private var title: String {
-        if let ready = updater.ready { return tr("Mirador \(ready) est prêt") }
-        return tr("Mirador \(updater.available ?? updater.version) est disponible")
+        switch updater.phase {
+        case .ready(let version), .installing(let version):
+            tr("Mirador \(version) est prêt")
+        default:
+            tr("Mirador \(updater.incoming ?? updater.version) est disponible")
+        }
+    }
+}
+
+/// The update button of Réglages and of the sidebar notice. « Installer et relancer » once a
+/// version is found or downloaded; while Mirador looks, downloads or installs, a ring turns (or
+/// fills with the download) and the button waits; otherwise « Rechercher une mise à jour ».
+struct UpdateButton: View {
+    let updater: AppUpdater
+
+    var body: some View {
+        Group {
+            if let busy = busyLabel {
+                Button {} label: {
+                    HStack(spacing: Theme.Space.s2) {
+                        UpdateRing(progress: progress)
+                        Text(busy)
+                            .monospacedDigit()
+                    }
+                }
+                .buttonStyle(.window(.secondary, size: .sm))
+                // Not greyed out: the ring and the share stay readable; a click does nothing.
+                .allowsHitTesting(false)
+                .accessibilityAddTraits(.updatesFrequently)
+            } else if updater.incoming != nil {
+                Button(tr("Installer et relancer")) { updater.run() }
+                    .buttonStyle(.window(.accent, size: .sm))
+            } else {
+                Button(tr("Rechercher une mise à jour")) { updater.run() }
+                    .buttonStyle(.window(.secondary, size: .sm))
+                    .disabled(!updater.canCheck)
+            }
+        }
+        .fixedSize()
+    }
+
+    private var busyLabel: String? {
+        switch updater.phase {
+        case .checking:
+            tr("Recherche…")
+        case .downloading(_, let progress?):
+            tr("Téléchargement… \(Int((progress * 100).rounded())) %")
+        case .downloading:
+            tr("Téléchargement…")
+        case .installing:
+            tr("Installation…")
+        default:
+            nil
+        }
+    }
+
+    private var progress: Double? {
+        if case .downloading(_, let progress) = updater.phase { return progress }
+        return nil
+    }
+}
+
+/// A small ring next to the busy button's text, in the « en cours » blue: filled up to `progress`,
+/// or a quarter that turns when the share is unknown (still with « Réduire les animations »).
+private struct UpdateRing: View {
+    let progress: Double?
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        ZStack {
+            Circle()
+                .stroke(Palette.ink3.opacity(0.3), lineWidth: 1.5)
+            if let progress {
+                arc(to: max(0.04, progress), angle: .degrees(-90))
+            } else if reduceMotion {
+                arc(to: 0.25, angle: .degrees(-90))
+            } else {
+                TimelineView(.animation) { context in
+                    let turn = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1)
+                    arc(to: 0.25, angle: .degrees(turn * 360 - 90))
+                }
+            }
+        }
+        .frame(width: 10, height: 10)
+        .accessibilityHidden(true)
+    }
+
+    private func arc(to end: Double, angle: Angle) -> some View {
+        Circle()
+            .trim(from: 0, to: end)
+            .stroke(Palette.run, style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
+            .rotationEffect(angle)
     }
 }
 
