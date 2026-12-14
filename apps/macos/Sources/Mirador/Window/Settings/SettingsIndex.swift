@@ -535,10 +535,14 @@ enum SettingsNavigation {
         UserDefaults.standard.set(tab.rawValue, forKey: tabKey)
     }
 
+    /// Posted by `prepare`: a Réglages page already on screen follows it at once.
+    static let requested = Notification.Name("app.mirador.settings-navigation")
+
     /// Call before showing Réglages.
     static func prepare(_ tab: SettingsTab, highlight: SettingsRowID? = nil) {
         remember(tab)
         pendingHighlight = highlight
+        NotificationCenter.default.post(name: requested, object: nil)
     }
 }
 

@@ -42,24 +42,28 @@ enum WindowPreviews {
                 }
             }
 
-            // A version downloaded in the background: the notice above « Forfait Claude ».
-            AppUpdater.shared.showForPreview(ready: "0.3.0")
-            try write("window-update-ready-\(suffix).png", scheme: scheme, to: directory) {
-                WindowReplica(data: data, selection: .overview, title: "Vue d’ensemble") {
-                    OverviewView(
-                        pending: data.snapshot.pending,
-                        pendingLabel: data.snapshot.pendingLabel,
-                        workspaces: data.workspaces,
-                        sessions: data.snapshot.sessions,
-                        now: WindowSample.now,
-                        onRequest: { _, _ in },
-                        onOpenWorkspace: { _ in },
-                        onDetect: {}
-                    )
-                    .pageBody
+            // A version on its way, downloading then downloaded: the notice above « Forfait Claude ».
+            for (name, phase) in [
+                ("downloading", AppUpdater.Phase.downloading("0.3.0", progress: 0.42)), ("ready", .ready("0.3.0")),
+            ] {
+                AppUpdater.shared.showForPreview(phase)
+                try write("window-update-\(name)-\(suffix).png", scheme: scheme, to: directory) {
+                    WindowReplica(data: data, selection: .overview, title: "Vue d’ensemble") {
+                        OverviewView(
+                            pending: data.snapshot.pending,
+                            pendingLabel: data.snapshot.pendingLabel,
+                            workspaces: data.workspaces,
+                            sessions: data.snapshot.sessions,
+                            now: WindowSample.now,
+                            onRequest: { _, _ in },
+                            onOpenWorkspace: { _ in },
+                            onDetect: {}
+                        )
+                        .pageBody
+                    }
                 }
             }
-            AppUpdater.shared.showForPreview(ready: nil)
+            AppUpdater.shared.showForPreview(.idle)
 
             // « Verre : Barres seulement »: opaque graphite panels.
             if var solid = SampleSettingsModel.plain.settings {
@@ -734,7 +738,7 @@ struct WindowReplica<Page: View>: View {
 
             Spacer(minLength: 0)
 
-            if AppUpdater.shared.ready != nil {
+            if AppUpdater.shared.incoming != nil {
                 UpdateNotice(updater: .shared)
                     .padding(.horizontal, 10)
                     .padding(.bottom, Theme.Space.s2)
@@ -1845,6 +1849,22 @@ extension WindowPreviews {
             state.tab = tab
             try writeSettings("window-settings-\(tab.rawValue)-\(suffix).png", state: state, height: heights[tab] ?? 800, data: data, scheme: scheme, to: directory)
         }
+
+        // « Mises à jour » as a check runs, downloads, waits, finds nothing or fails: the row and
+        // its button, never a window; the sidebar notice once a version is on its way.
+        var general = SettingsSamples.state
+        general.tab = .general
+        let updatePhases: [(String, AppUpdater.Phase)] = [
+            ("checking", .checking), ("downloading", .downloading("0.3.0", progress: 0.42)),
+            ("ready", .ready("0.3.0")), ("up-to-date", .upToDate), ("failed", .failed),
+        ]
+        for (name, phase) in updatePhases {
+            AppUpdater.shared.showForPreview(phase, failure: phase == .failed ? "The network connection was lost." : nil)
+            try writeSettings(
+                "window-settings-updates-\(name)-\(suffix).png", state: general, height: 560, data: data,
+                scheme: scheme, to: directory)
+        }
+        AppUpdater.shared.showForPreview(.idle)
 
         // « Thème de l’encoche : Clair »: the row and the picture under it.
         var lightNotch = SettingsSamples.state

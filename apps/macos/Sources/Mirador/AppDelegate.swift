@@ -42,6 +42,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         notch = NotchController(model: model)
         notch?.onOpenWindow = { [weak self] in self?.showWindow() }
         model.onOpenConversation = { [weak self] sessionId in self?.showConversation(sessionId) }
+        AppUpdater.shared.openUpdates = { [weak self] in self?.showUpdates() }
         model.onSnapshot = { [weak self] snapshot in
             self?.applySettings()
             self?.updateMenuBar(snapshot)
@@ -113,6 +114,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             window = MainWindowController(model: model)
         }
         window?.show()
+    }
+
+    /// The menus' « Rechercher une mise à jour… »: Réglages › Mises à jour, where the check shows.
+    private func showUpdates() {
+        if window == nil {
+            window = MainWindowController(model: model)
+        }
+        window?.showUpdates()
     }
 
     /// A session Mirador runs: its conversation in the chat.

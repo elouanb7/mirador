@@ -653,7 +653,7 @@ function UpdatesSection(props: { settings: SettingsView; change: (edit: Partial<
             </Button>
           ) : (
             <Button size="sm" variant="secondary" disabled={busy} onClick={() => void api.checkForUpdate()}>
-              {t("Rechercher une mise à jour…")}
+              {t("Rechercher une mise à jour")}
             </Button>
           )}
         </Row>
