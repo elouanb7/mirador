@@ -207,9 +207,10 @@ private struct ChatHost<Model: WindowModel>: View {
                 } ?? tr("l’éditeur"),
                 launchEditor: launchEditor,
                 canLoadOlder: chat.canLoadOlder,
+                isLoadingOlder: chat.isLoadingOlder,
                 onLoadOlder: {
                     chat.loadOlder()
-                    Task { await read() }
+                    Task { await readOlderPage() }
                 },
                 now: Int64(context.date.timeIntervalSince1970 * 1000),
                 composer: composerMode,
@@ -682,13 +683,22 @@ private struct ChatHost<Model: WindowModel>: View {
         await readAhead(with: chatModel)
     }
 
+    /// The page asked for by scrolling up, alone: the rest of a round can wait for the next.
+    private func readOlderPage() async {
+        guard let chatModel, let id = chat.selection.sessionId else { return }
+        await readMessages(of: id, with: chatModel)
+    }
+
     private func readMessages(of id: String, with chatModel: any ChatModel) async {
-        let messages = await chatModel.conversationMessages(id, limit: UInt32(chat.messageLimit))
+        let limit = chat.messageLimit
+        let messages = await chatModel.conversationMessages(id, limit: UInt32(limit))
+        // A page was asked for during the read: these fewer messages would take it back.
+        if chat.selection.sessionId == id, chat.messageLimit != limit { return }
         if let messages {
-            chat.receive(messages: messages, for: id)
+            chat.receive(messages: messages, for: id, limit: limit)
         } else if chat.isLoadingMessages {
             // Unreadable transcript: the empty state rather than a reading forever.
-            chat.receive(messages: [], for: id)
+            chat.receive(messages: [], for: id, limit: limit)
         }
     }
 

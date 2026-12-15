@@ -75,6 +75,8 @@ struct ChatThread: View {
     let messages: [ChatMessageView]
     /// Older messages may be left: scrolling to the top asks for them (`onLoadOlder`).
     var canLoadOlder = false
+    /// The page asked for is being read: `canLoadOlder` is false meanwhile, the place is kept.
+    var isLoadingOlder = false
     var onLoadOlder: () -> Void = {}
     /// How many messages are older than those shown, when the core knows.
     var olderCount: Int? = nil
@@ -87,7 +89,9 @@ struct ChatThread: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var position = ScrollPosition(edge: .bottom)
     @State private var isNearBottom = true
-    /// The first item before older messages were asked for: kept in view once they arrive.
+    /// The first message when older messages were asked for, until they arrive (the busy line
+    /// shows meanwhile). A message, not its item: a run of tools at the top takes a new id when
+    /// the older page ends with tools too (the two runs merge into one).
     @State private var loadingAnchor: String?
     /// A link's message, waiting for its page to be read.
     @State private var pendingScroll: String?
@@ -130,11 +134,12 @@ struct ChatThread: View {
                 isNearBottom = near
             }
             .onScrollGeometryChange(for: Bool.self) { geometry in
-                geometry.contentOffset.y < 160
+                // A screen ahead: the page is read before the top is reached.
+                geometry.contentOffset.y < max(160, geometry.containerSize.height)
             } action: { _, nearTop in
-                // At the top: the previous page, once at a time.
+                // Near the top: the previous page, once at a time.
                 guard nearTop, canLoadOlder, loadingAnchor == nil, pendingScroll == nil else { return }
-                loadingAnchor = ChatThreadItem.items(messages).first?.id
+                loadingAnchor = messages.first?.id
                 onLoadOlder()
             }
             .onChange(of: messages.first?.id) {
@@ -142,10 +147,17 @@ struct ChatThread: View {
                 // The older page arrived: the message that was on top stays there.
                 guard let anchor = loadingAnchor else { return }
                 loadingAnchor = nil
-                position.scrollTo(id: anchor, anchor: .top)
+                guard let item = ChatThreadItem.items(messages).first(where: { $0.contains(anchor) }) else { return }
+                position.scrollTo(id: item.id, anchor: .top)
             }
             .onChange(of: canLoadOlder) { _, can in
-                if !can { loadingAnchor = nil }
+                // Nothing older: the busy line goes. Not while the page is read (it was always
+                // the case: the place to keep was dropped before the page came).
+                if !can, !isLoadingOlder { loadingAnchor = nil }
+            }
+            .onChange(of: isLoadingOlder) { _, loading in
+                // Read, and no older message came: nothing to keep in view.
+                if !loading, let anchor = loadingAnchor, messages.first?.id == anchor { loadingAnchor = nil }
             }
             .onChange(of: messages.last?.id) {
                 if scrollToPending() { return }

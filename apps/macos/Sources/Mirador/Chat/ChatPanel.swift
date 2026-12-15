@@ -76,6 +76,7 @@ struct ChatPanel: View {
     var launchEditor: String = tr("l’éditeur")
     /// Older messages of the selected conversation may be left (scroll to the top for them).
     var canLoadOlder = false
+    var isLoadingOlder = false
     var onLoadOlder: () -> Void = {}
     /// Milliseconds since 1970, for « il y a 5 min ».
     let now: Int64
@@ -435,7 +436,7 @@ struct ChatPanel: View {
                 let shown = messagesSession ?? id
                 ChatThread(
                     sessionId: shown, messages: messages,
-                    canLoadOlder: canLoadOlder, onLoadOlder: onLoadOlder,
+                    canLoadOlder: canLoadOlder, isLoadingOlder: isLoadingOlder, onLoadOlder: onLoadOlder,
                     olderCount: olderCount,
                     runningLine: shown == id && selected?.state == .running ? tr("Claude travaille…") : nil,
                     scrollRequest: scrollRequest
