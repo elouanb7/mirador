@@ -406,7 +406,7 @@ Mirador est une surcouche à Claude Code : son chat doit offrir les mêmes geste
   - Avant de coder : un essai à l'aveugle sur une vingtaine de phrases d'Elouan.
   - À décider par Elouan : le service, la relecture par Claude Haiku (ce serait une nouvelle exception à « Mirador ne fait jamais travailler Claude »), l'envoi des noms de fichiers des projets clients, Whisper sans clé, le geste du micro.
   - Un texte dicté n'est jamais envoyé tout seul.
-- **Chat détachable** : une fenêtre `NSPanel` qui partage l'état du chat, avec « Toujours au premier plan » et sa position gardée. Il ne doit jamais y avoir deux chats ouverts à la fois.
+- **Chat détachable** : une fenêtre `NSPanel` qui partage l'état du chat, avec « Toujours au premier plan » et sa position gardée. Il ne doit jamais y avoir deux chats ouverts à la fois. Fait le 15 décembre : voir « Fenêtres détachables sur Mac ».
 
 ## Dépôt public
 
@@ -666,3 +666,29 @@ Mirador est une surcouche à Claude Code : son chat doit offrir les mêmes geste
 - **Publication** : le job « Brouillon de la version » écrit `appcast.xml` et `latest.json` (`scripts/release/update_manifests.py`). Avant, il vérifie la signature de l'image disque avec la clé publique de l'app. Les notes viennent du message du tag annoté. Une version n'est proposée qu'une fois son brouillon publié : les deux apps lisent `releases/latest/download/`, qui ignore les brouillons.
 - **Visibilité** : « Mises à jour » passe en tête de Réglages › Général. « Rechercher une mise à jour… » est dans le menu Mirador (Mac) et dans le menu de l'icône de la zone de notification (Windows, Linux).
 - **0.1.0** n'a pas de mise à jour intégrée. Son brouillon reste non publié : la première version publique est la 0.2.0.
+
+## Lecture du chat, comme la nouvelle interface de Claude Code (15 décembre)
+
+- **Demande d'Elouan** : faire le tour de la nouvelle interface de l'extension Claude Code (2.1.347, « Use new look ») et reprendre dans le chat ce qui manquait. Repris, sur Mac, Windows et Linux :
+  - **La demande en haut du fil** : celle dont on lit la réponse reste affichée, avec la précédente et la suivante (⌥⌘↑, ⌥⌘↓ sur Mac). Un clic y remonte.
+  - **L'heure** sous chaque réponse terminée, et une ligne de jour quand la date change.
+  - **Copier** une réponse (son Markdown) ou un bloc de code.
+  - **Rechercher dans la conversation** (⌘F) : le cœur cherche dans toute la conversation, pas seulement dans les pages déjà lues, et Mirador lit les pages qu'il faut pour y aller. Les mots trouvés ont un fond de la couleur d'accent, jamais orange.
+  - **Vue concentrée** (⌃⌥F) : les messages seuls, les outils d'un tour repliés en une ligne.
+  - **Modifications** : « +2,8 k −217 » dans l'en-tête ouvre la liste des fichiers changés par Claude, à la place d'« Images et liens » ; un clic mène au changement. Compté dans le transcript, donc sans les changements faits par une commande.
+  - **Vrais tableaux**, et les commandes nommées par ce qu'elles font (la description que Claude leur donne).
+- **Fil du Mac** : une longue conversation s'ouvre à sa fin, et le message qu'on lit ne bouge plus quand une page plus ancienne arrive. Une page n'est demandée à l'ouverture que si le fil est plus court que la fenêtre.
+
+## Fenêtres détachables sur Mac (15 décembre)
+
+- **Petite fenêtre flottante**, en plus de l'encoche (demande d'Elouan : avec plusieurs écrans, on ne voit pas toujours l'encoche). C'est le contenu de l'encoche dans une fenêtre à part, au-dessus des autres, sur tous les bureaux et par-dessus les apps en plein écran.
+  - **L'ouvrir** : le bouton de l'encoche ouverte, son clic droit, l'icône de la barre des menus, ou Réglages › Encoche. Elle revient au lancement suivant.
+  - **Au repos**, une capsule. Elle s'ouvre seule quand une demande arrive et se referme une fois tout répondu, après le même délai que l'encoche. Comme l'encoche, elle ne prend jamais le clavier à l'app en cours et ne répond à rien sans clic.
+  - **Sa place** : on la glisse où l'on veut. Elle est tenue par le coin le plus proche de celui de l'écran, donc posée en bas, elle s'ouvre vers le haut. La première fois, elle va en haut à droite d'un écran qui n'a pas l'encoche. Écran débranché : elle passe sur le plus proche, et revient quand il est rebranché.
+- **Conversation détachable** : « Détacher », dans l'en-tête du chat, met la conversation dans sa propre fenêtre. C'est le même chat, avec le même état : jamais deux ouverts à la fois.
+  - **Au premier plan** par défaut, sur tous les bureaux ; l'épingle l'enlève. Écrire dedans laisse l'éditeur app active (`NSPanel` non activant).
+  - **Étroite** (420 points), elle montre le fil seul ; un clic sur le titre ou ⌘K liste les conversations. À partir de 820 points, la liste s'affiche à côté. « Images et liens » et « Modifications » passent par-dessus le fil quand il n'y a pas la place. Le reste est dans « … ».
+  - **Échap ne la ferme pas**, contrairement au chat de la fenêtre principale ; ⌘W oui, et ⌘K ou ⌃⌥Espace la rouvre, brouillons gardés. « Réintégrer » la remet dans la fenêtre principale.
+  - Une autorisation y garde tous ses boutons : l'onglet orange passe en bandeau au-dessus, et une demande trop haute défile.
+- **Réglages gardés dans les préférences de l'app** (UserDefaults), pas dans le cœur : ils dépendent des écrans de ce Mac. Sous Windows et Linux, les demandes ont déjà leur fenêtre flottante ; la conversation n'y est pas encore détachable.
+- **Vérification** : `MIRADOR_CHECK_WINDOWS=1 Mirador --bench-chat-switch <dossier>` fait vivre les deux vraies fenêtres hors de l'écran, clique, tape et prend les images (`MIRADOR_CHECK_DARK=1` pour le sombre).

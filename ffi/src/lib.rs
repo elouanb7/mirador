@@ -1254,6 +1254,13 @@ pub fn day_label(at_ms: i64) -> String {
     present::day(at_ms)
 }
 
+/// The line between two messages of different days: « Aujourd’hui », « Hier », « lundi 7
+/// décembre »; the same words for two moments of the same day, and only then.
+#[uniffi::export]
+pub fn thread_day_label(now_ms: i64, at_ms: i64) -> String {
+    present::thread_day(now_ms, at_ms)
+}
+
 #[uniffi::export]
 pub fn current_time_ms() -> i64 {
     mirador_core::util::now_ms()

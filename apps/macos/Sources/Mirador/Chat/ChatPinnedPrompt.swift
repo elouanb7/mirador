@@ -1,0 +1,108 @@
+import MiradorCore
+import SwiftUI
+
+/// Where the thread stands: the rows in view, and the user's message the first one answers once
+/// that message has scrolled out of view.
+@MainActor
+@Observable
+final class ChatThreadPlace {
+    /// The message to keep in sight; nil while it is in view itself, or when none was read.
+    private(set) var pinned: ChatMessageView?
+    /// The first row in view. Not observed: it changes at each row scrolled past.
+    @ObservationIgnored private(set) var top: String?
+    @ObservationIgnored private var visible: Set<String> = []
+    /// How far the thread stands from its top, for the older messages.
+    @ObservationIgnored var edge = ThreadTop()
+    /// The rows' frames in the view, while an older page is read.
+    @ObservationIgnored var frames: [String: CGRect] = [:]
+
+    func update(visible ids: [String]? = nil, in items: [ChatThreadItem]) {
+        if let ids { visible = Set(ids) }
+        let first = items.firstIndex { visible.contains($0.id) }
+        top = first.map { items[$0].id }
+        var found: ChatMessageView?
+        if let first, items[first].prompt == nil {
+            found = items[..<first].last { $0.prompt != nil }?.prompt
+        }
+        if pinned != found { pinned = found }
+    }
+
+    /// The first row in view and its frame, to keep it there as older messages come above. Not
+    /// the thread's first one: its tools may join those of the older page, under another id.
+    func kept(in items: [ChatThreadItem], but anchor: String) -> (id: String, frame: CGRect)? {
+        for item in items where !item.contains(anchor) {
+            guard let frame = frames[item.id], frame.maxY > 0 else { continue }
+            return (item.id, frame)
+        }
+        return nil
+    }
+
+    /// The user's message above (-1) or below (1) the first row in view.
+    func prompt(_ delta: Int, in items: [ChatThreadItem]) -> String? {
+        guard let top, let index = items.firstIndex(where: { $0.id == top }) else { return nil }
+        return delta < 0
+            ? items[..<index].last { $0.prompt != nil }?.id
+            : items[(index + 1)...].first { $0.prompt != nil }?.id
+    }
+}
+
+/// Less than a screen from the top; a thread of less than two screens.
+struct ThreadTop: Equatable {
+    var isNear = false
+    var isShort = false
+}
+
+/// Go to the user's message above or below; `serial` tells two requests apart.
+struct ChatPromptStep: Equatable {
+    let delta: Int
+    let serial: Int
+}
+
+/// The user's message kept at the top of the thread while its answer is read: a click goes back
+/// to it, the arrows to the one before and the next one.
+struct ChatPinnedPrompt: View {
+    let message: ChatMessageView
+    let onStep: (Int) -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        HStack(spacing: 2) {
+            Button { onStep(-1) } label: {
+                Text(text)
+                    .font(.system(size: 13))
+                    .foregroundStyle(Palette.ink)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(tr("Revenir à cette demande"))
+            .accessibilityLabel(tr("Demande : \(text)"))
+            .accessibilityHint(tr("Revenir à cette demande"))
+            ChatIconButton(label: tr("Demande précédente (⌥⌘↑)"), systemImage: "chevron.up", size: 24) { onStep(-1) }
+            ChatIconButton(label: tr("Demande suivante (⌥⌘↓)"), systemImage: "chevron.down", size: 24) { onStep(1) }
+        }
+        .padding(.leading, 14)
+        .padding(.trailing, 6)
+        .frame(height: 36)
+        .background {
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(Palette.paper)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(isHovered ? Palette.controlFillHover : Palette.controlFill)
+                )
+                .shadow(color: .black.opacity(0.12), radius: 8, y: 3)
+        }
+        .onHover { isHovered = $0 }
+    }
+
+    /// Its first line, without its Markdown's marks; its images when it has no text.
+    private var text: String {
+        let line = message.text.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
+        guard !line.isEmpty else { return message.images.map(\.name).joined(separator: ", ") }
+        return String(ChatMarkdown.inline(line).characters)
+    }
+}

@@ -128,7 +128,14 @@ pub struct ChatMessageView {
     pub removed: u32,
     pub tool_name: Option<String>,
     pub tool_target: Option<String>,
+    /// What a command does, in Claude's words; `None` for the other tools.
+    pub tool_description: Option<String>,
     pub tool_meta: Option<String>,
+    /// « 17:52 »; empty when the transcript does not tell.
+    pub time: String,
+    /// « Aujourd’hui », « Hier », « lundi 7 décembre »: the same words for the messages of a day,
+    /// and only for them.
+    pub day: String,
     /// For the user: the images joined to the message (pasted in the editor, or joined from
     /// Mirador with `@`, their mentions gone from `text`).
     pub images: Vec<ChatImageView>,
@@ -193,6 +200,43 @@ pub struct ConversationLinksView {
     pub links: u32,
     pub message_count: u64,
     pub complete: bool,
+}
+
+// MARK: - Modifications, recherche
+
+/// A file Claude changed in the conversation, its latest change the one the thread shows.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChangedFileView {
+    /// Relative to the session's folder, else `~/…`.
+    pub name: String,
+    pub path: String,
+    /// « Créé », « Modifié 3 fois ».
+    pub label: String,
+    pub added: u32,
+    pub removed: u32,
+    /// « 17:52 ».
+    pub time: String,
+    pub message_id: String,
+    pub messages_from_end: u64,
+}
+
+/// « Modifications »: the latest changed first.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConversationChangesView {
+    pub files: Vec<ChangedFileView>,
+    /// « +2,8 k », « −217 »; empty when there is none.
+    pub added_label: String,
+    pub removed_label: String,
+}
+
+/// A message holding the words searched, and how many messages the thread must hold for it.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConversationHitView {
+    pub message_id: String,
+    pub messages_from_end: u64,
 }
 
 // MARK: - Composer
@@ -416,6 +460,7 @@ pub async fn chat_messages(
     limit: u32,
 ) -> CommandResult<Vec<ChatMessageView>> {
     off_main(&mirador, move |core| {
+        let now = ffi::current_time_ms();
         Ok(core
             .conversation_messages(session_id, limit)?
             .into_iter()
@@ -449,7 +494,18 @@ pub async fn chat_messages(
                 removed: m.removed,
                 tool_name: m.tool_name,
                 tool_target: m.tool_target,
+                tool_description: m.tool_description,
                 tool_meta: m.tool_meta,
+                time: if m.at > 0 {
+                    ffi::clock_label(m.at)
+                } else {
+                    String::new()
+                },
+                day: if m.at > 0 {
+                    ffi::thread_day_label(now, m.at)
+                } else {
+                    String::new()
+                },
                 images: m
                     .images
                     .into_iter()
@@ -586,6 +642,57 @@ pub async fn chat_links(
             message_count: found.message_count,
             complete: found.complete,
         })
+    })
+    .await
+}
+
+/// « Modifications » : the files Claude changed in the conversation, the latest first.
+#[tauri::command]
+pub async fn chat_changes(
+    mirador: State<'_, Mirador>,
+    session_id: String,
+) -> CommandResult<ConversationChangesView> {
+    off_main(&mirador, move |core| {
+        let found = core.conversation_changes(session_id)?;
+        Ok(ConversationChangesView {
+            files: found
+                .files
+                .into_iter()
+                .map(|file| ChangedFileView {
+                    name: file.name,
+                    path: file.path,
+                    label: file.label,
+                    added: file.added,
+                    removed: file.removed,
+                    time: file.time,
+                    message_id: file.message_id,
+                    messages_from_end: file.messages_from_end,
+                })
+                .collect(),
+            added_label: found.added_label,
+            removed_label: found.removed_label,
+        })
+    })
+    .await
+}
+
+/// « Rechercher dans la conversation » : the messages holding the words, over the whole
+/// transcript, oldest first.
+#[tauri::command]
+pub async fn chat_search(
+    mirador: State<'_, Mirador>,
+    session_id: String,
+    query: String,
+) -> CommandResult<Vec<ConversationHitView>> {
+    off_main(&mirador, move |core| {
+        Ok(core
+            .search_conversation(session_id, query)?
+            .into_iter()
+            .map(|hit| ConversationHitView {
+                message_id: hit.message_id,
+                messages_from_end: hit.messages_from_end,
+            })
+            .collect())
     })
     .await
 }

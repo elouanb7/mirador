@@ -10,6 +10,16 @@ final class MainWindowController: NSObject, NSWindowDelegate {
     private let model: AppModel
     private let state = WindowState()
     private var window: NSWindow?
+    /// « Détacher »: the chat in its own window, made the first time it is.
+    private lazy var chatWindow = ChatWindowController(chat: state.chat, onHide: { [weak self] in
+        self?.leaveDockIfAlone()
+    }, content: { [model, state] in
+        let hosting = NSHostingController(
+            rootView: ChatWindowRoot(model: model, state: state)
+                .environment(\.requestContext, model.requestContextLoader))
+        hosting.sizingOptions = []
+        return hosting
+    })
 
     /// Smallest size of the window, in points.
     static let minimumSize = NSSize(width: 960, height: 640)
@@ -19,6 +29,9 @@ final class MainWindowController: NSObject, NSWindowDelegate {
     init(model: AppModel) {
         self.model = model
         super.init()
+        state.chat.presenter = self
+        // Follow-up messages are sent from either window.
+        FollowUpSender.shared.model = model
         let actions = MenuActions.shared
         actions.go = { [weak self] destination in self?.go(to: destination) }
         actions.newConversation = { [weak self] in self?.showNewConversation() }
@@ -37,10 +50,16 @@ final class MainWindowController: NSObject, NSWindowDelegate {
         model.setLinearWindowOpen(true)
     }
 
-    /// The global shortcut: the window in front, with the ⌘K chat open and its composer focused.
+    /// The global shortcut: the window in front, with the ⌘K chat open and its composer focused;
+    /// the detached chat alone.
     func showChat() {
-        show()
-        state.chat.open()
+        openChat()
+    }
+
+    /// The chat where it lives: over the main window, or in its own without the main one.
+    private func openChat(_ selection: ChatSelection? = nil) {
+        if !state.chat.isDetached { show() }
+        state.chat.open(selection)
     }
 
     /// The menus' pages (« Vue d’ensemble » ⌘1…, « Réglages… » ⌘,): the window in front on it.
@@ -51,14 +70,20 @@ final class MainWindowController: NSObject, NSWindowDelegate {
 
     /// « Nouvelle conversation » (⌘N): the chat on a new conversation, its field focused.
     func showNewConversation() {
-        show()
-        state.chat.open(.new)
+        openChat(.new)
     }
 
-    /// ⌘K from the menu: as the window's own shortcut, the chat opened or closed.
+    /// ⌘K from the menu: as the window's own shortcut, the chat opened or closed. In the detached
+    /// chat, the conversations.
     func toggleChat() {
-        show()
-        if state.chat.isOpen { state.chat.close() } else { state.chat.open() }
+        if state.chat.isDetached, chatWindow.isKey {
+            state.chat.isListShown.toggle()
+        } else if state.chat.isOverWindow, isMainWindowVisible {
+            show()
+            state.chat.close()
+        } else {
+            openChat()
+        }
     }
 
     /// The window in front on Réglages › Général, « Mises à jour » lit up.
@@ -70,8 +95,7 @@ final class MainWindowController: NSObject, NSWindowDelegate {
 
     /// The window in front with the chat open on a session's conversation (one Mirador runs).
     func showConversation(_ sessionId: String) {
-        show()
-        state.chat.open(.session(sessionId))
+        openChat(.session(sessionId))
     }
 
     private func makeWindow() -> NSWindow {
@@ -84,9 +108,8 @@ final class MainWindowController: NSObject, NSWindowDelegate {
             window.center()
         }
         window.setFrameAutosaveName(Self.autosaveName)
-        // V2: live thumbnails follow this window's visibility; follow-up messages use the model.
+        // V2: live thumbnails follow this window's visibility.
         ThumbnailService.shared.attach(window: window, model: model) { [state] in state.destination }
-        FollowUpSender.shared.model = model
         return window
     }
 
@@ -125,10 +148,19 @@ final class MainWindowController: NSObject, NSWindowDelegate {
     func windowWillClose(_ notification: Notification) {
         // Linear is read every 5 min again.
         model.setLinearWindowOpen(false)
-        // Back to the notch alone, unless the Dock icon is asked for.
+        if !chatWindow.isVisible { leaveDock() }
+    }
+
+    /// Back to the notch alone, unless the Dock icon is asked for.
+    private func leaveDock() {
         if !(model.settings?.showInDock ?? true) {
             NSApp.setActivationPolicy(.accessory)
         }
+    }
+
+    /// The detached chat was the last window.
+    private func leaveDockIfAlone() {
+        if !isVisible { leaveDock() }
     }
 
     /// Dock icon, ⌘-Tab and the app's menus.
@@ -139,8 +171,11 @@ final class MainWindowController: NSObject, NSWindowDelegate {
         installMainMenuIfNeeded()
     }
 
-    /// Whether the window is on screen (the Dock icon stays while it is).
-    var isVisible: Bool { window?.isVisible ?? false }
+    private var isMainWindowVisible: Bool { window?.isVisible ?? false }
+
+    /// Whether a window is on screen, the main one or the detached chat (the Dock icon stays
+    /// while one is).
+    var isVisible: Bool { isMainWindowVisible || chatWindow.isVisible }
 
     // MARK: Menu bar
 
@@ -231,6 +266,19 @@ final class MainWindowController: NSObject, NSWindowDelegate {
         NSApp.windowsMenu = windows
         NSApp.helpMenu = help
     }
+}
+
+extension MainWindowController: ChatWindowPresenter {
+    func showChatWindow() {
+        // Its fields need Édition (⌘C, ⌘V), as the main window's.
+        Self.becomeRegularApp()
+        chatWindow.show()
+    }
+
+    func hideChatWindow() { chatWindow.hide() }
+    func applyChatWindowPin() { chatWindow.applyPin() }
+    func showMainWindow() { show() }
+    var isChatWindowKey: Bool { chatWindow.isKey }
 }
 
 private extension NSMenu {

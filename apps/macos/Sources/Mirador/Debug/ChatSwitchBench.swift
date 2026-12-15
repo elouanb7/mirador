@@ -16,6 +16,16 @@ enum ChatSwitchBench {
     static let sizes = [300, 40, 120, 80, 250, 60, 200, 150, 100, 45, 280, 90, 300, 70]
 
     static func run(to directory: URL) throws {
+        // MIRADOR_CHECK_READING=1: the request pinned, the search, the focus view, alone.
+        if ProcessInfo.processInfo.environment["MIRADOR_CHECK_READING"] == "1" {
+            try ChatReadingCheck.run(to: directory)
+            return
+        }
+        // MIRADOR_CHECK_WINDOWS=1: the small floating window and the detached conversation, alone.
+        if ProcessInfo.processInfo.environment["MIRADOR_CHECK_WINDOWS"] == "1" {
+            try WindowsCheck.run(to: directory)
+            return
+        }
         try renderTools(to: directory)
         // MIRADOR_BENCH_TOOLS_ONLY=1: the tool pictures alone, no timing.
         if ProcessInfo.processInfo.environment["MIRADOR_BENCH_TOOLS_ONLY"] == "1" { return }
@@ -123,6 +133,7 @@ enum ChatSwitchBench {
             for block in ChatMarkdown.blocks(message.text) {
                 switch block {
                 case .paragraph(let source), .heading(let source): _ = ChatMarkdown.inline(source)
+                case .table(let header, let rows): for cell in header + rows.flatMap({ $0 }) { _ = ChatMarkdown.inline(cell) }
                 case .code: break
                 }
             }
@@ -654,7 +665,13 @@ final class BenchChatModel: WindowModel, ChatModel {
         benchConversations = conversations
     }
 
-    var snapshot: CoreSnapshot { data.snapshot }
+    /// Requests waiting in the bench's conversations, for `WindowsCheck`.
+    var pending: [RequestView]?
+    var snapshot: CoreSnapshot {
+        var snapshot = data.snapshot
+        if let pending { snapshot.pending = pending }
+        return snapshot
+    }
     var workspaces: [WorkspaceView] { data.workspaces }
     var lastError: String? { nil }
     func requests(inWorkspace id: Int64) -> [RequestView] { [] }
@@ -704,13 +721,38 @@ final class BenchChatModel: WindowModel, ChatModel {
     var followUpSendingSession: String? { nil }
     func sendFollowUp(_ text: String, toSession sessionId: String) async -> FollowUpSender.Outcome { .sent }
     func markSessionRead(_ sessionId: String) {}
-    func setFocusedConversation(_ sessionId: String?) {}
+    /// The conversation whose requests the notch would leave out, as last told.
+    private(set) var focused: String?
+    func setFocusedConversation(_ sessionId: String?) { focused = sessionId }
 
     func conversationLinks(_ sessionId: String) async -> ConversationLinksView? {
         guard let conversation = benchConversations.first(where: { $0.id == sessionId }) else { return nil }
         let delay = linksOnce.insert(sessionId).inserted ? Self.linksFirst : Self.linksAgain
         let links = conversation.links
         return await core(delay) { links }
+    }
+
+    /// The edits of the sample, as the core groups them by file, for `ChatReadingCheck`.
+    func conversationChanges(_ sessionId: String) async -> ConversationChangesView? {
+        guard let messages = benchConversations.first(where: { $0.id == sessionId })?.messages else { return nil }
+        var files: [ChangedFileView] = []
+        for (index, message) in messages.enumerated().reversed() where message.added + message.removed > 0 {
+            guard let name = message.toolTarget, !files.contains(where: { $0.name == name }) else { continue }
+            files.append(ChangedFileView(
+                name: name, path: "/nonexistent/\(name)", created: false, label: "Modifié", added: message.added,
+                removed: message.removed, time: "17:10", messageId: message.id,
+                messagesFromEnd: UInt64(messages.count - index)))
+        }
+        let added = files.reduce(0) { $0 + $1.added }
+        let removed = files.reduce(0) { $0 + $1.removed }
+        return ConversationChangesView(
+            files: files, added: added, removed: removed, addedLabel: "+\(added)", removedLabel: "−\(removed)", complete: true)
+    }
+
+    func searchConversation(_ sessionId: String, query: String) async -> [ConversationHit] {
+        guard let messages = benchConversations.first(where: { $0.id == sessionId })?.messages else { return [] }
+        return messages.enumerated().filter { $0.element.role != .tool && $0.element.text.localizedStandardContains(query) }
+            .map { ConversationHit(messageId: $0.element.id, messagesFromEnd: UInt64(messages.count - $0.offset)) }
     }
 
     func composerInfo(_ target: ChatTarget) async -> ChatComposerInfo? { ChatToolSamples.info() }

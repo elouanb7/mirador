@@ -91,6 +91,9 @@ pub struct ChatMessageView {
     /// For `Tool`: what it worked on, short (`src/main.rs`, `npm test`).
     #[uniffi(default = None)]
     pub tool_target: Option<String>,
+    /// For a command: what it does, in Claude's words (« Run the unit tests »).
+    #[uniffi(default = None)]
+    pub tool_description: Option<String>,
     /// For `Tool` with its result: « 182 lignes » for a read, « code 0 » for a command.
     #[uniffi(default = None)]
     pub tool_meta: Option<String>,
@@ -304,6 +307,7 @@ fn chat_message_view(m: conversation::ChatMessage) -> ChatMessageView {
         removed: m.removed,
         tool_name: m.tool_name,
         tool_target: m.tool_target,
+        tool_description: m.tool_description,
         tool_meta: m.tool_meta,
         images: m
             .images

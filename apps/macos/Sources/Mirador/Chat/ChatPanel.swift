@@ -32,16 +32,37 @@ struct ChatActions {
     /// Réglages › Intégrations, where « Connecter Claude Code » installs the status line.
     var openIntegrations: () -> Void = {}
     var close: () -> Void = {}
+    /// « Détacher » and « Réintégrer »: its own window, or over the main one.
+    var detach: () -> Void = {}
+    var reattach: () -> Void = {}
+    /// « Toujours au premier plan ».
+    var togglePinOnTop: () -> Void = {}
+    /// The conversations in a menu, in a narrow window.
+    var showList: (Bool) -> Void = { _ in }
+    /// The panels of a narrow window, once something was picked in them.
+    var closeSidePanels: () -> Void = {}
     /// « Images et liens »: open or fold the panel, filter it, go to a link's message.
     var toggleLinks: () -> Void = {}
     var filterLinks: (ChatLinkFilter) -> Void = { _ in }
     var jump: (ChatLinkView) -> Void = { _ in }
+    /// « Modifications »: open or close the panel, go to a file's latest change.
+    var toggleChanges: () -> Void = {}
+    var showChange: (ChangedFileView) -> Void = { _ in }
+    var toggleFocusView: () -> Void = {}
+    /// « Rechercher dans la conversation ».
+    var find = ChatFindActions()
     var composer = ChatComposerActions()
     /// « Lancer dans » Cursor or Mirador (Sessions sans éditeur).
     var chooseLaunchPlace: (ChatLaunchPlace) -> Void = { _ in }
     /// A session Mirador runs: « Interrompre », « Arrêter », « Reprendre dans Cursor », the
     /// buttons of its terminal's dialog.
     var hosted = ChatHostedActions()
+}
+
+/// The chat in a window of its own (ChatWindowController): what its header shows.
+struct ChatWindowStyle: Equatable {
+    var isPinnedOnTop = true
+    var isListShown = false
 }
 
 /// The ⌘K chat (`Chat.tpl`): the conversations on the left (those waiting first), the selected
@@ -88,6 +109,15 @@ struct ChatPanel: View {
     var links: ConversationLinksView? = nil
     var isLinksPanelOpen = false
     var linkFilter: ChatLinkFilter = .all
+    /// The files Claude changed in the selected conversation, once read.
+    var changes: ConversationChangesView? = nil
+    var isChangesPanelOpen = false
+    /// « Rechercher dans la conversation », while its bar is open.
+    var find: ChatFind? = nil
+    /// « Vue concentrée »: the messages alone, the tools of a turn in one line.
+    var isFocusView = false
+    /// The user's message above or below, asked from the keyboard.
+    var promptStep: ChatPromptStep? = nil
     var tools = ChatComposerTools()
     /// Why the last message could not be put together (a joined file gone…).
     var composeError: String? = nil
@@ -107,6 +137,9 @@ struct ChatPanel: View {
     var canContinueInMirador = false
     /// « Continuer dans Mirador » is under way for the selected conversation.
     var isContinuing = false
+    /// In its own window: narrow, its title the window's, the conversations in a menu. Nil over
+    /// the main window.
+    var window: ChatWindowStyle? = nil
 
     /// The conversation « Continuer dans Mirador » asks about.
     @State private var confirmsContinue: String?
@@ -117,6 +150,9 @@ struct ChatPanel: View {
     static let headerHeight: CGFloat = 56
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// Around the thread and the composer.
+    private var gutter: CGFloat { window == nil ? Theme.Space.s8 : Theme.Space.s4 }
 
     /// From one conversation to another: the threads cross-fade, short, the new one rising a
     /// little, and the header's title fades in; at once with « Réduire les animations ».
@@ -161,26 +197,37 @@ struct ChatPanel: View {
         }
         .frame(maxWidth: ChatThread.maxWidth)
         .frame(maxWidth: .infinity)
-        .padding(.horizontal, Theme.Space.s8)
+        .padding(.horizontal, gutter)
         .padding(.vertical, Theme.Space.s3)
     }
 
     var body: some View {
+        Group {
+            if let window { ownWindow(window) } else { overMainWindow }
+        }
+        .environment(\.chatGutter, gutter)
+    }
+
+    private var conversationList: some View {
+        ChatConversationList(
+            conversations: conversations,
+            hasLoaded: hasLoadedConversations,
+            selection: selection,
+            launched: launched,
+            usage: usage,
+            usageMissing: usageMissing,
+            now: now,
+            onSelect: actions.select,
+            onOpenIntegrations: actions.openIntegrations,
+            previewRenaming: renamingSessionId
+        )
+    }
+
+    private var overMainWindow: some View {
         HStack(spacing: 0) {
-            ChatConversationList(
-                conversations: conversations,
-                hasLoaded: hasLoadedConversations,
-                selection: selection,
-                launched: launched,
-                usage: usage,
-                usageMissing: usageMissing,
-                now: now,
-                onSelect: actions.select,
-                onOpenIntegrations: actions.openIntegrations,
-                previewRenaming: renamingSessionId
-            )
-            .frame(width: Self.listWidth)
-            .background(Palette.sidebar)
+            conversationList
+                .frame(width: Self.listWidth)
+                .background(Palette.sidebar)
 
             Rectangle()
                 .fill(Palette.line)
@@ -189,44 +236,7 @@ struct ChatPanel: View {
             VStack(spacing: 0) {
                 header
                 Rectangle().fill(Palette.line).frame(height: 1)
-                HStack(spacing: 0) {
-                    VStack(spacing: 0) {
-                        // The conversation before and the new one overlap while they cross-fade.
-                        ZStack { main }
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .chatProbeFrame("thread")
-                        if selection.sessionId != nil, !requests.isEmpty || hosted?.dialog != nil {
-                            requestArea
-                        }
-                        Rectangle().fill(Palette.line).frame(height: 1)
-                        composerArea
-                            .frame(maxWidth: ChatThread.maxWidth)
-                            .frame(maxWidth: .infinity)
-                            .padding(.horizontal, Theme.Space.s8)
-                            .padding(.top, Theme.Space.s3)
-                            .padding(.bottom, Theme.Space.s4)
-                            // The lists above the composer go over the thread.
-                            .zIndex(1)
-                    }
-                    if showsLinks {
-                        // From the right edge as the thread narrows, in one move; out the same way.
-                        HStack(spacing: 0) {
-                            Rectangle().fill(Palette.line).frame(width: 1)
-                            ChatLinksPanel(
-                                links: links,
-                                filter: linkFilter,
-                                onFilter: actions.filterLinks,
-                                onSelect: actions.jump,
-                                onClose: actions.toggleLinks
-                            )
-                        }
-                        .chatProbeFrame("links")
-                        .transition(.move(edge: .trailing))
-                    }
-                }
-                // On its button only: from a new request to a conversation, the panel comes with
-                // the conversation, the thread coming in not carried by this move.
-                .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: isLinksPanelOpen)
+                conversation(sidePanelBeside: true)
             }
             .frame(maxWidth: .infinity)
             .background(Palette.paper)
@@ -240,9 +250,215 @@ struct ChatPanel: View {
         .onExitCommand(perform: actions.close)
     }
 
+    /// The chat in its own window: the thread and the composer under a header that is also the
+    /// window's title bar; the conversations beside them in a wide one.
+    private func ownWindow(_ style: ChatWindowStyle) -> some View {
+        GeometryReader { proxy in
+            let showsList = proxy.size.width >= ChatWindowSize.withList
+            let room = proxy.size.width - (showsList ? Self.listWidth + 1 : 0)
+            HStack(spacing: 0) {
+                if showsList {
+                    conversationList
+                        .padding(.top, ChatWindowSize.buttonsHeight - Theme.Space.s4)
+                        .frame(width: Self.listWidth)
+                        .background(Palette.sidebar)
+                    Rectangle().fill(Palette.line).frame(width: 1)
+                }
+                VStack(spacing: 0) {
+                    ChatWindowHeader(
+                        title: windowTitle,
+                        subtitle: windowSubtitle,
+                        state: selection.sessionId == nil ? nil : selected?.state,
+                        tokens: selection.sessionId == nil ? nil : tokens,
+                        style: style,
+                        leading: showsList ? 20 : ChatWindowSize.buttonsWidth,
+                        list: showsList ? nil : AnyView(conversationList.frame(width: 320, height: 440)),
+                        menu: AnyView(windowMenu),
+                        actions: actions
+                    )
+                    Rectangle().fill(Palette.line).frame(height: 1)
+                    conversation(sidePanelBeside: room >= ChatWindowSize.withSidePanel)
+                }
+                .frame(maxWidth: .infinity)
+                .background(Palette.paper)
+                .environment(\.chatIsNarrow, room < ChatWindowSize.narrow)
+                .modifier(confirmationAlerts)
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(tr("Conversation avec Claude"))
+    }
+
+    private var windowTitle: String {
+        switch selection {
+        case .session: selected?.title ?? tr("Conversation")
+        case .new: tr("Nouvelle conversation")
+        case .launched: launched?.text ?? tr("Nouvelle conversation")
+        }
+    }
+
+    /// « ATE·PORTAIL · En cours ».
+    private var windowSubtitle: String {
+        switch selection {
+        case .session:
+            guard let selected else { return "" }
+            let place = selected.callsign.isEmpty ? selected.workspaceName : selected.callsign
+            return [place, selected.stateLabel].filter { !$0.isEmpty }.joined(separator: " · ")
+        case .new:
+            return launchesInMirador ? tr("dans Mirador, sans éditeur") : tr("dans \(launchEditor)")
+        case .launched:
+            return launched.map { tr("\($0.workspaceName) · pré-remplie dans \($0.editorName)") } ?? ""
+        }
+    }
+
+    /// What the wide header has as buttons.
+    @ViewBuilder
+    private var windowMenu: some View {
+        if let selected, selection.sessionId != nil {
+            Button(tr("Rechercher dans la conversation"), action: actions.find.open)
+            Toggle(tr("Vue concentrée"), isOn: Binding(get: { isFocusView }, set: { _ in actions.toggleFocusView() }))
+            Divider()
+            Button(tr("Images et liens"), action: actions.toggleLinks)
+            if let changes, !changes.files.isEmpty {
+                Button(tr("Modifications"), action: actions.toggleChanges)
+            }
+            Divider()
+            if let hosted {
+                if hosted.running {
+                    Button(tr("Reprendre dans \(hosted.editorName)")) { resume(selected, hosted) }
+                        .disabled(hosted.isBusy)
+                }
+            } else if selected.inEditor {
+                Button(tr("Ouvrir dans \(opensIn)")) { actions.openInCursor(selected.sessionId) }
+                if canContinueInMirador {
+                    Button(tr("Continuer dans Mirador")) { confirmsContinue = selected.sessionId }
+                        .disabled(isContinuing)
+                }
+            }
+            Divider()
+        }
+        Button(tr("Nouvelle conversation")) { actions.select(.new) }
+    }
+
+    /// Stopping the session here ends Claude's turn: asked first while it works.
+    private func resume(_ selected: ConversationView, _ hosted: ChatHostedState) {
+        if selected.state == .running {
+            confirmsResume = selected.sessionId
+        } else {
+            actions.hosted.resume(selected.sessionId)
+        }
+    }
+
+    /// The thread, what waits under it and the composer; « Images et liens » or « Modifications »
+    /// beside them, or over them when there is no room.
+    private func conversation(sidePanelBeside: Bool) -> some View {
+        HStack(spacing: 0) {
+            VStack(spacing: 0) {
+                // The conversation before and the new one overlap while they cross-fade.
+                ZStack { main }
+                    .environment(\.chatFocusView, isFocusView)
+                    .environment(\.chatFindQuery, find?.trimmed ?? "")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .overlay(alignment: .topTrailing) { findBar }
+                    .chatProbeFrame("thread")
+                if selection.sessionId != nil, !requests.isEmpty || hosted?.dialog != nil {
+                    if window == nil {
+                        requestArea
+                    } else {
+                        // Taller than a small window: it scrolls, its buttons always in reach.
+                        FittingScroll { requestArea }
+                    }
+                }
+                Rectangle().fill(Palette.line).frame(height: 1)
+                composerArea
+                    .frame(maxWidth: ChatThread.maxWidth)
+                    .frame(maxWidth: .infinity)
+                    .padding(.horizontal, gutter)
+                    .padding(.top, Theme.Space.s3)
+                    .padding(.bottom, Theme.Space.s4)
+                    // The lists above the composer go over the thread.
+                    .zIndex(1)
+            }
+            if sidePanelBeside, showsSidePanel {
+                // From the right edge as the thread narrows, in one move; out the same way.
+                // « Modifications » takes the place of « Images et liens ».
+                sidePanel(closesOnPick: false)
+                    .chatProbeFrame("links")
+                    .transition(.move(edge: .trailing))
+            }
+        }
+        .overlay(alignment: .trailing) {
+            if !sidePanelBeside, showsSidePanel {
+                ZStack(alignment: .trailing) {
+                    Color.black.opacity(0.12)
+                        .contentShape(Rectangle())
+                        .onTapGesture(perform: actions.closeSidePanels)
+                        .accessibilityHidden(true)
+                        .transition(.opacity)
+                    sidePanel(closesOnPick: true)
+                        .background(Palette.paper)
+                        .transition(.move(edge: .trailing))
+                }
+            }
+        }
+        .clipped()
+        // On its button only: from a new request to a conversation, the panel comes with
+        // the conversation, the thread coming in not carried by this move.
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: isLinksPanelOpen)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: isChangesPanelOpen)
+    }
+
+    private var showsSidePanel: Bool { shownChanges != nil || showsLinks }
+
+    /// `closesOnPick`: it covers the thread it leads to.
+    private func sidePanel(closesOnPick: Bool) -> some View {
+        HStack(spacing: 0) {
+            Rectangle().fill(Palette.line).frame(width: 1)
+            if let shownChanges {
+                ChatChangesPanel(
+                    changes: shownChanges,
+                    onSelect: { file in
+                        actions.showChange(file)
+                        if closesOnPick { actions.closeSidePanels() }
+                    },
+                    onClose: actions.toggleChanges
+                )
+            } else {
+                ChatLinksPanel(
+                    links: links,
+                    filter: linkFilter,
+                    onFilter: actions.filterLinks,
+                    onSelect: { link in
+                        actions.jump(link)
+                        if closesOnPick { actions.closeSidePanels() }
+                    },
+                    onClose: actions.toggleLinks
+                )
+            }
+        }
+    }
+
     /// The panel sits beside a conversation, never beside a new request.
     private var showsLinks: Bool {
         isLinksPanelOpen && selection.sessionId != nil
+    }
+
+    /// The changes to list: the conversation has some and the panel is open.
+    private var shownChanges: ConversationChangesView? {
+        guard isChangesPanelOpen, selection.sessionId != nil, let changes, !changes.files.isEmpty else { return nil }
+        return changes
+    }
+
+    private var findBar: some View {
+        ZStack {
+            if let find, selection.sessionId != nil {
+                ChatFindBar(find: find, actions: actions.find)
+                    .padding(.top, Theme.Space.s2)
+                    .padding(.trailing, window == nil ? Theme.Space.s4 : Theme.Space.s2)
+                    .transition(.opacity)
+            }
+        }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: find == nil)
     }
 
     /// The selected session, when Mirador runs it or ran it.
@@ -271,13 +487,19 @@ struct ChatPanel: View {
             Spacer(minLength: Theme.Space.s2)
 
             if let selected, selection.sessionId != nil {
-                // Everything when there is room; the tokens go first, then the words of the toggle.
+                // Everything when there is room; the tokens go first, then the words of the
+                // links' button.
                 ViewThatFits(in: .horizontal) {
                     headerActions(selected, showsTokens: true, isCompact: false)
                     headerActions(selected, showsTokens: false, isCompact: false)
                     headerActions(selected, showsTokens: false, isCompact: true)
                 }
             }
+
+            ChatIconButton(
+                label: tr("Détacher : la conversation dans sa propre fenêtre"), systemImage: "pip.enter",
+                action: actions.detach
+            )
 
             ToolbarIconButton(label: tr("Fermer (Échap)"), radius: 8, action: actions.close) {
                 Image(systemName: "xmark")
@@ -348,19 +570,30 @@ struct ChatPanel: View {
             if showsTokens, let tokens {
                 ChatTokensButton(tokens: tokens)
             }
-            LinksToggle(count: links?.total, isOn: isLinksPanelOpen, isCompact: isCompact, action: actions.toggleLinks)
+            if let changes, !changes.files.isEmpty {
+                ChangesToggle(changes: changes, isOn: isChangesPanelOpen, action: actions.toggleChanges)
+            }
+            LinksToggle(
+                count: links?.total, isOn: isLinksPanelOpen && shownChanges == nil, isCompact: isCompact,
+                action: actions.toggleLinks
+            )
+            HStack(spacing: 2) {
+                ChatIconButton(
+                    label: tr("Rechercher dans la conversation (⌘F)"), systemImage: "magnifyingglass",
+                    isOn: find != nil, action: find == nil ? actions.find.open : actions.find.close
+                )
+                ChatIconButton(
+                    label: isFocusView
+                        ? tr("Afficher aussi les outils (⌃⌥F)")
+                        : tr("Vue concentrée : les messages, les outils repliés (⌃⌥F)"),
+                    systemImage: "text.alignleft", isOn: isFocusView, action: actions.toggleFocusView
+                )
+            }
             if let hosted {
                 // The session leaves Mirador for the editor: stopped here first. Once stopped,
                 // the button is in place of the composer.
                 if hosted.running {
-                    HeaderFillButton(title: tr("Reprendre dans \(hosted.editorName)")) {
-                        // Stopping it here ends Claude's turn: asked first while it works.
-                        if selected.state == .running {
-                            confirmsResume = selected.sessionId
-                        } else {
-                            actions.hosted.resume(selected.sessionId)
-                        }
-                    }
+                    HeaderFillButton(title: tr("Reprendre dans \(hosted.editorName)")) { resume(selected, hosted) }
                     .disabled(hosted.isBusy)
                     .help(tr("Arrêter la session dans Mirador, puis rouvrir la conversation dans \(hosted.editorName)"))
                 }
@@ -439,7 +672,7 @@ struct ChatPanel: View {
                     canLoadOlder: canLoadOlder, isLoadingOlder: isLoadingOlder, onLoadOlder: onLoadOlder,
                     olderCount: olderCount,
                     runningLine: shown == id && selected?.state == .running ? tr("Claude travaille…") : nil,
-                    scrollRequest: scrollRequest
+                    scrollRequest: scrollRequest, promptStep: promptStep, isFinding: find != nil, now: now
                 )
                 // One thread per conversation: each opens at its bottom, without scrolling there
                 // (one scroll view for all of them left some away from their end).
@@ -473,6 +706,9 @@ struct ChatPanel: View {
 
     // MARK: Composer
 
+    /// Échap in the field: the chat over the main window closes; its own window stays.
+    private var escape: () -> Void { window == nil ? actions.close : {} }
+
     @ViewBuilder
     private var composerArea: some View {
         switch composer {
@@ -487,7 +723,7 @@ struct ChatPanel: View {
                     actions: actions.composer,
                     dictation: dictation,
                     onSubmit: actions.submit,
-                    onEscape: actions.close
+                    onEscape: escape
                 ) {
                     if pick.launchesInMirador {
                         ChatSendButton(
@@ -537,7 +773,7 @@ struct ChatPanel: View {
                     actions: actions.composer,
                     dictation: dictation,
                     onSubmit: actions.submit,
-                    onEscape: actions.close
+                    onEscape: escape
                 ) {
                     ChatSendButton(
                         help: tr("Envoyer dans la conversation ouverte dans \(opensIn) (↩)"),
@@ -595,7 +831,7 @@ struct ChatPanel: View {
                         tools: tools,
                         actions: actions.composer,
                         onSubmit: actions.submit,
-                        onEscape: actions.close
+                        onEscape: escape
                     ) {
                         ChatSendButton(
                             help: tr("Écrire dans la session lancée dans Mirador (↩)"),
@@ -690,6 +926,48 @@ private struct ChatTokensButton: View {
     private var help: String {
         tokens.contextLabel.map { tr("\($0.prefix(1).uppercased() + $0.dropFirst()) · équivalent en coût d’API") }
             ?? tr("Équivalent en coût d’API")
+    }
+}
+
+/// « +2,8 k −217 »: the lines Claude added and removed; a click lists the files.
+private struct ChangesToggle: View {
+    let changes: ConversationChangesView
+    let isOn: Bool
+    let action: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            Group {
+                if changes.addedLabel.isEmpty, changes.removedLabel.isEmpty {
+                    Text(files)
+                        .font(.system(size: 12))
+                        .foregroundStyle(Palette.ink)
+                } else {
+                    ChangeCounts(added: changes.addedLabel, removed: changes.removedLabel)
+                }
+            }
+            .padding(.horizontal, 10)
+            .frame(height: 28)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(isOn || isHovered ? Palette.controlFillHover : Palette.controlFill)
+            )
+            .contentShape(Rectangle())
+            .fixedSize()
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+        .help(isOn ? tr("Fermer les modifications") : tr("Fichiers modifiés par Claude dans cette conversation"))
+        .accessibilityLabel(tr("Modifications"))
+        .accessibilityValue("\(files), \(changes.addedLabel) \(changes.removedLabel)")
+        .accessibilityAddTraits(isOn ? .isSelected : [])
+    }
+
+    private var files: String {
+        let count = changes.files.count
+        return tr(count, one: "\(count) fichier", other: "\(count) fichiers")
     }
 }
 

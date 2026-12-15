@@ -8,14 +8,18 @@
 //!   project's commands and skills.
 //! - [`compose`]: models and efforts, what each way of sending can carry, and the message as
 //!   Claude Code receives it (mentions, files and images copied into the project).
+//! - [`changes`]: « Modifications », the files Claude changed, with the lines added and removed.
+//! - [`search`]: « Rechercher dans la conversation », over the whole transcript.
 //! - [`launched`]: a request launched from the chat, until its session appears.
 
+pub mod changes;
 pub mod commands;
 pub mod compose;
 pub mod files;
 pub mod images;
 pub mod launched;
 pub mod links;
+pub mod search;
 
 use std::path::{Path, PathBuf};
 

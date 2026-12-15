@@ -14,11 +14,11 @@ struct ChatLayer<Model: WindowModel>: View {
     var body: some View {
         GeometryReader { proxy in
             ZStack(alignment: .top) {
-                if state.chat.isOpen {
+                if state.chat.isOverWindow {
                     ChatScrim { state.chat.close() }
                         .transition(.opacity)
                     ChatHost(model: model, state: state)
-                        .background(EscapeToClose { escape() })
+                        .background(ChatKeys { state.chat.handle($0) })
                         .frame(
                             width: ChatPanelSize.width(in: proxy.size),
                             height: ChatPanelSize.height(in: proxy.size)
@@ -33,22 +33,43 @@ struct ChatLayer<Model: WindowModel>: View {
         }
         .animation(
             reduceMotion ? .easeOut(duration: 0.15) : .spring(response: 0.3, dampingFraction: 0.86),
-            value: state.chat.isOpen
+            value: state.chat.isOverWindow
         )
+    }
+}
+
+extension ChatState {
+    /// Whether the key was for the chat: the keys of a conversation do nothing without one.
+    func handle(_ key: ChatKeys.Key) -> Bool {
+        if key == .escape {
+            escape()
+            return true
+        }
+        guard selection.sessionId != nil else { return false }
+        switch key {
+        case .find: openFind()
+        case .previousPrompt: goToPrompt(-1)
+        case .nextPrompt: goToPrompt(1)
+        case .focusView: isFocusView.toggle()
+        case .escape: break
+        }
+        return true
     }
 
     /// Échap stops a dictation's recording first (its text goes into the field), then closes
-    /// the list open above the composer, then the chat.
+    /// the list open above the composer, then the search, then the chat; in its own window the
+    /// chat stays (⌘W closes it, as any window).
     private func escape() {
-        let dictation = state.chat.dictation
         if dictation.isRecording {
             dictation.stop()
         } else if case .preparing = dictation.phase {
             dictation.cancel()
-        } else if state.chat.popup != nil {
-            state.chat.popup = nil
-        } else {
-            state.chat.close()
+        } else if popup != nil {
+            popup = nil
+        } else if find != nil {
+            closeFind()
+        } else if !isDetached {
+            close()
         }
     }
 }
@@ -107,7 +128,7 @@ enum ChatPanelSize {
 /// Reads the conversations while the chat is open (every 2 s, and when the core announces a
 /// change), and does what the panel asks: launch a new conversation, send a follow-up, list
 /// files and commands, join files.
-private struct ChatHost<Model: WindowModel>: View {
+struct ChatHost<Model: WindowModel>: View {
     let model: Model
     @Bindable var state: WindowState
 
@@ -124,7 +145,9 @@ private struct ChatHost<Model: WindowModel>: View {
     private var shownSessionId: String? { chat.isOpen ? chat.selection.sessionId : nil }
 
     /// The shown conversation, while the window is the one the user works in.
-    private var focusedSessionId: String? { activeState == .key ? shownSessionId : nil }
+    private var focusedSessionId: String? {
+        (chat.isDetached ? chat.isWindowKey : activeState == .key) ? shownSessionId : nil
+    }
 
     /// What « Réponse proposée » depends on: the conversation shown, Claude's last message read,
     /// the session's state (asked again when the conversation opens or Claude's turn ends).
@@ -218,8 +241,13 @@ private struct ChatHost<Model: WindowModel>: View {
                 focusRequest: chat.focusRequest,
                 actions: actions,
                 links: chat.selection.sessionId.flatMap { chat.links[$0] },
-                isLinksPanelOpen: chat.isLinksPanelOpen,
+                isLinksPanelOpen: chat.showsLinksPanel,
                 linkFilter: chat.linkFilter,
+                changes: chat.selection.sessionId.flatMap { chat.changes[$0] },
+                isChangesPanelOpen: chat.isChangesPanelOpen,
+                find: chat.find,
+                isFocusView: chat.isFocusView,
+                promptStep: chat.promptStep,
                 tools: tools,
                 composeError: chat.composeErrors[chat.draftKey],
                 scrollRequest: chat.scrollRequest,
@@ -228,7 +256,9 @@ private struct ChatHost<Model: WindowModel>: View {
                 replySuggestion: replySuggestion,
                 dictation: chatModel == nil ? nil : chat.dictation,
                 canContinueInMirador: chatModel?.hostedSessionsEnabled == true,
-                isContinuing: chat.selection.sessionId.map { chat.hostedBusy.contains($0) } ?? false
+                isContinuing: chat.selection.sessionId.map { chat.hostedBusy.contains($0) } ?? false,
+                window: chat.isDetached
+                    ? ChatWindowStyle(isPinnedOnTop: chat.isPinnedOnTop, isListShown: chat.isListShown) : nil
             )
         }
         .task(id: chat.selection) { await readLoop() }
@@ -245,9 +275,11 @@ private struct ChatHost<Model: WindowModel>: View {
         .onChange(of: focusedSessionId, initial: true) {
             chatModel?.setFocusedConversation(focusedSessionId)
         }
-        .onDisappear { chatModel?.setFocusedConversation(nil) }
+        // Detached or back over the main window, the chat's other view has taken over.
+        .onDisappear { if !chat.isOpen { chatModel?.setFocusedConversation(nil) } }
         .task(id: state.commandText) { await suggestProject() }
         .task(id: popupQuery) { await readPopup() }
+        .task(id: findRequest) { await searchConversation() }
         .task(id: infoTarget) { await readComposerInfo() }
         .task(id: state.picksNoWorkspace) { noWorkspace = model.oneOffSettings() }
         .onChange(of: model.snapshot) {
@@ -357,6 +389,57 @@ private struct ChatHost<Model: WindowModel>: View {
         return Array(choices.prefix(3))
     }
 
+    // MARK: Reading the thread
+
+    /// What a search depends on: the words, and the conversation as it grows.
+    private struct FindRequest: Equatable {
+        let sessionId: String
+        let words: String
+        let lastMessageId: String?
+    }
+
+    private var findRequest: FindRequest? {
+        guard let find = chat.find, let id = shownSessionId else { return nil }
+        return FindRequest(sessionId: id, words: find.trimmed, lastMessageId: chat.messages.last?.id)
+    }
+
+    /// Searched by the core off the main thread, after a pause in the typing; new words go to
+    /// their latest match, a message that came meanwhile moves nothing.
+    private func searchConversation() async {
+        guard let request = findRequest, let chatModel else { return }
+        var hits: [ConversationHit] = []
+        if !request.words.isEmpty {
+            try? await Task.sleep(for: .milliseconds(150))
+            guard !Task.isCancelled else { return }
+            hits = await chatModel.searchConversation(request.sessionId, query: request.words)
+        }
+        guard !Task.isCancelled, let find = chat.find, find.trimmed == request.words else { return }
+        let isNew = find.searched != request.words
+        chat.find?.receive(hits, for: request.words)
+        if isNew, let hit = chat.find?.hit(0) { show(hit) }
+    }
+
+    private func show(_ hit: ConversationHit) {
+        chat.find?.current = hit.messageId
+        jump(to: hit.messageId, messagesFromEnd: hit.messagesFromEnd)
+    }
+
+    private func jump(to messageId: String, messagesFromEnd: UInt64, opensTool: Bool = false) {
+        chat.jump(to: messageId, messagesFromEnd: messagesFromEnd, opensTool: opensTool)
+        Task { await read() }
+    }
+
+    private var findActions: ChatFindActions {
+        ChatFindActions(
+            open: { chat.openFind() },
+            close: { chat.closeFind() },
+            setQuery: { chat.find?.query = $0 },
+            step: { delta in
+                if let hit = chat.find?.hit(delta) { show(hit) }
+            }
+        )
+    }
+
     // MARK: Composer tools
 
     /// Where the composer's message goes: the session, or the new conversation's project.
@@ -458,9 +541,8 @@ private struct ChatHost<Model: WindowModel>: View {
                 case .systemSettings(let url):
                     Microphone.openSettings(url)
                 case .apiKey(let kind):
-                    chat.close()
                     SettingsNavigation.prepare(.apiKeys, highlight: .apiKey(kind))
-                    state.destination = .settings
+                    goToSettings()
                 }
             }
         )
@@ -560,23 +642,29 @@ private struct ChatHost<Model: WindowModel>: View {
             openInCursor: { id in Task { await model.openSession(id) } },
             openSettings: {
                 // Réglages › Cursor, the « Message de suivi » row lit up.
-                chat.close()
                 SettingsNavigation.prepare(.cursor, highlight: .followUp)
-                state.destination = .settings
+                goToSettings()
             },
             openIntegrations: {
                 // Réglages › Intégrations, the Claude Code row lit up.
-                chat.close()
                 SettingsNavigation.prepare(.integrations, highlight: .claudeCode)
-                state.destination = .settings
+                goToSettings()
             },
             close: { chat.close() },
+            detach: { chat.detach() },
+            reattach: { chat.reattach() },
+            togglePinOnTop: { chat.isPinnedOnTop.toggle() },
+            showList: { chat.isListShown = $0 },
+            closeSidePanels: { chat.closeSidePanels() },
             toggleLinks: { chat.toggleLinksPanel() },
             filterLinks: { chat.linkFilter = $0 },
-            jump: { link in
-                chat.jump(to: link)
-                Task { await read() }
+            jump: { link in jump(to: link.messageId, messagesFromEnd: link.messagesFromEnd) },
+            toggleChanges: { chat.toggleChangesPanel() },
+            showChange: { file in
+                jump(to: file.messageId, messagesFromEnd: file.messagesFromEnd, opensTool: true)
             },
+            toggleFocusView: { chat.isFocusView.toggle() },
+            find: findActions,
             composer: composerActions,
             chooseLaunchPlace: { place in
                 chat.launchPlace = place
@@ -585,6 +673,17 @@ private struct ChatHost<Model: WindowModel>: View {
             },
             hosted: hostedActions
         )
+    }
+
+    /// Réglages, in the main window: over it, the chat gives way; in its own, it stays.
+    private func goToSettings() {
+        state.destination = .settings
+        if chat.isDetached { chat.presenter?.showMainWindow() } else { chat.close() }
+    }
+
+    /// Where what the chat says shows: in its window when it has one.
+    private func show(_ toast: WindowToast) {
+        state.show(toast, for: 6, in: chat.isDetached ? .chat : .main)
     }
 
     // MARK: Sessions sans éditeur
@@ -621,9 +720,9 @@ private struct ChatHost<Model: WindowModel>: View {
             let failure = await call(chatModel)
             chat.hostedBusy.remove(id)
             if let failure {
-                state.show(WindowToast(message: failure, tone: .error), for: 6)
+                show(WindowToast(message: failure, tone: .error))
             } else if let success {
-                state.show(WindowToast(message: success), for: 6)
+                show(WindowToast(message: success))
             }
             await read()
         }
@@ -666,9 +765,11 @@ private struct ChatHost<Model: WindowModel>: View {
             // Read together, set together: the panel is drawn once, not once for each.
             let label = await chatModel.conversationModel(id)
             let links = await chatModel.conversationLinks(id)
+            let changes = await chatModel.conversationChanges(id)
             let info = await chatModel.composerInfo(.session(sessionId: id))
             if chat.models[id] != label { chat.models[id] = label }
             if let links, chat.links[id] != links { chat.links[id] = links }
+            if let changes, chat.changes[id] != changes { chat.changes[id] = changes }
             if let info, chat.composerInfo[.session(sessionId: id)] != info {
                 chat.composerInfo[.session(sessionId: id)] = info
             }
@@ -715,6 +816,7 @@ private struct ChatHost<Model: WindowModel>: View {
             let details = ChatState.Details(
                 model: await chatModel.conversationModel(id),
                 links: await chatModel.conversationLinks(id),
+                changes: await chatModel.conversationChanges(id),
                 composerInfo: await chatModel.composerInfo(.session(sessionId: id))
             )
             chat.keep(details, for: id)
@@ -807,7 +909,7 @@ private struct ChatHost<Model: WindowModel>: View {
             }
             state.isLaunching = false
             if model.lastError == nil {
-                state.show(WindowToast(message: tr("Cursor s’ouvre avec la demande pré-remplie, prête à être envoyée.")), for: 6)
+                show(WindowToast(message: tr("Cursor s’ouvre avec la demande pré-remplie, prête à être envoyée.")))
             } else {
                 // Cursor did not open (the toast says why): the request goes back to the composer.
                 chat.launched = nil
@@ -953,27 +1055,54 @@ private struct ChatHost<Model: WindowModel>: View {
     }
 }
 
-/// Échap closes the chat wherever the keyboard focus is in its window (a conversation row, the
-/// thread), except while an input method is composing text: then Échap is the input method's.
-private struct EscapeToClose: NSViewRepresentable {
-    let onEscape: () -> Void
+/// The chat's keys wherever the keyboard focus is in its window (a conversation row, the
+/// thread): Échap, and those of the conversation shown (⌘F, ⌥⌘↑, ⌥⌘↓, ⌃⌥F). Échap is left to
+/// an input method composing text.
+struct ChatKeys: NSViewRepresentable {
+    enum Key {
+        case escape
+        /// ⌘F: « Rechercher dans la conversation ».
+        case find
+        /// ⌥⌘↑ and ⌥⌘↓: the user's message above, below.
+        case previousPrompt, nextPrompt
+        /// ⌃⌥F: « Vue concentrée ».
+        case focusView
+
+        init?(_ event: NSEvent) {
+            // The arrows come with `.function` and `.numericPad`.
+            let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
+            switch (Int(event.keyCode), modifiers) {
+            case (Self.escapeCode, []): self = .escape
+            case (Self.upCode, [.command, .option]): self = .previousPrompt
+            case (Self.downCode, [.command, .option]): self = .nextPrompt
+            default:
+                // The letter, wherever the keyboard puts it.
+                guard event.charactersIgnoringModifiers?.lowercased() == "f" else { return nil }
+                if modifiers == .command { self = .find } else if modifiers == [.control, .option] { self = .focusView } else { return nil }
+            }
+        }
+
+        private static let escapeCode = 53
+        private static let downCode = 125
+        private static let upCode = 126
+    }
+
+    /// False when the key was not for the chat: it goes on its way.
+    let onKey: (Key) -> Bool
 
     func makeNSView(context: Context) -> NSView {
         let view = MonitorView()
-        view.onEscape = onEscape
+        view.onKey = onKey
         return view
     }
 
     func updateNSView(_ nsView: NSView, context: Context) {
-        (nsView as? MonitorView)?.onEscape = onEscape
+        (nsView as? MonitorView)?.onKey = onKey
     }
 
     private final class MonitorView: NSView {
-        var onEscape: (() -> Void)?
+        var onKey: ((Key) -> Bool)?
         private var monitor: Any?
-
-        /// The Escape key.
-        private static let escapeKeyCode: UInt16 = 53
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
@@ -983,13 +1112,11 @@ private struct EscapeToClose: NSViewRepresentable {
             }
             guard window != nil else { return }
             monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-                guard let self, let window = self.window, event.window === window,
-                      event.keyCode == Self.escapeKeyCode,
-                      event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting(.function).isEmpty
-                else { return event }
-                if let text = window.firstResponder as? NSTextView, text.hasMarkedText() { return event }
-                self.onEscape?()
-                return nil
+                guard let self, let window = self.window, event.window === window, let key = Key(event) else {
+                    return event
+                }
+                if key == .escape, let text = window.firstResponder as? NSTextView, text.hasMarkedText() { return event }
+                return self.onKey?(key) == true ? nil : event
             }
         }
 

@@ -13,6 +13,8 @@ final class MenuBarItem: NSObject {
     /// « Installer la version … » : shown once a version is downloaded (or found), read each
     /// time the menu opens (`AppUpdater`).
     private let updateItem = NSMenuItem()
+    /// « Petite fenêtre flottante », ticked while it is open.
+    private let floatingItem = NSMenuItem()
 
     init(onOpenApp: @escaping () -> Void, onQuit: @escaping () -> Void) {
         self.onOpenApp = onOpenApp
@@ -23,6 +25,8 @@ final class MenuBarItem: NSObject {
         updateItem.action = #selector(AppUpdater.runFromMenu(_:))
         updateItem.target = AppUpdater.shared
         updateItem.image = NSImage(systemSymbolName: "arrow.down.circle", accessibilityDescription: nil)
+        floatingItem.action = #selector(toggleFloatingWindow)
+        floatingItem.target = self
         statusItem.menu = menu
         if let button = statusItem.button {
             button.image = Self.symbolImage
@@ -70,6 +74,8 @@ final class MenuBarItem: NSObject {
             title: tr("Ouvrir Mirador"), action: #selector(openApp), keyEquivalent: "")
         open.target = self
         menu.addItem(open)
+        floatingItem.title = tr("Petite fenêtre flottante")
+        menu.addItem(floatingItem)
         let quit = NSMenuItem(
             title: tr("Quitter Mirador"), action: #selector(quit), keyEquivalent: "q")
         quit.target = self
@@ -87,6 +93,10 @@ final class MenuBarItem: NSObject {
 
     @objc private func openApp() {
         onOpenApp()
+    }
+
+    @objc private func toggleFloatingWindow() {
+        NotchWindowSetting.shared.isOpen.toggle()
     }
 
     @objc private func quit() {
@@ -129,5 +139,6 @@ extension MenuBarItem: NSMenuDelegate {
         let updater = AppUpdater.shared
         updateItem.isHidden = updater.ready == nil && updater.available == nil
         updateItem.title = updater.actionTitle
+        floatingItem.state = NotchWindowSetting.shared.isOpen ? .on : .off
     }
 }

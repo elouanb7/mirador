@@ -33,11 +33,11 @@ struct MainWindowView<Model: WindowModel>: View {
             .task(id: Localizer.shared.language) { await pollUsage() }
             // The sidebar and the page live in their own AppKit views: the chat's veil does not
             // stop their hover effects, so they stop taking the pointer while the chat is open.
-            .allowsHitTesting(!state.chat.isOpen)
+            .allowsHitTesting(!state.chat.isOverWindow)
             .navigationSplitViewColumnWidth(min: 200, ideal: Theme.Size.sidebarWidth, max: 300)
         } detail: {
             detail
-                .allowsHitTesting(!state.chat.isOpen)
+                .allowsHitTesting(!state.chat.isOverWindow)
                 .frame(minWidth: 560, maxWidth: .infinity, maxHeight: .infinity)
                 // Under the toolbar too: macOS 27 no longer runs the page there on its own.
                 .background { PageBackground().ignoresSafeArea() }
@@ -57,13 +57,11 @@ struct MainWindowView<Model: WindowModel>: View {
         .overlay(alignment: .bottom) { toastLayer }
         .background { shortcuts }
         .onChange(of: state.chat.isOpen) { _, isOpen in
-            if !isOpen, state.trimmedCommand.isEmpty {
-                state.pickedWorkspace = nil
-                state.picksNoWorkspace = false
-            }
+            if !isOpen { state.forgetPickWithoutDraft() }
         }
         .onChange(of: model.lastError) { _, error in
-            if let error { state.show(WindowToast(message: error, tone: .error), for: 6) }
+            // What failed may have been asked from the detached chat: said there too.
+            if let error { state.show(WindowToast(message: error, tone: .error), for: 6, in: .both) }
         }
         .onChange(of: model.workspaces) { _, workspaces in
             // A hidden workspace leaves its page: back to the overview.
@@ -72,7 +70,7 @@ struct MainWindowView<Model: WindowModel>: View {
             }
         }
         // « Renommer… » and « Épingler » on every row of a session, the chat's too.
-        .environment(\.sessionNaming, sessionNaming)
+        .environment(\.sessionNaming, SessionNamingActions(model: model))
         // « Tags » in Réglages › Workspaces.
         .environment(\.tagSettings, tagSettings)
     }
@@ -85,15 +83,6 @@ struct MainWindowView<Model: WindowModel>: View {
             setTags: { id, tags in model.setWorkspaceTags(id, tags) },
             rename: { name, newName in tagModel?.renameTag(name, to: newName) },
             delete: { name in tagModel?.deleteTag(name) }
-        )
-    }
-
-    /// The core writes the name as Claude Code does; its refusal shows as a toast (`lastError`).
-    private var sessionNaming: SessionNamingActions {
-        guard let naming = model as? any SessionNamingModel else { return SessionNamingActions() }
-        return SessionNamingActions(
-            rename: { id, name in naming.renameSession(id, to: name) },
-            setPinned: { id, pinned in withAnimation(.easeOut(duration: 0.2)) { naming.setSessionPinned(id, pinned) } }
         )
     }
 
@@ -263,7 +252,7 @@ struct MainWindowView<Model: WindowModel>: View {
         ToolbarItem(placement: .principal) {
             CommandBarField(
                 draft: state.commandText,
-                isOpen: state.chat.isOpen,
+                isOpen: state.chat.isOverWindow,
                 onOpen: { state.chat.open() }
             )
         }
@@ -385,7 +374,7 @@ struct MainWindowView<Model: WindowModel>: View {
 
     private var toastLayer: some View {
         ZStack {
-            if let toast = state.toast {
+            if let toast = state.toast, state.toastPlace != .chat {
                 ToastView(toast: toast)
                     .id(toast.id)
                     .transition(.opacity.combined(with: .move(edge: .bottom)))
@@ -396,10 +385,10 @@ struct MainWindowView<Model: WindowModel>: View {
         .animation(.easeOut(duration: 0.2), value: state.toast)
     }
 
-    /// ⌘K: opens the chat, or closes it.
+    /// ⌘K: opens the chat, or closes it; detached, its window comes in front.
     private var shortcuts: some View {
         Button(tr("Conversations avec Claude")) {
-            if state.chat.isOpen { state.chat.close() } else { state.chat.open() }
+            if state.chat.isOverWindow { state.chat.close() } else { state.chat.open() }
         }
         .keyboardShortcut("k", modifiers: .command)
         .opacity(0)

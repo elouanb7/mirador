@@ -42,11 +42,18 @@ Mirador watches every Claude Code session on your machine. When one needs you, t
 
 **Start work in the right project.** Press <kbd>⌘K</kbd> (or <kbd>⌃⌥Space</kbd> from any app), describe the task, and Mirador suggests the workspace. It opens your editor there with the prompt filled in. You press Enter.
 
-**Follow conversations in one place.** Read any recent session with its diffs, command output, images and links, and dictate with your Mac's own speech recognition.
+**Follow conversations in one place.** Read any recent session with its diffs, command output, tables, images and links. Search it, jump from one of your requests to the next, copy an answer or a block of code, list the files Claude changed, or fold its tools away to keep only the messages. Dictate with your Mac's own speech recognition.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/chat-dark.webp">
   <img src="docs/images/chat-light.webp" alt="The chat: recent conversations on the left, Claude's plan and test results on the right">
+</picture>
+
+**Keep Mirador beside your editor.** Detach a conversation into its own small window, which stays on top while you work, on any desktop. On the Mac, the notch can also open as a small floating window, handy on a second screen.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/detached-dark.webp">
+  <img src="docs/images/detached-light.webp" alt="Two small windows over the desktop: a detached conversation, and the floating notch with a question and a permission">
 </picture>
 
 **Know where your plan goes.** Usage limits, tokens per day and per workspace, active time, and what the same tokens would have cost through the API, in your own currency (30 to choose from). Mirador keeps this history even after Claude Code cleans up its old conversations.
@@ -90,6 +97,7 @@ Mirador watches every Claude Code session on your machine. When one needs you, t
 | **Requests appear in** | The notch, the island of the 2026 OLED MacBook Pro, or a capsule at the top of the screen on other Macs | A floating window that stays on top |
 | **Overview, workspaces, chat, activity** | Yes | Yes |
 | **Dictation** | Apple (on your Mac), ElevenLabs, Wispr Flow | ElevenLabs, Wispr Flow |
+| **Conversation in its own window, notch as a floating window too** | Yes | No (requests already have their floating window) |
 | **Linear, thumbnails, follow-up messages** | Yes | No |
 
 Mirador is developed and tested on Apple silicon, on a MacBook Pro with a notch. Support for the island is built from its owners' published measurements and checked on a simulated screen; it has not been tried on the real machine yet. The package is built for Apple silicon; on an Intel Mac, build from source (untested).

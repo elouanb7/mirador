@@ -36,8 +36,18 @@ struct SessionNamingActions {
     var setPinned: (String, Bool) -> Void = { _, _ in }
 }
 
+extension SessionNamingActions {
+    /// The core writes the name as Claude Code does; its refusal shows as a toast (`lastError`).
+    @MainActor
+    init(model: some WindowModel) {
+        guard let naming = model as? any SessionNamingModel else { return }
+        rename = { id, name in naming.renameSession(id, to: name) }
+        setPinned = { id, pinned in withAnimation(.easeOut(duration: 0.2)) { naming.setSessionPinned(id, pinned) } }
+    }
+}
+
 extension EnvironmentValues {
-    /// Set by the main window; the previews keep the one that does nothing.
+    /// Set by the main window and the detached chat's; the previews keep the one that does nothing.
     @Entry var sessionNaming = SessionNamingActions()
 }
 

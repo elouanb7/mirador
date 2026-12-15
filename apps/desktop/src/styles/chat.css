@@ -91,8 +91,24 @@
   border-radius: 6px;
   color: var(--ink-2);
 }
-.mi-chat-icon-btn:hover {
+.mi-chat-icon-btn:hover:not(:disabled) {
   background: var(--control-fill);
+  color: var(--ink);
+}
+.mi-chat-icon-btn:disabled {
+  cursor: default;
+  opacity: 0.4;
+}
+.mi-chat-icon-btn.is-on,
+.mi-chat-icon-btn.is-on:hover {
+  background: var(--run-soft);
+  color: var(--run);
+}
+/* In the header, as tall as its buttons. */
+.mi-chat-icon-btn.is-large {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
 }
 .mi-chat-icon-btn:focus-visible,
 .mi-chat-panel button:focus-visible {
@@ -415,6 +431,11 @@ button.mi-chat-usage:focus-visible {
 .mi-chat-fill-btn:hover {
   background: var(--control-fill-hover);
 }
+.mi-chat-head-icons {
+  flex: none;
+  display: flex;
+  gap: 2px;
+}
 .mi-chat-links-count {
   font-family: var(--font-mono);
   color: var(--ink-3);
@@ -425,17 +446,21 @@ button.mi-chat-usage:focus-visible {
   border-radius: 8px;
 }
 /* Narrow: the model, then the tokens, then the toggle's words go. */
-@container chat-main (max-width: 880px) {
+@container chat-main (max-width: 1040px) {
   .mi-chat-state-model {
     display: none;
   }
+  /* Its state alone, whole: the title gives its room. */
+  .mi-chat-state {
+    flex-shrink: 0;
+  }
 }
-@container chat-main (max-width: 720px) {
+@container chat-main (max-width: 880px) {
   .mi-chat-tokens {
     display: none;
   }
 }
-@container chat-main (max-width: 580px) {
+@container chat-main (max-width: 800px) {
   .mi-chat-links-toggle-word {
     display: none;
   }
@@ -454,6 +479,7 @@ button.mi-chat-usage:focus-visible {
   flex-direction: column;
 }
 .mi-chat-scroll-area {
+  position: relative;
   flex: 1;
   min-height: 0;
   display: flex;
@@ -494,6 +520,60 @@ button.mi-chat-usage:focus-visible {
   font-size: 13px;
   line-height: 1.45;
   color: var(--ink-2);
+}
+
+/* ---------- Search in the conversation ---------- */
+/* Over the top right of the thread, clear of its scroll bar (12px). */
+.mi-chat-find {
+  position: absolute;
+  z-index: 2;
+  top: 8px;
+  right: 16px;
+  box-sizing: border-box;
+  max-width: calc(100% - 32px);
+  height: 36px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 6px 0 12px;
+  border-radius: 10px;
+  background: var(--overlay);
+  box-shadow:
+    0 3px 10px rgba(0, 0, 0, 0.16),
+    0 0 0 1px var(--line);
+  color: var(--ink-3);
+  animation: mi-chat-fade 0.12s ease-out;
+}
+.mi-chat-find > svg {
+  flex: none;
+}
+.mi-chat-find input {
+  all: unset;
+  flex: 0 1 180px;
+  width: 180px;
+  min-width: 60px;
+  padding-left: 4px;
+  font: 13px/20px var(--font-sans);
+  color: var(--ink);
+}
+.mi-chat-find input::placeholder {
+  color: var(--ink-3);
+}
+.mi-chat-find-count {
+  flex: none;
+  min-width: 72px;
+  padding-right: 4px;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+}
+/* The words found, on the accent's tint. The text keeps its colour: in the accent, it would read as
+   a link. */
+.mi-chat-mark {
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--run) 28%, transparent);
+  color: inherit;
 }
 
 /* ---------- Thread ---------- */
@@ -576,16 +656,116 @@ button.mi-chat-usage:focus-visible {
 .mi-chat-older.is-loading::after {
   display: none;
 }
+/* A row of the thread, the day's line above the message that starts the day. */
+.mi-chat-item {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.mi-chat-day {
+  font-weight: 500;
+}
+/* The request the answer is for, at the top of the thread once it has scrolled out of view: as wide
+   as the column, the thread's scroll bar (12px) left clear. */
+.mi-chat-pinned-slot {
+  position: absolute;
+  z-index: 1;
+  top: 8px;
+  left: 0;
+  right: 12px;
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 0 32px;
+  pointer-events: none;
+  animation: mi-chat-fade 0.15s ease-out;
+}
+.mi-chat-pinned {
+  pointer-events: auto;
+  height: 36px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 6px 0 14px;
+  border-radius: 12px;
+  background: linear-gradient(var(--control-fill), var(--control-fill)) var(--paper);
+  box-shadow: 0 3px 8px rgba(0, 0, 0, 0.12);
+}
+.mi-chat-pinned:hover {
+  background: linear-gradient(var(--control-fill-hover), var(--control-fill-hover)) var(--paper);
+}
+.mi-chat-pinned-text {
+  all: unset;
+  cursor: pointer;
+  flex: 1;
+  min-width: 0;
+  line-height: 24px;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .mi-chat-user {
   display: flex;
   justify-content: flex-end;
-  padding-left: 120px;
+  gap: 8px;
+  padding-left: 24px;
+}
+/* Its time and « Copier », in the room left of the bubble, while the pointer is on the row. */
+.mi-chat-user-aside {
+  flex: none;
+  width: 88px;
+  height: 38px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px;
+}
+.mi-chat-user-aside,
+.mi-chat-foot {
+  opacity: 0;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.mi-chat-user:hover > .mi-chat-user-aside,
+.mi-chat-user-aside:focus-within,
+.mi-chat-assistant:hover > .mi-chat-foot,
+.mi-chat-foot:focus-within,
+.mi-chat-foot.is-shown {
+  opacity: 1;
+}
+/* Under an answer: « Copier » on the text's edge, its time. */
+.mi-chat-foot {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin: 4px 0 0 -5px;
+}
+.mi-chat-time {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-3);
+}
+/* A message scrolled to, tinted a moment: 6 px past its text on every side. */
+.mi-chat-assistant {
+  border-radius: 4px;
+  transition:
+    background-color 0.4s ease-out,
+    box-shadow 0.4s ease-out;
+}
+.mi-chat-assistant.is-highlighted {
+  background: var(--run-soft);
+  box-shadow: 0 0 0 6px var(--run-soft);
+}
+.mi-chat-user.is-highlighted > .mi-chat-bubble {
+  background: var(--run-soft);
 }
 .mi-chat-bubble {
   min-width: 0;
   padding: 10px 14px;
   border-radius: 14px;
   background: var(--control-fill);
+  transition: background-color 0.4s ease-out;
 }
 /* The images joined to a message, as chips above its text (Claude Code's « image.png 735×112 »). */
 .mi-chat-bubble--images {
@@ -735,6 +915,49 @@ button.mi-chat-usage:focus-visible {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+/* « Copier » at the code's top right, while the pointer is on it. */
+.mi-md-code-block {
+  position: relative;
+}
+.mi-md-copy {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  background: var(--sunken);
+  opacity: 0;
+}
+.mi-md-code-block:hover > .mi-md-copy,
+.mi-md-copy:focus-visible {
+  opacity: 1;
+}
+/* The columns share the width by their text; a word wider than its column scrolls the table. */
+.mi-md-table-box {
+  overflow-x: auto;
+}
+.mi-md-table {
+  border-collapse: collapse;
+  margin: 2px 0;
+}
+.mi-md-table th,
+.mi-md-table td {
+  padding: 6px 20px 6px 0;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+}
+.mi-md-table th {
+  font-weight: 600;
+}
+.mi-md-table .is-short {
+  white-space: nowrap;
+}
+.mi-md-table th:last-child,
+.mi-md-table td:last-child {
+  padding-right: 0;
+}
+.mi-md-table tbody tr:last-child > td {
+  border-bottom: 0;
+}
 .mi-md-code {
   padding: 0 3px;
   border-radius: 4px;
@@ -777,6 +1000,10 @@ button.mi-chat-usage:focus-visible {
   grid-template-rows: 1fr;
   animation: mi-chat-tools-unfold 0.2s ease-out;
 }
+/* For a message scrolled to: at once, the thread goes to its place there and then. */
+.mi-chat-tools-earlier.is-at-once {
+  animation: none;
+}
 .mi-chat-tools-earlier-inner {
   min-height: 0;
   overflow: hidden;
@@ -802,7 +1029,11 @@ button.mi-chat-usage:focus-visible {
   overflow: hidden;
   transition:
     margin 0.2s ease-out,
-    border-radius 0.2s ease-out;
+    border-radius 0.2s ease-out,
+    background-color 0.4s ease-out;
+}
+.mi-chat-tool.is-highlighted {
+  background: var(--run-soft);
 }
 /* The card's panel, coming in as the row opens. */
 .mi-chat-tool::before {
@@ -849,6 +1080,16 @@ button.mi-chat-usage:focus-visible {
 .mi-chat-tool-target {
   min-width: 0;
   font: 12px/16px var(--font-mono);
+  color: var(--ink-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* What a command does, in Claude's words. */
+.mi-chat-tool-description {
+  min-width: 0;
+  font-size: 13px;
+  line-height: 16px;
   color: var(--ink-2);
   white-space: nowrap;
   overflow: hidden;
@@ -1696,6 +1937,25 @@ button.mi-chat-usage:focus-visible {
   flex: none;
   font-family: var(--font-mono);
   color: var(--ink-3);
+}
+/* « Modifications » (ChatChangesPanel): « Images et liens » in shape, the lines changed at the right. */
+.mi-chat-changes-head {
+  gap: 4px;
+}
+.mi-chat-changes-total {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+.mi-chat-change-side {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 1px;
+  font-size: 11px;
 }
 .mi-chat-context-menu {
   position: fixed;

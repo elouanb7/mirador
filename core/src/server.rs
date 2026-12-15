@@ -1052,6 +1052,31 @@ impl ServerHandle {
             .map_err(|e| tr!("Conversation illisible : {0}", e))
     }
 
+    /// « Modifications » of a session: the files Claude changed, from its transcript. Reads
+    /// files: call it off the main thread.
+    pub fn conversation_changes(
+        &self,
+        session_id: &str,
+    ) -> Result<chat_tools::changes::ConversationChanges, String> {
+        let (path, cwd) = self.transcript_of(session_id)?;
+        lock(&self.shared.links)
+            .changes(&path, cwd.as_deref())
+            .map_err(|e| tr!("Conversation illisible : {0}", e))
+    }
+
+    /// « Rechercher dans la conversation » : the messages of a session holding `query`, over
+    /// its whole transcript. Reads files: call it off the main thread.
+    pub fn search_conversation(
+        &self,
+        session_id: &str,
+        query: &str,
+    ) -> Result<chat_tools::search::SearchResults, String> {
+        let (path, cwd) = self.transcript_of(session_id)?;
+        lock(&self.shared.links)
+            .search(&path, cwd.as_deref(), query)
+            .map_err(|e| tr!("Conversation illisible : {0}", e))
+    }
+
     /// The files of `folder` matching `query`, for `@` in the chat (listed again after 30 s).
     /// Lists folders: call it off the main thread.
     pub fn workspace_files(

@@ -13,6 +13,8 @@ import type {
   ChatTarget,
   ComposerInfoView,
   ComposerToken,
+  ConversationChangesView,
+  ConversationHit,
   ConversationLinksView,
   ConversationList,
   CurrencyMenu,
@@ -184,6 +186,9 @@ export const api = {
   /** The conversation the chat shows in the focused window (null: none): the floating window leaves its requests out. */
   setFocusedConversation: (sessionId: string | null) => invoke<void>("set_focused_conversation", { sessionId }),
   links: (sessionId: string) => invoke<ConversationLinksView>("chat_links", { sessionId }),
+  changes: (sessionId: string) => invoke<ConversationChangesView>("chat_changes", { sessionId }),
+  searchConversation: (sessionId: string, query: string) =>
+    invoke<ConversationHit[]>("chat_search", { sessionId, query }),
   composerInfo: (target: ChatTarget) => invoke<ComposerInfoView>("chat_composer_info", { target }),
   chatFiles: (target: ChatTarget, query: string) => invoke<WorkspaceFileView[]>("chat_files", { target, query }),
   chatCommands: (target: ChatTarget, query: string) => invoke<SlashCommandView[]>("chat_commands", { target, query }),

@@ -36,21 +36,27 @@ struct WindowRequestCard: View {
 
     @Environment(\.requestContext) private var contextLoader
     @State private var context: RequestContextState?
+    @Environment(\.chatIsNarrow) private var isNarrow
 
     var body: some View {
         Strip(tab: StripTab(callsign: callsign, word: kindLabel, tone: .signal)) {
             VStack(alignment: .leading, spacing: Theme.Space.s3) {
-                HStack(alignment: .firstTextBaseline, spacing: Theme.Space.s3) {
-                    title
-                    Spacer(minLength: Theme.Space.s2)
-                    if canShowContext {
-                        RequestContextButton(isOpen: currentContext.isOpen, action: toggleContext)
+                if isNarrow {
+                    VStack(alignment: .leading, spacing: 2) {
+                        title
+                        HStack(alignment: .firstTextBaseline, spacing: Theme.Space.s3) {
+                            metaText
+                            Spacer(minLength: Theme.Space.s2)
+                            contextButton
+                        }
                     }
-                    Text(meta)
-                        .font(.system(size: 12))
-                        .foregroundStyle(Palette.ink3)
-                        .lineLimit(1)
-                        .fixedSize()
+                } else {
+                    HStack(alignment: .firstTextBaseline, spacing: Theme.Space.s3) {
+                        title
+                        Spacer(minLength: Theme.Space.s2)
+                        contextButton
+                        metaText
+                    }
                 }
 
                 if currentContext.isOpen {
@@ -113,6 +119,21 @@ struct WindowRequestCard: View {
         .accessibilityLabel("\(kindLabel), \(request.label)")
     }
 
+    @ViewBuilder
+    private var contextButton: some View {
+        if canShowContext {
+            RequestContextButton(isOpen: currentContext.isOpen, action: toggleContext)
+        }
+    }
+
+    private var metaText: some View {
+        Text(meta)
+            .font(.system(size: 12))
+            .foregroundStyle(Palette.ink3)
+            .lineLimit(1)
+            .fixedSize()
+    }
+
     private var currentContext: RequestContextState { context ?? previewContext }
 
     private var canShowContext: Bool {
@@ -173,12 +194,12 @@ struct WindowRequestCard: View {
     /// The core's words where the decisions would be, then « Ouvrir dans Cursor » as the
     /// strip's one filled button.
     private func editorPromptActions(_ prompt: String) -> some View {
-        HStack(spacing: Theme.Space.s3) {
+        actionRow(spacing: Theme.Space.s3) {
             Text(prompt)
                 .font(.system(size: 13))
                 .foregroundStyle(Palette.ink2)
                 .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: Theme.Space.s2)
+        } link: {
             Button { onAction(.open) } label: {
                 OpenLinkLabel(title: tr("Ouvrir dans \(request.opensIn)"))
             }
@@ -191,20 +212,20 @@ struct WindowRequestCard: View {
     /// chat), and the way to the chat at the right. A screen answered in a terminal only has
     /// the link.
     private var terminalActions: some View {
-        HStack(spacing: Theme.Space.s2) {
+        actionRow {
             FlowLayout(spacing: Theme.Space.s2) {
                 ForEach(Array((request.terminal?.actions ?? []).enumerated()), id: \.offset) { index, title in
                     Button(title) { onAction(.terminal(index)) }
                         .buttonStyle(.window(index == 0 ? .primary : .deny))
                 }
             }
-            Spacer(minLength: Theme.Space.s2)
+        } link: {
             openButton(tr("Ouvrir dans \(request.opensIn)"))
         }
     }
 
     private var permissionActions: some View {
-        HStack(spacing: Theme.Space.s2) {
+        actionRow {
             FlowLayout(spacing: Theme.Space.s2) {
                 Button(tr("Autoriser")) { onAction(.allow) }
                     .buttonStyle(.window(.primary))
@@ -212,8 +233,27 @@ struct WindowRequestCard: View {
                 Button(tr("Refuser")) { onAction(.deny) }
                     .buttonStyle(.window(.deny))
             }
-            Spacer(minLength: Theme.Space.s2)
+        } link: {
             openButton(tr("Ouvrir dans \(request.opensIn)"))
+        }
+    }
+
+    /// The answers, and the way to the editor at the right; under them in a narrow window.
+    @ViewBuilder
+    private func actionRow(
+        spacing: CGFloat = Theme.Space.s2, @ViewBuilder _ answers: () -> some View, @ViewBuilder link: () -> some View
+    ) -> some View {
+        if isNarrow {
+            VStack(alignment: .leading, spacing: Theme.Space.s2) {
+                answers()
+                link().frame(maxWidth: .infinity, alignment: .trailing)
+            }
+        } else {
+            HStack(spacing: spacing) {
+                answers()
+                Spacer(minLength: Theme.Space.s2)
+                link()
+            }
         }
     }
 

@@ -61,7 +61,20 @@ struct ChatLaunchPlaceRow: View {
     let editorName: String
     let onChoose: (ChatLaunchPlace) -> Void
 
+    @Environment(\.chatIsNarrow) private var isNarrow
+
     var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            row
+            if isNarrow {
+                note.padding(.leading, Self.labelWidth + Theme.Space.s2)
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(tr("Lieu de la session"))
+    }
+
+    private var row: some View {
         HStack(alignment: .firstTextBaseline, spacing: Theme.Space.s2) {
             Text(tr("Lancer dans"))
                 .font(.system(size: 12, weight: .medium))
@@ -81,14 +94,16 @@ struct ChatLaunchPlaceRow: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
-            Text(place == .mirador ? tr("s’arrête quand Mirador quitte") : tr("envoi depuis \(editorName)"))
-                .font(.calloutText)
-                .foregroundStyle(place == .mirador ? Palette.ink2 : Palette.ink3)
-                .lineLimit(1)
-                .fixedSize()
+            if !isNarrow { note }
         }
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(tr("Lieu de la session"))
+    }
+
+    private var note: some View {
+        Text(place == .mirador ? tr("s’arrête quand Mirador quitte") : tr("envoi depuis \(editorName)"))
+            .font(.calloutText)
+            .foregroundStyle(place == .mirador ? Palette.ink2 : Palette.ink3)
+            .lineLimit(1)
+            .fixedSize()
     }
 
     /// « Lancer dans » and « Projet » share their column: the chips line up.

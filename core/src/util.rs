@@ -39,9 +39,41 @@ pub fn first_line(text: &str, max: usize) -> String {
     truncate(line, max)
 }
 
+/// `text` as a search compares it: lowercase, without accents (« Écran » and « ecran » match),
+/// typographic apostrophes as plain ones.
+pub fn fold(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars().flat_map(char::to_lowercase) {
+        match c {
+            'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' => out.push('a'),
+            'ç' => out.push('c'),
+            'è' | 'é' | 'ê' | 'ë' => out.push('e'),
+            'ì' | 'í' | 'î' | 'ï' => out.push('i'),
+            'ñ' => out.push('n'),
+            'ò' | 'ó' | 'ô' | 'õ' | 'ö' => out.push('o'),
+            'ù' | 'ú' | 'û' | 'ü' => out.push('u'),
+            'ý' | 'ÿ' => out.push('y'),
+            'œ' => out.push_str("oe"),
+            'æ' => out.push_str("ae"),
+            '’' | 'ʼ' => out.push('\''),
+            '\u{a0}' | '\u{202f}' => out.push(' '),
+            // Accents written apart from their letter.
+            '\u{300}'..='\u{36f}' => {}
+            other => out.push(other),
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fold_drops_case_and_accents() {
+        assert_eq!(fold("L’Écran à ŒUVRE"), "l'ecran a oeuvre");
+        assert_eq!(fold("e\u{301}te\u{301}"), "ete");
+    }
 
     #[test]
     fn truncate_keeps_short_text() {

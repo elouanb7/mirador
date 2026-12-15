@@ -264,6 +264,7 @@ enum WindowPreviews {
             try renderSurfacesPreviews(data: data, scheme: scheme, suffix: suffix, to: directory)
             try renderQuestionPreviews(data: data, scheme: scheme, suffix: suffix, to: directory)
             try renderStatePreviews(data: data, scheme: scheme, suffix: suffix, to: directory)
+            try renderDetachedPreviews(data: data, scheme: scheme, suffix: suffix, to: directory)
             try renderSessionNamingPreviews(data: data, scheme: scheme, suffix: suffix, to: directory)
             try renderContinuePreviews(data: data, scheme: scheme, suffix: suffix, to: directory)
             try renderAccentPreviews(data: data, scheme: scheme, suffix: suffix, to: directory)
@@ -590,6 +591,7 @@ enum WindowPreviews {
         _ name: String,
         scheme: ColorScheme,
         to directory: URL,
+        settles: Bool = false,
         @ViewBuilder content: () -> Content
     ) throws {
         // `MIRADOR_PREVIEWS_ONLY=task-,setup-` : only the files whose names start so (fewer
@@ -608,6 +610,11 @@ enum WindowPreviews {
         // Palette colors are AppKit dynamic colors: resolve them in the right appearance.
         let appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)!
         var image: CGImage?
+        if settles {
+            // A first pass lets a view that decides on its own size measure itself.
+            appearance.performAsCurrentDrawingAppearance { _ = renderer.cgImage }
+            RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        }
         appearance.performAsCurrentDrawingAppearance {
             image = renderer.cgImage
         }
@@ -1709,7 +1716,11 @@ extension WindowPreviews {
             composer: ChatComposerMode,
             draft: String = "",
             requests: [RequestView] = [],
-            replySuggestion: String? = nil
+            replySuggestion: String? = nil,
+            changes: ConversationChangesView? = nil,
+            showsChanges: Bool = false,
+            find: ChatFind? = nil,
+            isFocusView: Bool = false
         ) -> ChatPanel {
             ChatPanel(
                 conversations: conversations,
@@ -1731,6 +1742,10 @@ extension WindowPreviews {
                 focusRequest: 0,
                 actions: ChatActions(),
                 links: selection.sessionId == nil || messages.isEmpty ? nil : ChatToolSamples.links(now: now),
+                changes: changes,
+                isChangesPanelOpen: showsChanges,
+                find: find,
+                isFocusView: isFocusView,
                 tools: ChatComposerTools(info: ChatToolSamples.info(newSession: selection == .new)),
                 requests: requests,
                 replySuggestion: replySuggestion
@@ -1792,7 +1807,20 @@ extension WindowPreviews {
         stoppedView.statusLabel = "Claude Code s’est arrêté (code 1)."
         stoppedView.screenTail = ["Error: Invalid API key · Please run /login"]
 
+        let twoDays = ChatSamples.twoDays(now: now)
+        let changes = ChatSamples.changes(now: now)
+        let find = ChatFind(
+            query: "scope",
+            hits: ["d3", "d4", "d11"].map { ConversationHit(messageId: $0, messagesFromEnd: 1) },
+            current: "d11", searched: "scope")
+
         let shots: [(String, ChatPanel, String)] = [
+            ("changes", panel(selection: .session(portal.sessionId), messages: twoDays,
+                              composer: .followUp(isSending: false, outcome: nil), changes: changes, showsChanges: true), ""),
+            ("find", panel(selection: .session(portal.sessionId), messages: twoDays,
+                           composer: .followUp(isSending: false, outcome: nil), changes: changes, find: find), ""),
+            ("focus", panel(selection: .session(portal.sessionId), messages: twoDays,
+                            composer: .followUp(isSending: false, outcome: nil), changes: changes, isFocusView: true), ""),
             ("new", panel(selection: .new, composer: .newConversation(pick), draft: "Ajoute le scope studio au portail"),
              "Ajoute le scope studio au portail"),
             ("no-workspace", panel(selection: .new, composer: .newConversation(noWorkspace), draft: "Convertis ces factures en CSV"),

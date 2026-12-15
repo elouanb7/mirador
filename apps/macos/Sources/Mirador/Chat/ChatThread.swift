@@ -17,6 +17,11 @@ extension EnvironmentValues {
     /// the app.
     @Entry var chatThreadProbe: ChatThreadProbe? = nil
 
+    /// Around the thread and the composer: less in a narrow window.
+    @Entry var chatGutter: CGFloat = Theme.Space.s8
+    /// The chat in a narrow window of its own: rows under the composer stack, buttons shorten.
+    @Entry var chatIsNarrow = false
+
     /// The thread's, for its tools: they keep it in place as they open.
     @Entry var chatThreadHold: ChatThreadHold? = nil
 }
@@ -29,6 +34,8 @@ extension EnvironmentValues {
 final class ChatThreadHold {
     /// Followed as the thread scrolls, without redrawing anything.
     fileprivate var offset: CGFloat = 0
+    /// The height of the view the thread scrolls in.
+    fileprivate var height: CGFloat = 0
     /// Sets the thread at this point when it is not where the user scrolled; true then.
     fileprivate var keep: (CGFloat) -> Bool = { _ in false }
 
@@ -84,9 +91,16 @@ struct ChatThread: View {
     var runningLine: String? = nil
     /// Scroll to this message once it is read (a link's).
     var scrollRequest: ChatScrollRequest? = nil
+    /// Go to the user's message above or below (⌥⌘↑, ⌥⌘↓).
+    var promptStep: ChatPromptStep? = nil
+    /// The search bar is over the top of the thread: the request is not pinned under it.
+    var isFinding = false
+    /// Milliseconds since 1970: « Aujourd’hui », « Hier » between two days.
+    var now: Int64 = currentTimeMs()
 
     @Environment(\.chatStaticRendering) private var isStatic
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.chatGutter) private var gutter
     @State private var position = ScrollPosition(edge: .bottom)
     @State private var isNearBottom = true
     /// The first message when older messages were asked for, until they arrive (the busy line
@@ -97,7 +111,12 @@ struct ChatThread: View {
     @State private var pendingScroll: String?
     /// The message scrolled to, tinted a moment.
     @State private var highlighted: String?
+    /// The tool scrolled to from « Modifications »: its card opens.
+    @State private var opened: String?
     @State private var hold = ChatThreadHold()
+    @State private var place = ChatThreadPlace()
+    /// Where the words searched stand in the messages drawn.
+    @State private var marks = ChatFindMarks()
 
     static let maxWidth: CGFloat = 720
 
@@ -113,12 +132,16 @@ struct ChatThread: View {
             ScrollView {
                 content
                     .environment(\.chatThreadHold, hold)
+                    .environment(\.chatFindMarks, marks)
             }
             .scrollPosition($position)
             .defaultScrollAnchor(.bottom, for: .initialOffset)
             .modifier(ThreadProbe(sessionId: sessionId))
             .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y } action: { _, offset in
                 hold.offset = offset
+            }
+            .onScrollGeometryChange(for: CGFloat.self) { $0.containerSize.height } action: { _, height in
+                hold.height = height
             }
             .onAppear {
                 hold.keep = { [position = $position] offset in
@@ -133,27 +156,39 @@ struct ChatThread: View {
             } action: { _, near in
                 isNearBottom = near
             }
-            .onScrollGeometryChange(for: Bool.self) { geometry in
-                // A screen ahead: the page is read before the top is reached.
-                geometry.contentOffset.y < max(160, geometry.containerSize.height)
-            } action: { _, nearTop in
-                // Near the top: the previous page, once at a time.
-                guard nearTop, canLoadOlder, loadingAnchor == nil, pendingScroll == nil else { return }
-                loadingAnchor = messages.first?.id
-                onLoadOlder()
+            .onScrollGeometryChange(for: ThreadTop.self) { geometry in
+                let height = geometry.containerSize.height
+                return ThreadTop(
+                    // A screen ahead: the page is read before the top is reached.
+                    isNear: geometry.contentOffset.y < max(160, height),
+                    isShort: height > 0 && geometry.contentSize.height < height * 2
+                )
+            } action: { _, top in
+                place.edge = top
+                askForOlder()
             }
             .onChange(of: messages.first?.id) {
+                place.update(in: ChatThreadItem.items(messages))
                 if scrollToPending() { return }
                 // The older page arrived: the message that was on top stays there.
                 guard let anchor = loadingAnchor else { return }
                 loadingAnchor = nil
-                guard let item = ChatThreadItem.items(messages).first(where: { $0.contains(anchor) }) else { return }
-                position.scrollTo(id: item.id, anchor: .top)
+                // Never scrolled up (a short thread, filled as it opens): its end stays in view.
+                if position.edge == .bottom { return scrollToBottom(animated: false) }
+                keepInView(anchor)
             }
             .onChange(of: canLoadOlder) { _, can in
                 // Nothing older: the busy line goes. Not while the page is read (it was always
                 // the case: the place to keep was dropped before the page came).
                 if !can, !isLoadingOlder { loadingAnchor = nil }
+                // A page of tools folded into one row adds no height: nothing moves, the next
+                // page is asked for here, once the thread is laid out.
+                if can, place.edge.isShort {
+                    Task { @MainActor in
+                        try? await Task.sleep(for: .milliseconds(100))
+                        askForOlder()
+                    }
+                }
             }
             .onChange(of: isLoadingOlder) { _, loading in
                 // Read, and no older message came: nothing to keep in view.
@@ -166,14 +201,23 @@ struct ChatThread: View {
             .onChange(of: scrollRequest) { _, request in
                 guard let request else { return }
                 pendingScroll = request.messageId
+                opened = request.opensTool ? request.messageId : nil
                 scrollToPending()
+            }
+            .onChange(of: promptStep) { _, step in
+                if let step { goToPrompt(step.delta) }
+            }
+            .onScrollTargetVisibilityChange(idType: String.self, threshold: 0.001) { ids in
+                place.update(visible: ids, in: ChatThreadItem.items(messages))
             }
             .onChange(of: sessionId) {
                 loadingAnchor = nil
                 pendingScroll = nil
                 highlighted = nil
+                opened = nil
                 scrollToBottom(animated: false)
             }
+            .overlay(alignment: .top) { pinnedPrompt }
             .overlay(alignment: .bottom) {
                 // Only the button fades: the thread itself never animates with it.
                 ZStack {
@@ -185,6 +229,57 @@ struct ChatThread: View {
                 }
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: isNearBottom)
             }
+        }
+    }
+
+    /// The older page is in, above: the row in view stays where it was, to the point. The page is
+    /// asked for a screen ahead: the message that was first is not the one being read.
+    private func keepInView(_ anchor: String) {
+        let items = ChatThreadItem.items(messages)
+        if let (id, frame) = place.kept(in: items, but: anchor), hold.height > 0 {
+            // `scrollTo` lines up the same point of the row and of the view: the one for which
+            // the row's top comes where it stood.
+            position.scrollTo(id: id, anchor: UnitPoint(x: 0.5, y: frame.minY / (hold.height - frame.height)))
+        } else if let item = items.first(where: { $0.contains(anchor) }) {
+            position.scrollTo(id: item.id, anchor: .top)
+        }
+    }
+
+    /// Near the top: the previous page, once at a time. A thread left at its end only asks when
+    /// it is short: as it opens, it stands at its top for a moment before it goes to its end.
+    private func askForOlder() {
+        guard place.edge.isNear, canLoadOlder, loadingAnchor == nil, pendingScroll == nil else { return }
+        guard position.edge != .bottom || place.edge.isShort else { return }
+        loadingAnchor = messages.first?.id
+        onLoadOlder()
+    }
+
+    /// The user's message the answer in view is for, once it has scrolled out of view.
+    private var pinnedPrompt: some View {
+        ZStack {
+            if let prompt = place.pinned, !isFinding {
+                ChatPinnedPrompt(message: prompt, onStep: goToPrompt)
+                    .frame(maxWidth: Self.maxWidth)
+                    .padding(.horizontal, gutter)
+                    .padding(.top, Theme.Space.s2)
+                    .transition(.opacity)
+            }
+        }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: place.pinned == nil || isFinding)
+    }
+
+    /// The user's message above or below what is in view, at the top; past the last one, the
+    /// bottom; before the first one read, the top, where the older messages load.
+    private func goToPrompt(_ delta: Int) {
+        let id = place.prompt(delta, in: ChatThreadItem.items(messages))
+        guard let id else {
+            if delta > 0 { scrollToBottom(animated: !reduceMotion) } else { position.scrollTo(edge: .top) }
+            return
+        }
+        if reduceMotion {
+            position.scrollTo(id: id, anchor: .top)
+        } else {
+            withAnimation(.easeOut(duration: 0.25)) { position.scrollTo(id: id, anchor: .top) }
         }
     }
 
@@ -219,15 +314,35 @@ struct ChatThread: View {
         } else if canLoadOlder {
             OlderDivider(count: olderCount)
         }
-        ForEach(ChatThreadItem.items(messages)) { item in
-            switch item {
-            case .message(let message) where message.role == .user:
-                UserBubble(message: message, isHighlighted: highlighted == message.id)
-            case .message(let message):
-                AssistantText(message: message, isHighlighted: highlighted == message.id)
-            case .tools(let tools):
-                ToolRun(tools: tools, highlighted: highlighted)
+        let items = ChatThreadItem.items(messages)
+        let days = ChatThreadItem.days(items, now: now)
+        let answers = ChatThreadItem.answers(items, isRunning: runningLine != nil)
+        ForEach(items) { item in
+            // One view per row, the day's line with the message that starts the day: a row
+            // scrolled to comes with it.
+            VStack(alignment: .leading, spacing: Theme.Space.s4) {
+                if let day = days[item.id] {
+                    DayDivider(label: day)
+                }
+                switch item {
+                case .message(let message) where message.role == .user:
+                    UserBubble(message: message, isHighlighted: highlighted == message.id)
+                case .message(let message):
+                    AssistantText(
+                        message: message, isHighlighted: highlighted == message.id,
+                        foot: answers.latest == message.id ? .shown : answers.all.contains(message.id) ? .onHover : .none
+                    )
+                case .tools(let tools):
+                    ToolRun(tools: tools, highlighted: highlighted, opened: opened)
+                }
             }
+            // Only while an older page is read: nothing to follow as the thread scrolls.
+            .onGeometryChange(for: CGRect?.self) { [follows = loadingAnchor != nil] geometry in
+                follows ? geometry.frame(in: .scrollView(axis: .vertical)) : nil
+            } action: { frame in
+                place.frames[item.id] = frame
+            }
+            .onDisappear { place.frames[item.id] = nil }
         }
         if let runningLine {
             // The turn started with the user's last message, when it is among those read.
@@ -250,10 +365,28 @@ struct ChatThread: View {
             withAnimation(.easeOut(duration: 0.25)) { position.scrollTo(id: item.id, anchor: .center) }
         }
         Task {
+            if isFinding {
+                // Once there, the message drawn: where its words stand is known.
+                try? await Task.sleep(for: .milliseconds(reduceMotion ? 50 : 320))
+                showWords(of: id)
+            }
             try? await Task.sleep(for: .seconds(2))
             if highlighted == id { highlighted = nil }
         }
         return true
+    }
+
+    /// A message taller than the view is there by its middle: down or up to the words searched
+    /// when they are out of sight (or under the search bar).
+    private func showWords(of id: String) {
+        guard highlighted == id, let y = marks.first(in: id), hold.height > 0 else { return }
+        guard y < 64 || y > hold.height - 48 else { return }
+        let target = max(0, hold.offset + y - hold.height * 0.4)
+        if reduceMotion {
+            position.scrollTo(y: target)
+        } else {
+            withAnimation(.easeOut(duration: 0.2)) { position.scrollTo(y: target) }
+        }
     }
 
     private func scrollToBottom(animated: Bool) {
@@ -386,13 +519,14 @@ struct ScrollToBottomButton: View {
 private struct ThreadColumn: ViewModifier {
     /// Above the first message; the scrolling thread has it in its stack.
     var top = Theme.Space.s4
+    @Environment(\.chatGutter) private var gutter
 
     func body(content: Content) -> some View {
         content
-            .padding(.horizontal, Theme.Space.s8)
+            .padding(.horizontal, gutter)
             .padding(.top, top)
             .padding(.bottom, Theme.Space.s6)
-            .frame(maxWidth: ChatThread.maxWidth + 2 * Theme.Space.s8)
+            .frame(maxWidth: ChatThread.maxWidth + 2 * gutter)
             .frame(maxWidth: .infinity)
     }
 }
@@ -420,6 +554,25 @@ private struct OlderDivider: View {
     }
 }
 
+/// « Hier », « lundi 7 décembre », between the messages of two days.
+private struct DayDivider: View {
+    let label: String
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Rectangle().fill(Palette.line).frame(height: 1)
+            Text(label)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(Palette.ink3)
+                .lineLimit(1)
+                .fixedSize()
+            Rectangle().fill(Palette.line).frame(height: 1)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
+    }
+}
+
 /// A message, or tools used in a row (folded together).
 enum ChatThreadItem: Identifiable {
     case message(ChatMessageView)
@@ -430,6 +583,56 @@ enum ChatThreadItem: Identifiable {
         case .message(let message): message.id
         case .tools(let tools): "tools-" + (tools.first?.id ?? "")
         }
+    }
+
+    /// The user's message, when the row is one.
+    var prompt: ChatMessageView? {
+        if case .message(let message) = self, message.role == .user { return message }
+        return nil
+    }
+
+    /// When it was written; 0 when the transcript does not tell.
+    private var at: Int64 {
+        switch self {
+        case .message(let message): message.at
+        case .tools(let tools): tools.first?.at ?? 0
+        }
+    }
+
+    /// The rows that start another day, with its words. The first row only when its day is not
+    /// today: a conversation of the day has no line.
+    static func days(_ items: [ChatThreadItem], now: Int64) -> [String: String] {
+        let zone = TimeZone.current
+        func number(_ at: Int64) -> Int64 {
+            let seconds = at / 1000
+            return (seconds + Int64(zone.secondsFromGMT(for: Date(timeIntervalSince1970: TimeInterval(seconds))))) / 86_400
+        }
+        var current = number(now)
+        var days: [String: String] = [:]
+        for item in items where item.at > 0 {
+            let day = number(item.at)
+            if day != current {
+                days[item.id] = threadDayLabel(nowMs: now, atMs: item.at)
+            }
+            current = day
+        }
+        return days
+    }
+
+    /// Claude's answers: the last message of each turn (the one the user's next message
+    /// follows), the latest only once the turn is over. Those between two tools are not.
+    static func answers(_ items: [ChatThreadItem], isRunning: Bool) -> (latest: String?, all: Set<String>) {
+        var all: Set<String> = []
+        for (index, item) in items.enumerated() {
+            guard case .message(let message) = item, message.role == .assistant else { continue }
+            if index + 1 < items.count {
+                if items[index + 1].prompt != nil { all.insert(message.id) }
+            } else if !isRunning {
+                all.insert(message.id)
+                return (message.id, all)
+            }
+        }
+        return (nil, all)
     }
 
     func contains(_ messageId: String) -> Bool {
@@ -477,9 +680,19 @@ private struct UserBubble: View {
     let message: ChatMessageView
     var isHighlighted = false
 
+    @State private var isHovered = false
+
     var body: some View {
-        HStack(spacing: 0) {
-            Spacer(minLength: 120)
+        HStack(spacing: 8) {
+            Spacer(minLength: 24)
+            // In the room left of the bubble, while the pointer is on the row.
+            HStack(spacing: 2) {
+                MessageTime(at: message.at)
+                ChatCopyButton(label: tr("Copier le message")) { message.text }
+            }
+            .frame(width: 80, alignment: .trailing)
+            .opacity(isHovered ? 1 : 0)
+            .accessibilityHidden(!isHovered)
             VStack(alignment: .leading, spacing: 8) {
                 if !message.images.isEmpty {
                     FlowLayout(spacing: 6, lineSpacing: 6) {
@@ -500,6 +713,8 @@ private struct UserBubble: View {
             )
             .animation(.easeOut(duration: 0.4), value: isHighlighted)
         }
+        .contentShape(Rectangle())
+        .onHover { isHovered = $0 }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(accessibilityText)
     }
@@ -511,17 +726,55 @@ private struct UserBubble: View {
     }
 }
 
-/// Claude's message: plain text, the width of the thread.
-private struct AssistantText: View {
-    let message: ChatMessageView
-    var isHighlighted = false
+/// « 17:52 », when a message was written; its day in the help.
+private struct MessageTime: View {
+    let at: Int64
 
     var body: some View {
-        ChatMarkdownText(text: message.text, messageId: message.id)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(HighlightBackground(isOn: isHighlighted))
-            .accessibilityElement(children: .combine)
-            .accessibilityLabel(tr("Claude : \(message.text)"))
+        if at > 0 {
+            Text(clockLabel(atMs: at))
+                .font(.system(size: 11))
+                .monospacedDigit()
+                .foregroundStyle(Palette.ink3)
+                .help("\(dayLabel(atMs: at)), \(clockLabel(atMs: at))")
+        }
+    }
+}
+
+/// Claude's message: plain text, the width of the thread. The one that ends a turn has a foot
+/// (« Copier », its time): the latest one's shows, the others' when the pointer is on them. The
+/// others have « Copier » in their menu.
+private struct AssistantText: View {
+    enum Foot { case none, onHover, shown }
+
+    let message: ChatMessageView
+    var isHighlighted = false
+    var foot = Foot.none
+
+    @State private var isHovered = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            ChatMarkdownText(text: message.text, messageId: message.id)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(HighlightBackground(isOn: isHighlighted))
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel(tr("Claude : \(message.text)"))
+            if foot != .none {
+                // Its room is kept: showing it moves nothing.
+                HStack(spacing: 4) {
+                    ChatCopyButton(label: tr("Copier la réponse")) { message.text }
+                    MessageTime(at: message.at)
+                }
+                .padding(.leading, -5)
+                .opacity(foot == .shown || isHovered ? 1 : 0)
+            }
+        }
+        .contentShape(Rectangle())
+        .onHover { if foot == .onHover { isHovered = $0 } }
+        .contextMenu {
+            Button(tr("Copier le message")) { ChatPasteboard.copy(message.text) }
+        }
     }
 }
 
@@ -539,10 +792,14 @@ private struct ToolRun: View {
     let tools: [ChatMessageView]
     /// A message scrolled to: its run unfolds, its row is tinted.
     var highlighted: String? = nil
+    /// A change scrolled to from « Modifications »: its card opens.
+    var opened: String? = nil
     /// Previews: the tools with a result are drawn open.
     @Environment(\.chatStaticRendering) private var isStatic
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.chatThreadHold) private var hold
+    /// « Vue concentrée »: one line for the run, its rows on a click.
+    @Environment(\.chatFocusView) private var isFocusView
 
     @State private var isUnfolded = false
     @State private var expanded: Set<String> = []
@@ -553,7 +810,13 @@ private struct ToolRun: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            if isFolded {
+            if isFocusView {
+                ToolSummary(tools: tools, isOpen: isUnfolded) {
+                    keepPlace {
+                        withAnimation(ToolMotion.unfold(reduceMotion: reduceMotion)) { isUnfolded.toggle() }
+                    }
+                }
+            } else if isFolded {
                 FoldedTools(count: tools.count - Self.shownWhenFolded) {
                     keepPlace {
                         withAnimation(ToolMotion.unfold(reduceMotion: reduceMotion)) { isUnfolded = true }
@@ -565,7 +828,7 @@ private struct ToolRun: View {
             ForEach(shown, id: \.id) { tool in
                 ToolLine(
                     tool: tool,
-                    isExpanded: expanded.contains(tool.id) || (isStatic && tool.output != nil),
+                    isExpanded: expanded.contains(tool.id) || (isStatic && !isFocusView && tool.output != nil),
                     isHighlighted: highlighted == tool.id
                 ) {
                     keepPlace {
@@ -579,9 +842,14 @@ private struct ToolRun: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .onChange(of: highlighted) { _, id in
+        // From the start too: a run far up is only made as the thread gets to it.
+        .onChange(of: highlighted, initial: true) { _, id in
             if let id, tools.contains(where: { $0.id == id }) { isUnfolded = true }
         }
+        .onChange(of: opened, initial: true) { _, id in
+            if let id, tools.contains(where: { $0.id == id }) { expanded.insert(id) }
+        }
+        .onChange(of: isFocusView) { isUnfolded = false }
     }
 
     private var isFolded: Bool {
@@ -594,7 +862,57 @@ private struct ToolRun: View {
     }
 
     private var shown: [ChatMessageView] {
-        isFolded ? Array(tools.suffix(Self.shownWhenFolded)) : tools
+        if isFocusView { return isUnfolded ? tools : [] }
+        return isFolded ? Array(tools.suffix(Self.shownWhenFolded)) : tools
+    }
+}
+
+/// « Vue concentrée »: a run of tools in a line, « 12 actions · 3 fichiers modifiés +42 −9 ».
+private struct ToolSummary: View {
+    let tools: [ChatMessageView]
+    let isOpen: Bool
+    let action: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 9, weight: .semibold))
+                    .rotationEffect(.degrees(isOpen ? 90 : 0))
+                    .frame(width: 12)
+                Text(text)
+                    .font(.system(size: 12))
+                    .monospacedDigit()
+                if added > 0 || removed > 0 {
+                    DiffCounts(added: added, removed: removed)
+                }
+                if failures > 0 {
+                    Text(tr(failures, one: "\(failures) échec", other: "\(failures) échecs"))
+                        .font(.system(size: 12))
+                        .foregroundStyle(Palette.danger)
+                }
+            }
+            .foregroundStyle(isHovered ? Palette.ink2 : Palette.ink3)
+            .frame(height: 24)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+        .accessibilityHint(isOpen ? tr("Masquer le détail") : tr("Afficher le détail"))
+    }
+
+    private var added: UInt32 { tools.reduce(0) { $0 + $1.added } }
+    private var removed: UInt32 { tools.reduce(0) { $0 + $1.removed } }
+    private var failures: Int { tools.count(where: \.outputIsError) }
+
+    private var text: String {
+        let count = tools.count
+        let actions = tr(count, one: "\(count) action", other: "\(count) actions")
+        let files = Set(tools.filter { !$0.diff.isEmpty }.compactMap(\.detail)).count
+        guard files > 0 else { return actions }
+        return "\(actions) · \(tr(files, one: "\(files) fichier modifié", other: "\(files) fichiers modifiés"))"
     }
 }
 
@@ -674,6 +992,14 @@ private struct ToolLine: View {
         .padding(.horizontal, isOpen ? 0 : -6)
         .background(HighlightBackground(isOn: isHighlighted))
         .modifier(RowProbe(id: tool.id, opens: hasDetail))
+        .contextMenu {
+            if let detail = tool.detail, !detail.isEmpty {
+                Button(tool.toolName == "Bash" ? tr("Copier la commande") : tr("Copier")) { ChatPasteboard.copy(detail) }
+            }
+            if let output = tool.output, !output.isEmpty {
+                Button(tr("Copier la sortie")) { ChatPasteboard.copy(output) }
+            }
+        }
     }
 
     /// Under the header once opened: the full command, then the diff or the output.
@@ -704,7 +1030,10 @@ private struct ToolLine: View {
 
     /// The whole command or path, when the row cuts it.
     private var fullCommand: String? {
-        guard let detail = tool.detail, !detail.isEmpty, detail != tool.text, detail != tool.toolTarget else { return nil }
+        guard let detail = tool.detail, !detail.isEmpty else { return nil }
+        // The row says what the command does: the command itself is in the card.
+        if tool.toolDescription != nil { return detail }
+        guard detail != tool.text, detail != tool.toolTarget else { return nil }
         // A path the row already names in short.
         if let target = tool.toolTarget, detail.hasSuffix("/" + target) { return nil }
         return detail
@@ -722,6 +1051,8 @@ private struct ToolHeader: View {
     let isExpanded: Bool
     let showsChevron: Bool
 
+    @Environment(\.chatFindQuery) private var findQuery
+
     var body: some View {
         HStack(spacing: 8) {
             Image(systemName: "chevron.right")
@@ -737,15 +1068,21 @@ private struct ToolHeader: View {
                     .foregroundStyle(Palette.ink)
                     .lineLimit(1)
                     .fixedSize()
-                if let target = tool.toolTarget, !target.isEmpty {
-                    Text(target)
+                if let description = tool.toolDescription {
+                    Text(marked(description))
+                        .font(.system(size: 13))
+                        .foregroundStyle(Palette.ink2)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                } else if let target = tool.toolTarget, !target.isEmpty {
+                    Text(marked(target))
                         .font(.code)
                         .foregroundStyle(Palette.ink2)
                         .lineLimit(1)
                         .truncationMode(.middle)
                 }
             } else {
-                Text(tool.text)
+                Text(marked(tool.text))
                     .font(.code)
                     .foregroundStyle(Palette.ink2)
                     .lineLimit(1)
@@ -755,6 +1092,10 @@ private struct ToolHeader: View {
             meta
         }
         .font(.system(size: 12))
+    }
+
+    private func marked(_ text: String) -> AttributedString {
+        ChatFind.marked(AttributedString(text), words: findQuery)
     }
 
     @ViewBuilder
@@ -947,36 +1288,72 @@ struct ChatMarkdownText: View {
     /// update of the thread.
     var messageId: String? = nil
 
+    /// « Rechercher dans la conversation »: its words are marked.
+    @Environment(\.chatFindQuery) private var findQuery
+
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Space.s2) {
-            ForEach(Array(ChatMarkdown.rendered(text, messageId: messageId).enumerated()), id: \.offset) { _, block in
-                switch block {
-                case .paragraph(let source):
-                    Text(source)
-                        .font(.bodyText)
-                        .lineSpacing(Theme.LineSpacing.body)
-                        .foregroundStyle(Palette.ink)
-                        .fixedSize(horizontal: false, vertical: true)
-                case .heading(let source):
-                    Text(source)
-                        .font(.bodyStrong)
-                        .foregroundStyle(Palette.ink)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.top, 2)
-                case .code(let code):
-                    Text(code)
-                        .font(.code)
-                        .lineSpacing(2)
-                        .foregroundStyle(Palette.ink)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 8)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous).fill(Palette.sunken))
+            ForEach(Array(ChatMarkdown.rendered(text, messageId: messageId).enumerated()), id: \.offset) { index, block in
+                Group {
+                    switch block {
+                    case .paragraph(let source):
+                        Text(marked(source))
+                            .font(.bodyText)
+                            .lineSpacing(Theme.LineSpacing.body)
+                            .foregroundStyle(Palette.ink)
+                            .fixedSize(horizontal: false, vertical: true)
+                    case .heading(let source):
+                        Text(marked(source))
+                            .font(.bodyStrong)
+                            .foregroundStyle(Palette.ink)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.top, 2)
+                    case .code(let code):
+                        CodeBlock(code: code, shown: marked(AttributedString(code)))
+                    case .table(let header, let rows):
+                        ChatTable(header: header.map(marked), rows: rows.map { $0.map(marked) })
+                    }
+                }
+                .background {
+                    if let messageId, let share = ChatFind.share(of: findQuery, in: block) {
+                        ChatFindMark(messageId: messageId, block: index, share: share)
+                    }
                 }
             }
         }
         .textSelection(.enabled)
+    }
+
+    private func marked(_ source: AttributedString) -> AttributedString {
+        ChatFind.marked(source, words: findQuery)
+    }
+}
+
+/// A fenced block of code, « Copier » at its top right while the pointer is on it.
+private struct CodeBlock: View {
+    let code: String
+    let shown: AttributedString
+
+    @State private var isHovered = false
+
+    var body: some View {
+        Text(shown)
+            .font(.code)
+            .lineSpacing(2)
+            .foregroundStyle(Palette.ink)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous).fill(Palette.sunken))
+            .overlay(alignment: .topTrailing) {
+                ChatCopyButton(label: tr("Copier le code"), text: { code }, size: 24)
+                    .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Palette.sunken))
+                    .padding(4)
+                    .opacity(isHovered ? 1 : 0)
+            }
+            .contentShape(Rectangle())
+            .onHover { isHovered = $0 }
     }
 }
 
@@ -986,8 +1363,10 @@ enum ChatMarkdown {
         /// Lines of text, list items included (« • »), inline Markdown kept.
         case paragraph(String)
         case heading(String)
-        /// A fenced code block, or a table laid out in columns.
+        /// A fenced code block.
         case code(String)
+        /// A table: its header, then its rows, inline Markdown kept.
+        case table(header: [String], rows: [[String]])
     }
 
     /// A block as it is drawn: its inline styles read.
@@ -995,6 +1374,7 @@ enum ChatMarkdown {
         case paragraph(AttributedString)
         case heading(AttributedString)
         case code(String)
+        case table(header: [AttributedString], rows: [[AttributedString]])
     }
 
     /// The blocks of a message, read once: by its id and length (a message written further is
@@ -1019,6 +1399,7 @@ enum ChatMarkdown {
             case .paragraph(let source): .paragraph(inline(source))
             case .heading(let source): .heading(inline(source))
             case .code(let code): .code(code)
+            case .table(let header, let rows): .table(header: header.map(inline), rows: rows.map { $0.map(inline) })
             }
         }
     }
@@ -1059,7 +1440,7 @@ enum ChatMarkdown {
             paragraph = []
         }
         func flushTable() {
-            if !table.isEmpty { blocks.append(.code(layOutTable(table))) }
+            if !table.isEmpty { blocks.append(tableBlock(table)) }
             table = []
         }
 
@@ -1135,31 +1516,36 @@ enum ChatMarkdown {
         return line
     }
 
-    /// A Markdown table in columns, for a mono block. The separator row goes.
-    private static func layOutTable(_ lines: [String]) -> String {
-        let rows: [[String]] = lines.compactMap { line in
-            var cells = line.split(separator: "|", omittingEmptySubsequences: false)
-                .map { $0.trimmingCharacters(in: .whitespaces) }
-            if cells.first == "" { cells.removeFirst() }
-            if cells.last == "" { cells.removeLast() }
-            let isSeparator = cells.allSatisfy { cell in
-                !cell.isEmpty && cell.allSatisfy { $0 == "-" || $0 == ":" }
+    /// A Markdown table's cells. Without the separator row under its first line, it is no table:
+    /// its lines as they are.
+    private static func tableBlock(_ lines: [String]) -> Block {
+        let rows = lines.map(cells)
+        guard rows.count > 1, isSeparator(rows[1]) else { return .code(lines.joined(separator: "\n")) }
+        return .table(header: rows[0], rows: rows.dropFirst(2).filter { !isSeparator($0) })
+    }
+
+    private static func isSeparator(_ cells: [String]) -> Bool {
+        !cells.isEmpty && cells.allSatisfy { cell in
+            !cell.isEmpty && cell.allSatisfy { $0 == "-" || $0 == ":" }
+        }
+    }
+
+    /// « | a | `b \\| c` | » → « a », « `b | c` »: an escaped bar stays in its cell.
+    private static func cells(_ line: String) -> [String] {
+        var cells = [""]
+        var isEscaped = false
+        for character in line {
+            if character == "|", !isEscaped {
+                cells.append("")
+                continue
             }
-            guard !isSeparator else { return nil }
-            return cells.map { $0.replacingOccurrences(of: "**", with: "").replacingOccurrences(of: "`", with: "") }
+            if character == "|" { cells[cells.count - 1].removeLast() }
+            isEscaped = character == "\\" && !isEscaped
+            cells[cells.count - 1].append(character)
         }
-        let columns = rows.map(\.count).max() ?? 0
-        let widths = (0..<columns).map { column in
-            rows.map { column < $0.count ? $0[column].count : 0 }.max() ?? 0
-        }
-        return rows.map { row in
-            (0..<columns).map { column in
-                let cell = column < row.count ? row[column] : ""
-                return cell.padding(toLength: widths[column], withPad: " ", startingAt: 0)
-            }
-            .joined(separator: "  ")
-            .trimmingCharacters(in: .whitespaces)
-        }
-        .joined(separator: "\n")
+        cells = cells.map { $0.trimmingCharacters(in: .whitespaces) }
+        if cells.first == "" { cells.removeFirst() }
+        if cells.last == "" { cells.removeLast() }
+        return cells
     }
 }

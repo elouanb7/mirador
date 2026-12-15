@@ -57,7 +57,7 @@ enum SettingsRowID: Hashable {
     case language, currency, appearance, signalColor, glass, allowButtonStyle
     case sidebarHideIdle
     case dockIcon, menuBarIcon, launchAtLogin, globalShortcut, updateCheck, checkForUpdates, uninstall
-    case notchAppearance, notchHover, notchDelay, notchClose, notchCloseDelay, notchSound, notchCards, notchRaiseEditor
+    case notchAppearance, notchHover, notchDelay, notchClose, notchCloseDelay, notchSound, notchCards, notchWindow, notchRaiseEditor
     case workspacesShown, workspacesHidden, workspaceTags
     /// One workspace's row, shown or hidden.
     case workspace(Int64)
@@ -197,6 +197,10 @@ enum SettingsIndex {
         anchor: .notchCards, tab: .notch, title: tr("Cartes affichées"),
         subtitle: tr("Les demandes suivantes restent dans la fenêtre"),
         keywords: [tr("nombre, aperçu")]) }
+    static var notchWindow: SettingsEntry { SettingsEntry(
+        anchor: .notchWindow, tab: .notch, title: tr("Petite fenêtre flottante"),
+        subtitle: tr("Les mêmes demandes dans une petite fenêtre au-dessus des autres, en plus de l’encoche : à poser sur l’écran de son choix"),
+        keywords: [tr("détacher, flottant, écran, moniteur, externe, deuxième, au premier plan")]) }
     static var notchRaiseEditor: SettingsEntry { SettingsEntry(
         anchor: .notchRaiseEditor, tab: .notch, title: tr("Ramener l’éditeur quand une autorisation l’attend"),
         subtitle: tr("La fenêtre de la session passe devant, sans rien répondre"),
@@ -396,7 +400,7 @@ enum SettingsIndex {
             + [workspaceTags, Self.oneOffFolders, scratchFolder] + oneOffFolders.map(oneOffFolderEntry)
         let firstTabs: [SettingsEntry] = [
             updateCheck, checkForUpdates, language, currency, appearance, signalColor, glass, allowButtonStyle, sidebarHideIdle, dockIcon, menuBarIcon,
-            launchAtLogin, globalShortcut, uninstall, notchAppearance, notchHover, notchDelay, notchClose, notchCloseDelay, notchSound, notchCards, notchRaiseEditor,
+            launchAtLogin, globalShortcut, uninstall, notchAppearance, notchHover, notchDelay, notchClose, notchCloseDelay, notchSound, notchCards, notchWindow, notchRaiseEditor,
         ]
         let lastTabs: [SettingsEntry] = [
             editorList, defaultEditor, setupAgain, liveThumbnails, followUp, hostedSessions,

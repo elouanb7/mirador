@@ -100,6 +100,9 @@ final class NotchController {
         case .openWindow:
             onOpenWindow?()
             collapse()
+        case .toggleFloatingWindow:
+            NotchWindowSetting.shared.isOpen.toggle()
+            collapse()
         }
     }
 
@@ -314,6 +317,7 @@ struct NotchRoot: View {
             isExpanded: state.isExpanded,
             sessions: model.snapshot.sessions,
             availableHeight: state.availableHeight,
+            hasFloatingWindow: NotchWindowSetting.shared.isOpen,
             onAction: onAction
         )
         .fixedSize()
@@ -322,6 +326,8 @@ struct NotchRoot: View {
         .onGeometryChange(for: CGSize.self) { $0.size } action: { onSize($0) }
         .onChange(of: isAnswerable) { _, isAnswerable in onAnswerable(isAnswerable) }
         .contextMenu {
+            Toggle(tr("Petite fenêtre flottante"), isOn: Bindable(NotchWindowSetting.shared).isOpen)
+            Divider()
             Button(tr("Quitter Mirador")) { NSApp.terminate(nil) }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -329,7 +335,7 @@ struct NotchRoot: View {
 }
 
 /// Borderless, non-activating: clicking a button in the notch leaves the current app in front.
-final class NotchPanel: NSPanel {
+class NotchPanel: NSPanel {
     init() {
         super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
                    backing: .buffered, defer: false)

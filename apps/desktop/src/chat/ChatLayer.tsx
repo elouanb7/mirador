@@ -1,6 +1,7 @@
 // The Ctrl K chat over the main window (the Mac's `ChatLayer`): a veil over the window (dimmed and
 // lightly blurred, only dimmed when the system asks for less transparency), the panel in front,
-// sized with the window. Échap, ✕ or a click on the veil closes it; the drafts stay. While open,
+// sized with the window. Échap, ✕ or a click on the veil closes it; the drafts stay. Ctrl F searches
+// the conversation, Alt ↑ and ↓ go from request to request, Ctrl Alt F folds the tools. While open,
 // it reads the conversations every 2 s and when the core announces a change, and does what the
 // panel asks: launch a new conversation, list files and commands, join files, answer what the
 // conversation on screen waits for. Every action follows a click or a key; nothing is sent to
@@ -12,10 +13,13 @@ import { api, errorText, performRequest } from "../api";
 import type { Confirmation } from "../components/Dialog";
 import type {
   AppState,
+  ChangedFileView,
   ChatMessageView,
   ChatTarget,
   ComposerInfoView,
   ComposerToken,
+  ConversationChangesView,
+  ConversationHit,
   ConversationLinksView,
   ConversationView,
   DictationFix,
@@ -24,11 +28,13 @@ import type {
   OneOffSettingsView,
   RequestAction,
   RequestView,
+  Platform,
   TerminalDialogView,
 } from "../types";
 import { isCommandKey, shortcutText } from "../state";
 import { ChatComposerCard, ChatProjectRow, ChatSendButton, ComposeErrorLine } from "./ChatComposer";
 import type { ComposerActions, ComposerTools } from "./ChatComposer";
+import { findStep, newFind, withHits, type ChatFind } from "./ChatFind";
 import { ImagePreviewLayer } from "./ChatImages";
 import { ChatPanel, type ComposerMode } from "./ChatPanel";
 import { useFocusedConversation } from "./ChatRequests";
@@ -54,11 +60,14 @@ import {
   NEW_DRAFT,
   NEW_SELECTION,
   newPopup,
+  pagesHolding,
   panelSize,
   rowCount,
   sameSelection,
   sessionOf,
+  storedFocusView,
   storedLinksPanelOpen,
+  storeFocusView,
   storeLinksPanelOpen,
   targetKey,
   type ChatAttachment,
@@ -67,6 +76,9 @@ import {
   type ChatSelection,
   type LaunchedRequest,
   type PopupKind,
+  type PromptStep,
+  type ReadingShortcuts,
+  type ScrollRequest,
   type TokenRange,
 } from "./model";
 import { useProjectSuggestion } from "./useProjectSuggestion";
@@ -77,6 +89,19 @@ import { currentLanguage, t } from "../i18n";
 const READ_INTERVAL = 2000;
 /** Between two reads of why the usage is missing. */
 const USAGE_INTERVAL = 30_000;
+/** The pause in the typing before a conversation is searched. */
+const FIND_DELAY = 150;
+
+/** « Ctrl F », « Alt ↑ »: the keys of the conversation shown. */
+function readingShortcuts(platform: Platform | undefined): ReadingShortcuts {
+  const alt = platform === "macos" ? "⌥" : "Alt\u2009";
+  return {
+    find: shortcutText(platform, "F"),
+    focusView: platform === "macos" ? "⌃⌥F" : "Ctrl\u2009Alt\u2009F",
+    previous: `${alt}↑`,
+    next: `${alt}↓`,
+  };
+}
 
 /** Two reads of the same thing give the same JSON: the view keeps its state (no new render). */
 function same(a: unknown, b: unknown): boolean {
@@ -114,6 +139,15 @@ export function ChatLayer(props: {
   const [links, setLinks] = useState<Record<string, ConversationLinksView>>({});
   const [linksOpen, setLinksOpen] = useState(storedLinksPanelOpen);
   const [linkFilter, setLinkFilter] = useState<LinkFilter>("all");
+  /** « Modifications », by session, as last read. */
+  const [changes, setChanges] = useState<Record<string, ConversationChangesView>>({});
+  /** « Modifications » is open, in the place of « Images et liens »; closed with the conversation. */
+  const [changesOpen, setChangesOpen] = useState(false);
+  /** « Rechercher dans la conversation », while its bar is open. */
+  const [find, setFind] = useState<ChatFind | null>(null);
+  const [focusView, setFocusView] = useState(storedFocusView);
+  const [scrollRequest, setScrollRequest] = useState<ScrollRequest | null>(null);
+  const [promptStep, setPromptStep] = useState<PromptStep | null>(null);
   const [launched, setLaunched] = useState<LaunchedRequest | null>(null);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [attachments, setAttachments] = useState<Record<string, ChatAttachment[]>>({});
@@ -148,6 +182,7 @@ export function ChatLayer(props: {
     messagesSession: null as string | null,
     popup,
     hosted,
+    find,
   });
   latest.current.selection = selection;
   latest.current.messageLimit = messageLimit;
@@ -156,6 +191,7 @@ export function ChatLayer(props: {
   latest.current.messagesSession = messages?.sessionId ?? null;
   latest.current.popup = popup;
   latest.current.hosted = hosted;
+  latest.current.find = find;
   /** Started hosted sends and actions, so that a second click does not start them again. */
   const hostedRunning = useRef({ sending: new Set<string>(), busy: new Set<string>() });
   const reading = useRef(false);
@@ -173,6 +209,8 @@ export function ChatLayer(props: {
       setMessageLimit(MESSAGE_PAGE);
       latest.current.messageLimit = MESSAGE_PAGE;
       setPopup(null);
+      setFind(null);
+      setChangesOpen(false);
     }
     latest.current.selection = next;
     setSelection(next);
@@ -258,6 +296,8 @@ export function ChatLayer(props: {
             setModels((previous) => (previous[id] === label ? previous : { ...previous, [id]: label }));
             const items = await api.links(id).catch(() => null);
             if (items) setLinks((previous) => (same(previous[id], items) ? previous : { ...previous, [id]: items }));
+            const edits = await api.changes(id).catch(() => null);
+            if (edits) setChanges((previous) => (same(previous[id], edits) ? previous : { ...previous, [id]: edits }));
           }
           const now = Date.now();
           if (!usageKnown.current && now - usageReadAt.current >= USAGE_INTERVAL) {
@@ -312,6 +352,89 @@ export function ChatLayer(props: {
     }
   }, [props.request, select]);
 
+  // Closed: opened again, the conversation shows without its search nor its changes.
+  useEffect(() => {
+    if (open) return;
+    setFind(null);
+    setChangesOpen(false);
+  }, [open]);
+
+  // MARK: Reading the conversation
+
+  /** Scrolls the thread to a message, reading older pages first when it is further up than those read. */
+  const jump = useCallback(
+    (messageId: string, fromEnd: number, opensTool: boolean) => {
+      if (fromEnd > latest.current.messageLimit) {
+        const limit = pagesHolding(fromEnd);
+        latest.current.messageLimit = limit;
+        setMessageLimit(limit);
+      }
+      setScrollRequest((previous) => ({ messageId, opensTool, serial: (previous?.serial ?? 0) + 1 }));
+      void read();
+    },
+    [read],
+  );
+  const showHit = useCallback((hit: ConversationHit) => jump(hit.messageId, hit.messagesFromEnd, false), [jump]);
+
+  /** Ctrl F: opens the bar; already open, its field takes the keyboard again. */
+  const openFind = useCallback(
+    () => setFind((current) => (current ? { ...current, focusRequest: current.focusRequest + 1 } : newFind())),
+    [],
+  );
+  const closeFind = useCallback(() => {
+    setFind(null);
+    setFocusRequest((n) => n + 1);
+  }, []);
+  const stepFind = (delta: number) => {
+    const hit = find ? findStep(find, delta) : null;
+    if (!find || !hit) return;
+    setFind({ ...find, current: hit.messageId });
+    showHit(hit);
+  };
+  /** Échap: the search, then the chat. */
+  const escape = useCallback(() => {
+    if (latest.current.find) closeFind();
+    else onClose();
+  }, [closeFind, onClose]);
+
+  const goToPrompt = useCallback(
+    (delta: number) => setPromptStep((previous) => ({ delta, serial: (previous?.serial ?? 0) + 1 })),
+    [],
+  );
+  const toggleFocusView = useCallback(() => {
+    setFocusView((on) => {
+      storeFocusView(!on);
+      return !on;
+    });
+  }, []);
+
+  // Searched by the core off the main thread, after a pause in the typing; new words go to their
+  // latest match, a message that came meanwhile moves nothing.
+  const findWords = open && find ? find.query.trim() : null;
+  const newestMessage = messages?.sessionId === sessionId ? messages?.list.at(-1)?.id : undefined;
+  useEffect(() => {
+    if (findWords === null || sessionId === null) return undefined;
+    if (findWords === "") {
+      setFind((current) => (current && current.searched !== "" ? withHits(current, [], "") : current));
+      return undefined;
+    }
+    const id = sessionId;
+    let alive = true;
+    const timer = window.setTimeout(async () => {
+      const hits = await api.searchConversation(id, findWords).catch(() => []);
+      const current = latest.current.find;
+      if (!alive || !current) return;
+      const next = withHits(current, hits, findWords);
+      setFind(next);
+      const hit = current.searched === findWords ? undefined : hits.find((h) => h.messageId === next.current);
+      if (hit) showHit(hit);
+    }, FIND_DELAY);
+    return () => {
+      alive = false;
+      window.clearTimeout(timer);
+    };
+  }, [sessionId, findWords, findWords ? newestMessage : undefined, showHit]);
+
   useEffect(() => {
     const resize = () => setViewport({ width: window.innerWidth, height: window.innerHeight });
     window.addEventListener("resize", resize);
@@ -325,8 +448,10 @@ export function ChatLayer(props: {
     interruptHosted: (() => void) | null;
   }>({ dictating: false, interruptDictation: () => undefined, interruptHosted: null });
 
-  // Échap stops a dictation, then closes the list open above the composer, then the chat; Ctrl N
-  // starts a new one; Ctrl . interrupts Claude in a session Mirador runs.
+  // Échap stops a dictation, then closes the list open above the composer, the search, the chat;
+  // Ctrl N starts a new one; Ctrl . interrupts Claude in a session Mirador runs. On a conversation:
+  // Ctrl F searches it, Alt ↑ and ↓ go to the request above and below (with Ctrl, they are the
+  // system's: workspaces in GNOME, the screen on some PCs), Ctrl Alt F is « Vue concentrée ».
   useEffect(() => {
     if (!open) return undefined;
     const onKey = (event: KeyboardEvent) => {
@@ -337,18 +462,36 @@ export function ChatLayer(props: {
         event.preventDefault();
         if (keyTargets.current.dictating) keyTargets.current.interruptDictation();
         else if (latest.current.popup) setPopup(null);
-        else onClose();
+        else escape();
       } else if (isCommandKey(event, state.platform) && event.key.toLowerCase() === "n") {
         event.preventDefault();
         select(NEW_SELECTION);
       } else if (isCommandKey(event, state.platform) && event.key === "." && keyTargets.current.interruptHosted) {
         event.preventDefault();
         keyTargets.current.interruptHosted();
+      } else if (sessionOf(latest.current.selection) === null) {
+        return;
+      } else if (isCommandKey(event, state.platform) && event.key.toLowerCase() === "f") {
+        event.preventDefault();
+        openFind();
+      } else if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+        if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+        event.preventDefault();
+        goToPrompt(event.key === "ArrowUp" ? -1 : 1);
+      } else if (
+        // Not AltGr, which some keyboards send as Ctrl Alt: it types a character.
+        event.ctrlKey &&
+        event.altKey &&
+        !event.getModifierState("AltGraph") &&
+        event.key.toLowerCase() === "f"
+      ) {
+        event.preventDefault();
+        toggleFocusView();
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [open, onClose, select, state.platform]);
+  }, [open, escape, select, openFind, goToPrompt, toggleFocusView, state.platform]);
 
   // MARK: The new conversation
 
@@ -943,7 +1086,7 @@ export function ChatLayer(props: {
             tools={tools}
             actions={composerActions}
             onSubmit={submit}
-            onEscape={onClose}
+            onEscape={escape}
             dictation={dictationFor(id)}
             send={
               <ChatSendButton
@@ -993,7 +1136,7 @@ export function ChatLayer(props: {
                 tools={tools}
                 actions={composerActions}
                 onSubmit={submit}
-                onEscape={onClose}
+                onEscape={escape}
                 dictation={dictationFor(NEW_DRAFT)}
                 send={
                   inMirador ? (
@@ -1065,6 +1208,7 @@ export function ChatLayer(props: {
   // it holds while the next page is being read.
   const canLoadOlder = messages !== null && shownMessages.length > 0 && shownMessages.length >= messages.limit;
   const size = panelSize(viewport.width, viewport.height);
+  const shortcuts = readingShortcuts(state.platform);
 
   if (!open) return null;
 
@@ -1100,6 +1244,13 @@ export function ChatLayer(props: {
           links={sessionId === null ? null : (links[sessionId] ?? null)}
           linksOpen={linksOpen}
           linkFilter={linkFilter}
+          changes={sessionId === null ? null : (changes[sessionId] ?? null)}
+          changesOpen={changesOpen}
+          find={find}
+          focusView={focusView}
+          scrollRequest={scrollRequest}
+          promptStep={promptStep}
+          shortcuts={shortcuts}
           requests={requests}
           onRequest={onRequest}
           newShortcut={shortcutText(state.platform, "N")}
@@ -1113,10 +1264,20 @@ export function ChatLayer(props: {
           }}
           onClose={onClose}
           onToggleLinks={() => {
-            storeLinksPanelOpen(!linksOpen);
-            setLinksOpen(!linksOpen);
+            // Behind « Modifications », it comes back in front rather than closing.
+            const opens = changesOpen || !linksOpen;
+            setChangesOpen(false);
+            storeLinksPanelOpen(opens);
+            setLinksOpen(opens);
           }}
           onFilterLinks={setLinkFilter}
+          onToggleChanges={() => setChangesOpen(!changesOpen)}
+          onShowChange={(file: ChangedFileView) => jump(file.messageId, file.messagesFromEnd, true)}
+          onToggleFocusView={toggleFocusView}
+          onOpenFind={openFind}
+          onCloseFind={closeFind}
+          onFindQuery={(query) => setFind((current) => (current ? { ...current, query } : current))}
+          onFindStep={stepFind}
           onError={(message) => onToast(message, "error")}
         />
         <ImagePreviewLayer />

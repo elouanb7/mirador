@@ -292,7 +292,12 @@ final class WindowState {
         picksNoWorkspace ? nil : pickedWorkspace ?? suggestion?.chosen
     }
 
-    func show(_ toast: WindowToast, for seconds: Double = 4) {
+    /// The window a toast shows in: the detached conversation has its own.
+    enum ToastPlace { case main, chat, both }
+    private(set) var toastPlace = ToastPlace.main
+
+    func show(_ toast: WindowToast, for seconds: Double = 4, in place: ToastPlace = .main) {
+        toastPlace = place
         self.toast = toast
         toastTask?.cancel()
         toastTask = Task { [weak self] in
@@ -300,6 +305,13 @@ final class WindowState {
             guard !Task.isCancelled else { return }
             self?.toast = nil
         }
+    }
+
+    /// The chat closed on an empty request: the project picked for it goes too.
+    func forgetPickWithoutDraft() {
+        guard trimmedCommand.isEmpty else { return }
+        pickedWorkspace = nil
+        picksNoWorkspace = false
     }
 
     func resetCommand() {

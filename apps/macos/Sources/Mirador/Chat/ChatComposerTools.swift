@@ -484,7 +484,14 @@ struct ToolbarIconButton<Label: View>: View {
 
 /// « Opus 5.5 ⌄ », « Effort élevé ⌄ »: what the session uses, its list on a click.
 struct ToolbarMenuButton: View {
+    /// How much of the effort shows: « Effort élevé », « Élevé », or its bars.
+    enum Style { case title, level, bars }
+
     let title: String
+    var style = Style.title
+    /// The effort, for the two shorter styles.
+    var level: ChatEffortOption? = nil
+    var ranks = 5
     let help: String
     var isOn = false
     let action: () -> Void
@@ -494,8 +501,12 @@ struct ToolbarMenuButton: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 4) {
-                Text(title)
-                    .lineLimit(1)
+                if style == .bars, let level {
+                    EffortBars(rank: Int(level.rank), ranks: ranks)
+                } else {
+                    Text(style == .level ? level?.label ?? title : title)
+                        .lineLimit(1)
+                }
                 Image(systemName: "chevron.down")
                     .font(.system(size: 8, weight: .bold))
                     .accessibilityHidden(true)
@@ -513,9 +524,26 @@ struct ToolbarMenuButton: View {
         }
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }
-        .help(help)
+        .help(style == .title ? help : "\(title)\n\(help)")
         .accessibilityLabel(title)
         .accessibilityHint(help)
+    }
+}
+
+/// An effort among the others: as many bars filled as its rank.
+private struct EffortBars: View {
+    let rank: Int
+    let ranks: Int
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(1...max(1, ranks), id: \.self) { bar in
+                RoundedRectangle(cornerRadius: 1)
+                    .fill(bar <= rank ? Palette.ink2 : Palette.controlFillHover)
+                    .frame(width: 3, height: 10)
+            }
+        }
+        .accessibilityHidden(true)
     }
 }
 
@@ -538,7 +566,8 @@ struct ChatPopupList: View {
             }
         }
         .padding(6)
-        .frame(width: width, alignment: .leading)
+        // Narrower than that only when the composer is.
+        .frame(maxWidth: width, alignment: .leading)
         .windowOverlay(radius: 12)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(accessibilityTitle)
@@ -674,14 +703,7 @@ struct ChatPopupList: View {
                         .font(.system(size: 13))
                         .foregroundStyle(Palette.ink)
                     Spacer(minLength: 8)
-                    HStack(spacing: 2) {
-                        ForEach(1...max(1, ranks), id: \.self) { bar in
-                            RoundedRectangle(cornerRadius: 1)
-                                .fill(bar <= Int(effort.rank) ? Palette.ink2 : Palette.controlFillHover)
-                                .frame(width: 3, height: 10)
-                        }
-                    }
-                    .accessibilityHidden(true)
+                    EffortBars(rank: Int(effort.rank), ranks: ranks)
                     CurrentMark(isCurrent: current)
                 }
             }
@@ -783,7 +805,10 @@ extension ChatComposerInfo {
 
     /// « Effort élevé », or « Effort ».
     var effortTitle: String {
-        guard let level = currentEffort, let effort = efforts.first(where: { $0.level == level }) else { return tr("Effort") }
+        guard let effort = shownEffort else { return tr("Effort") }
         return tr("Effort \(effort.label.lowercased())")
     }
+
+    /// The session's effort, when it is one of the list's.
+    var shownEffort: ChatEffortOption? { efforts.first { $0.level == currentEffort } }
 }
