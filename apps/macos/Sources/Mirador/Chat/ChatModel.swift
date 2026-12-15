@@ -361,8 +361,12 @@ final class ChatState {
     /// How many of the conversation's latest messages are read: a page at first, one more each
     /// time the thread is scrolled to its top.
     private(set) var messageLimit = ChatState.messagePage
+    /// The limit of the last read received for the selected conversation.
+    private(set) var readLimit = ChatState.messagePage
     /// The core gave as many messages as asked: older ones may be left.
-    var canLoadOlder: Bool { messages.count >= messageLimit }
+    var canLoadOlder: Bool { messages.count >= readLimit && !isLoadingOlder }
+    /// A page asked for is being read. Not « nothing older »: the thread keeps its place for it.
+    var isLoadingOlder: Bool { messageLimit > readLimit }
     static let messagePage = 60
 
     /// The latest page of each conversation read lately, most recent last: switching back to
@@ -544,6 +548,7 @@ final class ChatState {
     func select(_ selection: ChatSelection) {
         if selection != self.selection {
             messageLimit = Self.messagePage
+            readLimit = Self.messagePage
             popup = nil
             dictation.detach()
         }
@@ -604,9 +609,10 @@ final class ChatState {
         adoptLaunchedSession(from: list, now: now)
     }
 
-    func receive(messages list: [ChatMessageView], for sessionId: String) {
+    func receive(messages list: [ChatMessageView], for sessionId: String, limit: Int) {
         cache(messages: list, for: sessionId)
         guard selection.sessionId == sessionId else { return }
+        if readLimit != limit { readLimit = limit }
         if messagesSession != sessionId || messages != list {
             messages = list
             messagesSession = sessionId

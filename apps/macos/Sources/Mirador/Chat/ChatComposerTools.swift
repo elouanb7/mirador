@@ -305,15 +305,26 @@ struct AttachmentPreview: View {
     }
 }
 
-/// `side` pt of the image, or a neutral tile when it cannot be read (the previews).
+/// `side` pt of the image, or a neutral tile while it is read or when it cannot be (the
+/// previews). Read off the main thread: a pasted screenshot takes up to 80 ms.
 struct AttachmentThumbnail: View {
     let path: String
     var side: CGFloat = 24
     var radius: CGFloat = 5
 
+    @Environment(\.chatStaticRendering) private var isStatic
+    /// The thumbnail read for `path`: redraws the view once it is there.
+    @State private var loaded: (path: String, image: NSImage)?
+
+    private var image: NSImage? {
+        // A still picture has no time to wait: read there and then.
+        if isStatic { return ImageThumbnails.image(path, side: side) }
+        return ImageThumbnails.cached(path, side: side) ?? (loaded?.path == path ? loaded?.image : nil)
+    }
+
     var body: some View {
         Group {
-            if let image = ImageThumbnails.image(path, side: side) {
+            if let image {
                 Image(nsImage: image)
                     .resizable()
                     .aspectRatio(contentMode: .fill)
@@ -328,29 +339,65 @@ struct AttachmentThumbnail: View {
         .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(Palette.line, lineWidth: 1))
         .accessibilityHidden(true)
+        .task(id: path) {
+            guard !isStatic, ImageThumbnails.cached(path, side: side) == nil else { return }
+            let path = path
+            if let image = await ImageThumbnails.load(path, side: side) { loaded = (path, image) }
+        }
     }
 }
 
 /// Small pictures of image files, made once per file and size: Image I/O reads a reduced
-/// image without decoding the whole one.
+/// image without decoding the whole one. A file that cannot be read is not tried again.
 @MainActor
 enum ImageThumbnails {
     private static let cache = NSCache<NSString, NSImage>()
+    private static var unreadable: Set<String> = []
 
+    private static func key(_ path: String, _ side: CGFloat) -> String { "\(path)#\(Int(side))" }
+
+    /// Only what is already made: nothing read here.
+    static func cached(_ path: String, side: CGFloat) -> NSImage? {
+        cache.object(forKey: key(path, side) as NSString)
+    }
+
+    /// Read off the main thread, then kept.
+    static func load(_ path: String, side: CGFloat) async -> NSImage? {
+        let key = key(path, side)
+        if let hit = cache.object(forKey: key as NSString) { return hit }
+        if unreadable.contains(key) { return nil }
+        let pixels = Int(side * 6)
+        let cgImage = await Task.detached(priority: .userInitiated) { thumbnail(path, pixels: pixels) }.value
+        return keep(cgImage, for: key)
+    }
+
+    /// Read on the spot, for still pictures (the previews).
     static func image(_ path: String, side: CGFloat) -> NSImage? {
-        let key = "\(path)#\(Int(side))" as NSString
-        if let hit = cache.object(forKey: key) { return hit }
+        let key = key(path, side)
+        if let hit = cache.object(forKey: key as NSString) { return hit }
+        if unreadable.contains(key) { return nil }
+        return keep(thumbnail(path, pixels: Int(side * 6)), for: key)
+    }
+
+    private static func keep(_ cgImage: CGImage?, for key: String) -> NSImage? {
+        guard let cgImage else {
+            unreadable.insert(key)
+            return nil
+        }
+        let image = NSImage(cgImage: cgImage, size: .zero)
+        cache.setObject(image, forKey: key as NSString)
+        return image
+    }
+
+    nonisolated private static func thumbnail(_ path: String, pixels: Int) -> CGImage? {
         guard let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, nil) else { return nil }
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
             // Retina, and the short side filled.
-            kCGImageSourceThumbnailMaxPixelSize: Int(side * 6),
+            kCGImageSourceThumbnailMaxPixelSize: pixels,
         ]
-        guard let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
-        let image = NSImage(cgImage: cgImage, size: .zero)
-        cache.setObject(image, forKey: key)
-        return image
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
     }
 }
 
