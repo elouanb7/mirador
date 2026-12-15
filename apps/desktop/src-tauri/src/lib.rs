@@ -149,6 +149,8 @@ pub fn run() {
             chat::mark_session_read,
             chat::set_focused_conversation,
             chat::chat_links,
+            chat::chat_changes,
+            chat::chat_search,
             chat::chat_composer_info,
             chat::chat_files,
             chat::chat_commands,

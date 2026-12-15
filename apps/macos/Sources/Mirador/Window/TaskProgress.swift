@@ -183,13 +183,33 @@ struct TaskProgressButton: View {
             .accessibilityValue(words)
             .accessibilityHint(tr("Affiche les étapes"))
             .popover(isPresented: $isShowingSteps, arrowEdge: .bottom) {
-                TaskProgressDetail(tasks: tasks)
+                TaskProgressBubble(tasks: tasks)
             }
         }
     }
 
     private var words: String {
         tasks.map(\.summaryLabel).joined(separator: "\n")
+    }
+}
+
+/// The bubble's content, scrolled past most of the screen's height: several long checklists
+/// ran off the screen, the last steps out of reach.
+private struct TaskProgressBubble: View {
+    let tasks: [TaskProgressView]
+
+    var body: some View {
+        ScrollView(.vertical) {
+            TaskProgressDetail(tasks: tasks)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        // Its own height when shorter: a bubble is as tall as its ideal size.
+        .frame(maxHeight: Self.maxHeight)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private static var maxHeight: CGFloat {
+        min(600, ((NSScreen.main?.visibleFrame.height ?? 800) * 0.6).rounded())
     }
 }
 

@@ -1,8 +1,8 @@
 //! What a workspace can be linked to in Linear, in words for its page: a whole Linear workspace
 //! or one of its teams, then one of its projects. Read with the keys, so nothing has to be typed.
 
+use super::Route;
 use super::filter::Source;
-use super::{DEFAULT_LABEL, Route};
 use crate::model::Workspace;
 
 /// A choice of « Relié à ».
@@ -42,7 +42,8 @@ pub struct LinkSettings {
     pub project_label: String,
     /// Of the Linear workspace linked, else of all.
     pub projects: Vec<ProjectOption>,
-    /// The label used while the field is empty.
+    /// What applies while the field is empty: `mirador.json`'s label, else « Aucun » (every
+    /// issue).
     pub label_placeholder: String,
 }
 
@@ -113,7 +114,7 @@ pub fn settings(route: Route, workspace: Option<&Workspace>, sources: &[Source])
         projects,
         label_placeholder: set(workspace.and_then(|w| w.linear_label.as_ref()))
             .map(from_manifest)
-            .unwrap_or_else(|| DEFAULT_LABEL.to_string()),
+            .unwrap_or_else(|| tr!("Aucun").to_string()),
         route,
     }
 }
@@ -214,7 +215,7 @@ mod tests {
         assert!(view.links.iter().all(|l| !l.selected));
         assert_eq!(view.project_label, "Tous les projets");
         assert_eq!(view.projects.len(), 2);
-        assert_eq!(view.label_placeholder, "claude");
+        assert_eq!(view.label_placeholder, "Aucun");
     }
 
     #[test]

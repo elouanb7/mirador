@@ -203,6 +203,9 @@ pub struct ChatMessage {
     pub tool_name: Option<String>,
     /// For a tool: what it worked on, short (`src/main.rs`, `npm test`).
     pub tool_target: Option<String>,
+    /// For a command: what it does, in Claude's words (« Run the unit tests »), as Claude Code
+    /// shows it; the command itself is in `tool_target` and `detail`.
+    pub tool_description: Option<String>,
     /// For a tool with its result: « 182 lignes » for a read, « code 0 » for a command.
     pub tool_meta: Option<String>,
     /// For the user: the images joined to the message (pasted, or mentioned with `@`).
@@ -225,6 +228,7 @@ impl ChatMessage {
             removed: 0,
             tool_name: None,
             tool_target: None,
+            tool_description: None,
             tool_meta: None,
             images: Vec::new(),
         }
@@ -462,6 +466,7 @@ pub fn messages_of(line: &Line, offset: u64, cwd: Option<&Path>) -> Vec<ChatMess
                         let (name, target) = tool_parts(call, cwd);
                         message.tool_name = Some(name);
                         message.tool_target = target;
+                        message.tool_description = command_description(call);
                         message.tool_use_id = call.id.clone();
                         message.set_diff(input_diff(call));
                     }
@@ -533,6 +538,16 @@ pub fn tool_parts(call: &ToolCall, cwd: Option<&Path>) -> (String, Option<String
         .map(|(_, short)| short.to_string())
         .filter(|s| !s.is_empty());
     (name, target)
+}
+
+/// What a command does, in the words Claude gave with it; `None` for the other tools (a
+/// sub-agent's description is its target).
+fn command_description(call: &ToolCall) -> Option<String> {
+    if !matches!(call.name.as_str(), "Bash" | "PowerShell" | "Monitor") {
+        return None;
+    }
+    let text = call.input.get("description").and_then(Value::as_str)?;
+    Some(first_line(text, TOOL_LINE_CHARS)).filter(|t| !t.is_empty())
 }
 
 /// A tool call in one line, « Bash · npm test », and its detail (the whole command, the full

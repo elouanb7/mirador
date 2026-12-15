@@ -1,0 +1,14 @@
+{
+  "data": {
+    "teams": {"nodes": [
+      {"id": "team-other-stu", "key": "STU", "name": "Studio", "states": {"nodes": [
+        {"id": "state-other-todo", "name": "Todo", "type": "unstarted", "position": 1},
+        {"id": "state-other-progress", "name": "In Progress", "type": "started", "position": 2},
+        {"id": "state-other-done", "name": "Done", "type": "completed", "position": 3}
+      ]}}
+    ]},
+    "projects": {"nodes": [{"id": "project-refonte", "name": "Refonte"}]},
+    "issueLabels": {"nodes": [{"name": "claude"}]},
+    "users": {"nodes": [{"id": "user-9", "name": "Elouan"}]}
+  }
+}

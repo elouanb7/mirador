@@ -56,25 +56,49 @@ struct StripTab: View {
     /// Room for the longest callsign (« ATE·PORTAIL-CLIENT », 18 signs) at 12 pt.
     static let width: CGFloat = 160
 
+    @Environment(\.chatIsNarrow) private var isNarrow
+
     var body: some View {
-        VStack(alignment: .leading, spacing: Theme.Space.s3) {
-            CallsignText(callsign)
-            Spacer(minLength: 0)
-            if let word {
-                Text(word)
-                    .font(.system(size: 12, weight: .medium))
-                    .lineLimit(1)
-            }
+        Group {
+            if isNarrow { band } else { column }
         }
         .foregroundStyle(tone == .signal ? Palette.onSignal : Palette.ink3)
-        .padding(Theme.Space.s3)
-        .frame(width: Self.width, alignment: .topLeading)
-        .frame(maxHeight: .infinity, alignment: .topLeading)
         .background {
             switch tone {
             case .signal: Palette.signal
             case .quiet: SunkenFill()
             }
+        }
+    }
+
+    private var column: some View {
+        VStack(alignment: .leading, spacing: Theme.Space.s3) {
+            CallsignText(callsign)
+            Spacer(minLength: 0)
+            wordText
+        }
+        .padding(Theme.Space.s3)
+        .frame(width: Self.width, alignment: .topLeading)
+        .frame(maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    /// Over the content, where a column would leave it no room.
+    private var band: some View {
+        HStack(spacing: Theme.Space.s3) {
+            CallsignText(callsign)
+            Spacer(minLength: 0)
+            wordText
+        }
+        .padding(.horizontal, Theme.Space.s4)
+        .padding(.vertical, 6)
+    }
+
+    @ViewBuilder
+    private var wordText: some View {
+        if let word {
+            Text(word)
+                .font(.system(size: 12, weight: .medium))
+                .lineLimit(1)
         }
     }
 }
@@ -88,13 +112,19 @@ struct Strip<Content: View, Meta: View>: View {
 
     /// Below this width the figures go: the content keeps its room.
     private static var metaMinimumWidth: CGFloat { 760 }
+    private static var narrowPadding: EdgeInsets {
+        EdgeInsets(top: Theme.Space.s3, leading: Theme.Space.s4, bottom: Theme.Space.s3, trailing: Theme.Space.s4)
+    }
     @State private var width: CGFloat = .infinity
+    @Environment(\.chatIsNarrow) private var isNarrow
 
     var body: some View {
-        HStack(alignment: .top, spacing: 0) {
+        let layout = isNarrow
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0)) : AnyLayout(HStackLayout(alignment: .top, spacing: 0))
+        layout {
             tab
             content
-                .padding(contentPadding)
+                .padding(isNarrow ? Self.narrowPadding : contentPadding)
                 .frame(maxWidth: .infinity, alignment: .topLeading)
             if width >= Self.metaMinimumWidth {
                 meta

@@ -18,7 +18,9 @@
 //! from the end of the conversation it is: a click in the list scrolls the thread there, after
 //! reading as many older messages as needed.
 
+use super::changes::{self, Change, ConversationChanges};
 use super::is_image_path;
+use super::search::{self, IndexedText, SearchResults};
 use crate::conversation::{input_diff, message_base, messages_of, short_path};
 use crate::present;
 use crate::transcript::{Entry, Line, ToolCall};
@@ -156,6 +158,8 @@ struct CachedFile {
     last_prompt: Option<(String, u64)>,
     /// Tool calls waiting for their result, by call id: the event they made.
     pending: HashMap<String, usize>,
+    /// The words of the messages, for « Rechercher dans la conversation ».
+    texts: Vec<IndexedText>,
 }
 
 /// One thing that happened to a file or a link.
@@ -175,6 +179,8 @@ struct Event {
     removed: u32,
     /// Its tool's result was an error: nothing happened to the file.
     failed: bool,
+    /// Its tool's result came back, without an error.
+    done: bool,
 }
 
 impl LinkReader {
@@ -186,6 +192,31 @@ impl LinkReader {
         cwd: Option<&Path>,
         filter: LinkFilter,
     ) -> io::Result<ConversationLinks> {
+        Ok(self.decoded(path, cwd)?.links(filter))
+    }
+
+    /// The files Claude changed in the transcript (see [`super::changes`]).
+    pub fn changes(&mut self, path: &Path, cwd: Option<&Path>) -> io::Result<ConversationChanges> {
+        Ok(self.decoded(path, cwd)?.changes())
+    }
+
+    /// The messages of the transcript holding `query` (see [`super::search`]).
+    pub fn search(
+        &mut self,
+        path: &Path,
+        cwd: Option<&Path>,
+        query: &str,
+    ) -> io::Result<SearchResults> {
+        let file = self.decoded(path, cwd)?;
+        Ok(SearchResults {
+            hits: search::find(&file.texts, query, file.messages),
+            complete: file.start == 0,
+        })
+    }
+
+    /// The transcript decoded up to its end: whole the first time, then only what Claude Code
+    /// appended.
+    fn decoded(&mut self, path: &Path, cwd: Option<&Path>) -> io::Result<&CachedFile> {
         // « Langue » changed since: what was decoded is read again in the new one.
         let language = crate::i18n::current();
         if self.language.replace(language) != Some(language) {
@@ -215,15 +246,15 @@ impl LinkReader {
                     messages: 0,
                     last_prompt: None,
                     pending: HashMap::new(),
+                    texts: Vec::new(),
                 }
             });
         cached.read_appended(&mut file, size, cwd)?;
         cached.modified_at = modified_at;
-        let links = cached.links(filter);
-        self.files.push(cached);
-        let excess = self.files.len().saturating_sub(CACHED_FILES);
+        let excess = (self.files.len() + 1).saturating_sub(CACHED_FILES);
         self.files.drain(..excess);
-        Ok(links)
+        self.files.push(cached);
+        Ok(&self.files[self.files.len() - 1])
     }
 }
 
@@ -277,7 +308,13 @@ impl CachedFile {
             self.take_attachment(line, at, cwd);
         }
         let first = self.messages;
-        let count = messages_of(line, offset, cwd).len() as u64;
+        let messages = messages_of(line, offset, cwd);
+        let count = messages.len() as u64;
+        self.texts.extend(
+            (first..)
+                .zip(&messages)
+                .filter_map(|(index, message)| IndexedText::new(message, index)),
+        );
         let base = message_base(line, offset);
         match line.entry() {
             Some(Entry::Prompt { text }) if count > 0 => {
@@ -334,6 +371,7 @@ impl CachedFile {
                         added: 0,
                         removed: 0,
                         failed: false,
+                        done: false,
                     });
                 }
             }
@@ -397,6 +435,7 @@ impl CachedFile {
                 event.failed = true;
                 continue;
             }
+            event.done = true;
             let kind = line
                 .tool_use_result
                 .as_ref()
@@ -484,6 +523,36 @@ impl CachedFile {
         });
         if !repeated {
             self.events.push(event);
+        }
+    }
+
+    fn changes(&self) -> ConversationChanges {
+        let files = changes::by_file(
+            self.events
+                .iter()
+                .filter(|e| e.done && e.sender == Sender::Claude)
+                .filter(|e| {
+                    matches!(
+                        e.action,
+                        LinkAction::Edited | LinkAction::Created | LinkAction::Written
+                    )
+                })
+                .map(|e| Change {
+                    name: &e.name,
+                    path: &e.target,
+                    created: e.action == LinkAction::Created,
+                    added: e.added,
+                    removed: e.removed,
+                    at: e.at,
+                    message_id: &e.message_id,
+                    messages_from_end: self.messages.saturating_sub(e.message_index),
+                }),
+        );
+        ConversationChanges {
+            added: files.iter().map(|f| f.added).sum(),
+            removed: files.iter().map(|f| f.removed).sum(),
+            files,
+            complete: self.start == 0,
         }
     }
 
@@ -644,6 +713,7 @@ fn file_event(
         added: 0,
         removed: 0,
         failed: false,
+        done: false,
     }
 }
 
@@ -661,6 +731,7 @@ fn link_event(sender: Sender, action: LinkAction, url: &str, place: &Place) -> E
         added: 0,
         removed: 0,
         failed: false,
+        done: false,
     }
 }
 
@@ -1039,6 +1110,83 @@ mod tests {
         let images = reader.read(file.path(), cwd, LinkFilter::Files).unwrap();
         assert_eq!(images.items.len(), 2);
         assert_eq!(images.files, 2);
+    }
+
+    /// Only what came back without an error: the edit still waiting (t3) and the write refused
+    /// (t5) changed nothing; a second edit of a file counts with the first.
+    #[test]
+    fn lists_the_files_changed() {
+        let mut lines = conversation();
+        lines.push(assistant(
+            json!([{"type": "tool_use", "id": "t7", "name": "Edit", "input": {
+                       "file_path": "/w/app/src/slots.ts", "old_string": "a", "new_string": "b"}},
+                   {"type": "tool_use", "id": "t8", "name": "Edit", "input": {
+                       "file_path": "/w/app/src/slots.ts", "old_string": "c", "new_string": "d\ne"}},
+                   {"type": "tool_use", "id": "t9", "name": "Write", "input": {
+                       "file_path": "/tmp/essai.py", "content": "print()"}}]),
+            "tool_use",
+            "2026-12-01T10:01:00.000Z",
+        ));
+        for id in ["t7", "t8", "t9"] {
+            lines.push(result(id, "2026-12-01T10:01:01.000Z", json!({}), false));
+        }
+        let file = transcript(&lines);
+        let mut reader = LinkReader::default();
+        let cwd = Some(Path::new("/w/app"));
+        let changes = reader.changes(file.path(), cwd).unwrap();
+        let shape: Vec<(&str, &str, u32, u32)> = changes
+            .files
+            .iter()
+            .map(|f| (f.name.as_str(), f.label.as_str(), f.added, f.removed))
+            .collect();
+        assert_eq!(
+            shape,
+            [
+                ("src/slots.ts", "Modifié 2 fois", 3, 2),
+                ("src/rounding.test.ts", "Créé", 2, 0),
+            ]
+        );
+        assert_eq!((changes.added, changes.removed), (5, 2));
+        assert!(changes.complete);
+        // The latest change's message, where the thread finds it.
+        let messages = MessageReader::default()
+            .read(file.path(), cwd, 100)
+            .unwrap();
+        let latest = &changes.files[0];
+        let index = messages.len() - latest.messages_from_end as usize;
+        assert_eq!(messages[index].id, latest.message_id);
+        assert_eq!(messages[index].tool_use_id.as_deref(), Some("t8"));
+    }
+
+    #[test]
+    fn searches_the_whole_conversation() {
+        let mut lines = conversation();
+        lines.push(assistant(
+            json!([{"type": "tool_use", "id": "t7", "name": "Bash", "input": {
+                       "command": "pnpm vitest run", "description": "Run the unit tests"}}]),
+            "tool_use",
+            "2026-12-01T10:01:00.000Z",
+        ));
+        let file = transcript(&lines);
+        let mut reader = LinkReader::default();
+        let cwd = Some(Path::new("/w/app"));
+        let mut hits = |query: &str| reader.search(file.path(), cwd, query).unwrap().hits;
+        let messages = MessageReader::default()
+            .read(file.path(), cwd, 100)
+            .unwrap();
+        // Without accents, in a prompt and in an answer.
+        let found = hits("CRENEAUX");
+        assert_eq!(found.len(), 2);
+        for hit in &found {
+            let message = &messages[messages.len() - hit.messages_from_end as usize];
+            assert_eq!(message.id, hit.message_id);
+            assert!(message.text.contains("créneaux"));
+        }
+        // A command, by what it does or by itself.
+        assert_eq!(hits("unit tests"), hits("vitest"));
+        assert_eq!(hits("vitest").len(), 1);
+        assert!(hits("  ").is_empty());
+        assert!(hits("introuvable").is_empty());
     }
 
     #[test]

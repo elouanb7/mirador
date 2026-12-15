@@ -1,14 +1,39 @@
 {
   "data": {
     "teams": {"nodes": [
-      {"id": "team-stu", "key": "STU", "name": "Studio"},
-      {"id": "team-elo", "key": "ELO", "name": "Elouan"},
-      {"id": "team-jal", "key": "JAL", "name": "Jalon"}
+      {"id": "team-stu", "key": "STU", "name": "Studio", "states": {"nodes": [
+        {"id": "state-stu-backlog", "name": "Backlog", "type": "backlog", "position": 0},
+        {"id": "state-stu-todo", "name": "Todo", "type": "unstarted", "position": 1},
+        {"id": "state-stu-progress", "name": "In Progress", "type": "started", "position": 2},
+        {"id": "state-stu-done", "name": "Done", "type": "completed", "position": 3},
+        {"id": "state-stu-canceled", "name": "Canceled", "type": "canceled", "position": 4}
+      ]}},
+      {"id": "team-elo", "key": "ELO", "name": "Elouan", "states": {"nodes": [
+        {"id": "state-review", "name": "In Review", "type": "started", "position": 3},
+        {"id": "state-backlog", "name": "Backlog", "type": "backlog", "position": 0},
+        {"id": "state-todo", "name": "Todo", "type": "unstarted", "position": 1},
+        {"id": "state-progress", "name": "In Progress", "type": "started", "position": 2},
+        {"id": "state-done", "name": "Done", "type": "completed", "position": 4},
+        {"id": "state-canceled", "name": "Canceled", "type": "canceled", "position": 5}
+      ]}},
+      {"id": "team-jal", "key": "JAL", "name": "Jalon", "states": {"nodes": [
+        {"id": "state-jal-todo", "name": "todo", "type": "unstarted", "position": 1},
+        {"id": "state-jal-progress", "name": "In Progress", "type": "started", "position": 2},
+        {"id": "state-jal-review", "name": "In Review", "type": "started", "position": 3},
+        {"id": "state-jal-blocked", "name": "Bloquée", "type": "started", "position": 3.5},
+        {"id": "state-jal-done", "name": "Done", "type": "completed", "position": 4}
+      ]}}
     ]},
     "projects": {"nodes": [
       {"id": "project-portail", "name": "Portail client"},
       {"id": "project-bornes", "name": "bornes"},
       {"id": "project-broken"}
+    ]},
+    "issueLabels": {"nodes": [
+      {"name": "claude"}, {"name": "Feature"}, {"name": "Claude"}, {"name": "Bug"}
+    ]},
+    "users": {"nodes": [
+      {"id": "user-2", "name": "Camille"}, {"id": "user-1", "name": "Elouan"}, {"id": "user-3"}
     ]}
   }
 }

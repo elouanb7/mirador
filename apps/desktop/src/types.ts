@@ -977,8 +977,14 @@ export interface ChatMessageView {
   toolName: string | null;
   /** `src/main.rs`, `npm test`. */
   toolTarget: string | null;
+  /** What a command does, in Claude's words; null for the other tools. */
+  toolDescription: string | null;
   /** « 182 lignes », « code 0 ». */
   toolMeta: string | null;
+  /** « 17:52 »; empty when the transcript does not tell. */
+  time: string;
+  /** « Aujourd’hui », « Hier », « lundi 7 décembre »: the same words for the messages of a day only. */
+  day: string;
   /** For the user: the images joined to the message (pasted in the editor, or joined with `@`). */
   images: ChatImageView[];
 }
@@ -1026,6 +1032,37 @@ export interface ConversationLinksView {
   messageCount: number;
   /** False when the transcript was too long to be read from its start. */
   complete: boolean;
+}
+
+/** A file Claude changed in the conversation. */
+export interface ChangedFileView {
+  /** Relative to the session's folder, else `~/…`. */
+  name: string;
+  path: string;
+  /** « Créé », « Modifié 3 fois ». */
+  label: string;
+  added: number;
+  removed: number;
+  /** « 17:52 », the latest change. */
+  time: string;
+  /** The latest change's message in the thread. */
+  messageId: string;
+  /** Messages from that one to the last, both counted: how many the thread must hold. */
+  messagesFromEnd: number;
+}
+
+/** « Modifications »: the latest changed first. */
+export interface ConversationChangesView {
+  files: ChangedFileView[];
+  /** « +2,8 k », « −217 »; empty when there is none. */
+  addedLabel: string;
+  removedLabel: string;
+}
+
+/** A message holding the words searched. */
+export interface ConversationHit {
+  messageId: string;
+  messagesFromEnd: number;
 }
 
 /** Where a chat message goes: a session, a workspace for a new session, or the scratch folder of « Sans workspace ». */

@@ -1,8 +1,9 @@
 //! Linear integration (cahier des charges, « Intégration Linear (V1.1) »).
 //!
-//! Mirador reads the issues carrying the label « claude » (or a workspace's own label), sorts
-//! them by workspace, and launches the session in the editor in one click. Claude, in the
-//! session, reads the issue itself through the Linear MCP: Mirador only fills the prompt.
+//! Mirador shows the issues of each Linear workspace as Linear does, a column per state, read a
+//! page at a time; it sorts them by Mirador workspace and launches the session in the editor in
+//! one click. Claude, in the session, reads the issue itself through the Linear MCP: Mirador
+//! only fills the prompt.
 //!
 //! A key belongs to one Linear workspace (« organization » in its API): Mirador keeps one key per
 //! Linear workspace and reads them all.
@@ -12,10 +13,12 @@
 //! - [`routing`]: which workspace an issue goes to (what the workspace is linked to: a project, a
 //!   team, a whole Linear workspace; then the title's keywords).
 //! - [`choices`]: what a workspace can be linked to, for its page.
-//! - [`filter`]: the page's filters and its order.
-//! - [`board`]: the three columns, in words ready to draw.
+//! - [`columns`]: the board's columns, the teams' states merged by name.
+//! - [`filter`]: the page's filters and its order, as Linear is asked for them.
+//! - [`board`]: the columns and their cards, in words ready to draw.
 //! - [`links`]: an issue launched from Mirador is linked to the session that starts for it.
-//! - [`service`]: the last issues read, the polling, the key, « Lancer avec Claude ».
+//! - [`service`]: the pages read, the polling, the keys, moving an issue, « Lancer avec
+//!   Claude ».
 //!
 //! Nothing read from Linear is stored: only what Mirador decides (the workspace an issue was
 //! launched in, the session it is linked to, each workspace's team and project) goes to SQLite.
@@ -23,6 +26,7 @@
 pub mod api;
 pub mod board;
 pub mod choices;
+pub mod columns;
 pub mod filter;
 pub mod keys;
 pub mod links;
@@ -33,9 +37,6 @@ pub mod service;
 use serde::{Deserialize, Serialize};
 
 pub use service::LinearService;
-
-/// The label Mirador looks for when a workspace sets none.
-pub const DEFAULT_LABEL: &str = "claude";
 
 /// A Linear workspace (« organization » in Linear's API): the one a key belongs to.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -62,6 +63,8 @@ pub struct Issue {
     /// The git branch Linear suggests.
     pub branch_name: Option<String>,
     pub labels: Vec<String>,
+    #[serde(default)]
+    pub assignee: Option<User>,
     /// Pull requests attached to the issue (GitHub, GitLab).
     pub pull_requests: Vec<PullRequest>,
     /// Linear's scale: 1 urgent, 2 high, 3 medium, 4 low, 0 none.
@@ -76,10 +79,23 @@ pub struct Issue {
     /// The Linear workspace it was read in; `None` while its name is not known.
     #[serde(default)]
     pub organization: Option<Organization>,
+    /// Archived or deleted in Linear: read among the changes, to take it off the board.
+    #[serde(default)]
+    pub archived: bool,
+}
+
+/// A member of a Linear workspace.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct User {
+    pub id: String,
+    pub name: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct IssueState {
+    /// The team's workflow state; empty when not read.
+    #[serde(default)]
+    pub id: String,
     /// As the team named it: « Todo », « In Progress », « In Review ».
     pub name: String,
     /// Linear's category: `triage`, `backlog`, `unstarted`, `started`, `completed`, `canceled`.
@@ -90,6 +106,11 @@ impl IssueState {
     /// Not started yet: launching it moves it to « In Progress ».
     pub fn is_not_started(&self) -> bool {
         matches!(self.kind.as_str(), "triage" | "backlog" | "unstarted")
+    }
+
+    /// Done or canceled: nothing left to launch.
+    pub fn is_closed(&self) -> bool {
+        matches!(self.kind.as_str(), "completed" | "canceled")
     }
 
     /// A review state: Linear has no category for it, so a started state named for it
@@ -138,7 +159,7 @@ impl PullRequest {
 
 /// What the user linked a workspace to, on its page: a Linear workspace, or one of its teams,
 /// narrowed to a project or not; and its label. Nothing linked falls back to `mirador.json`'s
-/// team, no label to its label, then to [`DEFAULT_LABEL`].
+/// team, no label to its label; without any, the workspace takes issues whatever their labels.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Route {
     pub workspace_id: i64,
@@ -302,6 +323,7 @@ mod tests {
     #[test]
     fn states_in_categories() {
         let state = |name: &str, kind: &str| IssueState {
+            id: String::new(),
             name: name.into(),
             kind: kind.into(),
         };
@@ -312,5 +334,8 @@ mod tests {
         assert!(state("En revue", "started").is_review());
         assert!(!state("In Progress", "started").is_review());
         assert!(!state("Review done", "completed").is_review());
+        assert!(state("Done", "completed").is_closed());
+        assert!(state("Canceled", "canceled").is_closed());
+        assert!(!state("In Review", "started").is_closed());
     }
 }

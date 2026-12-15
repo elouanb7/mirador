@@ -17,12 +17,19 @@ struct LinearActions {
     var refresh: () -> Void = {}
     /// Other filters, another order.
     var show: (LinearShown) -> Void = { _ in }
+    /// The end of a column (its key) was reached: its next page.
+    var loadMore: (String) -> Void = { _ in }
+    /// An issue dropped in another column, or « Passer en » (issue, column key): Linear too.
+    var move: (LinearIssueView, String) -> Void = { _, _ in }
+    /// « Ajouter un workspace Linear »: the dialog for its key.
+    var addKey: () -> Void = {}
     var openSettings: () -> Void = {}
 }
 
-/// The Linear page (charter: « tableau ou liste, contrôle segmenté »): the issues labelled
-/// « claude » in three columns, « À lancer », « Avec Claude », « En review », or in one list,
-/// or Linear itself (`web`). Every word comes from the core.
+/// The Linear page (charter: « tableau ou liste, contrôle segmenté »): the issues of the Linear
+/// workspaces read, one column per state as in Linear (each scrolls on its own and reads its next
+/// page at its end), or in one list by state, or Linear itself (`web`). An issue dropped in another
+/// column changes state in Linear. Every word comes from the core.
 struct LinearPage<Web: View>: View {
     /// nil until the core has started.
     let board: LinearBoardView?
@@ -34,7 +41,7 @@ struct LinearPage<Web: View>: View {
     var actions = LinearActions()
     @ViewBuilder var web: () -> Web
 
-    /// The issues scrolled under the header: the line that closes it shows.
+    /// The list scrolled under the header: the line that closes it shows.
     @State private var isScrolled = false
 
     var body: some View {
@@ -45,13 +52,16 @@ struct LinearPage<Web: View>: View {
             Rectangle()
                 .fill(Palette.line)
                 .frame(height: 0.5)
-                .opacity(layout == .web || isScrolled ? 1 : 0)
-            if layout == .web {
+                .opacity(layout == .web || (layout == .list && isScrolled) ? 1 : 0)
+            switch layout {
+            case .web:
                 web()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
+            case .board:
+                boardPage
+            case .list:
                 ScrollView {
-                    issues
+                    listPage
                 }
                 .scrollContentBackground(.hidden)
                 .onScrollGeometryChange(for: Bool.self) { geometry in
@@ -65,11 +75,17 @@ struct LinearPage<Web: View>: View {
         .background(layout == .web ? Palette.paper : .clear)
     }
 
-    /// The page without its scroll view, for the previews.
+    /// The page without its list's scroll view, for the previews (the columns draw as clips there).
     var pageBody: some View {
         VStack(alignment: .leading, spacing: 0) {
             headerBar
-            issues
+            if layout == .list {
+                // At its own height, as in its scroll view.
+                listPage
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                boardPage
+            }
         }
     }
 
@@ -83,10 +99,39 @@ struct LinearPage<Web: View>: View {
             .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    /// The board or the list; the top padding completes the 22 pt of a page's sections.
-    private var issues: some View {
+    /// The filters, then the columns over the rest of the page: they scroll sideways, each one
+    /// down on its own.
+    @ViewBuilder
+    private var boardPage: some View {
+        if let board, board.connected {
+            VStack(alignment: .leading, spacing: 0) {
+                controls(board)
+                    .frame(maxWidth: Self.maxWidth, alignment: .leading)
+                    .padding(.top, 22 - Theme.Space.s3)
+                    .padding(.horizontal, Theme.Space.s6)
+                    .padding(.bottom, Theme.Space.s4)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                LinearBoard(
+                    board: board, workspaces: workspaces, picks: picks, launching: launching, actions: actions)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            }
+            .frame(maxHeight: .infinity, alignment: .top)
+        } else {
+            emptyState
+                .padding(.horizontal, Theme.Space.s6)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    /// The list; the top padding completes the 22 pt of a page's sections.
+    private var listPage: some View {
         VStack(alignment: .leading, spacing: 22) {
-            content
+            if let board, board.connected {
+                controls(board)
+                LinearList(board: board, workspaces: workspaces, picks: picks, launching: launching, actions: actions)
+            } else {
+                emptyState
+            }
         }
         .frame(maxWidth: Self.maxWidth, alignment: .leading)
         .padding(.top, 22 - Theme.Space.s3)
@@ -111,8 +156,14 @@ struct LinearPage<Web: View>: View {
                     .truncationMode(.tail)
             }
             Spacer(minLength: Theme.Space.s3)
-            // Before the selector: it comes and goes without moving it.
+            // Before the selector: they come and go without moving it.
             if isConnected, layout != .web {
+                Button(action: actions.addKey) {
+                    Label(tr("Ajouter un workspace Linear"), systemImage: "plus")
+                }
+                .buttonStyle(.window(.secondary))
+                .fixedSize()
+                .help(tr("La clé personnelle d’un autre workspace Linear : ses issues s’ajoutent à cette page."))
                 Button(action: actions.refresh) {
                     if board?.syncing == true {
                         BusyIndicator(size: 12)
@@ -135,39 +186,61 @@ struct LinearPage<Web: View>: View {
         .frame(minHeight: 30)
     }
 
-    @ViewBuilder
-    private var content: some View {
-        if let board, board.connected {
+    /// A reading that failed, then the filters.
+    private func controls(_ board: LinearBoardView) -> some View {
+        VStack(alignment: .leading, spacing: Theme.Space.s3) {
             if let error = board.error {
                 LinearNotice(text: error)
             }
             LinearFilterBar(board: board, shown: shown, onChange: actions.show)
-            if layout == .list {
-                LinearList(board: board, workspaces: workspaces, picks: picks, launching: launching, actions: actions)
-            } else {
-                LinearBoard(board: board, workspaces: workspaces, picks: picks, launching: launching, actions: actions)
-            }
-            Text(tr("« Lancer avec Claude » ouvre le workspace dans son éditeur avec la demande pré-remplie, et passe l’issue en In Progress dans Linear."))
-                .font(.system(size: 12))
-                .foregroundStyle(Palette.ink3)
-                .frame(maxWidth: 640, alignment: .leading)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, 2)
-        } else {
-            LinearEmptyState(
-                title: board?.emptyTitle ?? tr("Aucune clé Linear enregistrée."),
-                message: board?.emptyMessage
-                    ?? tr("La clé personnelle Linear s’enregistre dans Réglages › Clés API."),
-                onOpenSettings: actions.openSettings
-            )
         }
+    }
+
+    private var emptyState: some View {
+        LinearEmptyState(
+            title: board?.emptyTitle ?? tr("Aucune clé Linear enregistrée."),
+            message: board?.emptyMessage
+                ?? tr("La clé personnelle Linear s’enregistre dans Réglages › Clés API."),
+            onAddKey: board == nil ? nil : actions.addKey,
+            onOpenSettings: actions.openSettings
+        )
     }
 }
 
 // MARK: - Board
 
-/// The columns side by side, each a title and its count, then its issues as strips on panels;
-/// « À lancer » a little wider. Issues in review are dimmed: Claude is done with them.
+/// A column an issue can go to, for « Passer en ».
+struct LinearMove: Hashable {
+    let key: String
+    let title: String
+}
+
+extension LinearIssueView {
+    /// Done or canceled: dimmed, nothing to launch.
+    var isClosed: Bool { stateKind == .completed || stateKind == .canceled }
+
+    /// Under way in Linear: « Lancer avec Claude » moves to its menu.
+    var isStarted: Bool { stateKind == .started }
+}
+
+extension LinearBoardView {
+    /// The columns `issue` can go to, in the board's order, its own left out.
+    func moves(for issue: LinearIssueView) -> [LinearMove] {
+        columns
+            .filter { $0.key != issue.column && issue.columns.contains($0.key) }
+            .map { LinearMove(key: $0.key, title: $0.title) }
+    }
+
+    func issue(id: String) -> LinearIssueView? {
+        for column in columns {
+            if let issue = column.issues.first(where: { $0.id == id }) { return issue }
+        }
+        return nil
+    }
+}
+
+/// The columns side by side, one per state as in Linear, at a fixed width: the board scrolls
+/// sideways, each column down. A card dropped on a column its team has changes state.
 private struct LinearBoard: View {
     let board: LinearBoardView
     let workspaces: [WorkspaceView]
@@ -175,84 +248,313 @@ private struct LinearBoard: View {
     let launching: Set<String>
     let actions: LinearActions
 
-    var body: some View {
-        WeightedColumns(weights: board.columns.indices.map { $0 == 0 ? 1.3 : 1 }, spacing: Theme.Space.s4) {
-            ForEach(Array(board.columns.enumerated()), id: \.element.column) { index, column in
-                VStack(alignment: .leading, spacing: Theme.Space.s2) {
-                    HStack(alignment: .firstTextBaseline, spacing: Theme.Space.s2) {
-                        Text(column.title)
-                            .font(.system(size: 13, weight: .medium))
-                            .foregroundStyle(index == 0 ? Palette.ink : Palette.ink2)
-                        Text("\(column.issues.count)")
-                            .font(.system(size: 12, design: .monospaced))
-                            .foregroundStyle(Palette.ink3)
-                    }
-                    .frame(height: 24)
-                    .padding(.horizontal, 4)
-                    .accessibilityElement(children: .combine)
-                    .accessibilityAddTraits(.isHeader)
+    @Environment(\.drawsScrollsAsClips) private var drawsScrollsAsClips
+    /// The issue being dragged (its id), set when the drag starts. Only read while a column is
+    /// under the pointer: a drag let go elsewhere leaves it, the next one replaces it.
+    @State private var dragged: String?
+    /// The column under the pointer during a drag.
+    @State private var target: String?
 
-                    if column.issues.isEmpty {
-                        Text(column.emptyLabel)
-                            .font(.system(size: 12))
-                            .foregroundStyle(Palette.ink3)
-                            .padding(.horizontal, 4)
-                    }
-                    ForEach(column.issues, id: \.id) { issue in
-                        LinearIssueCard(
-                            issue: issue,
-                            workspaces: workspaces,
-                            picked: picks[issue.id],
-                            isLaunching: launching.contains(issue.id),
-                            actions: actions
-                        )
-                    }
+    static let columnWidth: CGFloat = 288
+
+    var body: some View {
+        if drawsScrollsAsClips {
+            // Previews: the columns past the page's width are cut, as the scroll view would.
+            Color.clear
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .overlay(alignment: .topLeading) {
+                    columns.fixedSize(horizontal: true, vertical: false)
                 }
-                .frame(maxWidth: .infinity, alignment: .topLeading)
+                .clipped()
+        } else {
+            ScrollView(.horizontal) {
+                columns
+            }
+            .scrollContentBackground(.hidden)
+        }
+    }
+
+    private var columns: some View {
+        HStack(alignment: .top, spacing: Theme.Space.s3) {
+            ForEach(board.columns, id: \.key) { column in
+                LinearBoardColumn(
+                    column: column,
+                    board: board,
+                    workspaces: workspaces,
+                    picks: picks,
+                    launching: launching,
+                    actions: actions,
+                    dropState: dropState(of: column),
+                    onDrag: { dragged = $0 }
+                )
+                .frame(width: Self.columnWidth)
+                .frame(maxHeight: .infinity, alignment: .top)
+                .modifier(LinearColumnDrop(isEnabled: !drawsScrollsAsClips) { ids in
+                    drop(ids.first, on: column)
+                } onTarget: { inside in
+                    if inside {
+                        target = column.key
+                    } else if target == column.key {
+                        target = nil
+                    }
+                })
             }
         }
+        .padding(.horizontal, Theme.Space.s6)
+        .padding(.bottom, Theme.Space.s4)
+        .frame(maxHeight: .infinity, alignment: .top)
+    }
+
+    private func dropState(of column: LinearColumnView) -> LinearBoardColumn.DropState {
+        guard target == column.key, let id = dragged, let issue = board.issue(id: id),
+              issue.column != column.key
+        else { return .none }
+        return issue.columns.contains(column.key) ? .accepts : .refuses
+    }
+
+    private func drop(_ id: String?, on column: LinearColumnView) -> Bool {
+        target = nil
+        dragged = nil
+        guard let id, let issue = board.issue(id: id), issue.column != column.key,
+              issue.columns.contains(column.key)
+        else { return false }
+        actions.move(issue, column.key)
+        return true
     }
 }
 
-/// Columns side by side, top-aligned, sharing the width by weight (« À lancer » 1.3, the
-/// others 1).
-private struct WeightedColumns: Layout {
-    let weights: [CGFloat]
-    var spacing: CGFloat
-
-    private func widths(for total: CGFloat, count: Int) -> [CGFloat] {
-        let shares = (0..<count).map { $0 < weights.count ? weights[$0] : 1 }
-        let sum = max(shares.reduce(0, +), 1)
-        let room = max(total - spacing * CGFloat(max(count - 1, 0)), 0)
-        return shares.map { room * $0 / sum }
+/// A column: Linear's state (its mark, its name, how many issues are read), then its issues,
+/// which scroll; at the end, the next page, read as it shows (« Voir plus » again after).
+private struct LinearBoardColumn: View {
+    enum DropState {
+        case none
+        /// A card of a team that has this state is over it.
+        case accepts
+        /// Over it, but the card's team has no such state.
+        case refuses
     }
 
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let total = proposal.width ?? 900
-        let columns = widths(for: total, count: subviews.count)
-        let height = zip(subviews, columns)
-            .map { $0.sizeThatFits(ProposedViewSize(width: $1, height: nil)).height }
-            .max() ?? 0
-        return CGSize(width: total, height: height)
+    let column: LinearColumnView
+    let board: LinearBoardView
+    let workspaces: [WorkspaceView]
+    let picks: [String: Int64]
+    let launching: Set<String>
+    let actions: LinearActions
+    let dropState: DropState
+    let onDrag: (String) -> Void
+
+    @Environment(\.drawsScrollsAsClips) private var drawsScrollsAsClips
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Theme.Space.s2) {
+            LinearColumnHeader(column: column)
+                .padding(.horizontal, 4)
+            if drawsScrollsAsClips {
+                cards
+            } else {
+                ScrollView(.vertical) {
+                    cards
+                }
+                .scrollIndicators(.automatic)
+                .scrollContentBackground(.hidden)
+            }
+        }
+        .padding(4)
+        .background {
+            let shape = RoundedRectangle(cornerRadius: Theme.Radius.lg, style: .continuous)
+            switch dropState {
+            case .none:
+                Color.clear
+            case .accepts:
+                shape.fill(Palette.runSoft)
+                    .overlay(shape.strokeBorder(Palette.run, lineWidth: 1.5))
+            case .refuses:
+                shape.strokeBorder(Palette.line, style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+            }
+        }
+        .animation(.easeOut(duration: 0.12), value: dropState)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(column.title)
     }
 
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        var x = bounds.minX
-        for (subview, width) in zip(subviews, widths(for: bounds.width, count: subviews.count)) {
-            subview.place(at: CGPoint(x: x, y: bounds.minY), proposal: ProposedViewSize(width: width, height: nil))
-            x += width + spacing
+    private var cards: some View {
+        LazyVStack(alignment: .leading, spacing: Theme.Space.s2) {
+            if column.issues.isEmpty {
+                LinearColumnEmpty(column: column)
+            }
+            ForEach(column.issues, id: \.id) { issue in
+                LinearIssueCard(
+                    issue: issue,
+                    workspaces: workspaces,
+                    picked: picks[issue.id],
+                    isLaunching: launching.contains(issue.id),
+                    moves: board.moves(for: issue),
+                    actions: actions
+                )
+                .modifier(LinearCardDrag(id: issue.id, isEnabled: !drawsScrollsAsClips, onStart: onDrag))
+            }
+            if column.more, !column.issues.isEmpty {
+                LinearMoreRow(isLoading: column.loading) { actions.loadMore(column.key) }
+            }
+        }
+        .padding(.bottom, Theme.Space.s2)
+    }
+}
+
+/// A card picked up: its issue's id goes with it. Not in the previews (the renderer cannot draw
+/// a drag source).
+private struct LinearCardDrag: ViewModifier {
+    let id: String
+    let isEnabled: Bool
+    let onStart: (String) -> Void
+
+    func body(content: Content) -> some View {
+        if isEnabled {
+            content.onDrag {
+                onStart(id)
+                return NSItemProvider(object: id as NSString)
+            }
+        } else {
+            content
         }
     }
 }
 
-/// An issue on the board, as a strip on a panel: its identifier in a sunken cell and Linear's
-/// state, then the title, the workspace it goes to (a menu to change it), where it stands, and
-/// « Lancer avec Claude » or the way to its session or pull request.
+/// A column a card can be dropped on. Not in the previews (the renderer cannot draw a drop
+/// target).
+private struct LinearColumnDrop: ViewModifier {
+    let isEnabled: Bool
+    let onDrop: ([String]) -> Bool
+    let onTarget: (Bool) -> Void
+
+    func body(content: Content) -> some View {
+        if isEnabled {
+            content.dropDestination(for: String.self) { ids, _ in
+                onDrop(ids)
+            } isTargeted: { inside in
+                onTarget(inside)
+            }
+        } else {
+            content
+        }
+    }
+}
+
+/// A state's mark, its name and how many issues are read (« 50+ » while more wait in Linear).
+private struct LinearColumnHeader: View {
+    let column: LinearColumnView
+
+    var body: some View {
+        HStack(alignment: .center, spacing: Theme.Space.s2) {
+            LinearStateIcon(kind: column.kind)
+            Text(column.title)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(Palette.ink)
+                .lineLimit(1)
+            Text(column.more ? "\(column.issues.count)+" : "\(column.issues.count)")
+                .font(.system(size: 12, design: .monospaced))
+                .foregroundStyle(Palette.ink3)
+            Spacer(minLength: 0)
+        }
+        .frame(height: 28)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// A column without issues: « Lecture… » while its first page comes, then why it is empty.
+private struct LinearColumnEmpty: View {
+    let column: LinearColumnView
+
+    var body: some View {
+        HStack(spacing: Theme.Space.s2) {
+            if column.loading {
+                BusyIndicator(size: 11)
+            }
+            Text(column.emptyLabel)
+                .font(.system(size: 12))
+                .foregroundStyle(Palette.ink3)
+        }
+        .padding(.horizontal, 4)
+        .frame(height: 28)
+    }
+}
+
+/// The end of a column with more issues in Linear: its next page is read once it shows; « Voir
+/// plus » asks again.
+private struct LinearMoreRow: View {
+    let isLoading: Bool
+    let action: () -> Void
+
+    @Environment(\.drawsScrollsAsClips) private var drawsScrollsAsClips
+
+    var body: some View {
+        HStack(spacing: Theme.Space.s2) {
+            if isLoading {
+                BusyIndicator(size: 11)
+                Text(tr("Lecture…"))
+                    .font(.system(size: 12))
+                    .foregroundStyle(Palette.ink3)
+            } else {
+                Button(tr("Voir plus"), action: action)
+                    .buttonStyle(.window(.quiet, size: .sm))
+                    .fixedSize()
+            }
+        }
+        .frame(maxWidth: .infinity, minHeight: 32)
+        .onAppear {
+            if !isLoading, !drawsScrollsAsClips { action() }
+        }
+    }
+}
+
+/// Linear's mark for a kind of state: dashed for the backlog, empty to do, half full under way,
+/// a check once done, a cross when canceled.
+struct LinearStateIcon: View {
+    let kind: LinearStateKind
+    var size: CGFloat = 12
+
+    var body: some View {
+        Image(systemName: symbol)
+            .font(.system(size: size, weight: .medium))
+            .foregroundStyle(color)
+            .frame(width: size + 2, height: size + 2)
+            .accessibilityHidden(true)
+    }
+
+    private var symbol: String {
+        switch kind {
+        case .triage: "arrow.left.arrow.right.circle"
+        case .backlog: "circle.dashed"
+        case .unstarted: "circle"
+        case .started: "circle.lefthalf.filled"
+        case .completed: "checkmark.circle.fill"
+        case .canceled: "xmark.circle.fill"
+        case .other: "circle"
+        }
+    }
+
+    private var color: Color {
+        switch kind {
+        case .triage, .unstarted: Palette.ink2
+        case .backlog, .canceled, .other: Palette.ink3
+        case .started: Palette.run
+        case .completed: Palette.done
+        }
+    }
+}
+
+/// An issue on the board, as a strip on a panel: its identifier in a sunken cell and who it is
+/// assigned to, then the title, its labels, the workspace it goes to (a menu to change it), where
+/// it stands, and « Lancer avec Claude » or the way to its session or pull request. Done and
+/// canceled issues are dimmed.
 struct LinearIssueCard: View {
     let issue: LinearIssueView
     let workspaces: [WorkspaceView]
     var picked: Int64?
     var isLaunching = false
+    /// « Passer en »: the columns it can go to.
+    var moves: [LinearMove] = []
     var actions = LinearActions()
 
     var body: some View {
@@ -264,11 +566,14 @@ struct LinearIssueCard: View {
                     .padding(.horizontal, 10)
                     .padding(.vertical, 6)
                     .background { SunkenFill() }
-                Text(issue.stateLabel)
-                    .font(.system(size: 11))
-                    .foregroundStyle(Palette.ink3)
-                    .lineLimit(1)
-                    .padding(.horizontal, 10)
+                if let assignee = issue.assigneeName {
+                    Label(assignee, systemImage: "person")
+                        .labelStyle(.titleAndIcon)
+                        .font(.system(size: 11))
+                        .foregroundStyle(Palette.ink3)
+                        .lineLimit(1)
+                        .padding(.horizontal, 10)
+                }
                 Spacer(minLength: 0)
             }
             .fixedSize(horizontal: false, vertical: true)
@@ -283,14 +588,19 @@ struct LinearIssueCard: View {
                         .fixedSize(horizontal: false, vertical: true)
                     LinearIssueFacts(issue: issue)
                 }
-                FlowLayout(spacing: Theme.Space.s2, lineSpacing: Theme.Space.s2) {
-                    LinearWorkspaceChip(
-                        issue: issue,
-                        workspaces: workspaces,
-                        picked: picked,
-                        onPick: { actions.pick(issue.id, $0) }
-                    )
-                    LinearIssueStatus(issue: issue)
+                if !issue.labels.isEmpty {
+                    LinearLabelChips(labels: issue.labels)
+                }
+                if !issue.isClosed {
+                    FlowLayout(spacing: Theme.Space.s2, lineSpacing: Theme.Space.s2) {
+                        LinearWorkspaceChip(
+                            issue: issue,
+                            workspaces: workspaces,
+                            picked: picked,
+                            onPick: { actions.pick(issue.id, $0) }
+                        )
+                        LinearIssueStatus(issue: issue)
+                    }
                 }
                 LinearIssueAction(
                     issue: issue,
@@ -304,10 +614,31 @@ struct LinearIssueCard: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .controlPanel()
-        .opacity(issue.column == .inReview ? 0.72 : 1)
-        .contextMenu { LinearIssueMenu(issue: issue, actions: actions) }
+        .opacity(issue.isClosed ? 0.72 : 1)
+        .contextMenu {
+            LinearIssueMenu(issue: issue, picked: picked, isLaunching: isLaunching, moves: moves, actions: actions)
+        }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("\(issue.identifier), \(issue.title)")
+    }
+}
+
+/// An issue's labels, as Linear shows them: small outlined chips.
+private struct LinearLabelChips: View {
+    let labels: [String]
+
+    var body: some View {
+        FlowLayout(spacing: 4, lineSpacing: 4) {
+            ForEach(labels, id: \.self) { label in
+                Text(label)
+                    .font(.system(size: 11))
+                    .foregroundStyle(Palette.ink2)
+                    .lineLimit(1)
+                    .padding(.horizontal, 7)
+                    .frame(height: 18)
+                    .background(Capsule().strokeBorder(Palette.line, lineWidth: 1))
+            }
+        }
     }
 }
 
@@ -396,7 +727,7 @@ private struct LinearWorkspaceChip: View {
 }
 
 /// Where an issue stands, after its workspace: its session's state and its words (« En cours »,
-/// « Session attendue », « PR #12 »). Nothing in « À lancer ».
+/// « Session attendue », « PR #12 »). Nothing before Claude.
 private struct LinearIssueStatus: View {
     let issue: LinearIssueView
 
@@ -415,17 +746,17 @@ private struct LinearIssueStatus: View {
         }
     }
 
-    /// The session's state; « Session attendue » at rest; a review done (check).
+    /// The session's state; a pull request without a session is a review (check); « Session
+    /// attendue » at rest.
     private var state: SessionState {
-        switch issue.column {
-        case .inReview: .review
-        case .withClaude, .toLaunch: issue.sessionState ?? .idle
-        }
+        if let state = issue.sessionState { return state }
+        return issue.pullRequestUrl != nil ? .review : .idle
     }
 }
 
 /// What an issue offers: « Lancer avec Claude » in ink (blocked until a workspace is chosen), or
-/// the way to its session or its pull request.
+/// the way to its session or its pull request. An issue already under way in Linear keeps
+/// « Lancer avec Claude » in its menu, except over the embedded Linear.
 struct LinearIssueAction: View {
     let issue: LinearIssueView
     let workspaces: [WorkspaceView]
@@ -439,7 +770,7 @@ struct LinearIssueAction: View {
     private var target: Int64? { picked ?? issue.workspaceId }
 
     var body: some View {
-        if issue.canLaunch {
+        if issue.canLaunch, prominent || !issue.isStarted {
             HStack(spacing: Theme.Space.s2) {
                 if prominent {
                     LinearWorkspaceChip(
@@ -477,12 +808,34 @@ struct LinearIssueAction: View {
     }
 }
 
-/// Right click on an issue.
+/// Right click on an issue: « Lancer avec Claude », « Passer en » another state, then Linear,
+/// the session, the pull request.
 private struct LinearIssueMenu: View {
     let issue: LinearIssueView
+    var picked: Int64?
+    var isLaunching = false
+    let moves: [LinearMove]
     let actions: LinearActions
 
+    private var target: Int64? { picked ?? issue.workspaceId }
+
     var body: some View {
+        if issue.canLaunch {
+            Button(tr("Lancer avec Claude")) {
+                if let target { actions.launch(issue, target) }
+            }
+            .disabled(target == nil || isLaunching)
+        }
+        if !moves.isEmpty {
+            Menu(tr("Passer en")) {
+                ForEach(moves, id: \.self) { move in
+                    Button(move.title) { actions.move(issue, move.key) }
+                }
+            }
+        }
+        if issue.canLaunch || !moves.isEmpty {
+            Divider()
+        }
         Button(tr("Ouvrir dans Linear")) { actions.showInLinear(issue.url) }
         Button(tr("Ouvrir dans le navigateur")) { actions.openInBrowser(issue.url) }
         if let sessionId = issue.sessionId {
@@ -503,8 +856,9 @@ private struct LinearIssueMenu: View {
 
 extension LinearIssueView: Identifiable {}
 
-/// The same issues in one table, « À lancer » first: the identifier in a sunken cell, the title,
-/// the column, the workspace's callsign, the action.
+/// The same issues in tables, one per state in the board's order, under the state's mark and
+/// name: the identifier in a sunken cell, the title, who it is assigned to, the workspace's
+/// callsign, the action. « Voir plus » under a state with more issues in Linear.
 private struct LinearList: View {
     let board: LinearBoardView
     let workspaces: [WorkspaceView]
@@ -512,65 +866,87 @@ private struct LinearList: View {
     let launching: Set<String>
     let actions: LinearActions
 
-    private var issues: [LinearIssueView] { board.columns.flatMap(\.issues) }
+    /// The states with issues, or still being read.
+    private var columns: [LinearColumnView] {
+        board.columns.filter { !$0.issues.isEmpty || $0.loading }
+    }
 
     var body: some View {
-        if issues.isEmpty {
+        if columns.isEmpty {
             SettingsPanel {
-                SettingsPanelNote(text: board.columns.first?.emptyLabel ?? tr("Aucune issue à lancer."))
+                SettingsPanelNote(text: board.columns.first?.emptyLabel ?? tr("Aucune issue."))
             }
         } else {
-            ControlTable(rows: issues, rowHeight: 48) { issue in
-                Group { cells(of: issue) }
-                    .contextMenu { LinearIssueMenu(issue: issue, actions: actions) }
+            VStack(alignment: .leading, spacing: 22) {
+                ForEach(columns, id: \.key) { column in
+                    VStack(alignment: .leading, spacing: Theme.Space.s2) {
+                        LinearColumnHeader(column: column)
+                            .padding(.horizontal, 4)
+                        if column.issues.isEmpty {
+                            LinearColumnEmpty(column: column)
+                        } else {
+                            ControlTable(rows: column.issues, rowHeight: 48) { issue in
+                                cells(of: issue)
+                            } menu: { issue in
+                                LinearIssueMenu(
+                                    issue: issue,
+                                    picked: picks[issue.id],
+                                    isLaunching: launching.contains(issue.id),
+                                    moves: board.moves(for: issue),
+                                    actions: actions
+                                )
+                            }
+                            .opacity(column.kind == .completed || column.kind == .canceled ? 0.72 : 1)
+                        }
+                        if column.more, !column.issues.isEmpty {
+                            LinearMoreRow(isLoading: column.loading) { actions.loadMore(column.key) }
+                        }
+                    }
+                }
             }
         }
     }
 
     @ViewBuilder
     private func cells(of issue: LinearIssueView) -> some View {
-                CallsignCell(text: issue.identifier, width: 96)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(issue.title)
-                        .font(.system(size: 13))
-                        .foregroundStyle(Palette.ink)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                    LinearIssueFacts(issue: issue)
-                }
-                    .padding(.horizontal, Theme.Space.s4)
-                    .frame(minWidth: 200, maxWidth: .infinity, alignment: .leading)
-                    .layoutPriority(1)
-                Text(columnTitle(of: issue))
-                    .font(.system(size: 12))
-                    .foregroundStyle(issue.column == .toLaunch ? Palette.ink : Palette.ink2)
-                    .lineLimit(1)
-                    .padding(.horizontal, Theme.Space.s3)
-                    .frame(width: 112, alignment: .leading)
-                Text(callsign(of: issue))
-                    .font(.system(size: 12, design: .monospaced))
-                    .foregroundStyle(Palette.ink2)
-                    .lineLimit(1)
-                    .padding(.horizontal, Theme.Space.s3)
-                    .frame(width: 160, alignment: .leading)
-                    .help(issue.routeLabel)
-                // A fixed column, even when the issue offers nothing.
-                ZStack(alignment: .trailing) {
-                    Color.clear.frame(height: 1)
-                    LinearIssueAction(
-                        issue: issue,
-                        workspaces: workspaces,
-                        picked: picks[issue.id],
-                        isLaunching: launching.contains(issue.id),
-                        actions: actions
-                    )
-                }
-                .frame(width: 176, alignment: .trailing)
-                .padding(.trailing, Theme.Space.s4)
-    }
-
-    private func columnTitle(of issue: LinearIssueView) -> String {
-        board.columns.first { $0.column == issue.column }?.title ?? issue.stateLabel
+        CallsignCell(text: issue.identifier, width: 96)
+        VStack(alignment: .leading, spacing: 2) {
+            Text(issue.title)
+                .font(.system(size: 13))
+                .foregroundStyle(Palette.ink)
+                .lineLimit(1)
+                .truncationMode(.tail)
+            LinearIssueFacts(issue: issue)
+        }
+        .padding(.horizontal, Theme.Space.s4)
+        .frame(minWidth: 200, maxWidth: .infinity, alignment: .leading)
+        .layoutPriority(1)
+        Text(issue.assigneeName ?? "—")
+            .font(.system(size: 12))
+            .foregroundStyle(Palette.ink2)
+            .lineLimit(1)
+            .padding(.horizontal, Theme.Space.s3)
+            .frame(width: 128, alignment: .leading)
+        Text(callsign(of: issue))
+            .font(.system(size: 12, design: .monospaced))
+            .foregroundStyle(Palette.ink2)
+            .lineLimit(1)
+            .padding(.horizontal, Theme.Space.s3)
+            .frame(width: 160, alignment: .leading)
+            .help(issue.routeLabel)
+        // A fixed column, even when the issue offers nothing.
+        ZStack(alignment: .trailing) {
+            Color.clear.frame(height: 1)
+            LinearIssueAction(
+                issue: issue,
+                workspaces: workspaces,
+                picked: picks[issue.id],
+                isLaunching: launching.contains(issue.id),
+                actions: actions
+            )
+        }
+        .frame(width: 176, alignment: .trailing)
+        .padding(.trailing, Theme.Space.s4)
     }
 
     /// The workspace's callsign, the user's choice first; « — » while none.
@@ -585,10 +961,13 @@ private struct LinearList: View {
 
 // MARK: - States
 
-/// Without a key (`.mi-closed`): what is missing, and where to fix it.
+/// Without a key (`.mi-closed`): what is missing; « Ajouter une clé Linear » opens the dialog for
+/// it, « Ouvrir les réglages » the keys.
 private struct LinearEmptyState: View {
     let title: String
     let message: String
+    /// nil without the core.
+    let onAddKey: (() -> Void)?
     let onOpenSettings: () -> Void
 
     var body: some View {
@@ -608,10 +987,18 @@ private struct LinearEmptyState: View {
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 420)
                 .fixedSize(horizontal: false, vertical: true)
-            Button(action: onOpenSettings) {
-                Label(tr("Ouvrir les réglages"), systemImage: "gearshape")
+            HStack(spacing: Theme.Space.s2) {
+                if let onAddKey {
+                    Button(action: onAddKey) {
+                        Label(tr("Ajouter une clé Linear"), systemImage: "key")
+                    }
+                    .buttonStyle(.window(.accent))
+                }
+                Button(action: onOpenSettings) {
+                    Label(tr("Ouvrir les réglages"), systemImage: "gearshape")
+                }
+                .buttonStyle(.window(onAddKey == nil ? .accent : .secondary))
             }
-            .buttonStyle(.window(.accent))
             .padding(.top, 4)
         }
         .frame(maxWidth: .infinity, minHeight: 460)
@@ -641,8 +1028,9 @@ struct LinearNotice: View {
 
 // MARK: - Sidebar
 
-/// « Linear » under « Vue d'ensemble » (icon in accent); the number of issues to launch in
-/// `ink-3` (`.mi-side-num`): nothing waits on the user there, so no signal color.
+/// « Linear » under « Vue d'ensemble » (icon in accent); the number of the user's issues still to
+/// do, Claude not on them, in `ink-3` (`.mi-side-num`): nothing waits on the user there, so no
+/// signal color.
 struct SidebarLinearRow: View {
     let count: Int
 

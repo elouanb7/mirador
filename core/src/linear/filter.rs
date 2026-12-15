@@ -1,25 +1,36 @@
-//! The Linear page's filters (Linear workspace, team, project: several of each) and its order.
-//! The interface keeps what was chosen and hands it back with each reading; the options, their
-//! counts and their words are worked out here.
+//! The Linear page's filters (Linear workspace, team, project, label, assignee: several of each)
+//! and its order. The interface keeps what was chosen and hands it back; the options and their
+//! words are worked out here, from what Linear knows (its teams, projects, labels, members), and
+//! Linear is asked for the issues they keep: a column is read a page at a time.
 //!
 //! Within a filter the choices add up (one team or the other); filters narrow each other: a team
 //! of a Linear workspace filtered out is neither offered nor applied.
 
 use super::api::Catalog;
 use super::{Issue, Organization};
-use std::cmp::Reverse;
+use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
 /// « Sans projet », among the projects.
 pub const NO_PROJECT: &str = "none";
+/// « Sans label », among the labels.
+pub const NO_LABEL: &str = "none";
+/// « Moi », among the assignees: the owner of each Linear workspace's key.
+pub const ME: &str = "me";
+/// « Sans assignation », among the assignees.
+pub const NOBODY: &str = "none";
 
-/// Linear's ids; empty: all.
+/// Linear's ids (a label by its name, case ignored); empty: all.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Filter {
     pub organizations: Vec<String>,
     pub teams: Vec<String>,
     /// [`NO_PROJECT`] for the issues without one.
     pub projects: Vec<String>,
+    /// [`NO_LABEL`] for the issues without any.
+    pub labels: Vec<String>,
+    /// [`ME`], [`NOBODY`], members' ids.
+    pub assignees: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -46,9 +57,23 @@ impl Sort {
             Self::Team => tr!("Équipe"),
         }
     }
+
+    /// Linear's `[IssueSortInput!]`: the same order, so that the next page follows on.
+    pub fn input(self) -> Value {
+        let updated = json!({ "updatedAt": { "order": "Descending" } });
+        match self {
+            Self::Updated => json!([updated]),
+            Self::Priority => json!([{ "priority": { "order": "Ascending" } }, updated]),
+            Self::DueDate => {
+                json!([{ "dueDate": { "order": "Ascending", "nulls": "last" } }, updated])
+            }
+            Self::Team => json!([{ "team": { "order": "Ascending" } }, updated]),
+        }
+    }
 }
 
-/// Sorts in place; equal issues stay in the order of their last change.
+/// Sorts in place, as Linear does with [`Sort::input`]; equal issues stay in the order of their
+/// last change.
 pub fn sort(issues: &mut [Issue], by: Sort) {
     issues.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
     match by {
@@ -62,7 +87,7 @@ pub fn sort(issues: &mut [Issue], by: Sort) {
 }
 
 /// What was read in a Linear workspace besides its issues.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Source {
     pub organization: Organization,
     pub catalog: Catalog,
@@ -73,19 +98,19 @@ pub enum FacetKind {
     Organization,
     Team,
     Project,
+    Label,
+    Assignee,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FacetOption {
     pub id: String,
-    /// « Produit », « Portail client », « Sans projet ».
+    /// « Produit », « Portail client », « Sans projet », « Moi ».
     pub title: String,
     /// A team's key, « ELO ».
     pub detail: Option<String>,
     /// The Linear workspace it belongs to, when several are read.
     pub section: Option<String>,
-    /// Issues it keeps, the filters before it applied.
-    pub count: usize,
     pub selected: bool,
 }
 
@@ -102,146 +127,284 @@ pub struct Facet {
     pub options: Vec<FacetOption>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Filtered {
-    /// In the order read.
-    pub issues: Vec<Issue>,
-    /// Those worth showing: two options or more, or something chosen.
-    pub facets: Vec<Facet>,
-}
-
-/// An option being built: what it is, and how many issues have it.
+/// An option being built.
 struct Seen {
     title: String,
     detail: Option<String>,
     section: Option<String>,
-    count: usize,
 }
 
-/// Keeps the issues `filter` lets through. An id that neither an issue nor `sources` knows (a
-/// team deleted in Linear, a key removed) is ignored rather than hiding everything.
-pub fn apply(issues: &[Issue], filter: &Filter, sources: &[Source]) -> Filtered {
-    let several = sources.len() > 1;
-    let section = |organization: Option<&Organization>| {
-        organization.filter(|_| several).map(|o| o.name.clone())
+/// The filter as it applies: an id that no Linear workspace read knows any more (a team deleted,
+/// a key removed) is dropped rather than hiding everything.
+pub fn effective(filter: &Filter, sources: &[Source]) -> Filter {
+    let catalogs = || sources.iter().map(|s| &s.catalog);
+    let known_team = |id: &String| catalogs().any(|c| c.teams.iter().any(|t| &t.id == id));
+    let known_project = |id: &String| {
+        id == NO_PROJECT || catalogs().any(|c| c.projects.iter().any(|p| &p.id == id))
     };
-    let organization_of = |issue: &Issue| issue.organization.as_ref().map(|o| o.id.clone());
-
-    // Linear workspaces.
-    let mut options: BTreeMap<String, Seen> = BTreeMap::new();
-    for source in sources {
-        let organization = &source.organization;
-        options.insert(
-            organization.id.clone(),
-            Seen {
-                title: organization.name.clone(),
-                detail: None,
-                section: None,
-                count: 0,
-            },
-        );
+    let known_label = |name: &String| {
+        name == NO_LABEL
+            || catalogs().any(|c| c.labels.iter().any(|l| l.eq_ignore_ascii_case(name)))
+    };
+    let known_user = |id: &String| {
+        id == ME || id == NOBODY || catalogs().any(|c| c.users.iter().any(|u| &u.id == id))
+    };
+    let keep = |ids: &[String], known: &dyn Fn(&String) -> bool| -> Vec<String> {
+        ids.iter().filter(|id| known(id)).cloned().collect()
+    };
+    Filter {
+        organizations: keep(&filter.organizations, &|id| {
+            sources.iter().any(|s| &s.organization.id == id)
+        }),
+        teams: keep(&filter.teams, &known_team),
+        projects: keep(&filter.projects, &known_project),
+        labels: keep(&filter.labels, &known_label),
+        assignees: keep(&filter.assignees, &known_user),
     }
-    for id in issues.iter().filter_map(organization_of) {
-        if let Some(seen) = options.get_mut(&id) {
-            seen.count += 1;
+}
+
+/// Whether the filters let a Linear workspace through.
+pub fn opens(filter: &Filter, organization: &str) -> bool {
+    filter.organizations.is_empty() || filter.organizations.iter().any(|o| o == organization)
+}
+
+/// Whether the board shows a team's issues (`filter` made [`effective`]).
+pub fn keeps_team(filter: &Filter, organization: &str, team: &str) -> bool {
+    opens(filter, organization)
+        && (filter.teams.is_empty() || filter.teams.iter().any(|t| t == team))
+}
+
+/// The conditions of Linear's `IssueFilter` for a Linear workspace (`filter` made
+/// [`effective`]), without the teams and states: each column asks for its own states, those of
+/// the teams kept ([`with_states`]). `None` when the filters keep none of its issues.
+pub fn query(filter: &Filter, source: &Source) -> Option<Vec<Value>> {
+    let organization = &source.organization.id;
+    if !opens(filter, organization) {
+        return None;
+    }
+    let catalog = &source.catalog;
+    if !filter.teams.is_empty()
+        && !catalog
+            .teams
+            .iter()
+            .any(|t| filter.teams.iter().any(|id| id == &t.id))
+    {
+        return None;
+    }
+    let mut conditions: Vec<Vec<Value>> = Vec::new();
+
+    if !filter.projects.is_empty() {
+        let ids: Vec<&String> = filter
+            .projects
+            .iter()
+            .filter(|id| catalog.projects.iter().any(|p| &&p.id == id))
+            .collect();
+        let mut alternatives = Vec::new();
+        if !ids.is_empty() {
+            alternatives.push(json!({ "project": { "id": { "in": ids } } }));
         }
-    }
-    let organizations = facet(FacetKind::Organization, options, &filter.organizations);
-    let chosen = selected(&organizations);
-    let in_organizations =
-        |id: Option<&str>| chosen.is_empty() || id.is_some_and(|id| chosen.iter().any(|c| c == id));
-    let kept: Vec<&Issue> = issues
-        .iter()
-        .filter(|i| in_organizations(i.organization.as_ref().map(|o| o.id.as_str())))
-        .collect();
-    let open_sources: Vec<&Source> = sources
-        .iter()
-        .filter(|s| in_organizations(Some(&s.organization.id)))
-        .collect();
-
-    // Teams: those of the issues, and the ones chosen that have none left.
-    let mut options: BTreeMap<String, Seen> = BTreeMap::new();
-    for issue in &kept {
-        options
-            .entry(issue.team.id.clone())
-            .or_insert_with(|| Seen {
-                title: name_or(&issue.team.name, &issue.team.key),
-                detail: Some(issue.team.key.clone()),
-                section: section(issue.organization.as_ref()),
-                count: 0,
-            })
-            .count += 1;
-    }
-    for source in &open_sources {
-        for team in &source.catalog.teams {
-            if filter.teams.contains(&team.id) {
-                options.entry(team.id.clone()).or_insert_with(|| Seen {
-                    title: name_or(&team.name, &team.key),
-                    detail: Some(team.key.clone()),
-                    section: section(Some(&source.organization)),
-                    count: 0,
-                });
-            }
+        if filter.projects.iter().any(|id| id == NO_PROJECT) {
+            alternatives.push(json!({ "project": { "null": true } }));
         }
+        conditions.push(alternatives);
     }
-    let teams = facet(FacetKind::Team, options, &filter.teams);
-    let chosen = selected(&teams);
-    let kept: Vec<&Issue> = kept
-        .into_iter()
-        .filter(|i| chosen.is_empty() || chosen.contains(&i.team.id))
-        .collect();
-
-    // Projects, the same way; « Sans projet » when some issue has none.
-    let mut options: BTreeMap<String, Seen> = BTreeMap::new();
-    for issue in &kept {
-        let (id, title, section) = match &issue.project {
-            Some(project) => (
-                project.id.clone(),
-                project.name.clone(),
-                section(issue.organization.as_ref()),
-            ),
-            None => (NO_PROJECT.to_string(), tr!("Sans projet").to_string(), None),
-        };
-        options
-            .entry(id)
-            .or_insert(Seen {
-                title,
-                detail: None,
-                section,
-                count: 0,
-            })
-            .count += 1;
-    }
-    for source in &open_sources {
-        for project in &source.catalog.projects {
-            if filter.projects.contains(&project.id) {
-                options.entry(project.id.clone()).or_insert_with(|| Seen {
-                    title: project.name.clone(),
-                    detail: None,
-                    section: section(Some(&source.organization)),
-                    count: 0,
-                });
-            }
+    if !filter.labels.is_empty() {
+        let names: Vec<Value> = filter
+            .labels
+            .iter()
+            .filter(|name| *name != NO_LABEL)
+            .map(|name| json!({ "name": { "eqIgnoreCase": name } }))
+            .collect();
+        let mut alternatives = Vec::new();
+        if !names.is_empty() {
+            alternatives.push(json!({ "labels": { "some": { "or": names } } }));
         }
+        if filter.labels.iter().any(|name| name == NO_LABEL) {
+            alternatives.push(json!({ "labels": { "length": { "eq": 0 } } }));
+        }
+        conditions.push(alternatives);
     }
-    let projects = facet(FacetKind::Project, options, &filter.projects);
-    let chosen = selected(&projects);
-    let kept: Vec<Issue> = kept
-        .into_iter()
-        .filter(|i| {
-            let id = i.project.as_ref().map_or(NO_PROJECT, |p| p.id.as_str());
-            chosen.is_empty() || chosen.iter().any(|c| c == id)
-        })
-        .cloned()
-        .collect();
+    if !filter.assignees.is_empty() {
+        let ids: Vec<&String> = filter
+            .assignees
+            .iter()
+            .filter(|id| catalog.users.iter().any(|u| &&u.id == id))
+            .collect();
+        let mut alternatives = Vec::new();
+        if filter.assignees.iter().any(|id| id == ME) {
+            alternatives.push(json!({ "assignee": { "isMe": { "eq": true } } }));
+        }
+        if filter.assignees.iter().any(|id| id == NOBODY) {
+            alternatives.push(json!({ "assignee": { "null": true } }));
+        }
+        if !ids.is_empty() {
+            alternatives.push(json!({ "assignee": { "id": { "in": ids } } }));
+        }
+        conditions.push(alternatives);
+    }
 
-    Filtered {
-        issues: kept,
-        facets: [organizations, teams, projects]
+    if conditions.iter().any(Vec::is_empty) {
+        return None;
+    }
+    Some(
+        conditions
             .into_iter()
-            .filter(|f| f.active || f.options.len() > 1)
+            .map(|mut alternatives| {
+                if alternatives.len() == 1 {
+                    alternatives.remove(0)
+                } else {
+                    json!({ "or": alternatives })
+                }
+            })
             .collect(),
+    )
+}
+
+/// A column's `IssueFilter` in a Linear workspace: [`query`]'s conditions and its states.
+pub fn with_states(conditions: &[Value], state_ids: &[String]) -> Value {
+    let mut all = conditions.to_vec();
+    all.push(json!({ "state": { "id": { "in": state_ids } } }));
+    json!({ "and": all })
+}
+
+/// Whether an issue read among the changes passes the filters (`filter` made [`effective`]),
+/// as [`query`] would have it; `viewer` is the key's owner in its Linear workspace.
+pub fn matches(issue: &Issue, filter: &Filter, viewer: Option<&str>) -> bool {
+    let organization = issue.organization.as_ref().map_or("", |o| o.id.as_str());
+    if !keeps_team(filter, organization, &issue.team.id) {
+        return false;
     }
+    let project = issue.project.as_ref().map_or(NO_PROJECT, |p| p.id.as_str());
+    if !filter.projects.is_empty() && !filter.projects.iter().any(|id| id == project) {
+        return false;
+    }
+    if !filter.labels.is_empty() {
+        let none = issue.labels.is_empty() && filter.labels.iter().any(|l| l == NO_LABEL);
+        let some = issue.labels.iter().any(|label| {
+            filter
+                .labels
+                .iter()
+                .any(|l| l != NO_LABEL && l.eq_ignore_ascii_case(label))
+        });
+        if !none && !some {
+            return false;
+        }
+    }
+    if !filter.assignees.is_empty() {
+        let assignee = issue.assignee.as_ref().map(|a| a.id.as_str());
+        let kept = filter
+            .assignees
+            .iter()
+            .any(|id| match (id.as_str(), assignee) {
+                (ME, Some(a)) => viewer == Some(a),
+                (NOBODY, None) => true,
+                (id, Some(a)) => id == a,
+                _ => false,
+            });
+        if !kept {
+            return false;
+        }
+    }
+    true
+}
+
+/// The filters worth showing (two options or more, or something chosen), Linear workspaces
+/// first; `filter` made [`effective`].
+pub fn facets(filter: &Filter, sources: &[Source]) -> Vec<Facet> {
+    let several = sources.len() > 1;
+    let section = |organization: &Organization| several.then(|| organization.name.clone());
+    let open: Vec<&Source> = sources
+        .iter()
+        .filter(|s| opens(filter, &s.organization.id))
+        .collect();
+    let seen = |title: String, detail: Option<String>, section: Option<String>| Seen {
+        title,
+        detail,
+        section,
+    };
+
+    let mut organizations = BTreeMap::new();
+    for source in sources {
+        let o = &source.organization;
+        organizations.insert(o.id.clone(), seen(o.name.clone(), None, None));
+    }
+
+    let mut teams = BTreeMap::new();
+    for source in &open {
+        for team in &source.catalog.teams {
+            teams.insert(
+                team.id.clone(),
+                seen(
+                    name_or(&team.name, &team.key),
+                    Some(team.key.clone()),
+                    section(&source.organization),
+                ),
+            );
+        }
+    }
+
+    let mut projects = BTreeMap::new();
+    for source in &open {
+        for project in &source.catalog.projects {
+            projects.insert(
+                project.id.clone(),
+                seen(project.name.clone(), None, section(&source.organization)),
+            );
+        }
+    }
+    projects.insert(
+        NO_PROJECT.to_string(),
+        seen(tr!("Sans projet").to_string(), None, None),
+    );
+
+    // Labels by name, across the Linear workspaces.
+    let mut labels: BTreeMap<String, Seen> = BTreeMap::new();
+    for name in open.iter().flat_map(|s| s.catalog.labels.iter()) {
+        labels
+            .entry(name.to_lowercase())
+            .or_insert_with(|| seen(name.clone(), None, None));
+    }
+    for name in filter.labels.iter().filter(|l| *l != NO_LABEL) {
+        labels
+            .entry(name.to_lowercase())
+            .or_insert_with(|| seen(name.clone(), None, None));
+    }
+    labels.insert(
+        NO_LABEL.to_string(),
+        seen(tr!("Sans label").to_string(), None, None),
+    );
+
+    let mut assignees = BTreeMap::new();
+    for source in &open {
+        for user in &source.catalog.users {
+            assignees.insert(
+                user.id.clone(),
+                seen(user.name.clone(), None, section(&source.organization)),
+            );
+        }
+    }
+    assignees.insert(ME.to_string(), seen(tr!("Moi").to_string(), None, None));
+    assignees.insert(
+        NOBODY.to_string(),
+        seen(tr!("Sans assignation").to_string(), None, None),
+    );
+
+    let chosen_labels: Vec<String> = filter.labels.iter().map(|l| l.to_lowercase()).collect();
+    [
+        facet(
+            FacetKind::Organization,
+            organizations,
+            &filter.organizations,
+        ),
+        facet(FacetKind::Team, teams, &filter.teams),
+        facet(FacetKind::Project, projects, &filter.projects),
+        facet(FacetKind::Label, labels, &chosen_labels),
+        facet(FacetKind::Assignee, assignees, &filter.assignees),
+    ]
+    .into_iter()
+    .filter(|f| f.active || f.options.len() > 1)
+    .filter(|f| f.kind != FacetKind::Organization || several)
+    .collect()
 }
 
 fn name_or(name: &str, fallback: &str) -> String {
@@ -249,13 +412,14 @@ fn name_or(name: &str, fallback: &str) -> String {
     if name.is_empty() { fallback } else { name }.to_string()
 }
 
-fn selected(facet: &Facet) -> Vec<String> {
-    facet
-        .options
-        .iter()
-        .filter(|o| o.selected)
-        .map(|o| o.id.clone())
-        .collect()
+/// The options that come first, whatever their names.
+fn first(kind: FacetKind, id: &str) -> u8 {
+    match (kind, id) {
+        (FacetKind::Assignee, ME) => 0,
+        (FacetKind::Assignee, NOBODY) => 1,
+        (FacetKind::Project, NO_PROJECT) | (FacetKind::Label, NO_LABEL) => 3,
+        _ => 2,
+    }
 }
 
 fn facet(kind: FacetKind, seen: BTreeMap<String, Seen>, chosen: &[String]) -> Facet {
@@ -267,16 +431,14 @@ fn facet(kind: FacetKind, seen: BTreeMap<String, Seen>, chosen: &[String]) -> Fa
             title: seen.title,
             detail: seen.detail,
             section: seen.section,
-            count: seen.count,
         })
         .collect();
-    // By Linear workspace, then by name; « Sans projet » last.
+    // « Moi » first, « Sans projet » last; by Linear workspace, then by name.
     options.sort_by_cached_key(|o| {
         (
-            o.id == NO_PROJECT,
+            first(kind, &o.id),
             o.section.as_ref().map(|s| s.to_lowercase()),
             o.title.to_lowercase(),
-            Reverse(o.count),
             o.id.clone(),
         )
     });
@@ -285,6 +447,8 @@ fn facet(kind: FacetKind, seen: BTreeMap<String, Seen>, chosen: &[String]) -> Fa
         ([], FacetKind::Organization) => tr!("Tous les workspaces Linear").to_string(),
         ([], FacetKind::Team) => tr!("Toutes les équipes").to_string(),
         ([], FacetKind::Project) => tr!("Tous les projets").to_string(),
+        ([], FacetKind::Label) => tr!("Tous les labels").to_string(),
+        ([], FacetKind::Assignee) => tr!("Toutes les assignations").to_string(),
         ([only], _) => only.title.clone(),
         (several, FacetKind::Organization) => {
             trn!(
@@ -295,6 +459,10 @@ fn facet(kind: FacetKind, seen: BTreeMap<String, Seen>, chosen: &[String]) -> Fa
         }
         (several, FacetKind::Team) => trn!(several.len(), "{0} équipe", "{0} équipes"),
         (several, FacetKind::Project) => trn!(several.len(), "{0} projet", "{0} projets"),
+        (several, FacetKind::Label) => trn!(several.len(), "{0} label", "{0} labels"),
+        (several, FacetKind::Assignee) => {
+            trn!(several.len(), "{0} personne", "{0} personnes")
+        }
     };
     Facet {
         kind,
@@ -302,6 +470,8 @@ fn facet(kind: FacetKind, seen: BTreeMap<String, Seen>, chosen: &[String]) -> Fa
             FacetKind::Organization => tr!("Workspace Linear"),
             FacetKind::Team => tr!("Équipe"),
             FacetKind::Project => tr!("Projet"),
+            FacetKind::Label => tr!("Label"),
+            FacetKind::Assignee => tr!("Assignation"),
         }
         .to_string(),
         active: !picked.is_empty(),
@@ -313,6 +483,7 @@ fn facet(kind: FacetKind, seen: BTreeMap<String, Seen>, chosen: &[String]) -> Fa
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::linear::User;
     use crate::linear::api::{self, tests::fixture};
     use crate::linear::routing::tests::issues;
 
@@ -324,41 +495,39 @@ pub(crate) mod tests {
         }
     }
 
-    fn atelier() -> Source {
+    pub fn atelier() -> Source {
         Source {
             organization: organization("org-atelier", "Atelier Nord", "atelier"),
             catalog: api::parse_catalog(&fixture(api::tests::CATALOG)["data"]),
         }
     }
 
-    fn studio() -> Source {
+    /// A second Linear workspace: one team « Studio », a label « claude », a member.
+    pub fn studio() -> Source {
         Source {
             organization: organization("org-studio", "Studio Bleu", "studio-bleu"),
-            catalog: Catalog::default(),
+            catalog: Catalog {
+                teams: vec![crate::linear::Team {
+                    id: "team-other-stu".into(),
+                    key: "STU".into(),
+                    name: "Studio".into(),
+                }],
+                labels: vec!["Claude".into(), "Design".into()],
+                users: vec![User {
+                    id: "user-9".into(),
+                    name: "Bastien".into(),
+                }],
+                ..Catalog::default()
+            },
         }
     }
 
-    /// The fixtures' issues in « Atelier Nord », and one of « Studio Bleu », also « STU-3 ».
-    fn two_workspaces() -> Vec<Issue> {
-        let mut all = issues();
-        for issue in &mut all {
-            issue.organization = Some(atelier().organization);
-        }
-        let data = fixture(include_str!("fixtures/issues_other.json"));
-        let (mut other, _) = api::parse_issues_page(&data["data"]).unwrap();
-        for issue in &mut other {
-            issue.organization = Some(studio().organization);
-        }
-        all.extend(other);
-        all
+    fn facet_of(facets: &[Facet], kind: FacetKind) -> &Facet {
+        facets.iter().find(|f| f.kind == kind).unwrap()
     }
 
-    fn ids(filtered: &Filtered) -> Vec<&str> {
-        filtered.issues.iter().map(|i| i.id.as_str()).collect()
-    }
-
-    fn facet_of(filtered: &Filtered, kind: FacetKind) -> &Facet {
-        filtered.facets.iter().find(|f| f.kind == kind).unwrap()
+    fn titles(facet: &Facet) -> Vec<&str> {
+        facet.options.iter().map(|o| o.title.as_str()).collect()
     }
 
     fn list(ids: &[&str]) -> Vec<String> {
@@ -366,25 +535,13 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn without_a_choice_everything_shows_and_the_options_count() {
-        let filtered = apply(
-            &two_workspaces(),
-            &Filter::default(),
-            &[atelier(), studio()],
-        );
-        assert_eq!(filtered.issues.len(), 6);
-        let organizations = facet_of(&filtered, FacetKind::Organization);
+    fn the_options_come_from_linear() {
+        let facets = facets(&Filter::default(), &[atelier(), studio()]);
+        let organizations = facet_of(&facets, FacetKind::Organization);
         assert_eq!(organizations.label, "Tous les workspaces Linear");
-        assert_eq!(
-            organizations
-                .options
-                .iter()
-                .map(|o| (o.title.as_str(), o.count))
-                .collect::<Vec<_>>(),
-            [("Atelier Nord", 5), ("Studio Bleu", 1)]
-        );
+        assert_eq!(titles(organizations), ["Atelier Nord", "Studio Bleu"]);
         // Two teams « Studio », told apart by their Linear workspace.
-        let teams = facet_of(&filtered, FacetKind::Team);
+        let teams = facet_of(&facets, FacetKind::Team);
         assert_eq!(teams.label, "Toutes les équipes");
         let studios: Vec<_> = teams
             .options
@@ -395,22 +552,28 @@ pub(crate) mod tests {
         assert_eq!(studios[0].section.as_deref(), Some("Atelier Nord"));
         assert_eq!(studios[1].section.as_deref(), Some("Studio Bleu"));
         assert_eq!(studios[0].detail.as_deref(), Some("STU"));
-        let projects = facet_of(&filtered, FacetKind::Project);
+        let projects = facet_of(&facets, FacetKind::Project);
         assert_eq!(projects.options.last().unwrap().title, "Sans projet");
-        assert_eq!(projects.options.last().unwrap().count, 4);
+        // A label of both, once.
+        let labels = facet_of(&facets, FacetKind::Label);
+        assert_eq!(
+            titles(labels),
+            ["Bug", "claude", "Design", "Feature", "Sans label"]
+        );
+        let assignees = facet_of(&facets, FacetKind::Assignee);
+        assert_eq!(
+            titles(assignees),
+            ["Moi", "Sans assignation", "Camille", "Elouan", "Bastien"]
+        );
+        assert_eq!(assignees.label, "Toutes les assignations");
     }
 
     #[test]
     fn one_linear_workspace_is_not_a_choice() {
-        let filtered = apply(&issues(), &Filter::default(), &[atelier()]);
+        let facets = facets(&Filter::default(), &[atelier()]);
+        assert!(facets.iter().all(|f| f.kind != FacetKind::Organization));
         assert!(
-            filtered
-                .facets
-                .iter()
-                .all(|f| f.kind != FacetKind::Organization)
-        );
-        assert!(
-            filtered.facets[0]
+            facet_of(&facets, FacetKind::Team)
                 .options
                 .iter()
                 .all(|o| o.section.is_none()),
@@ -419,67 +582,141 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn choices_add_up_and_filters_narrow() {
+    fn asks_linear_for_what_the_filters_keep() {
         let sources = [atelier(), studio()];
+        assert_eq!(query(&Filter::default(), &sources[0]), Some(vec![]));
+        let filter = Filter {
+            projects: list(&["project-portail", NO_PROJECT]),
+            labels: list(&["claude"]),
+            assignees: list(&[ME, NOBODY, "user-2"]),
+            ..Filter::default()
+        };
+        let conditions = query(&filter, &sources[0]).unwrap();
+        assert_eq!(
+            with_states(&conditions, &["state-todo".into()]),
+            json!({ "and": [
+                { "or": [
+                    { "project": { "id": { "in": ["project-portail"] } } },
+                    { "project": { "null": true } },
+                ] },
+                { "labels": { "some": { "or": [{ "name": { "eqIgnoreCase": "claude" } }] } } },
+                { "or": [
+                    { "assignee": { "isMe": { "eq": true } } },
+                    { "assignee": { "null": true } },
+                    { "assignee": { "id": { "in": ["user-2"] } } },
+                ] },
+                { "state": { "id": { "in": ["state-todo"] } } },
+            ] })
+        );
+        // « Studio Bleu » has none of those projects but issues without one.
+        assert!(query(&filter, &sources[1]).is_some());
+        let only_portail = Filter {
+            projects: list(&["project-portail"]),
+            ..Filter::default()
+        };
+        assert_eq!(query(&only_portail, &sources[1]), None);
+        // A team of « Atelier Nord » keeps nothing of « Studio Bleu ».
+        let elo = Filter {
+            teams: list(&["team-elo"]),
+            ..Filter::default()
+        };
+        assert_eq!(query(&elo, &sources[1]), None);
+        assert!(query(&elo, &sources[0]).is_some());
+        let studio_only = Filter {
+            organizations: list(&["org-studio"]),
+            ..Filter::default()
+        };
+        assert_eq!(query(&studio_only, &sources[0]), None);
+        let no_label = Filter {
+            labels: list(&[NO_LABEL]),
+            ..Filter::default()
+        };
+        assert_eq!(
+            query(&no_label, &sources[0]).unwrap(),
+            [json!({ "labels": { "length": { "eq": 0 } } })]
+        );
+    }
+
+    #[test]
+    fn an_id_unknown_everywhere_is_dropped() {
+        let filter = Filter {
+            teams: list(&["team-gone", "team-elo"]),
+            projects: list(&["project-gone"]),
+            labels: list(&["Claude", "gone"]),
+            assignees: list(&[ME, "user-gone"]),
+            organizations: list(&["org-gone"]),
+        };
+        assert_eq!(
+            effective(&filter, &[atelier()]),
+            Filter {
+                teams: list(&["team-elo"]),
+                labels: list(&["Claude"]),
+                assignees: list(&[ME]),
+                ..Filter::default()
+            }
+        );
+    }
+
+    #[test]
+    fn choices_show_on_the_buttons() {
         let filter = Filter {
             teams: list(&["team-elo", "team-jal"]),
+            labels: list(&["CLAUDE"]),
+            assignees: list(&[ME]),
             ..Filter::default()
         };
-        let filtered = apply(&two_workspaces(), &filter, &sources);
-        assert_eq!(ids(&filtered), ["issue-142", "issue-143", "issue-jal-12"]);
-        assert_eq!(facet_of(&filtered, FacetKind::Team).label, "2 équipes");
+        let facets = facets(&filter, &[atelier()]);
+        assert_eq!(facet_of(&facets, FacetKind::Team).label, "2 équipes");
+        let labels = facet_of(&facets, FacetKind::Label);
+        assert_eq!(labels.label, "claude");
+        assert!(labels.active);
+        assert_eq!(facet_of(&facets, FacetKind::Assignee).label, "Moi");
+    }
 
-        let filter = Filter {
+    #[test]
+    fn a_changed_issue_is_matched_as_linear_would() {
+        let mut all = issues();
+        for issue in &mut all {
+            issue.organization = Some(atelier().organization);
+        }
+        let kept = |filter: &Filter| -> Vec<&str> {
+            all.iter()
+                .filter(|i| matches(i, filter, Some("user-1")))
+                .map(|i| i.identifier.as_str())
+                .collect()
+        };
+        assert_eq!(kept(&Filter::default()).len(), all.len());
+        let mine = Filter {
+            assignees: list(&[ME]),
+            ..Filter::default()
+        };
+        assert_eq!(kept(&mine), ["ELO-142"]);
+        let labelled = Filter {
+            labels: list(&["feature", NO_LABEL]),
+            ..Filter::default()
+        };
+        assert_eq!(kept(&labelled), ["ELO-142"]);
+        let mut bare = all[1].clone();
+        bare.labels.clear();
+        assert!(matches(&bare, &labelled, None), "« Sans label »");
+        let without_project = Filter {
+            teams: list(&["team-elo", "team-jal"]),
             projects: list(&[NO_PROJECT]),
-            ..filter
+            ..Filter::default()
         };
-        let filtered = apply(&two_workspaces(), &filter, &sources);
-        assert_eq!(ids(&filtered), ["issue-143", "issue-jal-12"]);
-        assert_eq!(facet_of(&filtered, FacetKind::Project).label, "Sans projet");
-
-        // The teams of « Atelier Nord » do not apply to « Studio Bleu ».
-        let filter = Filter {
-            organizations: list(&["org-studio"]),
-            teams: list(&["team-elo"]),
-            projects: Vec::new(),
-        };
-        let filtered = apply(&two_workspaces(), &filter, &sources);
-        assert_eq!(ids(&filtered), ["issue-other-stu-3"]);
-        assert_eq!(filtered.facets.len(), 1, "one team, one project: no choice");
+        assert_eq!(kept(&without_project), ["ELO-143", "JAL-12"]);
     }
 
     #[test]
-    fn a_team_without_issues_left_keeps_its_filter() {
-        let mut left = issues();
-        left.retain(|i| i.team.key != "STU");
-        let filter = Filter {
-            teams: list(&["team-stu"]),
-            ..Filter::default()
-        };
-        let filtered = apply(&left, &filter, &[atelier()]);
-        assert!(filtered.issues.is_empty());
-        let teams = facet_of(&filtered, FacetKind::Team);
-        assert_eq!(teams.label, "Studio");
-        assert!(teams.options.iter().any(|o| o.selected && o.count == 0));
-        // Unknown everywhere: ignored.
-        let gone = Filter {
-            teams: list(&["team-gone"]),
-            ..Filter::default()
-        };
-        assert_eq!(apply(&left, &gone, &[atelier()]).issues.len(), left.len());
-    }
-
-    #[test]
-    fn orders() {
+    fn orders_as_linear_is_asked() {
         let sorted = |by: Sort| {
-            let mut all = two_workspaces();
+            let mut all = issues();
             sort(&mut all, by);
             all.into_iter().map(|i| i.id).collect::<Vec<_>>()
         };
         assert_eq!(
             sorted(Sort::Updated),
             [
-                "issue-other-stu-3",
                 "issue-142",
                 "issue-143",
                 "issue-jal-12",
@@ -490,7 +727,6 @@ pub(crate) mod tests {
         assert_eq!(
             sorted(Sort::Priority),
             [
-                "issue-other-stu-3",
                 "issue-mir-7",
                 "issue-142",
                 "issue-stu-3",
@@ -498,13 +734,17 @@ pub(crate) mod tests {
                 "issue-143"
             ]
         );
+        assert_eq!(sorted(Sort::DueDate)[..2], ["issue-jal-12", "issue-142"]);
         assert_eq!(
-            sorted(Sort::DueDate)[..3],
-            ["issue-jal-12", "issue-other-stu-3", "issue-142"]
+            sorted(Sort::Team)[..3],
+            ["issue-142", "issue-143", "issue-jal-12"]
         );
         assert_eq!(
-            sorted(Sort::Team)[..4],
-            ["issue-142", "issue-143", "issue-jal-12", "issue-mir-7"]
+            Sort::DueDate.input(),
+            json!([
+                { "dueDate": { "order": "Ascending", "nulls": "last" } },
+                { "updatedAt": { "order": "Descending" } },
+            ])
         );
     }
 }

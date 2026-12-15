@@ -17,6 +17,8 @@ enum NotchAction: Equatable, Sendable {
     case terminal(Int64, action: Int)
     /// « Ouvrir Mirador »: the window, in front.
     case openWindow
+    /// The small floating window, beside the notch: opened, or closed when it is open.
+    case toggleFloatingWindow
 }
 
 /// The notch (`Encoche`): collapsed around the hardware notch (nothing at rest,
@@ -32,6 +34,9 @@ enum NotchAction: Equatable, Sendable {
 /// become a queue (« file »), with one request open (the oldest, or the one picked) and the others
 /// folded to a row; a click on a row opens it and folds the other. A request taller than the room
 /// left scrolls inside its card, between its head and its actions.
+///
+/// The same in the small floating window (`isFloating`, NotchWindowController): rounded on every
+/// side, moved by dragging it, and folded to a capsule with its words.
 struct NotchView: View {
     let pendingLabel: String
     let requests: [RequestView]
@@ -44,6 +49,10 @@ struct NotchView: View {
     var fixedNow: Int64?
     /// The most the open notch may measure on its screen (top to Dock); nil: no limit.
     var availableHeight: CGFloat?
+    /// In the small floating window rather than on the screen's edge.
+    var isFloating = false
+    /// The floating window is open: the notch's button closes it.
+    var hasFloatingWindow = false
     let onAction: (NotchAction) -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -77,7 +86,8 @@ struct NotchView: View {
             }
         }
         .animation(
-            reduceMotion ? .easeInOut(duration: 0.2) : .spring(response: 0.35, dampingFraction: 0.8),
+            // The floating window takes its new size at once: its frame would run after a spring.
+            isFloating ? nil : reduceMotion ? .easeInOut(duration: 0.2) : .spring(response: 0.35, dampingFraction: 0.8),
             value: isExpanded
         )
         // Requests that came while the notch was closed were not measured.
@@ -100,21 +110,33 @@ struct NotchView: View {
             if isExpanded {
                 expandedContent
                     .transition(contentTransition)
+            } else if isFloating {
+                foldedWindow
+                    .transition(.opacity)
             } else {
                 collapsedContent
                     .transition(.opacity)
             }
         }
-        .frame(width: width, height: isExpanded ? nil : collapsedHeight, alignment: .top)
+        .frame(width: isFloating && !isExpanded ? nil : width, height: isExpanded ? nil : collapsedHeight, alignment: .top)
         .clipShape(shape)
         .background(shape.fill(Palette.notchBg))
         .background {
-            NotchShadow(
-                isExpanded: isExpanded, radius: Theme.Radius.notch, shadow: Theme.Shadow.notch(colorScheme),
-                top: geometry.islandTop
-            )
-            .opacity(isExpanded ? 1 : 0)
+            // The floating window has the system's shadow.
+            if !isFloating {
+                NotchShadow(
+                    isExpanded: isExpanded, radius: Theme.Radius.notch, shadow: Theme.Shadow.notch(colorScheme),
+                    top: geometry.islandTop
+                )
+                .opacity(isExpanded ? 1 : 0)
+            }
         }
+        .overlay {
+            // Over a window as dark as it: its edge.
+            if isFloating { shape.strokeBorder(Palette.notchLine, lineWidth: 1).allowsHitTesting(false) }
+        }
+        .gesture(WindowDragGesture(), isEnabled: isFloating)
+        .allowsWindowActivationEvents(isFloating)
         .padding(islandInsets)
         .environment(\.colorScheme, scheme)
     }
@@ -141,12 +163,12 @@ struct NotchView: View {
 
     private var isHiddenUnderIsland: Bool { geometry.isIsland && !isExpanded && requests.isEmpty }
 
-    /// A notch hangs from the screen's edge; around an island the shape floats.
-    private var topRadius: CGFloat { geometry.isIsland ? bottomRadius : 0 }
+    /// A notch hangs from the screen's edge; around an island, and in its window, the shape floats.
+    private var topRadius: CGFloat { geometry.isIsland || isFloating ? bottomRadius : 0 }
 
     private var bottomRadius: CGFloat {
         if isExpanded { return Theme.Radius.notch }
-        if geometry.isIsland { return collapsedHeight / 2 }
+        if geometry.isIsland || isFloating { return collapsedHeight / 2 }
         return geometry.hasHardwareNotch ? Theme.Radius.notchCollapsed : 12
     }
 
@@ -161,6 +183,7 @@ struct NotchView: View {
     }
 
     private var collapsedHeight: CGFloat {
+        if isFloating { return Self.foldedWindowHeight }
         guard geometry.hasHardwareNotch else { return Self.capsuleHeight }
         return geometry.notchHeight - geometry.islandTop - (isHiddenUnderIsland ? 2 * NotchGeometry.islandRestInset : 0)
     }
@@ -173,6 +196,7 @@ struct NotchView: View {
     /// The reference capsule of a Mac without notch (`.mi-notch`).
     private static let capsuleWidth: CGFloat = 220
     private static let capsuleHeight: CGFloat = 30
+    private static let foldedWindowHeight: CGFloat = 34
 
     // MARK: - Collapsed
 
@@ -243,6 +267,30 @@ struct NotchView: View {
         .padding(.horizontal, 12)
     }
 
+    /// The floating window folded: what waits and what works, in words (nothing around it says
+    /// what it is). A click opens it; it moves as it is dragged, which a button would not let.
+    private var foldedWindow: some View {
+        HStack(spacing: Theme.Space.s2) {
+            if !requests.isEmpty {
+                PulsingMark()
+            } else if runningCount > 0 {
+                StateGlyph(state: .running, size: 11)
+            } else {
+                RestRing()
+            }
+            summary
+        }
+        .padding(.leading, 13)
+        .padding(.trailing, 15)
+        .frame(height: collapsedHeight)
+        .fixedSize()
+        .contentShape(Rectangle())
+        .onTapGesture { onAction(.expand) }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { onAction(.expand) }
+    }
+
     // MARK: - Expanded
 
     private var expandedContent: some View {
@@ -284,17 +332,43 @@ struct NotchView: View {
             if !requests.isEmpty {
                 MarkGlyph(size: 12, ink: Palette.notchSignal)
             }
-            (Text(pendingLabel).fontWeight(.medium).foregroundStyle(Palette.notchInk)
-                + Text(runningCount > 0 ? " · " + stateCountLabel(state: .running, count: runningCount) : "")
-                .foregroundStyle(Palette.notchInk2))
-                .font(.system(size: 13))
-                .monospacedDigit()
-                .lineLimit(1)
+            summary
             Spacer(minLength: 0)
+            if !isFloating {
+                floatingWindowButton
+            }
             Button(tr("Réduire")) { onAction(.collapse) }
                 .buttonStyle(.notchLink)
+            if isFloating {
+                floatingWindowButton
+            }
         }
         .frame(height: 24)
+    }
+
+    /// « 2 demandes · 3 en cours ».
+    private var summary: some View {
+        (Text(pendingLabel).fontWeight(.medium).foregroundStyle(Palette.notchInk)
+            + Text(runningCount > 0 ? " · " + stateCountLabel(state: .running, count: runningCount) : "")
+            .foregroundStyle(Palette.notchInk2))
+            .font(.system(size: 13))
+            .monospacedDigit()
+            .lineLimit(1)
+    }
+
+    /// In the notch: its content in a small window too, for the other screens. In that window:
+    /// its ✕.
+    private var floatingWindowButton: some View {
+        let label = hasFloatingWindow || isFloating ? tr("Fermer la petite fenêtre") : tr("Ouvrir aussi dans une petite fenêtre")
+        return Button {
+            onAction(.toggleFloatingWindow)
+        } label: {
+            Image(systemName: isFloating ? "xmark" : hasFloatingWindow ? "pip.exit" : "pip.enter")
+                .font(.system(size: isFloating ? 11 : 13, weight: .medium))
+        }
+        .buttonStyle(.notchLink)
+        .help(label)
+        .accessibilityLabel(label)
     }
 
     /// What did not fit, the latest session at work, and the way to the window.

@@ -506,6 +506,14 @@ struct NotchTab: View {
                     ) { value in edit { $0.notchCards = UInt32(value) } }
                 }
                 .settingsAnchor(.notchCards)
+                SettingsRow {
+                    SettingText(SettingsIndex.notchWindow)
+                    // Kept by the Mac, not the core: it is about its screens.
+                    SettingsSwitch(label: SettingsIndex.notchWindow.title, isOn: NotchWindowSetting.shared.isOpen) { isOn in
+                        NotchWindowSetting.shared.isOpen = isOn
+                    }
+                }
+                .settingsAnchor(.notchWindow)
                 NotchIllustration(
                     cards: cards,
                     appearance: settings.notchAppearance,

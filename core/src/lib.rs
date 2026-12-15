@@ -46,6 +46,7 @@ pub mod allow_rules;
 pub mod answer;
 pub mod api_keys;
 pub mod bookmarks;
+pub mod bug_report;
 pub mod chat_tools;
 pub mod claude_rules;
 pub mod claude_settings;

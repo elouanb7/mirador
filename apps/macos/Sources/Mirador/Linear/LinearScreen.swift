@@ -4,15 +4,19 @@ import SwiftUI
 import WebKit
 
 /// The Linear page in the window: reads the model's Linear state and runs the clicks
-/// (« Lancer avec Claude » waits for the editor and Linear, off the main thread).
+/// (« Lancer avec Claude » waits for the editor and Linear, a card dropped elsewhere for Linear,
+/// off the main thread). « Ajouter un workspace Linear » opens its dialog over the page.
 struct LinearScreen: View {
     /// nil: no core (the page says where the key goes).
     let model: (any LinearModel)?
     let onOpenSettings: () -> Void
     /// A sentence at the bottom of the window.
-    let onToast: (String) -> Void
+    let onToast: (WindowToast) -> Void
 
     @State private var fallbackLayout: LinearLayout = .board
+    @State private var isAddingKey = false
+    /// The Linear key's page, read when the dialog opens.
+    @State private var keyInfo: ApiKeyView?
 
     var body: some View {
         if let model {
@@ -45,6 +49,18 @@ struct LinearScreen: View {
                 lookup: { await model.linearIssue(address: $0) }
             )
         }
+        .sheet(isPresented: $isAddingKey) {
+            LinearKeySheet(
+                info: keyInfo,
+                save: { await model.addLinearKey($0) },
+                onDone: { message in
+                    isAddingKey = false
+                    onToast(WindowToast(message: message))
+                },
+                onCancel: { isAddingKey = false }
+            )
+            .task { keyInfo = await model.linearKeyInfo() }
+        }
     }
 
     private func actions(_ model: any LinearModel, state: LinearState) -> LinearActions {
@@ -57,7 +73,7 @@ struct LinearScreen: View {
                     let message = await model.launchLinearIssue(issue.id, in: workspaceId)
                     state.launching.remove(issue.id)
                     state.picks[issue.id] = nil
-                    if let message { onToast(message) }
+                    if let message { onToast(WindowToast(message: message)) }
                 }
             },
             openSession: { sessionId in Task { await model.openSession(sessionId) } },
@@ -71,6 +87,15 @@ struct LinearScreen: View {
             },
             refresh: { model.refreshLinear() },
             show: { model.showLinear($0) },
+            loadMore: { model.loadMoreLinear($0) },
+            move: { issue, column in
+                Task {
+                    if let error = await model.moveLinearIssue(issue.id, to: column) {
+                        onToast(WindowToast(message: error, tone: .error))
+                    }
+                }
+            },
+            addKey: { isAddingKey = true },
             openSettings: onOpenSettings
         )
     }

@@ -42,11 +42,18 @@ Mirador watches every Claude Code session on your machine. When one needs you, t
 
 **Start work in the right project.** Press <kbd>⌘K</kbd> (or <kbd>⌃⌥Space</kbd> from any app), describe the task, and Mirador suggests the workspace. It opens your editor there with the prompt filled in. You press Enter.
 
-**Follow conversations in one place.** Read any recent session with its diffs, command output, images and links, and dictate with your Mac's own speech recognition.
+**Follow conversations in one place.** Read any recent session with its diffs, command output, tables, images and links. Search it, jump from one of your requests to the next, copy an answer or a block of code, list the files Claude changed, or fold its tools away to keep only the messages. Dictate with your Mac's own speech recognition.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/chat-dark.webp">
   <img src="docs/images/chat-light.webp" alt="The chat: recent conversations on the left, Claude's plan and test results on the right">
+</picture>
+
+**Keep Mirador beside your editor.** Detach a conversation into its own small window, which stays on top while you work, on any desktop. On the Mac, the notch can also open as a small floating window, handy on a second screen.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/detached-dark.webp">
+  <img src="docs/images/detached-light.webp" alt="Two small windows over the desktop: a detached conversation, and the floating notch with a question and a permission">
 </picture>
 
 **Know where your plan goes.** Usage limits, tokens per day and per workspace, active time, and what the same tokens would have cost through the API, in your own currency (30 to choose from). Mirador keeps this history even after Claude Code cleans up its old conversations.
@@ -72,7 +79,7 @@ Mirador watches every Claude Code session on your machine. When one needs you, t
 **And also:**
 
 - Task progress for each session, read from a `STATUS.md` that Claude keeps up to date (optional rule).
-- Linear issues labeled `claude`, started in the right workspace with one click: link a workspace to a Linear workspace, team or project, filter and sort what is left to start (macOS).
+- Your Linear board inside Mirador: every issue, one column per state, drag a card to change its state in Linear, start an issue with Claude in the right workspace with one click. Link a workspace to a Linear workspace, team or project; filter by team, project, label or assignee (macOS).
 - Live thumbnails of your editor windows (macOS, off by default).
 - Follow-up messages sent to an open session from Mirador (macOS, off by default).
 - Sessions that run inside Mirador, without an editor window (trial, off by default).
@@ -90,6 +97,7 @@ Mirador watches every Claude Code session on your machine. When one needs you, t
 | **Requests appear in** | The notch, the island of the 2026 OLED MacBook Pro, or a capsule at the top of the screen on other Macs | A floating window that stays on top |
 | **Overview, workspaces, chat, activity** | Yes | Yes |
 | **Dictation** | Apple (on your Mac), ElevenLabs, Wispr Flow | ElevenLabs, Wispr Flow |
+| **Conversation in its own window, notch as a floating window too** | Yes | No (requests already have their floating window) |
 | **Linear, thumbnails, follow-up messages** | Yes | No |
 
 Mirador is developed and tested on Apple silicon, on a MacBook Pro with a notch. Support for the island is built from its owners' published measurements and checked on a simulated screen; it has not been tried on the real machine yet. The package is built for Apple silicon; on an Intel Mac, build from source (untested).
@@ -232,7 +240,7 @@ Everything below is optional, and only runs once you save a key:
 
 | Service | What for | What it receives |
 | --- | --- | --- |
-| Linear | Issues to start with Claude | Issue reads and status changes |
+| Linear | Your issues, and the ones to start with Claude | Issue reads and status changes |
 | Anthropic | Faster project picking, suggested replies, dictation cleanup | Your request and workspace list, the end of Claude's message, the dictated text |
 | TypeSafe | Project picking, suggested replies | Your request and workspace list, the end of Claude's message |
 | ElevenLabs or Wispr Flow | Dictation | The audio of each dictation |
@@ -311,7 +319,7 @@ To run a second Mirador next to the one you use, give it its own data folder and
 
 ## Contributing
 
-Bug reports, ideas and pull requests are welcome in the [issues](https://github.com/elouanb7/mirador/issues). Reports from Windows and Linux are especially useful.
+Bug reports, ideas and pull requests are welcome in the [issues](https://github.com/elouanb7/mirador/issues). On the Mac, **Help › Report a problem…** opens one with the version and build already filled in. Reports from Windows and Linux are especially useful.
 
 - Code and comments are in English. Interface text is written in French and translated in [`core/locales/`](core/locales), where a test catches missing translations.
 - To add a language, follow [`core/locales/README.md`](core/locales/README.md) (in French).

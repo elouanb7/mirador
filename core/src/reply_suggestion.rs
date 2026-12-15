@@ -920,6 +920,7 @@ mod tests {
             removed: 0,
             tool_name: None,
             tool_target: None,
+            tool_description: None,
             tool_meta: None,
             images: Vec::new(),
         }

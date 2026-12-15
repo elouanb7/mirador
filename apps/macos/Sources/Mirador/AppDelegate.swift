@@ -7,6 +7,8 @@ import MiradorCore
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private let model = AppModel()
     private var notch: NotchController?
+    /// « Petite fenêtre flottante »: the notch's content in a window of its own, while it is on.
+    private var notchWindow: NotchWindowController?
     private var window: MainWindowController?
     private var menuBar: MenuBarItem?
     private var shortcut: GlobalShortcut?
@@ -41,6 +43,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         notch = NotchController(model: model)
         notch?.onOpenWindow = { [weak self] in self?.showWindow() }
+        NotchWindowSetting.shared.onChange = { [weak self] isOpen in self?.showNotchWindow(isOpen) }
         model.onOpenConversation = { [weak self] sessionId in self?.showConversation(sessionId) }
         AppUpdater.shared.openUpdates = { [weak self] in self?.showUpdates() }
         model.onSnapshot = { [weak self] snapshot in
@@ -48,10 +51,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.updateMenuBar(snapshot)
         }
         model.refresh()
+        if NotchWindowSetting.shared.isOpen { showNotchWindow(true) }
         if shortcut == nil {
             // ⌃⌥Espace when the settings could not be read (cahier des charges: raccourci global).
             shortcut = GlobalShortcut { [weak self] in self?.showChat() }
         }
+    }
+
+    private func showNotchWindow(_ isOpen: Bool) {
+        guard isOpen else {
+            notchWindow?.hide()
+            return
+        }
+        if notchWindow == nil {
+            notchWindow = NotchWindowController(model: model)
+            notchWindow?.onOpenWindow = { [weak self] in self?.showWindow() }
+            applySettings()
+        }
+        notchWindow?.show()
     }
 
     /// Réglages › « Icône dans le Dock » and « Icône dans la barre des menus ». A Mac without a
@@ -160,6 +177,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         notch?.openOnHover = settings.notchOpenOnHover
         notch?.hoverDelay = .milliseconds(Int(settings.notchHoverDelayMs))
         notch?.closeDelay = settings.notchCloseAfterAnswer ? .milliseconds(Int(settings.notchCloseDelayMs)) : nil
+        notchWindow?.closeDelay = notch?.closeDelay
 
         if settings.globalShortcut != registeredShortcut,
            let keys = GlobalShortcut.parse(settings.globalShortcut) {

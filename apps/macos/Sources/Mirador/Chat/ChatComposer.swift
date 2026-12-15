@@ -198,7 +198,22 @@ struct ChatComposerCard<Send: View>: View {
                 DictationStatus(dictation: dictation)
             }
             Spacer(minLength: 8)
-            if let info = tools.info {
+            // Less text where the card is narrow (the detached conversation).
+            ViewThatFits(in: .horizontal) {
+                modelAndSend(effort: .title)
+                modelAndSend(effort: .level)
+                modelAndSend(effort: .bars)
+                modelAndSend(effort: .bars, sendsWithIcon: true)
+                modelAndSend(effort: nil, sendsWithIcon: true)
+            }
+            .layoutPriority(1)
+        }
+    }
+
+    /// The right end of the toolbar; `effort` nil: the send button alone.
+    private func modelAndSend(effort: ToolbarMenuButton.Style?, sendsWithIcon: Bool = false) -> some View {
+        HStack(spacing: 4) {
+            if let info = tools.info, let effort {
                 ToolbarMenuButton(
                     title: info.modelTitle,
                     help: info.modelAndEffortHelp,
@@ -207,12 +222,16 @@ struct ChatComposerCard<Send: View>: View {
                 )
                 ToolbarMenuButton(
                     title: info.effortTitle,
+                    style: effort,
+                    level: info.shownEffort,
+                    ranks: info.efforts.count,
                     help: info.modelAndEffortHelp,
                     isOn: tools.popup?.kind == .effort,
                     action: { toggle(.effort) }
                 )
             }
             send
+                .environment(\.sendsWithIcon, sendsWithIcon)
                 .padding(.leading, 4)
         }
     }
@@ -314,6 +333,11 @@ private enum DroppedItem: Sendable {
     }
 }
 
+extension EnvironmentValues {
+    /// The send button without its title, where the composer is too narrow for it.
+    @Entry var sendsWithIcon = false
+}
+
 /// The send button (`mi-go`): 30 pt on `ink`, an arrow; or « Lancer dans Cursor » for a new
 /// conversation. Busy while the message goes into the editor.
 struct ChatSendButton: View {
@@ -326,6 +350,9 @@ struct ChatSendButton: View {
     let action: () -> Void
 
     @State private var isHovered = false
+    @Environment(\.sendsWithIcon) private var isIconOnly
+
+    private var shownTitle: String? { isIconOnly ? nil : title }
 
     var body: some View {
         Button(action: action) {
@@ -335,8 +362,8 @@ struct ChatSendButton: View {
                         .controlSize(.small)
                         .tint(Palette.paper)
                 } else {
-                    if let title {
-                        Text(title)
+                    if let shownTitle {
+                        Text(shownTitle)
                             .font(.system(size: 12, weight: .medium))
                             .lineLimit(1)
                     }
@@ -345,7 +372,7 @@ struct ChatSendButton: View {
                 }
             }
             .foregroundStyle(isEnabled || isSending ? Palette.paper : Palette.ink3)
-            .padding(.horizontal, title == nil ? 0 : 10)
+            .padding(.horizontal, shownTitle == nil ? 0 : 10)
             .frame(minWidth: 30, minHeight: 30, maxHeight: 30)
             .background(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
@@ -835,10 +862,12 @@ struct ChatProjectRow: View {
     /// The label's column, shared with « Lancer dans » when it shows (the chips line up).
     var labelWidth: CGFloat = 0
 
-    @Environment(\.chatStaticRendering) private var isStatic
+    @Environment(\.chatIsNarrow) private var isNarrow
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: Theme.Space.s2) {
+        // Lined up by their tops, all 24 pt high, rather than by text baseline: « Autre projet »
+        // gives none, and the label and the status rose 2 pt above the chips' text.
+        HStack(alignment: .top, spacing: Theme.Space.s2) {
             HStack(spacing: 6) {
                 Text(tr("Projet"))
                     .font(.system(size: 12, weight: .medium))
@@ -862,17 +891,24 @@ struct ChatProjectRow: View {
                     .buttonStyle(ChipButtonStyle(isOn: pick.isNoWorkspace))
                     .help(noWorkspaceHelp)
                     .accessibilityHint(pick.isNoWorkspace ? tr("Dossier de la demande") : tr("Lancer hors de tout workspace"))
+                // No column of its own in a narrow window: after the chips.
+                if isNarrow { statusText }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
-            Text(status)
-                .font(.calloutText)
-                .foregroundStyle(statusColor)
-                .lineLimit(1)
-                .fixedSize()
+            if !isNarrow { statusText }
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(tr("Projet de la demande"))
+    }
+
+    private var statusText: some View {
+        Text(status)
+            .font(.calloutText)
+            .foregroundStyle(statusColor)
+            .lineLimit(1)
+            .fixedSize()
+            .frame(height: 24)
     }
 
     /// Any shown workspace, for when the suggestion misses it.
@@ -880,15 +916,7 @@ struct ChatProjectRow: View {
     private var otherProject: some View {
         let others = pick.all.filter { choice in !pick.choices.contains { $0.id == choice.id } }
         if !others.isEmpty {
-            if isStatic {
-                Text(tr("Autre projet"))
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(Palette.run)
-                    .padding(.horizontal, 6)
-                    .frame(height: 24)
-            } else {
-                ChatOtherProjectButton(projects: others, onPick: onPick)
-            }
+            ChatOtherProjectButton(projects: others, onPick: onPick)
         }
     }
 

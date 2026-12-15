@@ -1,7 +1,7 @@
 //! « Réglages › Clés API » : every key Mirador uses, in one place, in the system's keychain
 //! ([`crate::secrets`]).
 //!
-//! - Linear: the issues labelled « claude » (its key is read and checked by
+//! - Linear: the issues of the Linear page (its key is read and checked by
 //!   [`crate::linear::LinearService`], which keeps it with the issues read).
 //! - Anthropic: Claude Haiku through the Messages API, for the project picker and the reply
 //!   suggestion (`reply_suggestion`).
@@ -64,7 +64,7 @@ impl Provider {
         match self {
             Provider::Linear => {
                 tr!(
-                    "Issues au label claude. Une clé ouvre un seul workspace Linear : une clé pour chacun."
+                    "Les issues de la page Linear. Une clé ouvre un seul workspace Linear : une clé pour chacun."
                 )
             }
             Provider::Anthropic => {
@@ -483,7 +483,7 @@ mod tests {
         assert!(
             Provider::Linear
                 .purpose()
-                .starts_with("Issues au label claude.")
+                .starts_with("Les issues de la page Linear.")
         );
         assert!(
             Provider::TypeSafe

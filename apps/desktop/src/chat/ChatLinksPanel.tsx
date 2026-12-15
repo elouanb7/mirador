@@ -3,8 +3,7 @@
 // by the core from the transcript (`chat_tools::links`). Tout, Images or Liens; a click shows an
 // image large, or opens a link in the browser; a right click opens or copies it. Folds away with
 // its button, and stays as the user left it.
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
+import { useLayoutEffect, useRef, useState } from "react";
 import { api, errorText } from "../api";
 import type { ChatLinkView, ConversationLinksView, LinkFilter } from "../types";
 import { cx } from "../components/cx";
@@ -12,6 +11,7 @@ import { Busy } from "../components/Layout";
 import { t } from "../i18n";
 import { useRaisedSegment } from "../components/RaisedSegment";
 import { useImagePreview } from "./ChatImages";
+import { ContextMenu, type ContextMenuItem, type MenuPlace } from "./ContextMenu";
 
 /** A file of this computer (`/…`, `C:\…`), not an address. */
 function isLocalPath(target: string): boolean {
@@ -37,7 +37,7 @@ export function ChatLinksPanel(props: {
   const { links, filter, open = true } = props;
   const list = useRef<HTMLDivElement>(null);
   const preview = useImagePreview();
-  const [menu, setMenu] = useState<{ link: ChatLinkView; x: number; y: number } | null>(null);
+  const [menu, setMenu] = useState<({ link: ChatLinkView } & MenuPlace) | null>(null);
   const select = (link: ChatLinkView) => {
     const action = clickAction(link);
     if (action === "preview" && link.open) preview({ path: link.open, name: link.name });
@@ -151,7 +151,15 @@ export function ChatLinksPanel(props: {
           ))}
         </div>
       )}
-      {menu ? <LinkMenu {...menu} onClose={() => setMenu(null)} onError={props.onError} /> : null}
+      {menu ? (
+        <ContextMenu
+          x={menu.x}
+          y={menu.y}
+          items={linkMenu(menu.link)}
+          onClose={() => setMenu(null)}
+          onError={props.onError}
+        />
+      ) : null}
     </aside>
   );
 }
@@ -185,64 +193,12 @@ function LinkIcon(props: { kind: ChatLinkView["kind"] }) {
 }
 
 /** Right click on a row: open it (a page, or a file still there), copy its address or path. */
-function LinkMenu(props: {
-  link: ChatLinkView;
-  x: number;
-  y: number;
-  onClose: () => void;
-  onError: (message: string) => void;
-}) {
-  const { link, onClose } = props;
-  const box = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const outside = (event: MouseEvent) => {
-      if (!box.current?.contains(event.target as Node)) onClose();
-    };
-    const escape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.stopPropagation();
-        onClose();
-      }
-    };
-    window.addEventListener("mousedown", outside);
-    window.addEventListener("keydown", escape, true);
-    window.addEventListener("blur", onClose);
-    return () => {
-      window.removeEventListener("mousedown", outside);
-      window.removeEventListener("keydown", escape, true);
-      window.removeEventListener("blur", onClose);
-    };
-  }, [onClose]);
+function linkMenu(link: ChatLinkView): ContextMenuItem[] {
   const open = link.open && (/^https?:\/\//i.test(link.open) || isLocalPath(link.open)) ? link.open : null;
   const isLink = link.kind === "link";
-  const items: Array<{ label: string; run: () => Promise<void> }> = [];
-  if (open) items.push({ label: isLink ? t("Ouvrir le lien") : t("Ouvrir"), run: () => api.openLink(open) });
-  items.push({
+  const copy = {
     label: isLink ? t("Copier le lien") : t("Copier le chemin"),
     run: () => navigator.clipboard.writeText(link.open ?? link.target),
-  });
-  return createPortal(
-    <div
-      ref={box}
-      className="mi-root mi-menu mi-chat-context-menu"
-      role="menu"
-      style={{ left: Math.min(props.x, window.innerWidth - 200), top: Math.min(props.y, window.innerHeight - 80) }}
-    >
-      {items.map((item) => (
-        <button
-          key={item.label}
-          type="button"
-          role="menuitem"
-          className="mi-menu-item"
-          onClick={() => {
-            onClose();
-            item.run().catch((error) => props.onError(errorText(error)));
-          }}
-        >
-          {item.label}
-        </button>
-      ))}
-    </div>,
-    document.body,
-  );
+  };
+  return open ? [{ label: isLink ? t("Ouvrir le lien") : t("Ouvrir"), run: () => api.openLink(open) }, copy] : [copy];
 }

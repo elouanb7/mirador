@@ -139,6 +139,33 @@ export function targetKey(target: ChatTarget): string {
 /** Messages read per conversation: a page at first, one more each time the thread reaches its top. */
 export const MESSAGE_PAGE = 60;
 
+/** How many messages to read for the thread to hold one `fromEnd` up: whole pages, and one more above for its context. */
+export function pagesHolding(fromEnd: number): number {
+  return (Math.floor(fromEnd / MESSAGE_PAGE) + 1) * MESSAGE_PAGE;
+}
+
+/** Scroll the thread to a message (a search's, a change's); `serial` tells two requests for the same one apart. */
+export interface ScrollRequest {
+  messageId: string;
+  /** The message is a tool's whose card opens: a change picked in « Modifications ». */
+  opensTool: boolean;
+  serial: number;
+}
+
+/** Go to the user's message above (-1) or below (1); `serial` tells two requests apart. */
+export interface PromptStep {
+  delta: number;
+  serial: number;
+}
+
+/** The keys of the conversation shown, as their buttons name them. */
+export interface ReadingShortcuts {
+  find: string;
+  focusView: string;
+  previous: string;
+  next: string;
+}
+
 /** « Images et liens ». */
 export const LINKS_WIDTH = 300;
 
@@ -160,17 +187,36 @@ export function panelSize(width: number, height: number): { width: number; heigh
 const LINKS_PANEL_KEY = "chat.linksPanelOpen";
 
 export function storedLinksPanelOpen(): boolean {
-  try {
-    const value = window.localStorage.getItem(LINKS_PANEL_KEY);
-    return value === null ? true : value === "true";
-  } catch {
-    return true;
-  }
+  return storedChoice(LINKS_PANEL_KEY, true);
 }
 
 export function storeLinksPanelOpen(open: boolean): void {
+  storeChoice(LINKS_PANEL_KEY, open);
+}
+
+/** « Vue concentrée », kept across launches too. */
+const FOCUS_VIEW_KEY = "chat.focusView";
+
+export function storedFocusView(): boolean {
+  return storedChoice(FOCUS_VIEW_KEY, false);
+}
+
+export function storeFocusView(on: boolean): void {
+  storeChoice(FOCUS_VIEW_KEY, on);
+}
+
+function storedChoice(key: string, fallback: boolean): boolean {
   try {
-    window.localStorage.setItem(LINKS_PANEL_KEY, String(open));
+    const value = window.localStorage.getItem(key);
+    return value === null ? fallback : value === "true";
+  } catch {
+    return fallback;
+  }
+}
+
+function storeChoice(key: string, value: boolean): void {
+  try {
+    window.localStorage.setItem(key, String(value));
   } catch {
     // Private mode or a full storage: the choice holds until the window closes.
   }

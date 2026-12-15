@@ -22,6 +22,8 @@ PICTURES = {
     "overview-dark": ("window-overview-dark.png", None),
     "chat-light": ("window-chat-thread-light.png", None),
     "chat-dark": ("window-chat-thread-dark.png", None),
+    "detached-light": ("window-detached-light.png", None),
+    "detached-dark": ("window-detached-dark.png", None),
     "activity-light": ("recap-week-light.png", None),
     "activity-dark": ("recap-week-dark.png", None),
 }

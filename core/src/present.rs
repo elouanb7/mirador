@@ -190,6 +190,30 @@ pub fn day(at_ms: i64) -> String {
     day_in(at_ms, &chrono::Local)
 }
 
+/// The line between two messages of different days: « Aujourd’hui », « Hier », « lundi 7
+/// décembre », with the year when it is not the current one. The same words for two moments
+/// of the same day, and only then.
+pub fn thread_day(now_ms: i64, at_ms: i64) -> String {
+    thread_day_in(now_ms, at_ms, &chrono::Local)
+}
+
+fn thread_day_in<Tz: chrono::TimeZone>(now_ms: i64, at_ms: i64, tz: &Tz) -> String {
+    use chrono::Datelike;
+    let (Some(now), Some(at)) = (
+        tz.timestamp_millis_opt(now_ms).single(),
+        tz.timestamp_millis_opt(at_ms).single(),
+    ) else {
+        return String::new();
+    };
+    let (today, day) = (now.date_naive(), at.date_naive());
+    match (today - day).num_days() {
+        0 => tr!("Aujourd’hui").to_string(),
+        1 => tr!("Hier").to_string(),
+        _ if day.year() == today.year() => date_words(day),
+        _ => format!("{} {}", date_words(day), day.year()),
+    }
+}
+
 fn day_in<Tz: chrono::TimeZone>(at_ms: i64, tz: &Tz) -> String {
     tz.timestamp_millis_opt(at_ms)
         .single()
@@ -611,6 +635,20 @@ mod tests {
             day_in(at - 6 * 86_400_000, &chrono::Utc),
             "mardi 1er décembre"
         );
+    }
+
+    #[test]
+    fn the_thread_names_its_days() {
+        use super::thread_day_in;
+        // 7 December 2026, 18:20 UTC.
+        let now = 1_796_667_600_000;
+        let day = 86_400_000;
+        let words = |at| thread_day_in(now, at, &chrono::Utc);
+        assert_eq!(words(now - 18 * 3_600_000), "Aujourd’hui");
+        // The day before, though less than 24 hours ago.
+        assert_eq!(words(now - 19 * 3_600_000), "Hier");
+        assert_eq!(words(now - 6 * day), "mardi 1er décembre");
+        assert_eq!(words(now - 365 * day), "dimanche 7 décembre 2025");
     }
 
     use super::*;

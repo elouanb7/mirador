@@ -3,16 +3,19 @@
 //! The HTTP part sits behind [`Transport`], so tests answer with JSON fixtures and never touch
 //! the network. Errors come back as short French sentences ([`ApiError`]'s `Display`).
 
-use super::{Issue, IssueState, Organization, Project, PullRequest, Team};
+use super::{Issue, IssueState, Organization, Project, PullRequest, Team, User};
 use serde_json::{Value, json};
 use std::time::Duration;
 
 pub const ENDPOINT: &str = "https://api.linear.app/graphql";
 /// Past this, a request gives up (the last issues read stay shown).
 pub const TIMEOUT: Duration = Duration::from_secs(20);
-/// Issues per page, and pages read at most: 200 issues carrying the label is plenty.
-const PAGE_SIZE: u32 = 50;
-const MAX_PAGES: usize = 4;
+/// Issues per page of a column, Linear's own default.
+pub const PAGE_SIZE: u32 = 50;
+/// Linear's largest page: a column read again in one go, however far it was scrolled.
+pub const MAX_PAGE_SIZE: u32 = 250;
+/// Pages of changes read at most between two readings; past them, the columns are read again.
+const CHANGES_PAGES: usize = 4;
 
 /// Sends one GraphQL request. Returns the HTTP status and the JSON body, whatever the status:
 /// Linear explains its errors in the body.
@@ -82,12 +85,19 @@ pub struct Viewer {
     pub organization: Organization,
 }
 
-/// The teams and the open projects of a Linear workspace, by name: what a Mirador workspace can
-/// be linked to.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+/// What a Linear workspace has besides its issues: its teams and their workflows, its open
+/// projects, its labels, its members. A Mirador workspace is linked to a team or a project; the
+/// board's columns are the teams' states; the filters offer the labels and the members.
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Catalog {
     pub teams: Vec<Team>,
     pub projects: Vec<Project>,
+    /// Every team's, in the order of their workflow.
+    pub states: Vec<WorkflowState>,
+    /// The names of the labels an issue can carry (not their groups), each once.
+    pub labels: Vec<String>,
+    /// Active members, by name.
+    pub users: Vec<User>,
 }
 
 /// A step of a team's workflow.
@@ -98,29 +108,38 @@ pub struct WorkflowState {
     /// Linear's category (`started`…).
     pub kind: String,
     pub position: f64,
+    /// Its team; empty when read for one team.
+    pub team_id: String,
+}
+
+impl WorkflowState {
+    pub fn issue_state(&self) -> IssueState {
+        IssueState {
+            id: self.id.clone(),
+            name: self.name.clone(),
+            kind: self.kind.clone(),
+        }
+    }
 }
 
 const ISSUE_FIELDS: &str = "fragment MiradorIssue on Issue {
-  id identifier title url branchName priority dueDate updatedAt
-  state { name type }
+  id identifier title url branchName priority dueDate updatedAt archivedAt
+  state { id name type }
   team { id key name }
   project { id name }
-  labels(first: 20) { nodes { name } }
-  attachments(first: 10) { nodes { url } }
+  assignee { id name }
+  labels(first: 10) { nodes { name } }
+  attachments(first: 5) { nodes { url } }
 }";
 
-/// Issues carrying one of `labels` (case ignored), not done nor canceled, most recently updated
-/// first.
-pub fn issues_request(labels: &[String], after: Option<&str>) -> Value {
-    let names: Vec<Value> = labels
-        .iter()
-        .map(|label| json!({ "name": { "eqIgnoreCase": label } }))
-        .collect();
+/// A page of issues: those `filter` keeps (Linear's `IssueFilter`), in the order of `sort`
+/// (`[IssueSortInput!]`).
+pub fn issues_request(filter: &Value, sort: &Value, first: u32, after: Option<&str>) -> Value {
     json!({
         "operationName": "MiradorIssues",
         "query": format!(
-            "query MiradorIssues($filter: IssueFilter, $after: String) {{
-  issues(filter: $filter, first: {PAGE_SIZE}, after: $after, orderBy: updatedAt) {{
+            "query MiradorIssues($filter: IssueFilter, $sort: [IssueSortInput!], $first: Int, $after: String) {{
+  issues(filter: $filter, sort: $sort, first: $first, after: $after) {{
     nodes {{ ...MiradorIssue }}
     pageInfo {{ hasNextPage endCursor }}
   }}
@@ -128,12 +147,45 @@ pub fn issues_request(labels: &[String], after: Option<&str>) -> Value {
 {ISSUE_FIELDS}"
         ),
         "variables": {
-            "filter": {
-                "labels": { "some": { "or": names } },
-                "state": { "type": { "nin": ["completed", "canceled"] } },
-            },
+            "filter": filter,
+            "sort": sort,
+            "first": first,
             "after": after,
         },
+    })
+}
+
+/// The issues changed since `since` (ISO 8601), archived and deleted ones included: what moved
+/// on the board since the last reading.
+pub fn changes_request(since: &str, after: Option<&str>) -> Value {
+    json!({
+        "operationName": "MiradorChanges",
+        "query": format!(
+            "query MiradorChanges($filter: IssueFilter, $after: String) {{
+  issues(filter: $filter, first: {PAGE_SIZE}, after: $after, orderBy: updatedAt, includeArchived: true) {{
+    nodes {{ ...MiradorIssue }}
+    pageInfo {{ hasNextPage endCursor }}
+  }}
+}}
+{ISSUE_FIELDS}"
+        ),
+        "variables": {
+            "filter": { "updatedAt": { "gt": since } },
+            "after": after,
+        },
+    })
+}
+
+/// The issues assigned to the key's owner and still to do (Linear's « unstarted »): the number by
+/// « Linear » in the sidebar.
+pub fn mine_request() -> Value {
+    json!({
+        "operationName": "MiradorMine",
+        "query": "query MiradorMine {
+  issues(filter: { assignee: { isMe: { eq: true } }, state: { type: { eq: \"unstarted\" } } }, first: 100) {
+    nodes { id }
+  }
+}",
     })
 }
 
@@ -155,15 +207,18 @@ pub fn viewer_request() -> Value {
     })
 }
 
-/// Teams and projects not done nor canceled (250 of each at most, Linear's page).
+/// Teams and their workflows, projects not done nor canceled, labels, active members (250 of
+/// each at most, Linear's page; 100 teams).
 pub fn catalog_request() -> Value {
     json!({
         "operationName": "MiradorCatalog",
         "query": "query MiradorCatalog {
-  teams(first: 250) { nodes { id key name } }
+  teams(first: 100) { nodes { id key name states(first: 25) { nodes { id name type position } } } }
   projects(first: 250, filter: { status: { type: { nin: [\"completed\", \"canceled\"] } } }) {
     nodes { id name }
   }
+  issueLabels(first: 250, filter: { isGroup: { eq: false } }) { nodes { name } }
+  users(first: 250, filter: { active: { eq: true } }) { nodes { id name } }
 }",
     })
 }
@@ -183,7 +238,7 @@ pub fn move_request(issue_id: &str, state_id: &str) -> Value {
     json!({
         "operationName": "MiradorMoveIssue",
         "query": "mutation MiradorMoveIssue($id: String!, $stateId: String!) {
-  issueUpdate(id: $id, input: { stateId: $stateId }) { success issue { state { name type } } }
+  issueUpdate(id: $id, input: { stateId: $stateId }) { success issue { state { id name type } } }
 }",
         "variables": { "id": issue_id, "stateId": state_id },
     })
@@ -256,6 +311,7 @@ pub fn parse_issue(node: &Value) -> Option<Issue> {
         title: text("/title")?.into(),
         url: text("/url").unwrap_or_default().into(),
         state: IssueState {
+            id: text("/state/id").unwrap_or_default().into(),
             name: text("/state/name")?.into(),
             kind: text("/state/type")?.into(),
         },
@@ -269,6 +325,13 @@ pub fn parse_issue(node: &Value) -> Option<Issue> {
             .filter(|b| !b.is_empty())
             .map(str::to_string),
         labels: names("/labels/nodes", "name"),
+        assignee: match (text("/assignee/id"), text("/assignee/name")) {
+            (Some(id), name) => Some(User {
+                id: id.into(),
+                name: name.unwrap_or_default().into(),
+            }),
+            _ => None,
+        },
         pull_requests: names("/attachments/nodes", "url")
             .iter()
             .filter_map(|url| pull_request(url))
@@ -283,6 +346,7 @@ pub fn parse_issue(node: &Value) -> Option<Issue> {
             .map(str::to_string),
         updated_at: text("/updatedAt").unwrap_or_default().into(),
         organization: None,
+        archived: text("/archivedAt").is_some(),
     })
 }
 
@@ -297,7 +361,8 @@ pub fn parse_catalog(data: &Value) -> Catalog {
     let field = |node: &Value, name: &str| -> Option<String> {
         Some(node.get(name)?.as_str()?.trim().to_string()).filter(|v| !v.is_empty())
     };
-    let mut teams: Vec<Team> = nodes("/teams/nodes")
+    let team_nodes = nodes("/teams/nodes");
+    let mut teams: Vec<Team> = team_nodes
         .iter()
         .filter_map(|node| {
             Some(Team {
@@ -308,6 +373,42 @@ pub fn parse_catalog(data: &Value) -> Catalog {
         })
         .collect();
     teams.sort_by_cached_key(|t| t.name.to_lowercase());
+    let mut states: Vec<WorkflowState> = team_nodes
+        .iter()
+        .filter_map(|node| {
+            let team_id = field(node, "id")?;
+            Some(
+                states_of(node.pointer("/states/nodes"))
+                    .into_iter()
+                    .map(move |state| WorkflowState {
+                        team_id: team_id.clone(),
+                        ..state
+                    }),
+            )
+        })
+        .flatten()
+        .collect();
+    states.sort_by(|a, b| a.position.total_cmp(&b.position));
+    let mut labels: Vec<String> = Vec::new();
+    for name in nodes("/issueLabels/nodes")
+        .iter()
+        .filter_map(|node| field(node, "name"))
+    {
+        if !labels.iter().any(|l| l.eq_ignore_ascii_case(&name)) {
+            labels.push(name);
+        }
+    }
+    labels.sort_by_cached_key(|l| l.to_lowercase());
+    let mut users: Vec<User> = nodes("/users/nodes")
+        .iter()
+        .filter_map(|node| {
+            Some(User {
+                id: field(node, "id")?,
+                name: field(node, "name")?,
+            })
+        })
+        .collect();
+    users.sort_by_cached_key(|u| u.name.to_lowercase());
     let mut projects: Vec<Project> = nodes("/projects/nodes")
         .iter()
         .filter_map(|node| {
@@ -318,7 +419,13 @@ pub fn parse_catalog(data: &Value) -> Catalog {
         })
         .collect();
     projects.sort_by_cached_key(|p| p.name.to_lowercase());
-    Catalog { teams, projects }
+    Catalog {
+        teams,
+        projects,
+        states,
+        labels,
+        users,
+    }
 }
 
 /// An attachment that is a pull request: GitHub's `/pull/12`, GitLab's `/merge_requests/12`.
@@ -355,7 +462,11 @@ pub fn parse_issues_page(data: &Value) -> Result<(Vec<Issue>, Option<String>), A
 }
 
 pub fn parse_states(data: &Value) -> Vec<WorkflowState> {
-    data.pointer("/team/states/nodes")
+    states_of(data.pointer("/team/states/nodes"))
+}
+
+fn states_of(nodes: Option<&Value>) -> Vec<WorkflowState> {
+    nodes
         .and_then(Value::as_array)
         .map(|nodes| {
             nodes
@@ -366,8 +477,22 @@ pub fn parse_states(data: &Value) -> Vec<WorkflowState> {
                         name: node.get("name")?.as_str()?.into(),
                         kind: node.get("type")?.as_str()?.into(),
                         position: node.get("position").and_then(Value::as_f64).unwrap_or(0.0),
+                        team_id: String::new(),
                     })
                 })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The ids of [`mine_request`]'s issues.
+pub fn parse_ids(data: &Value) -> Vec<String> {
+    data.pointer("/issues/nodes")
+        .and_then(Value::as_array)
+        .map(|nodes| {
+            nodes
+                .iter()
+                .filter_map(|node| node.get("id")?.as_str().map(str::to_string))
                 .collect()
         })
         .unwrap_or_default()
@@ -382,13 +507,7 @@ pub fn in_progress_state(states: &[WorkflowState]) -> Option<&WorkflowState> {
         .find(|s| s.name.trim().eq_ignore_ascii_case("in progress"))
         .or_else(|| {
             started()
-                .filter(|s| {
-                    !IssueState {
-                        name: s.name.clone(),
-                        kind: s.kind.clone(),
-                    }
-                    .is_review()
-                })
+                .filter(|s| !s.issue_state().is_review())
                 .min_by(by_position)
         })
         .or_else(|| started().min_by(by_position))
@@ -433,20 +552,62 @@ impl Client<'_> {
             .map(|data| parse_catalog(&data))
     }
 
-    /// Every page of issues carrying one of `labels`, up to [`MAX_PAGES`].
-    pub fn issues(&self, labels: &[String]) -> Result<Vec<Issue>, ApiError> {
+    /// A page of issues: those `filter` keeps, in the order of `sort`; and the next page's
+    /// cursor, if Linear has more.
+    pub fn issues(
+        &self,
+        filter: &Value,
+        sort: &Value,
+        first: u32,
+        after: Option<&str>,
+    ) -> Result<(Vec<Issue>, Option<String>), ApiError> {
+        let data = self.call(&issues_request(filter, sort, first, after))?;
+        parse_issues_page(&data)
+    }
+
+    /// The issues changed since `since`, up to [`CHANGES_PAGES`] pages; `false` with them when
+    /// there were more (the columns are better read again).
+    pub fn changes(&self, since: &str) -> Result<(Vec<Issue>, bool), ApiError> {
         let mut issues = Vec::new();
         let mut after: Option<String> = None;
-        for _ in 0..MAX_PAGES {
-            let data = self.call(&issues_request(labels, after.as_deref()))?;
+        for _ in 0..CHANGES_PAGES {
+            let data = self.call(&changes_request(since, after.as_deref()))?;
             let (page, next) = parse_issues_page(&data)?;
             issues.extend(page);
             match next {
                 Some(cursor) => after = Some(cursor),
-                None => break,
+                None => return Ok((issues, true)),
             }
         }
-        Ok(issues)
+        Ok((issues, false))
+    }
+
+    /// The ids of the issues assigned to the key's owner and still to do.
+    pub fn mine(&self) -> Result<Vec<String>, ApiError> {
+        self.call(&mine_request()).map(|data| parse_ids(&data))
+    }
+
+    /// Moves an issue to a state of its team; returns the state Linear set.
+    pub fn move_to(&self, issue_id: &str, state: &WorkflowState) -> Result<IssueState, ApiError> {
+        let data = self.call(&move_request(issue_id, &state.id))?;
+        if data
+            .pointer("/issueUpdate/success")
+            .and_then(Value::as_bool)
+            != Some(true)
+        {
+            return Err(ApiError::Graphql(tr!("issueUpdate refusé").into()));
+        }
+        let text = |pointer: &str, or: &str| {
+            data.pointer(pointer)
+                .and_then(Value::as_str)
+                .unwrap_or(or)
+                .to_string()
+        };
+        Ok(IssueState {
+            id: text("/issueUpdate/issue/state/id", &state.id),
+            name: text("/issueUpdate/issue/state/name", &state.name),
+            kind: text("/issueUpdate/issue/state/type", &state.kind),
+        })
     }
 
     pub fn issue(&self, id: &str) -> Result<Issue, ApiError> {
@@ -456,33 +617,31 @@ impl Client<'_> {
             .ok_or_else(|| ApiError::Invalid("issue".into()))
     }
 
-    /// Moves a not-started issue to its team's « In Progress ». Returns the new state's name;
-    /// `None` when the issue had started already (a review is never moved back).
-    pub fn start(&self, issue: &Issue) -> Result<Option<String>, ApiError> {
+    /// Moves a not-started issue to its team's « In Progress », from `known` (the team's
+    /// states already read) or from Linear. Returns the new state; `None` when the issue had
+    /// started already (a review is never moved back).
+    pub fn start(
+        &self,
+        issue: &Issue,
+        known: &[WorkflowState],
+    ) -> Result<Option<IssueState>, ApiError> {
         if !issue.state.is_not_started() {
             return Ok(None);
         }
-        let states = parse_states(&self.call(&team_states_request(&issue.team.id))?);
-        let Some(target) = in_progress_state(&states) else {
+        let read;
+        let states = if known.is_empty() {
+            read = parse_states(&self.call(&team_states_request(&issue.team.id))?);
+            &read
+        } else {
+            known
+        };
+        let Some(target) = in_progress_state(states) else {
             return Err(ApiError::Graphql(tr!(
                 "l'équipe {0} n'a pas d'état « In Progress »",
                 issue.team.key
             )));
         };
-        let data = self.call(&move_request(&issue.id, &target.id))?;
-        if data
-            .pointer("/issueUpdate/success")
-            .and_then(Value::as_bool)
-            != Some(true)
-        {
-            return Err(ApiError::Graphql(tr!("issueUpdate refusé").into()));
-        }
-        Ok(Some(
-            data.pointer("/issueUpdate/issue/state/name")
-                .and_then(Value::as_str)
-                .unwrap_or(&target.name)
-                .to_string(),
-        ))
+        self.move_to(&issue.id, target).map(Some)
     }
 }
 
@@ -587,6 +746,16 @@ pub(crate) mod tests {
         assert_eq!(first.title, "Ajouter le scope studio au portail");
         assert_eq!(first.state.name, "Todo");
         assert_eq!(first.state.kind, "unstarted");
+        assert_eq!(first.state.id, "state-todo");
+        assert_eq!(
+            first.assignee,
+            Some(User {
+                id: "user-1".into(),
+                name: "Elouan".into()
+            })
+        );
+        assert!(!first.archived);
+        assert_eq!(issues[1].assignee, None);
         assert_eq!(first.team.key, "ELO");
         assert_eq!(first.project.as_ref().unwrap().name, "Portail client");
         assert_eq!(
@@ -639,38 +808,75 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn asks_for_labelled_open_issues() {
-        let request = issues_request(&["claude".into(), "IA".into()], Some("c1"));
+    fn asks_for_a_page_as_given() {
+        let filter = json!({"state": {"id": {"in": ["state-todo"]}}});
+        let sort = json!([{"updatedAt": {"order": "Descending"}}]);
+        let request = issues_request(&filter, &sort, 50, Some("c1"));
         assert_eq!(request["operationName"], "MiradorIssues");
-        let filter = &request["variables"]["filter"];
-        assert_eq!(
-            filter["labels"]["some"]["or"],
-            json!([{"name": {"eqIgnoreCase": "claude"}}, {"name": {"eqIgnoreCase": "IA"}}])
-        );
-        assert_eq!(
-            filter["state"]["type"]["nin"],
-            json!(["completed", "canceled"])
-        );
+        assert_eq!(request["variables"]["filter"], filter);
+        assert_eq!(request["variables"]["sort"], sort);
+        assert_eq!(request["variables"]["first"], 50);
         assert_eq!(request["variables"]["after"], "c1");
         let query = request["query"].as_str().unwrap();
         assert!(query.contains("...MiradorIssue") && query.contains("fragment MiradorIssue"));
+        assert!(query.contains("archivedAt") && query.contains("assignee"));
     }
 
     #[test]
-    fn reads_every_page() {
+    fn reads_a_page_then_the_changes() {
         let transport = FakeTransport::default();
         transport.reply("MiradorIssues", 200, ISSUES_PAGE);
-        transport.reply("MiradorIssues", 200, ISSUES_LAST_PAGE);
+        transport.reply("MiradorChanges", 200, ISSUES_PAGE);
+        transport.reply("MiradorChanges", 200, ISSUES_LAST_PAGE);
         let client = Client {
             transport: &transport,
             key: "lin_api_test",
         };
-        let issues = client.issues(&["claude".into()]).unwrap();
-        assert_eq!(issues.len(), 5);
+        let (issues, next) = client.issues(&json!({}), &json!([]), 50, None).unwrap();
+        assert_eq!((issues.len(), next.as_deref()), (4, Some("cursor-2")));
+        let (changes, complete) = client.changes("2026-12-10T08:00:00.000Z").unwrap();
+        assert_eq!((changes.len(), complete), (5, true));
         let calls = transport.calls.lock().unwrap();
-        assert_eq!(calls.len(), 2);
+        assert_eq!(calls.len(), 3);
         assert_eq!(calls[0].1["key"], "lin_api_test");
-        assert_eq!(calls[1].1["body"]["variables"]["after"], "cursor-2");
+        let changes = &calls[1].1["body"];
+        assert_eq!(
+            changes["variables"]["filter"],
+            json!({"updatedAt": {"gt": "2026-12-10T08:00:00.000Z"}})
+        );
+        assert!(
+            changes["query"]
+                .as_str()
+                .unwrap()
+                .contains("includeArchived: true")
+        );
+        assert_eq!(calls[2].1["body"]["variables"]["after"], "cursor-2");
+    }
+
+    #[test]
+    fn too_many_changes_say_so() {
+        let transport = FakeTransport::default();
+        transport.reply("MiradorChanges", 200, ISSUES_PAGE);
+        let client = Client {
+            transport: &transport,
+            key: "k",
+        };
+        let (_, complete) = client.changes("2026-12-01T00:00:00.000Z").unwrap();
+        assert!(!complete, "always one more page");
+        assert_eq!(transport.calls.lock().unwrap().len(), CHANGES_PAGES);
+    }
+
+    #[test]
+    fn reads_my_issues_to_do() {
+        let transport = FakeTransport::default();
+        transport.reply("MiradorMine", 200, ISSUES_LAST_PAGE);
+        let client = Client {
+            transport: &transport,
+            key: "k",
+        };
+        assert_eq!(client.mine().unwrap(), ["issue-stu-3"]);
+        let query = mine_request()["query"].as_str().unwrap().to_string();
+        assert!(query.contains("isMe") && query.contains("unstarted"));
     }
 
     #[test]
@@ -684,9 +890,10 @@ pub(crate) mod tests {
         };
         let data = check(200, fixture(ISSUES_PAGE)).unwrap();
         let (issues, _) = parse_issues_page(&data).unwrap();
+        let moved = client.start(&issues[0], &[]).unwrap().unwrap();
         assert_eq!(
-            client.start(&issues[0]).unwrap().as_deref(),
-            Some("In Progress")
+            (moved.id.as_str(), moved.name.as_str(), moved.kind.as_str()),
+            ("state-progress", "In Progress", "started")
         );
         let calls = transport.calls.lock().unwrap();
         assert_eq!(calls[0].1["body"]["variables"]["id"], "team-elo");
@@ -697,8 +904,14 @@ pub(crate) mod tests {
         drop(calls);
 
         // Started already (In Review): never moved back.
-        assert_eq!(client.start(&issues[2]).unwrap(), None);
+        assert_eq!(client.start(&issues[2], &[]).unwrap(), None);
         assert_eq!(transport.calls.lock().unwrap().len(), 2);
+
+        // The team's states already read: no need to ask.
+        let known = parse_states(&fixture(TEAM_STATES)["data"]);
+        client.start(&issues[0], &known).unwrap();
+        assert_eq!(transport.operations().last().unwrap(), "MiradorMoveIssue");
+        assert_eq!(transport.calls.lock().unwrap().len(), 3);
     }
 
     #[test]
@@ -710,6 +923,7 @@ pub(crate) mod tests {
             name: name.into(),
             kind: kind.into(),
             position,
+            team_id: String::new(),
         };
         let custom = [
             state("a", "Todo", "unstarted", 0.0),
@@ -749,7 +963,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn reads_teams_and_projects_by_name() {
+    fn reads_teams_projects_states_labels_and_members() {
         let transport = FakeTransport::default();
         transport.reply("MiradorCatalog", 200, CATALOG);
         let client = Client {
@@ -761,6 +975,28 @@ pub(crate) mod tests {
         assert_eq!(teams, ["ELO", "JAL", "STU"]);
         let projects: Vec<&str> = catalog.projects.iter().map(|p| p.name.as_str()).collect();
         assert_eq!(projects, ["bornes", "Portail client"]);
+        assert_eq!(catalog.states.len(), 16);
+        let elo: Vec<&str> = catalog
+            .states
+            .iter()
+            .filter(|s| s.team_id == "team-elo")
+            .map(|s| s.name.as_str())
+            .collect();
+        assert_eq!(
+            elo,
+            [
+                "Backlog",
+                "Todo",
+                "In Progress",
+                "In Review",
+                "Done",
+                "Canceled"
+            ],
+            "in the order of the workflow"
+        );
+        assert_eq!(catalog.labels, ["Bug", "claude", "Feature"], "each once");
+        let users: Vec<&str> = catalog.users.iter().map(|u| u.name.as_str()).collect();
+        assert_eq!(users, ["Camille", "Elouan"]);
     }
 
     #[test]
@@ -784,9 +1020,6 @@ pub(crate) mod tests {
             key: "lin_api_mirador_wrong_key",
         };
         assert_eq!(client.viewer(), Err(ApiError::Unauthorized));
-        assert_eq!(
-            client.issues(&["claude".into()]),
-            Err(ApiError::Unauthorized)
-        );
+        assert_eq!(client.mine(), Err(ApiError::Unauthorized));
     }
 }

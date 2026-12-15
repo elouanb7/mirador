@@ -9,15 +9,20 @@ enum LinearShownPreference {
     private static let organizations = "linear.filter.organizations"
     private static let teams = "linear.filter.teams"
     private static let projects = "linear.filter.projects"
+    private static let labels = "linear.filter.labels"
+    private static let assignees = "linear.filter.assignees"
     private static let sort = "linear.sort"
 
-    static let everything = LinearShown(organizations: [], teams: [], projects: [], sort: .updated)
+    static let everything = LinearShown(
+        organizations: [], teams: [], projects: [], labels: [], assignees: [], sort: .updated)
 
     static func read(from defaults: UserDefaults = .standard) -> LinearShown {
         LinearShown(
             organizations: defaults.stringArray(forKey: organizations) ?? [],
             teams: defaults.stringArray(forKey: teams) ?? [],
             projects: defaults.stringArray(forKey: projects) ?? [],
+            labels: defaults.stringArray(forKey: labels) ?? [],
+            assignees: defaults.stringArray(forKey: assignees) ?? [],
             sort: LinearSort(preference: defaults.string(forKey: sort)))
     }
 
@@ -25,6 +30,8 @@ enum LinearShownPreference {
         defaults.set(shown.organizations, forKey: organizations)
         defaults.set(shown.teams, forKey: teams)
         defaults.set(shown.projects, forKey: projects)
+        defaults.set(shown.labels, forKey: labels)
+        defaults.set(shown.assignees, forKey: assignees)
         defaults.set(shown.sort.preference, forKey: sort)
     }
 }
@@ -56,6 +63,8 @@ extension LinearShown {
         case .organization: toggle(&next.organizations)
         case .team: toggle(&next.teams)
         case .project: toggle(&next.projects)
+        case .label: toggle(&next.labels)
+        case .assignee: toggle(&next.assignees)
         }
         return next
     }
@@ -67,18 +76,21 @@ extension LinearShown {
         case .organization: next.organizations = []
         case .team: next.teams = []
         case .project: next.projects = []
+        case .label: next.labels = []
+        case .assignee: next.assignees = []
         }
         return next
     }
 
     /// Every filter back to everything, the order kept.
     var withoutFilters: LinearShown {
-        LinearShown(organizations: [], teams: [], projects: [], sort: sort)
+        LinearShown(organizations: [], teams: [], projects: [], labels: [], assignees: [], sort: sort)
     }
 }
 
-/// Above the issues: the filters worth showing (Linear workspace, team, project), how many issues
-/// they hide, « Effacer les filtres »; the order at the right.
+/// Above the issues: the filters (Linear workspace when several, team, project, label,
+/// assignee), « Effacer les filtres »; the order at the right. Linear applies them: the columns
+/// are read again.
 struct LinearFilterBar: View {
     let board: LinearBoardView
     let shown: LinearShown
@@ -100,12 +112,6 @@ struct LinearFilterBar: View {
                     Button(tr("Effacer les filtres")) { onChange(shown.withoutFilters) }
                         .buttonStyle(.window(.quiet, size: .sm))
                         .fixedSize()
-                }
-                if let hidden = board.hiddenLabel {
-                    Text(hidden)
-                        .font(.system(size: 12))
-                        .foregroundStyle(Palette.ink3)
-                        .frame(height: 24)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -158,6 +164,8 @@ private struct LinearFacetButton: View {
         case .organization: "building.2"
         case .team: "person.2"
         case .project: "square.stack"
+        case .label: "tag"
+        case .assignee: "person"
         }
     }
 
@@ -179,8 +187,8 @@ private struct LinearFacetButton: View {
     }
 }
 
-/// The options of a filter, ticked or not, with how many issues each keeps; under their Linear
-/// workspace when several are read. « Tout afficher » unticks them all.
+/// The options of a filter, ticked or not; under their Linear workspace when several are read.
+/// « Tout afficher » unticks them all.
 struct LinearFacetList: View {
     let facet: LinearFacet
     let onToggle: (String) -> Void
@@ -274,9 +282,6 @@ struct LinearFacetList: View {
                     .lineLimit(1)
             }
             Spacer(minLength: Theme.Space.s2)
-            Text("\(option.count)")
-                .font(.system(size: 11).monospacedDigit())
-                .foregroundStyle(Palette.ink3)
         }
         .accessibilityElement(children: .combine)
         .accessibilityValue(option.selected ? tr("Coché") : tr("Non coché"))

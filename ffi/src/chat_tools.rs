@@ -82,6 +82,48 @@ pub struct ConversationLinksView {
     pub complete: bool,
 }
 
+/// A file Claude changed in a conversation.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct ChangedFileView {
+    /// Relative to the session's folder, else `~/…`.
+    pub name: String,
+    /// The full path.
+    pub path: String,
+    /// Claude made it in this conversation.
+    pub created: bool,
+    /// « Créé », « Modifié », « Modifié 3 fois ».
+    pub label: String,
+    pub added: u32,
+    pub removed: u32,
+    /// « 17:52 », the latest change.
+    pub time: String,
+    /// The latest change's message in the thread.
+    pub message_id: String,
+    /// Messages from that one to the last, both counted: how many the thread must hold.
+    pub messages_from_end: u64,
+}
+
+/// « Modifications » : the latest changed first, and the lines added and removed in all.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct ConversationChangesView {
+    pub files: Vec<ChangedFileView>,
+    pub added: u32,
+    pub removed: u32,
+    /// « +2,8 k », « −217 »: for the header; empty when there is none.
+    pub added_label: String,
+    pub removed_label: String,
+    /// `false` when the transcript was too long to be read from its start.
+    pub complete: bool,
+}
+
+/// A message holding the words searched.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ConversationHit {
+    pub message_id: String,
+    /// Messages from that one to the last, both counted: how many the thread must hold.
+    pub messages_from_end: u64,
+}
+
 /// A file of the workspace, for `@`.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct WorkspaceFileView {
@@ -183,6 +225,60 @@ impl MiradorCore {
             message_count: found.message_count,
             complete: found.complete,
         })
+    }
+
+    /// « Modifications » of a session: the files Claude changed, with the lines added and
+    /// removed. Reads its transcript, like `conversation_links`: off the main thread.
+    pub fn conversation_changes(
+        &self,
+        session_id: String,
+    ) -> Result<ConversationChangesView, CoreError> {
+        let changes = self
+            .handle
+            .conversation_changes(&session_id)
+            .map_err(failed)?;
+        Ok(ConversationChangesView {
+            added_label: signed_count('+', changes.added),
+            removed_label: signed_count('−', changes.removed),
+            added: changes.added,
+            removed: changes.removed,
+            complete: changes.complete,
+            files: changes
+                .files
+                .into_iter()
+                .map(|f| ChangedFileView {
+                    name: f.name,
+                    path: f.path,
+                    created: f.created,
+                    label: f.label,
+                    added: f.added,
+                    removed: f.removed,
+                    time: f.time,
+                    message_id: f.message_id,
+                    messages_from_end: f.messages_from_end,
+                })
+                .collect(),
+        })
+    }
+
+    /// « Rechercher dans la conversation » : the messages holding `query`, oldest first, over
+    /// the whole transcript; case and accents do not count. Off the main thread.
+    pub fn search_conversation(
+        &self,
+        session_id: String,
+        query: String,
+    ) -> Result<Vec<ConversationHit>, CoreError> {
+        Ok(self
+            .handle
+            .search_conversation(&session_id, &query)
+            .map_err(failed)?
+            .hits
+            .into_iter()
+            .map(|hit| ConversationHit {
+                message_id: hit.message_id,
+                messages_from_end: hit.messages_from_end,
+            })
+            .collect())
     }
 
     /// The composer's models, efforts and help lines for a target, with the session's model
@@ -360,6 +456,17 @@ pub fn composer_token(text: String, caret: u32) -> Option<ComposerToken> {
         start: u32::try_from(token.start).ok()?,
         end: u32::try_from(token.end).ok()?,
     })
+}
+
+/// « +2,8 k », « −217 »; empty for 0.
+fn signed_count(sign: char, count: u32) -> String {
+    if count == 0 {
+        return String::new();
+    }
+    format!(
+        "{sign}{}",
+        mirador_core::transcript::tokens::short_count(u64::from(count))
+    )
 }
 
 fn route(target: &ChatTarget) -> Route {

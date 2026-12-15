@@ -1,12 +1,14 @@
 // The chat (the Mac's `ChatPanel`, mockup `Chat.tpl`): the conversations on the left (those
 // waiting first, in the core's order), the selected one on the right with its header, its thread,
-// what it waits for (answered there) and the composer, and « Images et liens » beside the thread
-// when open. Every conversation is a Claude Code session: Mirador shows it and hands a new
+// what it waits for (answered there) and the composer, and « Images et liens » or « Modifications »
+// beside the thread when open. Every conversation is a Claude Code session: Mirador shows it and hands a new
 // request to the editor; with « Sessions sans éditeur » on, Mirador may also run it itself.
-import type { ReactNode } from "react";
+import { useRef, type ReactNode } from "react";
 import { api } from "../api";
 import type {
+  ChangedFileView,
   ChatMessageView,
+  ConversationChangesView,
   ConversationLinksView,
   ConversationView,
   LinkFilter,
@@ -24,12 +26,14 @@ import { SessionTokens } from "../components/SessionTokens";
 import { StateGlyph } from "../components/StatusBadge";
 import { TaskProgressButton } from "../components/TaskProgress";
 import { CallsignChip, KeyCap } from "../components/Tower";
+import { ChangeCounts, ChatChangesPanel } from "./ChatChangesPanel";
+import { ChatFindBar, ChatIconButton, FindWords, FocusIcon, SearchIcon, type ChatFind } from "./ChatFind";
 import { ChatLinksPanel } from "./ChatLinksPanel";
 import { ConversationRequests } from "./ChatRequests";
 import { ChatThread } from "./ChatThread";
-import type { ChatSelection, LaunchedRequest } from "./model";
+import type { ChatSelection, LaunchedRequest, PromptStep, ReadingShortcuts, ScrollRequest } from "./model";
 import { sessionOf } from "./model";
-import { t } from "../i18n";
+import { t, tn } from "../i18n";
 
 /** What the bottom of the chat offers for the selection. */
 export type ComposerMode =
@@ -80,6 +84,18 @@ export function ChatPanel(props: {
   links: ConversationLinksView | null;
   linksOpen: boolean;
   linkFilter: LinkFilter;
+  /** The files Claude changed in the selected conversation, once read. */
+  changes: ConversationChangesView | null;
+  /** « Modifications » is open, in the place of « Images et liens ». */
+  changesOpen: boolean;
+  /** « Rechercher dans la conversation », while its bar is open. */
+  find: ChatFind | null;
+  /** « Vue concentrée »: the messages alone, the tools of a turn in one line. */
+  focusView: boolean;
+  scrollRequest: ScrollRequest | null;
+  promptStep: PromptStep | null;
+  /** « Ctrl F », « Alt ↑ »… */
+  shortcuts: ReadingShortcuts;
   /** What the selected conversation waits for (a permission, a question): answered here, by a click. */
   requests: RequestView[];
   onRequest: (request: RequestView, action: RequestAction) => void;
@@ -95,11 +111,25 @@ export function ChatPanel(props: {
   onClose: () => void;
   onToggleLinks: () => void;
   onFilterLinks: (filter: LinkFilter) => void;
+  onToggleChanges: () => void;
+  /** Goes to a file's latest change in the thread. */
+  onShowChange: (file: ChangedFileView) => void;
+  onToggleFocusView: () => void;
+  onOpenFind: () => void;
+  onCloseFind: () => void;
+  onFindQuery: (query: string) => void;
+  onFindStep: (delta: number) => void;
   onError: (message: string) => void;
 }) {
-  const { selection, selected } = props;
+  const { selection, selected, find, shortcuts } = props;
   const sessionId = sessionOf(selection);
-  const showsLinks = props.linksOpen && sessionId !== null;
+  const changes = props.changes !== null && props.changes.files.length > 0 ? props.changes : null;
+  const showsChanges = props.changesOpen && sessionId !== null && changes !== null;
+  const showsLinks = props.linksOpen && sessionId !== null && !showsChanges;
+  // What slides out stays what was there until it is gone.
+  const beside = useRef<"changes" | "links">("links");
+  if (showsChanges) beside.current = "changes";
+  else if (showsLinks) beside.current = "links";
   const inMirador = props.composer.kind === "new" && props.composer.inMirador === true;
   const hostedDialog = props.composer.kind === "hosted" ? props.composer.dialog : null;
   // Messages above those read, from the count « Images et liens » keeps.
@@ -160,13 +190,14 @@ export function ChatPanel(props: {
                   <SessionTokens tokens={props.tokens} label={props.tokens.totalLabel} />
                 </span>
               ) : null}
+              {changes ? <ChangesToggle changes={changes} on={showsChanges} onClick={props.onToggleChanges} /> : null}
               <button
                 type="button"
-                className={cx("mi-chat-links-toggle", props.linksOpen && "is-on")}
-                aria-pressed={props.linksOpen}
+                className={cx("mi-chat-links-toggle", showsLinks && "is-on")}
+                aria-pressed={showsLinks}
                 aria-label={t("Images et liens")}
                 title={
-                  props.linksOpen
+                  showsLinks
                     ? t("Replier « Images et liens »")
                     : t("Afficher les images et les liens que Claude a montrés")
                 }
@@ -188,6 +219,28 @@ export function ChatPanel(props: {
                 <span className="mi-chat-links-toggle-word">{t("Images et liens")}</span>
                 {props.links ? <span className="mi-chat-links-count">{props.links.total}</span> : null}
               </button>
+              <span className="mi-chat-head-icons">
+                <ChatIconButton
+                  className="is-large"
+                  label={t("Rechercher dans la conversation ({0})", shortcuts.find)}
+                  on={find !== null}
+                  onClick={find ? props.onCloseFind : props.onOpenFind}
+                >
+                  <SearchIcon />
+                </ChatIconButton>
+                <ChatIconButton
+                  className="is-large"
+                  label={
+                    props.focusView
+                      ? t("Afficher aussi les outils ({0})", shortcuts.focusView)
+                      : t("Vue concentrée : les messages, les outils repliés ({0})", shortcuts.focusView)
+                  }
+                  on={props.focusView}
+                  onClick={props.onToggleFocusView}
+                >
+                  <FocusIcon />
+                </ChatIconButton>
+              </span>
               {props.composer.kind === "hosted" && props.composer.headerAction ? (
                 props.composer.headerAction
               ) : selected.inEditor ? (
@@ -229,7 +282,17 @@ export function ChatPanel(props: {
         <div className="mi-chat-body">
           <div className="mi-chat-center">
             <div className="mi-chat-scroll-area">
-              <Main {...props} older={older} />
+              <FindWords.Provider value={find?.query.trim() ?? ""}>
+                <Main {...props} older={older} />
+              </FindWords.Provider>
+              {find && sessionId !== null ? (
+                <ChatFindBar
+                  find={find}
+                  onQuery={props.onFindQuery}
+                  onStep={props.onFindStep}
+                  onClose={props.onCloseFind}
+                />
+              ) : null}
             </div>
             {sessionId !== null ? (
               <ConversationRequests requests={props.requests} onRequest={props.onRequest}>
@@ -246,20 +309,51 @@ export function ChatPanel(props: {
             </div>
           </div>
           {/* Slides in from the right edge as the thread narrows, and out the same way: kept in
-              the page, folded to nothing and inert while closed. */}
-          <div className={cx("mi-chat-links-slot", showsLinks && "is-open")} inert={!showsLinks}>
-            <ChatLinksPanel
-              links={props.links}
-              filter={props.linkFilter}
-              onFilter={props.onFilterLinks}
-              onClose={props.onToggleLinks}
-              onError={props.onError}
-              open={showsLinks}
-            />
+              the page, folded to nothing and inert while closed. « Modifications » takes the place
+              of « Images et liens ». */}
+          <div
+            className={cx("mi-chat-links-slot", (showsLinks || showsChanges) && "is-open")}
+            inert={!showsLinks && !showsChanges}
+          >
+            {beside.current === "changes" && changes ? (
+              <ChatChangesPanel
+                changes={changes}
+                onSelect={props.onShowChange}
+                onClose={props.onToggleChanges}
+                onError={props.onError}
+              />
+            ) : (
+              <ChatLinksPanel
+                links={props.links}
+                filter={props.linkFilter}
+                onFilter={props.onFilterLinks}
+                onClose={props.onToggleLinks}
+                onError={props.onError}
+                open={showsLinks}
+              />
+            )}
           </div>
         </div>
       </div>
     </div>
+  );
+}
+
+/** « +2,8 k −217 »: the lines Claude added and removed; a click lists the files. */
+function ChangesToggle(props: { changes: ConversationChangesView; on: boolean; onClick: () => void }) {
+  const { files, addedLabel, removedLabel } = props.changes;
+  const count = tn(files.length, "{0} fichier", "{0} fichiers");
+  return (
+    <button
+      type="button"
+      className={cx("mi-chat-links-toggle", props.on && "is-on")}
+      aria-pressed={props.on}
+      aria-label={[t("Modifications"), count, `${addedLabel} ${removedLabel}`.trim()].filter(Boolean).join(", ")}
+      title={props.on ? t("Fermer les modifications") : t("Fichiers modifiés par Claude dans cette conversation")}
+      onClick={props.onClick}
+    >
+      {addedLabel === "" && removedLabel === "" ? count : <ChangeCounts added={addedLabel} removed={removedLabel} />}
+    </button>
   );
 }
 
@@ -304,7 +398,10 @@ function Main(props: Parameters<typeof ChatPanel>[0] & { older: number | null })
             removed: 0,
             toolName: null,
             toolTarget: null,
+            toolDescription: null,
             toolMeta: null,
+            time: "",
+            day: "",
             images: [],
           },
         ]}
@@ -320,6 +417,11 @@ function Main(props: Parameters<typeof ChatPanel>[0] & { older: number | null })
         onLoadOlder={props.onLoadOlder}
         olderCount={props.older}
         runningLine={props.selected?.state === "running" ? t("Claude travaille…") : null}
+        focusView={props.focusView}
+        scrollRequest={props.scrollRequest}
+        promptStep={props.promptStep}
+        isFinding={props.find !== null}
+        promptShortcuts={props.shortcuts}
       />
     );
   }
