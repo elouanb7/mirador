@@ -1,7 +1,9 @@
-//! The Linear page in words ready to draw (cahier des charges, « Colonnes »): « À lancer »
-//! (label, no session), « Avec Claude » (a session linked, or about to be), « En review » (a
-//! review state in Linear, or a pull request attached).
+//! The Linear page in words ready to draw: a column per state, as Linear draws its board
+//! ([`super::columns`]), each with the issues read so far and whether Linear has more. On each
+//! card, Mirador's side: the workspace it goes to, the session linked, the pull request.
 
+use super::api::WorkflowState;
+use super::columns::{self, Column};
 use super::filter::{self, Facet, Filter, Sort, Source};
 use super::links::is_pending;
 use super::routing::{self, Target};
@@ -9,44 +11,6 @@ use super::{Issue, Link};
 use crate::model::{Session, SessionState};
 use crate::present;
 use chrono::{NaiveDate, TimeZone};
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Column {
-    ToLaunch,
-    WithClaude,
-    InReview,
-}
-
-impl Column {
-    pub const ALL: [Column; 3] = [Column::ToLaunch, Column::WithClaude, Column::InReview];
-
-    pub fn title(self) -> &'static str {
-        match self {
-            Self::ToLaunch => tr!("À lancer"),
-            Self::WithClaude => tr!("Avec Claude"),
-            Self::InReview => tr!("En review"),
-        }
-    }
-
-    pub fn empty_label(self) -> &'static str {
-        match self {
-            Self::ToLaunch => tr!("Aucune issue à lancer."),
-            Self::WithClaude => tr!("Aucune issue avec Claude."),
-            Self::InReview => tr!("Aucune issue en review."),
-        }
-    }
-}
-
-/// Where an issue stands. A review (state or pull request) comes first: the work is done.
-pub fn column(issue: &Issue, link: Option<&Link>, now: i64) -> Column {
-    if issue.state.is_review() || !issue.pull_requests.is_empty() {
-        Column::InReview
-    } else if link.is_some_and(|l| l.session_id.is_some() || is_pending(l, now)) {
-        Column::WithClaude
-    } else {
-        Column::ToLaunch
-    }
-}
 
 /// An issue on the board.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -56,9 +20,12 @@ pub struct Card {
     pub identifier: String,
     pub title: String,
     pub url: String,
-    pub column: Column,
+    /// Its column ([`columns::key`]).
+    pub column: String,
     /// Linear's state: « Todo », « In Progress ».
     pub state_label: String,
+    /// Linear's category of that state: `backlog`, `started`…
+    pub state_kind: String,
     pub workspace_id: Option<i64>,
     pub workspace_name: Option<String>,
     /// Why this workspace: « Projet Portail client », « Équipe ELO »; « Workspace à choisir »
@@ -68,24 +35,30 @@ pub struct Card {
     pub candidates: Vec<i64>,
     pub session_id: Option<String>,
     pub session_state: Option<SessionState>,
-    /// The badge: the session's state (« En cours »), « Session attendue », « PR #12 »,
-    /// « In Review ». `None` in « À lancer » (the button is there).
+    /// The badge: the session's state (« En cours »), « Session attendue », « PR #12 »; `None`
+    /// without a session nor a pull request.
     pub status_label: Option<String>,
     pub pull_request_url: Option<String>,
     /// « Produit ».
     pub team_name: String,
     /// Its Linear workspace, « Atelier Nord », when several are read.
     pub organization_name: Option<String>,
+    /// Who it is assigned to.
+    pub assignee_name: Option<String>,
+    pub labels: Vec<String>,
     /// « Urgente », « Haute », « Moyenne », « Basse »; `None` without one.
     pub priority_label: Option<String>,
     /// « Urgente »: worth a stronger color.
     pub urgent: bool,
     /// « Pour le 12 décembre », « Pour demain », « En retard, 3 décembre »; `None` without a due
-    /// date, or once in review.
+    /// date, or once done or canceled.
     pub due_label: Option<String>,
     pub overdue: bool,
-    /// « Lancer avec Claude » is offered.
+    /// Open and without a session: « Lancer avec Claude » is offered.
     pub can_launch: bool,
+    /// The columns its team has: where it can be dropped (its own included), in its team's
+    /// order. Empty while its team's workflow is not read.
+    pub columns: Vec<String>,
 }
 
 // Translated where shown ([`crate::i18n::translate`]).
@@ -93,11 +66,18 @@ pub const NO_WORKSPACE: &str = tr_key!("Workspace à choisir");
 pub const SESSION_EXPECTED: &str = tr_key!("Session attendue");
 pub const SESSION_LINKED: &str = tr_key!("Session liée");
 
+/// A session is linked, or about to be.
+pub fn with_claude(link: Option<&Link>, now: i64) -> bool {
+    link.is_some_and(|l| l.session_id.is_some() || is_pending(l, now))
+}
+
+/// An issue's card; `states` are its Linear workspace's (its team's tell where it can go).
 pub fn card(
     issue: &Issue,
     targets: &[Target],
     link: Option<&Link>,
     sessions: &[Session],
+    states: &[WorkflowState],
     now: i64,
 ) -> Card {
     let routing = routing::route(issue, targets, link);
@@ -105,7 +85,6 @@ pub fn card(
         .workspace_id
         .and_then(|id| targets.iter().find(|t| t.workspace.id == id))
         .map(|t| t.workspace);
-    let column = column(issue, link, now);
     let session = link
         .and_then(|l| l.session_id.as_deref())
         .and_then(|id| sessions.iter().find(|s| s.session_id == id));
@@ -117,32 +96,27 @@ pub fn card(
         }
     });
     let pull_request = issue.pull_requests.first();
+    let closed = issue.state.is_closed();
     let today = local_date(now);
     let due: Option<NaiveDate> = issue
         .due_date
         .as_ref()
-        .filter(|_| column != Column::InReview)
+        .filter(|_| !closed)
         .and_then(|d| d.parse().ok());
-    let status_label = match column {
-        Column::ToLaunch => None,
-        Column::WithClaude => Some(match (session_state, link) {
-            (Some(state), _) => state.label().to_string(),
-            (None, Some(l)) if l.session_id.is_some() => crate::i18n::translate(SESSION_LINKED),
-            _ => crate::i18n::translate(SESSION_EXPECTED),
-        }),
-        Column::InReview => Some(
-            pull_request
-                .map(|pr| pr.label())
-                .unwrap_or_else(|| issue.state.name.clone()),
-        ),
+    let status_label = match (session_state, link) {
+        (Some(state), _) => Some(state.label().to_string()),
+        (None, Some(l)) if l.session_id.is_some() => Some(crate::i18n::translate(SESSION_LINKED)),
+        (None, Some(l)) if is_pending(l, now) => Some(crate::i18n::translate(SESSION_EXPECTED)),
+        _ => pull_request.map(|pr| pr.label()),
     };
     Card {
         issue_id: issue.id.clone(),
         identifier: issue.identifier.clone(),
         title: issue.title.clone(),
         url: issue.url.clone(),
-        column,
+        column: columns::key_of(&issue.state),
         state_label: issue.state.name.clone(),
+        state_kind: issue.state.kind.clone(),
         workspace_id: workspace.map(|w| w.id),
         workspace_name: workspace.map(|w| w.name.clone()),
         route_label: routing
@@ -158,11 +132,18 @@ pub fn card(
         pull_request_url: pull_request.map(|pr| pr.url.clone()),
         team_name: issue.team.name.clone(),
         organization_name: None,
+        assignee_name: issue
+            .assignee
+            .as_ref()
+            .map(|a| a.name.clone())
+            .filter(|n| !n.is_empty()),
+        labels: issue.labels.clone(),
         priority_label: priority_label(issue.priority).map(str::to_string),
         urgent: issue.priority == 1,
         overdue: due.is_some_and(|due| due < today),
         due_label: due.map(|due| due_words(due, today)),
-        can_launch: column == Column::ToLaunch,
+        can_launch: !closed && !with_claude(link, now),
+        columns: columns::keys_of_team(states, &issue.team.id),
     }
 }
 
@@ -196,10 +177,18 @@ fn due_words(due: NaiveDate, today: NaiveDate) -> String {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ColumnView {
-    pub column: Column,
+    /// [`columns::key`]: to hand back to load more, or to drop an issue there.
+    pub key: String,
+    /// « In Progress », as the teams named it.
     pub title: String,
+    /// Linear's category: `backlog`, `unstarted`, `started`, `completed`, `canceled`, `triage`.
+    pub kind: String,
     pub empty_label: String,
     pub cards: Vec<Card>,
+    /// Linear has more: « Voir plus » reads the next page.
+    pub more: bool,
+    /// A page is being read.
+    pub loading: bool,
 }
 
 /// Where the reading of Linear stands.
@@ -217,46 +206,54 @@ pub struct SyncInfo {
 pub struct Board {
     /// A key is saved.
     pub connected: bool,
-    /// « Issues au label « claude », lues il y a 2 min. »
+    /// « Issues lues il y a 2 min. »
     pub subtitle: String,
     pub error: Option<String>,
     pub syncing: bool,
     pub columns: Vec<ColumnView>,
-    /// For the sidebar: whatever the filters.
+    /// For the sidebar, whatever the filters: the issues assigned to the user, still to do, that
+    /// no session took.
     pub to_launch: usize,
     pub facets: Vec<Facet>,
-    /// « 3 issues masquées », by the filters; `None` when nothing is filtered out.
-    pub hidden_label: Option<String>,
 }
 
-/// What the page shows of the issues read, as the user chose it.
+/// What the page shows of the issues, as the user chose it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Shown {
     pub filter: Filter,
     pub sort: Sort,
 }
 
-/// What a board is made of: the last readings, then Mirador's side.
+/// A column and what was read of it, in every Linear workspace.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Loaded {
+    pub column: Column,
+    pub issues: Vec<Issue>,
+    pub more: bool,
+    pub loading: bool,
+}
+
+/// What a board is made of: the pages read, then Mirador's side.
 #[derive(Clone, Copy)]
 pub struct Input<'a> {
-    /// Every Linear workspace's, in any order.
-    pub issues: &'a [Issue],
+    pub columns: &'a [Loaded],
     /// The Linear workspaces read.
     pub sources: &'a [Source],
     pub targets: &'a [Target<'a>],
     pub links: &'a [Link],
     pub sessions: &'a [Session],
     pub sync: &'a SyncInfo,
+    /// The ids of the issues assigned to the user and still to do, every Linear workspace's.
+    pub mine: &'a [String],
 }
 
 // Translated where shown ([`crate::i18n::translate`]).
 pub const NO_KEY: &str = tr_key!("Aucune clé Linear enregistrée.");
 pub const NO_KEY_HELP: &str = tr_key!(
-    "La clé personnelle Linear s'enregistre dans Réglages › Clés API. Les issues au label « claude » s'affichent ensuite ici."
+    "Une clé personnelle Linear ouvre son workspace Linear : ses issues s'affichent ici, une colonne par état, comme dans Linear."
 );
 
-/// Visible issues only (a workspace takes the issues carrying its label), filtered and in the
-/// order asked for.
+/// The columns in order, their issues in the order asked for.
 pub fn build(input: &Input, shown: &Shown, now: i64) -> Board {
     let Input {
         targets,
@@ -266,76 +263,79 @@ pub fn build(input: &Input, shown: &Shown, now: i64) -> Board {
         sources,
         ..
     } = *input;
-    let labels = routing::labels(targets);
-    let mut issues = if sync.has_key {
-        input.issues.to_vec()
-    } else {
-        Vec::new()
-    };
-    filter::sort(&mut issues, shown.sort);
     let link_of = |issue: &Issue| links.iter().find(|l| l.issue_id == issue.id);
-    let to_launch = issues
+    let to_launch = input
+        .mine
         .iter()
-        .filter(|i| column(i, link_of(i), now) == Column::ToLaunch)
+        .filter(|id| !with_claude(links.iter().find(|l| &l.issue_id == *id), now))
         .count();
-    let filtered = filter::apply(&issues, &shown.filter, sources);
-    let hidden = issues.len() - filtered.issues.len();
-    let cards: Vec<Card> = filtered
-        .issues
+    let filter = filter::effective(&shown.filter, sources);
+    let facets = filter::facets(&filter, sources);
+    let filtered = facets.iter().any(|f| f.active);
+    let states_of = |issue: &Issue| -> &[WorkflowState] {
+        sources
+            .iter()
+            .find(|s| Some(&s.organization) == issue.organization.as_ref())
+            .map_or(&[], |s| s.catalog.states.as_slice())
+    };
+    let columns = if sync.has_key { input.columns } else { &[] };
+    let columns: Vec<ColumnView> = columns
         .iter()
-        .map(|issue| Card {
-            organization_name: issue
-                .organization
-                .as_ref()
-                .filter(|_| sources.len() > 1)
-                .map(|o| o.name.clone()),
-            ..card(issue, targets, link_of(issue), sessions, now)
-        })
-        .collect();
-    let columns: Vec<ColumnView> = Column::ALL
-        .iter()
-        .map(|&column| ColumnView {
-            column,
-            title: column.title().to_string(),
-            empty_label: if hidden > 0 {
-                tr!("Aucune issue avec ces filtres.").to_string()
-            } else {
-                column.empty_label().to_string()
-            },
-            cards: cards
-                .iter()
-                .filter(|c| c.column == column)
-                .cloned()
-                .collect(),
+        .map(|loaded| {
+            let mut issues = loaded.issues.clone();
+            filter::sort(&mut issues, shown.sort);
+            ColumnView {
+                key: loaded.column.key.clone(),
+                title: loaded.column.title.clone(),
+                kind: loaded.column.kind.clone(),
+                empty_label: if loaded.loading {
+                    tr!("Lecture…").to_string()
+                } else if filtered {
+                    tr!("Aucune issue avec ces filtres.").to_string()
+                } else {
+                    tr!("Aucune issue.").to_string()
+                },
+                cards: issues
+                    .iter()
+                    .map(|issue| Card {
+                        organization_name: issue
+                            .organization
+                            .as_ref()
+                            .filter(|_| sources.len() > 1)
+                            .map(|o| o.name.clone()),
+                        ..card(
+                            issue,
+                            targets,
+                            link_of(issue),
+                            sessions,
+                            states_of(issue),
+                            now,
+                        )
+                    })
+                    .collect(),
+                more: loaded.more,
+                loading: loaded.loading,
+            }
         })
         .collect();
     Board {
         connected: sync.has_key,
-        subtitle: subtitle(&labels, sync, now),
+        subtitle: subtitle(sync, now),
         error: sync.error.clone().filter(|_| sync.has_key),
         syncing: sync.syncing,
         to_launch,
         columns,
-        facets: filtered.facets,
-        hidden_label: (hidden > 0)
-            .then(|| trn!(hidden, "{0} issue masquée", "{0} issues masquées")),
+        facets,
     }
 }
 
-/// « Issues au label « claude », lues il y a 2 min. »; without a key, what the page will show
-/// (the empty state says what is missing).
-pub fn subtitle(labels: &[String], sync: &SyncInfo, now: i64) -> String {
-    let quoted: Vec<String> = labels.iter().map(|l| tr!("« {0} »", l)).collect();
-    let which = match quoted.as_slice() {
-        [one] => tr!("Issues au label {0}", one),
-        [rest @ .., last] => tr!("Issues aux labels {0} et {1}", rest.join(", "), last),
-        [] => tr!("Issues").to_string(),
-    };
+/// « Issues lues il y a 2 min. »; without a key, what the page shows.
+pub fn subtitle(sync: &SyncInfo, now: i64) -> String {
     match (sync.fetched_at, sync.syncing) {
-        _ if !sync.has_key => format!("{which}."),
-        (Some(at), _) => tr!("{0}, lues {1}.", which, present::ago(now, at)),
-        (None, true) => tr!("{0} : lecture en cours…", which),
-        (None, false) => format!("{which}."),
+        _ if !sync.has_key => tr!("Issues de Linear.").to_string(),
+        (Some(at), _) => tr!("Issues lues {0}.", present::ago(now, at)),
+        (None, true) => tr!("Lecture de Linear…").to_string(),
+        (None, false) => tr!("Issues de Linear.").to_string(),
     }
 }
 
@@ -343,6 +343,7 @@ pub fn subtitle(labels: &[String], sync: &SyncInfo, now: i64) -> String {
 mod tests {
     use super::*;
     use crate::linear::Route;
+    use crate::linear::filter::tests::atelier;
     use crate::linear::routing::targets;
     use crate::linear::routing::tests::{issues, registry};
     use std::path::PathBuf;
@@ -386,22 +387,53 @@ mod tests {
         }
     }
 
-    /// Without filters, in Linear's order.
+    /// « Atelier Nord »'s columns, the fixtures' issues in theirs.
+    fn loaded() -> Vec<Loaded> {
+        let source = atelier();
+        let mut all = issues();
+        for issue in &mut all {
+            issue.organization = Some(source.organization.clone());
+        }
+        columns::columns(&[source], |_, _| true)
+            .into_iter()
+            .map(|column| Loaded {
+                issues: all
+                    .iter()
+                    .filter(|i| columns::key_of(&i.state) == column.key)
+                    .cloned()
+                    .collect(),
+                more: column.key == "unstarted:todo",
+                loading: false,
+                column,
+            })
+            .collect()
+    }
+
     fn board(targets: &[Target], links: &[Link], sessions: &[Session], sync: &SyncInfo) -> Board {
-        let issues = issues();
+        let columns = loaded();
+        let sources = [atelier()];
         let input = Input {
-            issues: &issues,
-            sources: &[],
+            columns: &columns,
+            sources: &sources,
             targets,
             links,
             sessions,
             sync,
+            mine: &["issue-142".into(), "issue-stu-3".into()],
         };
         build(&input, &Shown::default(), NOW)
     }
 
+    fn column<'a>(board: &'a Board, title: &str) -> &'a ColumnView {
+        board.columns.iter().find(|c| c.title == title).unwrap()
+    }
+
+    fn identifiers(column: &ColumnView) -> Vec<&str> {
+        column.cards.iter().map(|c| c.identifier.as_str()).collect()
+    }
+
     #[test]
-    fn sorts_issues_into_three_columns() {
+    fn a_column_per_state_with_mirador_on_the_cards() {
         let mut workspaces = registry();
         // No team on « Mirador »: MIR-7 matches nothing.
         workspaces[2].linear_team = None;
@@ -419,31 +451,52 @@ mod tests {
         let sessions = vec![session("s1", SessionState::Running)];
         let board = board(&targets, &links, &sessions, &sync());
 
-        let identifiers = |column: usize| -> Vec<&str> {
-            board.columns[column]
-                .cards
-                .iter()
-                .map(|c| c.identifier.as_str())
-                .collect()
-        };
-        assert_eq!(identifiers(0), ["ELO-142", "MIR-7"]);
-        assert_eq!(identifiers(1), ["ELO-143", "STU-3"]);
-        assert_eq!(identifiers(2), ["JAL-12"]);
-        assert_eq!(board.to_launch, 2);
-        assert_eq!(board.columns[0].title, "À lancer");
-        assert_eq!(board.columns[1].empty_label, "Aucune issue avec Claude.");
+        let titles: Vec<&str> = board.columns.iter().map(|c| c.title.as_str()).collect();
         assert_eq!(
-            board.subtitle,
-            "Issues au label « claude », lues il y a 2 min."
+            titles,
+            [
+                "Backlog",
+                "Todo",
+                "In Progress",
+                "In Review",
+                "Bloquée",
+                "Done",
+                "Canceled"
+            ]
+        );
+        assert_eq!(identifiers(column(&board, "Todo")), ["ELO-142", "STU-3"]);
+        assert_eq!(identifiers(column(&board, "Backlog")), ["ELO-143"]);
+        assert_eq!(identifiers(column(&board, "In Review")), ["JAL-12"]);
+        assert_eq!(identifiers(column(&board, "In Progress")), ["MIR-7"]);
+        assert!(column(&board, "Todo").more);
+        assert_eq!(column(&board, "Done").empty_label, "Aucune issue.");
+        // STU-3 has a session coming: only ELO-142 is left to launch.
+        assert_eq!(board.to_launch, 1);
+        assert_eq!(board.subtitle, "Issues lues il y a 2 min.");
+
+        let todo = &column(&board, "Todo").cards[0];
+        assert!(todo.can_launch);
+        assert_eq!(todo.column, "unstarted:todo");
+        assert_eq!(todo.state_kind, "unstarted");
+        assert_eq!(todo.workspace_name.as_deref(), Some("Portail client"));
+        assert_eq!(todo.route_label, "Projet Portail client");
+        assert_eq!(todo.status_label, None);
+        assert_eq!(todo.assignee_name.as_deref(), Some("Elouan"));
+        assert_eq!(todo.labels, ["claude", "Feature"]);
+        assert_eq!(
+            todo.columns,
+            [
+                "backlog:backlog",
+                "unstarted:todo",
+                "started:in progress",
+                "started:in review",
+                "completed:done",
+                "canceled:canceled"
+            ],
+            "the columns of team ELO"
         );
 
-        let to_launch = &board.columns[0].cards[0];
-        assert!(to_launch.can_launch);
-        assert_eq!(to_launch.workspace_name.as_deref(), Some("Portail client"));
-        assert_eq!(to_launch.route_label, "Projet Portail client");
-        assert_eq!(to_launch.status_label, None);
-
-        let running = &board.columns[1].cards[0];
+        let running = &column(&board, "Backlog").cards[0];
         assert!(!running.can_launch);
         assert_eq!(running.workspace_id, Some(2));
         assert_eq!(running.route_label, "Lancée depuis Mirador");
@@ -451,37 +504,47 @@ mod tests {
         assert_eq!(running.session_state, Some(SessionState::Running));
         assert_eq!(running.status_label.as_deref(), Some("En cours"));
         assert_eq!(
-            board.columns[1].cards[1].status_label.as_deref(),
+            column(&board, "Todo").cards[1].status_label.as_deref(),
             Some(SESSION_EXPECTED)
         );
 
-        let review = &board.columns[2].cards[0];
+        let review = &column(&board, "In Review").cards[0];
         assert_eq!(review.status_label.as_deref(), Some("PR #12"));
         assert_eq!(
             review.pull_request_url.as_deref(),
             Some("https://github.com/atelier/portail/pull/12")
         );
+        assert!(review.can_launch, "open, no session");
 
-        // MIR-7 matches nothing: a choice.
-        let unrouted = &board.columns[0].cards[1];
+        // MIR-7 matches nothing: a choice; its team's workflow is not read.
+        let unrouted = &column(&board, "In Progress").cards[0];
         assert_eq!(unrouted.workspace_id, None);
         assert_eq!(unrouted.route_label, NO_WORKSPACE);
         assert!(!unrouted.candidates.is_empty());
+        assert!(unrouted.columns.is_empty());
     }
 
     #[test]
-    fn filters_hide_issues_but_not_the_count_to_launch() {
+    fn sorted_as_asked_and_filters_said() {
         let workspaces = registry();
         let targets = targets(&workspaces, &[]);
-        let issues = issues();
+        let mut columns = loaded();
+        // Todo holds STU-3 (priority 3) and ELO-142 (priority 2), and a late one done.
+        let mut done = issues().remove(0);
+        done.state.name = "Done".into();
+        done.state.kind = "completed".into();
+        done.due_date = Some("2020-01-01".into());
+        columns[5].issues.push(done);
+        let sources = [atelier()];
         let sync = sync();
         let input = Input {
-            issues: &issues,
-            sources: &[],
+            columns: &columns,
+            sources: &sources,
             targets: &targets,
             links: &[],
             sessions: &[],
             sync: &sync,
+            mine: &[],
         };
         let shown = Shown {
             filter: Filter {
@@ -491,27 +554,23 @@ mod tests {
             sort: Sort::Priority,
         };
         let board = build(&input, &shown, NOW);
-        assert!(board.columns[0].cards.is_empty());
         assert_eq!(
             board.columns[0].empty_label,
             "Aucune issue avec ces filtres."
         );
-        assert_eq!(board.columns[2].cards[0].identifier, "JAL-12");
-        assert_eq!(board.to_launch, 4);
-        assert_eq!(board.hidden_label.as_deref(), Some("4 issues masquées"));
-        let board = build(
-            &input,
-            &Shown {
-                sort: Sort::Priority,
-                ..Shown::default()
-            },
-            NOW,
-        );
-        assert_eq!(board.hidden_label, None);
-        let first = &board.columns[0].cards[0];
-        assert_eq!((first.identifier.as_str(), first.urgent), ("MIR-7", true));
-        assert_eq!(first.priority_label.as_deref(), Some("Urgente"));
+        assert_eq!(identifiers(&board.columns[1]), ["ELO-142", "STU-3"]);
+        let done = &board.columns[5].cards[0];
+        assert!(!done.can_launch);
+        assert_eq!(done.due_label, None, "no due date once done");
+        let first = &board.columns[1].cards[0];
+        assert_eq!(first.priority_label.as_deref(), Some("Haute"));
         assert_eq!(first.organization_name, None);
+        let team = board
+            .facets
+            .iter()
+            .find(|f| f.kind == filter::FacetKind::Team)
+            .unwrap();
+        assert_eq!(team.label, "Jalon");
     }
 
     #[test]
@@ -531,22 +590,14 @@ mod tests {
     }
 
     #[test]
-    fn a_launch_never_sent_goes_back_to_launch() {
-        let issues = issues();
-        let issue = issues.iter().find(|i| i.identifier == "ELO-142").unwrap();
+    fn a_launch_never_sent_can_be_launched_again() {
         let old = link("issue-142", "ELO-142", None, NOW - 2 * 3600 * 1000);
-        assert_eq!(column(issue, Some(&old), NOW), Column::ToLaunch);
+        assert!(!with_claude(Some(&old), NOW));
         let fresh = link("issue-142", "ELO-142", None, NOW - 1000);
-        assert_eq!(column(issue, Some(&fresh), NOW), Column::WithClaude);
+        assert!(with_claude(Some(&fresh), NOW));
         let linked = link("issue-142", "ELO-142", Some("s"), NOW - 2 * 3600 * 1000);
-        assert_eq!(column(issue, Some(&linked), NOW), Column::WithClaude);
-        // A pull request wins over the session.
-        let mut reviewed = issue.clone();
-        reviewed.pull_requests = vec![crate::linear::PullRequest {
-            url: "https://github.com/a/b/pull/3".into(),
-            number: Some(3),
-        }];
-        assert_eq!(column(&reviewed, Some(&linked), NOW), Column::InReview);
+        assert!(with_claude(Some(&linked), NOW));
+        assert!(!with_claude(None, NOW));
     }
 
     #[test]
@@ -559,12 +610,12 @@ mod tests {
             ..session("s1", SessionState::Review)
         };
         let ended = board(&targets, &links, &[ended], &sync());
-        let card = &ended.columns[1].cards[0];
+        let card = &column(&ended, "Backlog").cards[0];
         assert_eq!(card.status_label.as_deref(), Some("Au repos"));
         // The session left the window of the last days: still linked.
         let board = board(&targets, &links, &[], &sync());
         assert_eq!(
-            board.columns[1].cards[0].status_label.as_deref(),
+            column(&board, "Backlog").cards[0].status_label.as_deref(),
             Some(SESSION_LINKED)
         );
     }
@@ -583,37 +634,23 @@ mod tests {
             },
         );
         assert!(!board.connected);
-        assert_eq!(board.subtitle, "Issues au label « claude ».");
+        assert_eq!(board.subtitle, "Issues de Linear.");
         assert_eq!(board.error, None);
-        assert!(board.columns.iter().all(|c| c.cards.is_empty()));
+        assert!(board.columns.is_empty());
     }
 
     #[test]
     fn subtitles() {
-        let labels = vec!["claude".to_string(), "ia".to_string(), "ops".to_string()];
         let reading = SyncInfo {
             has_key: true,
             syncing: true,
             ..SyncInfo::default()
         };
-        assert_eq!(
-            subtitle(&labels, &reading, NOW),
-            "Issues aux labels « claude », « ia » et « ops » : lecture en cours…"
-        );
-        assert_eq!(
-            subtitle(&labels[..1], &sync(), NOW),
-            "Issues au label « claude », lues il y a 2 min."
-        );
+        assert_eq!(subtitle(&reading, NOW), "Lecture de Linear…");
+        assert_eq!(subtitle(&sync(), NOW), "Issues lues il y a 2 min.");
         crate::i18n::with_language(crate::i18n::Language::En, || {
-            assert_eq!(
-                subtitle(&labels, &reading, NOW),
-                "Issues labeled “claude”, “ia” and “ops”: reading…"
-            );
-            assert_eq!(
-                subtitle(&labels[..1], &sync(), NOW),
-                "Issues labeled “claude”, read 2 min ago."
-            );
-            assert_eq!(Column::InReview.empty_label(), "No issues in review.");
+            assert_eq!(subtitle(&reading, NOW), "Reading Linear…");
+            assert_eq!(subtitle(&sync(), NOW), "Issues read 2 min ago.");
         });
     }
 }

@@ -9,7 +9,7 @@
           "url": "https://linear.app/atelier/issue/STU-3/page-de-connexion",
           "branchName": "elouan/stu-3-page-de-connexion",
           "priority": 3, "dueDate": null, "updatedAt": "2026-12-07T10:00:00.000Z",
-          "state": {"name": "Todo", "type": "unstarted"},
+          "state": {"id": "state-stu-todo", "name": "Todo", "type": "unstarted"},
           "team": {"id": "team-stu", "key": "STU", "name": "Studio"},
           "project": {"id": "project-portail", "name": "Portail client"},
           "labels": {"nodes": [{"name": "claude"}]},

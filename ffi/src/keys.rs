@@ -36,7 +36,7 @@ pub struct ApiKeyView {
     pub kind: ApiKeyKind,
     /// « Linear », « Anthropic », « TypeSafe ».
     pub name: String,
-    /// What it is for, and what leaves the machine with it: « Issues au label claude. »…
+    /// What it is for, and what leaves the machine with it: « Les issues de la page Linear. »…
     pub purpose: String,
     pub saved: bool,
     /// In the keychain, but macOS refused to hand it over: « Réessayer » rather than a new key.

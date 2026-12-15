@@ -1648,16 +1648,17 @@ extension WindowPreviews {
         data: WindowSample, scheme: ColorScheme, suffix: String, to directory: URL
     ) throws {
         let board = LinearSamples.board(workspaces: data.workspaces)
-        let pages: [(String, LinearBoardView, LinearLayout, CGFloat)] = [
-            ("board", board, .board, 900),
-            ("list", board, .list, 760),
-            ("filtered", LinearSamples.filteredBoard(workspaces: data.workspaces), .board, 900),
-            ("offline", LinearSamples.offlineBoard(workspaces: data.workspaces), .board, 900),
-            ("empty", LinearSamples.emptyBoard, .board, 760),
+        // The board as wide as a large screen: its columns scroll sideways.
+        let pages: [(String, LinearBoardView, LinearLayout, CGFloat, CGFloat)] = [
+            ("board", board, .board, 1600, 900),
+            ("list", board, .list, 1180, 1500),
+            ("filtered", LinearSamples.filteredBoard(workspaces: data.workspaces), .board, 1600, 760),
+            ("offline", LinearSamples.offlineBoard(workspaces: data.workspaces), .board, 1180, 760),
+            ("empty", LinearSamples.emptyBoard, .board, 1180, 760),
         ]
-        for (name, board, layout, height) in pages {
+        for (name, board, layout, width, height) in pages {
             try write("window-linear-\(name)-\(suffix).png", scheme: scheme, to: directory) {
-                WindowReplica(data: data, selection: .linear, title: "Linear", height: height) {
+                WindowReplica(data: data, selection: .linear, title: "Linear", width: width, height: height) {
                     LinearPage(board: board, layout: .constant(layout), workspaces: data.workspaces, picks: ["issue-MIR-151": 8]) {
                         EmptyView()
                     }
@@ -2054,7 +2055,7 @@ enum SettingsSamples {
     static let keys: [ApiKeyView] = [
         ApiKeyView(
             kind: .linear, name: "Linear",
-            purpose: "Issues au label claude. Une clé ouvre un seul workspace Linear : une clé pour chacun.",
+            purpose: "Les issues de la page Linear. Une clé ouvre un seul workspace Linear : une clé pour chacun.",
             saved: true, locked: false, status: "Connecté à Atelier Nord et Elouan.",
             whereToGet: "https://linear.app/settings/account/security"),
         ApiKeyView(

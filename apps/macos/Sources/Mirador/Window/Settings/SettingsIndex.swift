@@ -275,7 +275,7 @@ enum SettingsIndex {
         keywords: ["claude.md", tr("règle, fait, à valider, suite, résumé, réponse proposée, option")]) }
     static var linearConnection: SettingsEntry { SettingsEntry(
         anchor: .linearConnection, tab: .integrations, title: "Linear",
-        subtitle: tr("Les issues au label « claude », lancées avec Claude"),
+        subtitle: tr("Les issues de Linear, une colonne par état, lancées avec Claude"),
         keywords: ["issues", "tickets"]) }
 
     /// The core's title and words replace these once it has sent them.
