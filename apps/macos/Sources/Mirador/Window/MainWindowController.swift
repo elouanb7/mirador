@@ -19,6 +19,10 @@ final class MainWindowController: NSObject, NSWindowDelegate {
     init(model: AppModel) {
         self.model = model
         super.init()
+        let actions = MenuActions.shared
+        actions.go = { [weak self] destination in self?.go(to: destination) }
+        actions.newConversation = { [weak self] in self?.showNewConversation() }
+        actions.toggleChat = { [weak self] in self?.toggleChat() }
     }
 
     /// Brings the window to the front (creating it the first time) and activates Mirador.
@@ -37,6 +41,24 @@ final class MainWindowController: NSObject, NSWindowDelegate {
     func showChat() {
         show()
         state.chat.open()
+    }
+
+    /// The menus' pages (« Vue d’ensemble » ⌘1…, « Réglages… » ⌘,): the window in front on it.
+    func go(to destination: WindowDestination) {
+        state.destination = destination
+        show()
+    }
+
+    /// « Nouvelle conversation » (⌘N): the chat on a new conversation, its field focused.
+    func showNewConversation() {
+        show()
+        state.chat.open(.new)
+    }
+
+    /// ⌘K from the menu: as the window's own shortcut, the chat opened or closed.
+    func toggleChat() {
+        show()
+        if state.chat.isOpen { state.chat.close() } else { state.chat.open() }
     }
 
     /// The window in front on Réglages › Général, « Mises à jour » lit up.
@@ -147,11 +169,18 @@ final class MainWindowController: NSObject, NSWindowDelegate {
         mainMenuLanguage = Localizer.shared.language
         let main = NSMenu()
 
+        let actions = MenuActions.shared
+        func item(_ menu: NSMenu, _ title: String, _ action: Selector, _ key: String = "") {
+            menu.addItem(withTitle: title, action: action, keyEquivalent: key).target = actions
+        }
+
         let app = NSMenu(title: "Mirador")
-        app.addItem(withTitle: tr("À propos de Mirador"), action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        item(app, tr("À propos de Mirador"), #selector(MenuActions.about(_:)))
         // Its title follows the state (`AppUpdater.validateMenuItem`): « Installer la version … ».
         let update = app.addItem(withTitle: tr("Rechercher une mise à jour…"), action: #selector(AppUpdater.runFromMenu(_:)), keyEquivalent: "")
         update.target = AppUpdater.shared
+        app.addItem(.separator())
+        item(app, tr("Réglages…"), #selector(MenuActions.settings(_:)), ",")
         app.addItem(.separator())
         app.addItem(withTitle: tr("Masquer Mirador"), action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         let others = app.addItem(withTitle: tr("Masquer les autres"), action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h")
@@ -160,6 +189,11 @@ final class MainWindowController: NSObject, NSWindowDelegate {
         app.addItem(.separator())
         app.addItem(withTitle: tr("Quitter Mirador"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         main.addItem(submenu: app, title: "Mirador")
+
+        let file = NSMenu(title: tr("Fichier"))
+        item(file, tr("Nouvelle conversation"), #selector(MenuActions.newConversation(_:)), "n")
+        item(file, tr("Conversations avec Claude"), #selector(MenuActions.chat(_:)), "k")
+        main.addItem(submenu: file, title: file.title)
 
         let edit = NSMenu(title: tr("Édition"))
         edit.addItem(withTitle: undoTitle, action: Selector(("undo:")), keyEquivalent: "z")
@@ -173,6 +207,10 @@ final class MainWindowController: NSObject, NSWindowDelegate {
         main.addItem(submenu: edit, title: edit.title)
 
         let view = NSMenu(title: tr("Présentation"))
+        item(view, tr("Vue d’ensemble"), #selector(MenuActions.overview(_:)), "1")
+        item(view, tr("Activité"), #selector(MenuActions.activity(_:)), "2")
+        item(view, "Linear", #selector(MenuActions.linear(_:)), "3")
+        view.addItem(.separator())
         let sidebar = view.addItem(withTitle: tr("Afficher ou masquer la barre latérale"), action: #selector(NSSplitViewController.toggleSidebar(_:)), keyEquivalent: "s")
         sidebar.keyEquivalentModifierMask = [.command, .control]
         main.addItem(submenu: view, title: view.title)
@@ -182,8 +220,16 @@ final class MainWindowController: NSObject, NSWindowDelegate {
         windows.addItem(withTitle: tr("Fermer"), action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         main.addItem(submenu: windows, title: windows.title)
 
+        // « Aide »: macOS adds its search field at the top.
+        let help = NSMenu(title: tr("Aide"))
+        item(help, tr("Signaler un problème…"), #selector(MenuActions.reportProblem(_:)))
+        item(help, tr("Notes de version"), #selector(MenuActions.releaseNotes(_:)))
+        item(help, tr("Mirador sur GitHub"), #selector(MenuActions.repository(_:)))
+        main.addItem(submenu: help, title: help.title)
+
         NSApp.mainMenu = main
         NSApp.windowsMenu = windows
+        NSApp.helpMenu = help
     }
 }
 

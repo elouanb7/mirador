@@ -25,6 +25,11 @@ cp "$APP_DIR/Resources/AppIcon.icns" "$BUNDLE/Contents/Resources/AppIcon.icns"
 # app's texts are translated by the core's catalogs (core/locales), not by these folders.
 cp -R "$APP_DIR"/Resources/*.lproj "$BUNDLE/Contents/Resources/"
 sed "s/@VERSION@/$VERSION/g" "$APP_DIR/Info.plist" > "$BUNDLE/Contents/Info.plist"
+# The build, shown in « À propos » and in bug reports: the commit, « + » when built with
+# changes not committed, and the day (MiradorBuild, read by AppBuild).
+BUILD=$(git -C "$ROOT" rev-parse --short=7 HEAD 2>/dev/null || echo "?")
+git -C "$ROOT" diff --quiet HEAD 2>/dev/null || BUILD="$BUILD+"
+plutil -insert MiradorBuild -string "$BUILD · $(date +%Y-%m-%d)" "$BUNDLE/Contents/Info.plist"
 # App icon: the layered Icon Composer icon, compiled by actool into Assets.car (named by
 # CFBundleIconName), so macOS draws the Default, Dark, Clear and Tinted styles from its layers.
 # AppIcon.icns (CFBundleIconFile) stays as the fallback. Without actool (Command Line Tools only,
