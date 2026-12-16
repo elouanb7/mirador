@@ -251,6 +251,16 @@ pub fn save(store: &Store, session_id: &str, found: &Names) -> Result<bool, Stor
     store.set_session_names(session_id, &names)
 }
 
+/// Keeps the names exactly as found, none included: for a tool that keeps them all in one place
+/// (Codex), where a name not found was taken off. Returns whether they changed.
+pub fn replace(store: &Store, session_id: &str, found: &Names) -> Result<bool, StoreError> {
+    let known = store.session_names_of(session_id)?.unwrap_or_default();
+    if *found == known {
+        return Ok(false);
+    }
+    store.set_session_names(session_id, found)
+}
+
 /// The snapshot's sessions under the name Claude Code shows for them; without one, their first
 /// prompt (`Session::title`).
 pub fn apply(store: &Store, snapshot: &mut Snapshot) -> Result<(), StoreError> {
@@ -725,6 +735,7 @@ mod tests {
             summary: None,
             ended_at: None,
             last_prompt_at: None,
+            agent: Default::default(),
         }
     }
 

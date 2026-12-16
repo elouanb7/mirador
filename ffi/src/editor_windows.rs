@@ -2,6 +2,7 @@
 //! « Ouvrir dans Cursor »), and the checks before a follow-up message is typed into one. The
 //! matching rules are in `mirador_core::editor_windows`, shared with Windows and Linux.
 
+use super::isolation::is_copy_target;
 use super::{CoreError, MiradorCore, failed};
 use mirador_core::editor_windows::{self as rules, EditorWindow, WindowTarget};
 use mirador_core::follow_up::{self, SendKey};
@@ -62,6 +63,9 @@ impl MiradorCore {
     pub fn match_editor_windows(&self, windows: Vec<EditorWindowInfo>) -> Vec<Option<i64>> {
         let targets = self.window_targets();
         rules::assign(&self.editor_windows(windows), &targets)
+            .into_iter()
+            .map(|id| id.filter(|id| !is_copy_target(*id)))
+            .collect()
     }
 
     /// As [`Self::match_editor_windows`], with the folder a window shows when it is one folder
@@ -80,7 +84,7 @@ impl MiradorCore {
                     .and_then(|id| targets.iter().find(|t| t.id == id))
                     .and_then(|target| rules::folder_opened_alone(window, target));
                 EditorWindowMatch {
-                    workspace_id: id,
+                    workspace_id: id.filter(|id| !is_copy_target(*id)),
                     folder_alone: folder.map(|f| f.to_string_lossy().into_owned()),
                     folder_alone_name: folder
                         .and_then(|f| f.file_name())
@@ -113,8 +117,8 @@ impl MiradorCore {
         rules::window_for(&self.editor_windows(windows), &targets, workspace_id).map(|i| i as u32)
     }
 
-    /// The window of a session's conversation: its workspace's window, else a window open on
-    /// the session's folder.
+    /// The window of a session's conversation: its copy's when it works in one
+    /// (`isolation`), its workspace's, else a window open on the session's folder.
     pub fn editor_window_for_session(
         &self,
         session_id: String,
@@ -122,6 +126,9 @@ impl MiradorCore {
     ) -> Option<u32> {
         let snapshot = self.handle.snapshot().ok()?;
         let session = snapshot.session(&session_id)?;
+        if let Some(copy) = self.handle.copy_holding(&session.cwd) {
+            return self.window_of_copy(&copy.folder, windows);
+        }
         let mut targets = self.window_targets();
         let id = match session.workspace_id {
             Some(id) if targets.iter().any(|t| t.id == id) => id,
@@ -188,15 +195,30 @@ impl MiradorCore {
 }
 
 impl MiradorCore {
-    /// Every workspace of the registry, the set-aside ones too: a window open on one of them
-    /// must not be taken for another workspace's.
+    /// Every workspace of the registry, the set-aside ones too, and the isolated copies: a
+    /// window open on one of them must not be taken for another workspace's.
     fn window_targets(&self) -> Vec<WindowTarget> {
         self.handle
             .all_workspaces()
             .unwrap_or_default()
             .iter()
             .map(WindowTarget::from)
+            .chain(self.copy_targets())
             .collect()
+    }
+
+    /// The position of the window open on a copy (`isolation`).
+    pub(crate) fn window_of_copy(
+        &self,
+        folder: &std::path::Path,
+        windows: Vec<EditorWindowInfo>,
+    ) -> Option<u32> {
+        let targets = self.window_targets();
+        let id = targets
+            .iter()
+            .find(|t| is_copy_target(t.id) && t.root.starts_with(folder))?
+            .id;
+        rules::window_for(&self.editor_windows(windows), &targets, id).map(|i| i as u32)
     }
 
     /// The windows as the rules see them, with the title order of the editor showing each.

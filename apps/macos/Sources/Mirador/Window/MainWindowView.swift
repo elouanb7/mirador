@@ -19,7 +19,9 @@ struct MainWindowView<Model: WindowModel>: View {
                 selection: $state.destination,
                 workspaces: model.workspaces,
                 pendingCount: model.snapshot.pending.count,
+                reviewCount: model.snapshot.sessions.count { $0.state == .review },
                 linearCount: Int((model as? any LinearModel)?.linear.board?.toLaunchCount ?? 0),
+                validationCount: (model as? any WrapUpModel)?.wrapUp.leftCount ?? 0,
                 actions: workspaceActions,
                 usage: usage,
                 sessionCount: model.snapshot.sessions.count,
@@ -50,6 +52,7 @@ struct MainWindowView<Model: WindowModel>: View {
                 .navigationTitle(title)
         }
         .environment(\.linearModel, model as? any LinearModel)
+        .environment(\.isolationModel, model as? any IsolationModel)
         // « Couleur d'accent » for the system's controls too (menus, progress, text selection).
         .tint(Palette.run)
         .overlay { ChatLayer(model: model, state: state) }
@@ -71,6 +74,9 @@ struct MainWindowView<Model: WindowModel>: View {
         }
         // « Renommer… » and « Épingler » on every row of a session, the chat's too.
         .environment(\.sessionNaming, SessionNamingActions(model: model))
+        // The queued tasks and the alerts, on the rows of the sessions, the pages and the chat.
+        .environment(\.taskQueue, TaskQueueActions(model: model, state: state))
+        .environment(\.sessionAlerts, SessionAlertActions(model: model))
         // « Tags » in Réglages › Workspaces.
         .environment(\.tagSettings, tagSettings)
     }
@@ -121,9 +127,34 @@ struct MainWindowView<Model: WindowModel>: View {
         switch state.destination ?? .overview {
         case .overview:
             overview
+        case .wrapUp:
+            if let wrapUpModel = model as? any WrapUpModel {
+                TimelineView(.periodic(from: .now, by: 30)) { context in
+                    WrapUpScreen(
+                        model: wrapUpModel,
+                        now: Int64(context.date.timeIntervalSince1970 * 1000),
+                        onReply: reply,
+                        onOpenWorkspace: { state.destination = .workspace($0) })
+                }
+            } else {
+                overview
+            }
         case .activity:
             if let recapModel = model as? any RecapModel {
                 RecapScreen(model: recapModel, onOpenWorkspace: { state.destination = .workspace($0) })
+            } else {
+                overview
+            }
+        case .review:
+            if let reviewModel = model as? any ReviewModel {
+                TimelineView(.periodic(from: .now, by: 30)) { context in
+                    ReviewScreen(
+                        model: reviewModel,
+                        now: Int64(context.date.timeIntervalSince1970 * 1000),
+                        takesMessages: canReceiveMessage,
+                        onWriteMessage: writeReviewMessage,
+                        onOpenConversation: openConversation)
+                }
             } else {
                 overview
             }
@@ -212,6 +243,54 @@ struct MainWindowView<Model: WindowModel>: View {
         state.chat.open(.session(sessionId))
     }
 
+    /// « Répondre » on an item to validate: a draft that quotes it, in the conversation last active
+    /// in that folder when it can take a message, else in a new one in the workspace. The user
+    /// writes the rest and sends it.
+    private func reply(to item: ValidationItemView, in group: ValidationGroupView) {
+        let draft = validationReplyDraft(text: item.text)
+        if let id = group.replySessionId, canReceiveMessage(id) {
+            write(draft, in: id)
+        } else {
+            startSession(with: draft, in: group.workspaceId)
+        }
+    }
+
+    /// « Préparer le message » of « À relire »: the comments as a draft in the conversation when it
+    /// can take a message, else in a new one in its workspace. The user reads it and sends it.
+    private func writeReviewMessage(_ comments: [ReviewCommentView], for session: SessionView, request: String?) {
+        if canReceiveMessage(session.sessionId) {
+            write(reviewCommentsMessage(comments: comments, request: nil), in: session.sessionId)
+        } else {
+            startSession(with: reviewCommentsMessage(comments: comments, request: request), in: session.workspaceId)
+        }
+    }
+
+    /// Adds to the conversation's draft, and shows it.
+    private func write(_ draft: String, in sessionId: String) {
+        let written = state.chat.store.drafts[sessionId] ?? ""
+        state.chat.store.drafts[sessionId] = written.isEmpty ? draft : written + "\n\n" + draft
+        openConversation(sessionId)
+    }
+
+    /// Adds to the request of a new conversation, and shows it; without a workspace, the project
+    /// is to pick.
+    private func startSession(with draft: String, in workspaceId: Int64?) {
+        state.commandText = state.trimmedCommand.isEmpty ? draft : state.commandText + "\n\n" + draft
+        if let workspaceId {
+            state.startSession(in: workspaceId)
+        } else {
+            state.chat.open(.new)
+        }
+    }
+
+    /// Mirador runs the conversation, or the editor shows it and takes its messages.
+    private func canReceiveMessage(_ sessionId: String) -> Bool {
+        if state.chat.hosted[sessionId]?.running == true { return true }
+        guard let session = model.snapshot.sessions.first(where: { $0.sessionId == sessionId }), !session.readOnly
+        else { return false }
+        return session.inEditor && (model as? any ChatModel)?.followUpEnabled == true
+    }
+
     /// Only while « Vignettes en direct » is off.
     private var showThumbnailsAction: (() -> Void)? {
         guard thumbnailsAreOff else { return nil }
@@ -222,7 +301,9 @@ struct MainWindowView<Model: WindowModel>: View {
         switch state.destination ?? .overview {
         case .overview: tr("Vue d’ensemble")
         case .activity: (model as? any RecapModel)?.recap.view?.title ?? tr("Activité")
+        case .review: tr("À relire")
         case .linear: "Linear"
+        case .wrapUp: tr("Suivi")
         case .settings: tr("Réglages")
         case .workspace(let id): model.workspaces.first { $0.id == id }?.name ?? tr("Vue d’ensemble")
         }

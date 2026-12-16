@@ -27,7 +27,7 @@ You have five Claude Code sessions running across four projects. One has been wa
 Mirador watches every Claude Code session on your machine. When one needs you, the notch lights up with a soft sound. Hover over it, answer, and go back to what you were doing. The rest of the time, Mirador stays out of the way and keeps your sessions sorted by project.
 
 > [!NOTE]
-> Mirador is young and moving fast. Its packages are not signed yet, so macOS and Windows ask you to confirm before the first launch ([how](#install)). macOS is the main platform.
+> Mirador is young and moving fast. macOS is the main platform: the app is signed and checked by Apple. The Windows package is not signed yet, so Windows asks you to confirm before the first launch ([how](#windows-and-linux)).
 
 ## Features
 
@@ -41,6 +41,24 @@ Mirador watches every Claude Code session on your machine. When one needs you, t
 </picture>
 
 **Start work in the right project.** Press <kbd>⌘K</kbd> (or <kbd>⌃⌥Space</kbd> from any app), describe the task, and Mirador suggests the workspace. It opens your editor there with the prompt filled in. You press Enter.
+
+**Review what an agent did.** A finished task opens as one page: what you asked, what the agent says it did, the tests and builds it ran, then every file it changed. A check reads "Passed" only when its output or exit code proves it, never because the agent said so. Comment on a line, and Mirador gathers your comments into one message for the conversation, which you send yourself.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/review-dark.webp">
+  <img src="docs/images/review-light.webp" alt="The To review page: three finished tasks on the left, then the request, the agent's report and three checks, one of which failed">
+</picture>
+
+**Run several agents on the same project.** Start a task in an isolated copy of the project (a git worktree) with its own branch, so two agents never edit the same files. When it's done, merge it into your branch or delete it. Both take a click, and Mirador tells you first what would be lost.
+
+**Line up the next tasks.** Write them down per project while an agent works. When it finishes, Mirador offers the next one, and starts it when you click. It also points out an agent that looks stuck: the same command failing again and again, the same edit going back and forth, a conversation that is almost full.
+
+**Finish what was started.** "Open work" gathers, for all your projects, what still needs checking by you, your open pull requests, the files nobody committed and the branches nobody pushed. Pull requests are read with [`gh`](https://cli.github.com), GitHub's command line, if you are signed in to it: Mirador keeps no GitHub key.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/open-work-dark.webp">
+  <img src="docs/images/open-work-light.webp" alt="The Open work page: points to check in three projects, then pull requests, uncommitted files and branches to push">
+</picture>
 
 **Follow conversations in one place.** Read any recent session with its diffs, command output, tables, images and links. Search it, jump from one of your requests to the next, copy an answer or a block of code, list the files Claude changed, or fold its tools away to keep only the messages. On the Mac, find a conversation by its title, its project or any word in it, and bookmark the conversations and answers worth coming back to. Dictate with your Mac's own speech recognition.
 
@@ -100,6 +118,7 @@ Mirador watches every Claude Code session on your machine. When one needs you, t
 | **Detached conversations (windows and tabs), detached notch** | Yes | No (requests already have their floating window) |
 | **Search across conversations, bookmarks** | Yes | No |
 | **Linear, thumbnails, follow-up messages** | Yes | No |
+| **Review page, isolated copies, task queue, alerts, open work** | Yes | No |
 
 Mirador is developed and tested on Apple silicon, on a MacBook Pro with a notch. Support for the island is built from its owners' published measurements and checked on a simulated screen; it has not been tried on the real machine yet. The package is built for Apple silicon; on an Intel Mac, build from source (untested).
 
@@ -115,6 +134,10 @@ Mirador is developed and tested on Apple silicon, on a MacBook Pro with a notch.
 
 Mirador works with the Claude Code you already use, on your existing Claude plan. **You don't need an API key.** Install the `claude` command-line tool as well as the editor extension: plan usage and sessions without an editor rely on it. Mirador was first tested with Claude Code 2.1.333.
 
+### Codex
+
+Mirador also shows your Codex sessions next to the Claude Code ones, marked "Codex": conversation, changed files and tokens. It only reads them for now: approvals and messages stay in Codex. This was built from Codex's source code and has not been tried on a real session yet. If you use Codex, please [say how it went](https://github.com/elouanb7/mirador/issues).
+
 ## Install
 
 ### macOS
@@ -122,16 +145,11 @@ Mirador works with the Claude Code you already use, on your existing Claude plan
 Mirador needs macOS 26 or later on a Mac with Apple silicon.
 
 1. Download `Mirador_<version>_aarch64.dmg` from the [latest release](https://github.com/elouanb7/mirador/releases/latest), open it and drag Mirador to Applications.
-2. The app is not signed yet, so macOS blocks its first launch. In Terminal, lift the download flag from the app and from the helper that Claude Code calls:
+2. Open Mirador from Applications.
 
-   ```sh
-   xattr -dr com.apple.quarantine /Applications/Mirador.app
-   ```
+Keep the app in Applications **before** connecting Claude Code: the hooks point to a program inside it.
 
-   Or open Mirador once, then click **Open Anyway** in System Settings › Privacy & Security. macOS may then ask again the first time Claude Code calls the helper.
-3. Open Mirador from Applications.
-
-Keep the app in Applications **before** connecting Claude Code: the hooks point to a program inside it. Unsigned, each new version asks again for access to the API keys in your keychain.
+From version 0.3.0 on, Mirador is signed with an Apple Developer ID and notarized. If you come from an older version, macOS asks once more for Mirador's permissions and for access to its API keys in your keychain, because the signature changed. Later updates keep them.
 
 **Updates.** From version 0.2.0 on, Mirador updates itself. At launch and then once a day, it looks for a new version on GitHub and downloads it in the background. Then **Install and relaunch** shows in the sidebar, the menu bar item and **Settings › General › Updates**. If you don't click it, the update installs when you quit Mirador. Before installing, Mirador checks each update against its own signing key. You can turn this off with **Automatic updates** in Settings. **Check for updates…** stays in the Mirador menu and in Settings. Version 0.1.0 can't update itself: install the latest version by hand once.
 

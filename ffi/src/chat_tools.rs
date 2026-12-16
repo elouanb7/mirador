@@ -433,6 +433,10 @@ impl MiradorCore {
                 .ok_or_else(|| failed(tr!("Dossier du projet introuvable.")))?,
         };
         let attachments: Vec<PathBuf> = attachments.into_iter().map(PathBuf::from).collect();
+        if !attachments.is_empty() {
+            // Copying them removes the old copies: not those a queued task waits with.
+            self.handle.keep_queued_files(&folder);
+        }
         compose::compose(&folder, &text, &mentions, &attachments).map_err(|e| failed(e.to_string()))
     }
 }

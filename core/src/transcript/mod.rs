@@ -11,11 +11,17 @@
 //! - [`Line`] decodes one line, [`Line::entry`] tells what it is in the conversation.
 //! - [`scan`] keeps the list of recent transcripts and what each says about its session.
 //! - [`feed`] merges that into the store, under what the hooks reported.
+//! - [`format`] tells which tool wrote a file: Codex's lines read as these ones (`codex`).
+//! - [`work`] reads a conversation's work for « À relire ».
 
 pub mod feed;
+pub mod format;
 pub mod scan;
 pub mod tokens;
+pub mod work;
 
+use crate::conversation::patch_lines;
+use crate::review_sheet::FileChange;
 use serde::Deserialize;
 use serde::de::{self, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use serde_json::Value;
@@ -169,6 +175,27 @@ pub struct ToolUseResult {
     pub stderr: Option<String>,
     #[serde(rename = "structuredPatch", deserialize_with = "lenient_hunks")]
     pub patch: Vec<Hunk>,
+    /// The files a command changed, with their lines (`bashEditDiff`).
+    #[serde(rename = "bashEditDiff", deserialize_with = "lenient_command_changes")]
+    pub command_changes: Vec<FileChange>,
+    #[serde(deserialize_with = "lenient_flag")]
+    pub interrupted: bool,
+    /// The command was left running: its end comes in a `<task-notification>`.
+    #[serde(rename = "backgroundTaskId", deserialize_with = "lenient_string")]
+    pub background_task: Option<String>,
+    /// `tests`, `other`: the output tells of a failure the exit code does not.
+    #[serde(rename = "hiddenRunFailure", deserialize_with = "lenient_string")]
+    pub hidden_failure: Option<String>,
+    /// « No matches found »: an exit code other than 0 that is no error.
+    #[serde(
+        rename = "returnCodeInterpretation",
+        deserialize_with = "lenient_string"
+    )]
+    pub code_meaning: Option<String>,
+    /// The command ran, and its tool did not keep how it ended. Claude Code always tells: set by
+    /// the translation of the others' lines (`format`).
+    #[serde(skip)]
+    pub code_unknown: bool,
 }
 
 /// One hunk of an edit: its place in the old and the new file, and its lines (`+`, `-` or ` `
@@ -808,9 +835,47 @@ fn lenient_tool_use_result<'de, D: Deserializer<'de>>(
 
 /// `structuredPatch`: the hunks that read well; anything else is dropped.
 fn lenient_hunks<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<Hunk>, D::Error> {
+    Ok(hunks_of(&Value::deserialize(deserializer)?))
+}
+
+/// `bashEditDiff`: the files whose lines were kept, then those only named (`changedFiles`).
+fn lenient_command_changes<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Vec<FileChange>, D::Error> {
     let value = Value::deserialize(deserializer)?;
+    let list = |key: &str| {
+        value
+            .get(key)
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+    };
+    let mut changes: Vec<FileChange> = list("files")
+        .filter_map(|file| {
+            let hunks = hunks_of(file.get("hunks")?);
+            let only = (hunks.len() == 1).then(|| &hunks[0]);
+            Some(FileChange {
+                path: file.get("filePath")?.as_str()?.to_string(),
+                created: only.is_some_and(|h| h.old_start == 0 && h.old_lines == 0),
+                deleted: only.is_some_and(|h| h.new_start == 0 && h.new_lines == 0),
+                lines: patch_lines(&hunks),
+            })
+        })
+        .collect();
+    for path in list("changedFiles").filter_map(Value::as_str) {
+        if !changes.iter().any(|c| c.path == path) {
+            changes.push(FileChange {
+                path: path.to_string(),
+                ..FileChange::default()
+            });
+        }
+    }
+    Ok(changes)
+}
+
+fn hunks_of(value: &Value) -> Vec<Hunk> {
     let number = |hunk: &Value, key: &str| hunk.get(key).and_then(Value::as_u64).unwrap_or(0);
-    Ok(value
+    value
         .as_array()
         .map(|hunks| {
             hunks
@@ -832,7 +897,7 @@ fn lenient_hunks<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<Hunk>
                 })
                 .collect()
         })
-        .unwrap_or_default())
+        .unwrap_or_default()
 }
 
 /// `origin` is an object with a `kind`; anything else present counts as a kind of its own.

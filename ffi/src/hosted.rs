@@ -6,7 +6,7 @@
 use super::chat_tools::{ChatSessionChoice, ChatTarget, sends_command};
 use super::{CoreError, MiradorCore, RequestKind, RequestView, failed, open_then_link};
 use mirador_core::hosted::{self, DialogKind, ShownDialog};
-use mirador_core::model::{Snapshot, TerminalDialog, Workspace};
+use mirador_core::model::{Snapshot, TerminalDialog};
 use mirador_core::{editors, follow_up, launcher, present, tr};
 
 /// Where a hosted session runs, as the lists name it.
@@ -212,10 +212,7 @@ impl MiradorCore {
         let session = snapshot
             .session(&session_id)
             .ok_or_else(|| failed(tr!("Session introuvable.")))?;
-        let target = snapshot
-            .workspace(session.workspace_id)
-            .map(Workspace::open_target)
-            .unwrap_or_else(|| session.cwd.clone());
+        let target = self.session_target(&snapshot, session);
         let editor = self.resume_editor(&session_id);
         let link = launcher::extension_link(&editor, None, Some(&session_id))
             .map_err(|e| failed(e.to_string()))?;
@@ -383,6 +380,7 @@ mod tests {
                 summary: None,
                 ended_at: None,
                 last_prompt_at: None,
+                agent: Default::default(),
             }],
             ..Snapshot::default()
         };

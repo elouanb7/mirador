@@ -206,8 +206,12 @@ private final class CreatedWorkspace: @unchecked Sendable {
 /// A page of the window.
 enum WindowDestination: Hashable {
     case overview
+    /// « Suivi »: what is left to validate, commit or push (WrapUpPage.swift).
+    case wrapUp
     /// « Activité »: a week or a month of Claude Code (RecapPage.swift).
     case activity
+    /// « À relire »: the finished tasks, with what they changed (ReviewPage.swift).
+    case review
     /// The issues labelled « claude » (Linear/).
     case linear
     case workspace(Int64)
@@ -368,5 +372,6 @@ final class WindowState: Identifiable {
         chat.store.attachments[chat.newDraftKey] = nil
         chat.store.composeErrors[chat.newDraftKey] = nil
         chat.store.choices[chat.newDraftKey] = nil
+        chat.store.folderChoices[chat.newDraftKey] = nil
     }
 }

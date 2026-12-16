@@ -54,11 +54,14 @@ extension EnvironmentValues {
 /// « Renommer… », « Épingler » or « Retirer l’épingle », in a session's right-click menu.
 struct SessionNamingMenu: View {
     let isPinned: Bool
-    let onRename: () -> Void
+    /// nil for a session Mirador only reads: its name is its tool's to keep.
+    let onRename: (() -> Void)?
     let onSetPinned: (Bool) -> Void
 
     var body: some View {
-        Button(tr("Renommer…"), systemImage: "pencil", action: onRename)
+        if let onRename {
+            Button(tr("Renommer…"), systemImage: "pencil", action: onRename)
+        }
         if isPinned {
             Button(tr("Retirer l’épingle"), systemImage: "pin.slash") { onSetPinned(false) }
         } else {

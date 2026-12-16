@@ -172,10 +172,13 @@ struct ChatHost<Model: WindowModel>: View {
     /// The folder and the editor of « Sans workspace », read when the chat opens and when it is
     /// picked.
     @State private var noWorkspace: OneOffSettingsView?
+    /// The repositories of the projects picked, for « Dans une copie isolée », as last read.
+    @State private var copySources: [Int64: [CopySourceView]] = [:]
 
     private var chat: ChatState { state.chat }
     private var store: ChatStore { state.chat.store }
     private var chatModel: (any ChatModel)? { model as? any ChatModel }
+    private var isolation: (any IsolationModel)? { model as? any IsolationModel }
 
     /// The session whose conversation is on screen, if the chat is open on one.
     private var shownSessionId: String? { chat.isOpen ? chat.selection.sessionId : nil }
@@ -334,6 +337,10 @@ struct ChatHost<Model: WindowModel>: View {
         .task(id: findRequest) { await searchConversation() }
         .task(id: infoTarget) { await readComposerInfo() }
         .task(id: state.picksNoWorkspace) { noWorkspace = model.oneOffSettings() }
+        .task(id: copySourcesKey) {
+            guard let id = copySourcesKey?.workspaceId, let sources = await isolation?.copySources(id) else { return }
+            copySources[id] = sources
+        }
         .onChange(of: model.snapshot) {
             guard !chat.isReading else { return }
             Task { await read() }
@@ -370,6 +377,9 @@ struct ChatHost<Model: WindowModel>: View {
             return .launched
         case .session(let id):
             if let hosted = hostedState(id) { return .hosted(hosted) }
+            if let conversation = chat.selectedConversation, conversation.readOnly {
+                return .readOnly(agent: conversation.agentLabel ?? "")
+            }
             guard let conversation = chat.selectedConversation, conversation.inEditor else { return .terminal }
             guard let chatModel, chatModel.followUpEnabled else { return .followUpOff }
             return .followUp(isSending: chatModel.followUpSendingSession == id, outcome: store.outcomes[id])
@@ -441,7 +451,30 @@ struct ChatHost<Model: WindowModel>: View {
         if chatModel?.hostedSessionsEnabled == true {
             pick.launchPlace = store.launchPlace
         }
+        pick.folder = folderPick
         return pick
+    }
+
+    private struct CopySourcesKey: Equatable {
+        let workspaceId: Int64
+        /// Read again when a copy is asked for: the branch, the files not committed.
+        let isIsolated: Bool
+    }
+
+    /// The project whose repositories « Dossier » offers: the one picked for a new conversation.
+    private var copySourcesKey: CopySourcesKey? {
+        guard chat.isOpen, chat.selection == .new, let id = state.selectedWorkspace else { return nil }
+        return CopySourcesKey(workspaceId: id, isIsolated: folderChoice.isIsolated)
+    }
+
+    private var folderChoice: ChatFolderChoice {
+        store.folderChoices[chat.newDraftKey] ?? ChatFolderChoice()
+    }
+
+    /// There before the project is found too: the field does not move while the user types.
+    private var folderPick: ChatFolderPick? {
+        guard isolation != nil, !state.picksNoWorkspace else { return nil }
+        return ChatFolderPick(sources: state.selectedWorkspace.flatMap { copySources[$0] }, choice: folderChoice)
     }
 
     /// The suggestions, with the user's pick in front when the model did not offer it.
@@ -823,6 +856,12 @@ struct ChatHost<Model: WindowModel>: View {
                 store.composeErrors[chat.newDraftKey] = nil
                 chat.focusComposer()
             },
+            queue: queueRequest,
+            chooseFolder: { choice in
+                store.folderChoices[chat.newDraftKey] = choice
+                store.composeErrors[chat.newDraftKey] = nil
+                chat.focusComposer()
+            },
             hosted: hostedActions
         )
     }
@@ -1192,10 +1231,14 @@ struct ChatHost<Model: WindowModel>: View {
         let target: ChatTarget = workspace.map { .workspace(workspaceId: $0) } ?? .scratch
         let suggested = state.suggestion?.chosen
         let scratch = noWorkspace ? model.oneOffSettings() : nil
+        guard folderPick?.isReady != false else { return }
+        let copy = folderPick?.copy
         state.isLaunching = true
+        store.composeErrors[key] = nil
         Task {
             var request = text
-            if let chatModel, !mentions.isEmpty || !files.isEmpty {
+            // In a copy, the core puts the request together once the copy is there.
+            if let chatModel, copy == nil, !mentions.isEmpty || !files.isEmpty {
                 switch await chatModel.composeMessage(
                     target, text: text, mentions: mentions, attachments: files)
                 {
@@ -1209,7 +1252,8 @@ struct ChatHost<Model: WindowModel>: View {
             let shown = workspace.flatMap { id in model.workspaces.first { $0.id == id } }
             chat.launched = LaunchedRequest(
                 text: request,
-                workspaceId: workspace,
+                // In a copy, only its folder tells its session.
+                workspaceId: copy == nil ? workspace : nil,
                 workspaceName: shown?.name ?? (noWorkspace ? tr("Sans workspace") : ""),
                 folder: scratch?.scratchFolder,
                 editorName: shown?.launchEditorName ?? scratch?.editorName ?? "Cursor",
@@ -1220,13 +1264,28 @@ struct ChatHost<Model: WindowModel>: View {
             let attachments = store.attachments[key]
             store.attachments[key] = nil
             state.resetCommand()
-            if let workspace {
+            var isLaunched: Bool
+            if let workspace, let copy, let isolation {
+                let task = CopyTask(text: text, mentions: mentions, attachments: files)
+                switch await isolation.launchInCopy(task, in: workspace, copy: copy, suggested: suggested) {
+                case .success(let launch):
+                    store.launchedCopies.insert(launch.folderLabel)
+                    chat.launched?.folder = launch.folderLabel
+                    store.folderChoices[key] = nil
+                    isLaunched = true
+                case .failure(let error):
+                    store.composeErrors[key] = error.message
+                    isLaunched = false
+                }
+            } else if let workspace {
                 await model.launch(request, in: workspace, suggested: suggested)
+                isLaunched = model.lastError == nil
             } else {
                 await model.launchWithoutWorkspace(request)
+                isLaunched = model.lastError == nil
             }
             state.isLaunching = false
-            if model.lastError == nil {
+            if isLaunched {
                 show(WindowToast(message: tr("Cursor s’ouvre avec la demande pré-remplie, prête à être envoyée.")))
             } else {
                 // Cursor did not open (the toast says why): the request goes back to the composer.
@@ -1236,6 +1295,37 @@ struct ChatHost<Model: WindowModel>: View {
                 if let workspace { state.pickedWorkspace = workspace } else { state.picksNoWorkspace = true }
                 store.attachments[key] = attachments
             }
+        }
+    }
+
+    /// « Mettre en file »: the request (its files as `@path`) joins its project's queue, and
+    /// nothing starts; the composer is ready for another one in the same project.
+    private func queueRequest() {
+        let text = state.trimmedCommand
+        let key = chat.newDraftKey
+        let (mentions, files) = parts(of: key)
+        guard let queue = model as? any TaskQueueModel, let workspace = state.selectedWorkspace,
+              !text.isEmpty || !mentions.isEmpty || !files.isEmpty, !state.isLaunching, !chat.dictation.holdsField
+        else { return }
+        store.composeErrors[key] = nil
+        Task {
+            var request = text
+            if let chatModel, !mentions.isEmpty || !files.isEmpty {
+                switch await chatModel.composeMessage(
+                    .workspace(workspaceId: workspace), text: text, mentions: mentions, attachments: files)
+                {
+                case .success(let composed): request = composed
+                case .failure(let error):
+                    store.composeErrors[key] = error.message
+                    return
+                }
+            }
+            guard queue.queueTask(request, in: workspace) else { return }
+            let name = model.workspaces.first { $0.id == workspace }?.name ?? ""
+            state.forgetRequest()
+            state.pickedWorkspace = workspace
+            show(WindowToast(message: tr("Tâche mise en file dans \(name). Elle se lance depuis la page du projet.")))
+            chat.focusComposer()
         }
     }
 
@@ -1254,11 +1344,13 @@ struct ChatHost<Model: WindowModel>: View {
         let target: ChatTarget = noWorkspace ? .scratch : workspace.map { .workspace(workspaceId: $0) } ?? .scratch
         let suggested = state.suggestion?.chosen
         let choice = store.choices[key] ?? .unchanged
+        guard folderPick?.isReady != false else { return }
+        let copy = folderPick?.copy
         state.isLaunching = true
         store.composeErrors[key] = nil
         Task {
             var request = text
-            if !mentions.isEmpty || !files.isEmpty {
+            if copy == nil, !mentions.isEmpty || !files.isEmpty {
                 switch await chatModel.composeMessage(target, text: text, mentions: mentions, attachments: files) {
                 case .success(let composed): request = composed
                 case .failure(let error):
@@ -1267,7 +1359,14 @@ struct ChatHost<Model: WindowModel>: View {
                     return
                 }
             }
-            switch await chatModel.launchHosted(target, text: request, suggested: suggested, choice: choice) {
+            let launched = if let workspace, let copy, let isolation {
+                await isolation.launchHostedInCopy(
+                    CopyTask(text: text, mentions: mentions, attachments: files),
+                    in: workspace, copy: copy, suggested: suggested, choice: choice)
+            } else {
+                await chatModel.launchHosted(target, text: request, suggested: suggested, choice: choice)
+            }
+            switch launched {
             case .success(let id):
                 state.forgetRequest()
                 state.isLaunching = false

@@ -102,6 +102,49 @@ string_enum!(
     }
 );
 
+string_enum!(
+    /// The AI tool a session belongs to. What is proper to a tool stays in its modules: Claude
+    /// Code's in `transcript`, `hook_event`, `hosted`…, Codex's in `codex`.
+    AgentKind {
+        ClaudeCode => "claude_code",
+        Codex => "codex",
+    }
+);
+
+/// The sessions kept before Mirador knew other tools are Claude Code's.
+impl Default for AgentKind {
+    fn default() -> Self {
+        Self::ClaudeCode
+    }
+}
+
+impl AgentKind {
+    /// The tool's name, the same in every language.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::ClaudeCode => "Claude Code",
+            Self::Codex => "Codex",
+        }
+    }
+
+    /// How the tool is named in a conversation, where « Claude » answers.
+    pub fn speaker(self) -> &'static str {
+        match self {
+            Self::ClaudeCode => "Claude",
+            Self::Codex => "Codex",
+        }
+    }
+
+    /// Mirador only reads its sessions: no message, no name, no answer goes back to it. Every
+    /// action that writes to a session or resumes it asks this first.
+    pub fn is_read_only(self) -> bool {
+        match self {
+            Self::ClaudeCode => false,
+            Self::Codex => true,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Workspace {
     pub id: i64,
@@ -153,6 +196,9 @@ pub struct Session {
     /// so they stay put while Claude works.
     #[serde(default)]
     pub last_prompt_at: Option<i64>,
+    /// The tool it belongs to.
+    #[serde(default)]
+    pub agent: AgentKind,
 }
 
 impl Session {

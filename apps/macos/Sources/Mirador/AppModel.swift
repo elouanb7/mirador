@@ -30,6 +30,12 @@ final class AppModel {
     let linear = LinearState()
     /// « Activité »'s state (Window/RecapModel.swift).
     let recap = RecapState()
+    let wrapUp = WrapUpState()
+    /// The queued tasks and the alerts (Window/TaskQueue.swift, Window/SessionAlerts.swift).
+    let taskQueue = TaskQueueState()
+    let sessionAlerts = SessionAlertState()
+    /// « À relire »'s state (Window/ReviewModel.swift).
+    let review = ReviewState()
 
     /// The checks (`--render-window-previews`): a state to show without a core.
     func showSample(_ snapshot: CoreSnapshot) { self.snapshot = snapshot }
@@ -74,6 +80,9 @@ final class AppModel {
             if named != swatches { swatches = named }
             reloadLinear()
             reloadRecap()
+            reloadValidations()
+            reloadTaskQueue()
+            reloadAlerts()
             onSnapshot?(next)
             if arrived { onNewRequest?() }
             for id in core.takeEditorRaises() { showEditor(forRequest: id) }

@@ -73,6 +73,7 @@ mod tests {
             summary: Some("Fait.".into()),
             ended_at: None,
             last_prompt_at: None,
+            agent: Default::default(),
         }
     }
 

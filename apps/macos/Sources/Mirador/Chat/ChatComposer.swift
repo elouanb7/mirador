@@ -210,6 +210,8 @@ struct ChatComposerCard<Send: View>: View {
                 modelAndSend(effort: .level)
                 modelAndSend(effort: .bars)
                 modelAndSend(effort: .bars, sendsWithIcon: true)
+                // « Mettre en file » goes before the model and the effort do.
+                modelAndSend(effort: .bars, sendsWithIcon: true, offersQueue: false)
                 modelAndSend(effort: nil, sendsWithIcon: true)
             }
             .layoutPriority(1)
@@ -217,7 +219,9 @@ struct ChatComposerCard<Send: View>: View {
     }
 
     /// The right end of the toolbar; `effort` nil: the send button alone.
-    private func modelAndSend(effort: ToolbarMenuButton.Style?, sendsWithIcon: Bool = false) -> some View {
+    private func modelAndSend(
+        effort: ToolbarMenuButton.Style?, sendsWithIcon: Bool = false, offersQueue: Bool = true
+    ) -> some View {
         HStack(spacing: 4) {
             if let info = tools.info, let effort {
                 ToolbarMenuButton(
@@ -242,6 +246,7 @@ struct ChatComposerCard<Send: View>: View {
             }
             send
                 .environment(\.sendsWithIcon, sendsWithIcon)
+                .environment(\.offersQueue, offersQueue)
                 .padding(.leading, 4)
         }
     }
@@ -346,6 +351,8 @@ private enum DroppedItem: Sendable {
 extension EnvironmentValues {
     /// The send button without its title, where the composer is too narrow for it.
     @Entry var sendsWithIcon = false
+    /// False: no room for « Mettre en file » (TaskQueue.swift).
+    @Entry var offersQueue = true
 }
 
 /// The send button (`mi-go`): 30 pt on `ink`, an arrow; or « Lancer dans Cursor » for a new
@@ -870,6 +877,8 @@ struct ChatProjectPick: Equatable {
     /// « Sessions sans éditeur (essai) » on: where the session starts, Cursor or Mirador. Nil
     /// when the trial is off (no choice shown, Cursor as always).
     var launchPlace: ChatLaunchPlace? = nil
+    /// « Dossier » : in the project or in an isolated copy. Nil without a project.
+    var folder: ChatFolderPick? = nil
 
     /// The session starts in Mirador rather than in the editor.
     var launchesInMirador: Bool { launchPlace == .mirador }

@@ -190,6 +190,7 @@ struct ChatWindowRoot<Model: WindowModel>: View {
         .ignoresSafeArea()
         .tint(Palette.run)
         .environment(\.sessionNaming, SessionNamingActions(model: model))
+        .environment(\.sessionAlerts, SessionAlertActions(model: model))
         .onChange(of: model.lastError) { _, error in
             if let error, window.isFront { state.show(WindowToast(message: error, tone: .error), for: 6) }
         }

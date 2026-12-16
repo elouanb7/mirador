@@ -256,6 +256,9 @@ enum WindowPreviews {
             try renderEditorWindows(data: data, scheme: scheme, suffix: suffix, to: directory)
             try renderTaskProgressPreviews(data: data, scheme: scheme, suffix: suffix, to: directory)
             try renderRecapPreviews(data: data, scheme: scheme, suffix: suffix, to: directory)
+            try renderWrapUpPreviews(data: data, scheme: scheme, suffix: suffix, to: directory)
+            try renderIsolationPreviews(data: data, scheme: scheme, suffix: suffix, to: directory)
+            try renderReviewPreviews(data: data, scheme: scheme, suffix: suffix, to: directory)
             try renderLinear(data: data, scheme: scheme, suffix: suffix, to: directory)
             try renderChat(data: data, scheme: scheme, suffix: suffix, to: directory)
             try renderTimelinePreviews(data: data, scheme: scheme, suffix: suffix, to: directory)
@@ -271,6 +274,8 @@ enum WindowPreviews {
             try renderEditorPromptPreviews(data: data, scheme: scheme, suffix: suffix, to: directory)
             try renderTerminalDialogPreviews(data: data, scheme: scheme, suffix: suffix, to: directory)
             try renderTagPreviews(data: data, scheme: scheme, suffix: suffix, to: directory)
+            try renderCodexPreviews(data: data, scheme: scheme, suffix: suffix, to: directory)
+            try renderTaskQueuePreviews(data: data, scheme: scheme, suffix: suffix, to: directory)
         }
     }
 
@@ -705,6 +710,12 @@ struct WindowReplica<Page: View>: View {
                         replicaRow(isSelected: false) {
                             SidebarAnchorRows(pendingCount: 0, sessionCount: currentSnapshot.sessions.count, onJump: { _ in })
                         }
+                    }
+                    replicaRow(isSelected: selection == .review) {
+                        SidebarReviewRow(count: currentSnapshot.sessions.count { $0.state == .review })
+                    }
+                    replicaRow(isSelected: selection == .wrapUp) {
+                        SidebarWrapUpRow(count: 3)
                     }
                     replicaRow(isSelected: selection == .activity) {
                         SidebarActivityRow()

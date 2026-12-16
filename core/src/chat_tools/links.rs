@@ -22,7 +22,9 @@ use super::changes::{self, Change, ConversationChanges};
 use super::is_image_path;
 use super::search::{self, IndexedText, SearchResults};
 use crate::conversation::{input_diff, message_base, messages_of, short_path};
+use crate::model::AgentKind;
 use crate::present;
+use crate::transcript::format::Format;
 use crate::transcript::{Entry, Line, ToolCall};
 use serde_json::Value;
 use std::collections::HashMap;
@@ -146,6 +148,7 @@ pub struct LinkReader {
 
 struct CachedFile {
     path: PathBuf,
+    format: Format,
     modified_at: i64,
     /// Where reading started (0 unless the file was too long), and just after the last
     /// complete line read.
@@ -251,6 +254,7 @@ impl LinkReader {
                 let start = start_offset(&mut file, size);
                 CachedFile {
                     path: path.to_path_buf(),
+                    format: Format::of(path),
                     modified_at,
                     start,
                     end: start,
@@ -305,7 +309,7 @@ impl CachedFile {
             }
             let offset = self.end;
             self.end += read as u64;
-            if let Some(parsed) = Line::parse(&line) {
+            for parsed in self.format.lines(&line, offset) {
                 self.take_line(&parsed, offset, cwd);
             }
         }
@@ -570,12 +574,17 @@ impl CachedFile {
 
     fn links(&self, filter: LinkFilter) -> ConversationLinks {
         let listed = || self.events.iter().filter(|e| !e.failed && shown(e));
-        let all = merged(listed(), self.messages);
+        let agent = self.format.agent();
+        let all = merged(listed(), self.messages, agent);
         let files = all.iter().filter(|l| l.kind != LinkKind::Link).count() as u32;
         let links = all.iter().filter(|l| l.kind == LinkKind::Link).count() as u32;
         let items = match filter {
             LinkFilter::All => all.clone(),
-            _ => merged(listed().filter(|e| wanted(filter, e.kind)), self.messages),
+            _ => merged(
+                listed().filter(|e| wanted(filter, e.kind)),
+                self.messages,
+                agent,
+            ),
         };
         ConversationLinks {
             total: all.len() as u32,
@@ -610,7 +619,11 @@ fn wanted(filter: LinkFilter, kind: LinkKind) -> bool {
 
 /// The events as items: those that follow each other on the same thing, the same way, make
 /// one.
-fn merged<'a>(events: impl Iterator<Item = &'a Event>, messages: u64) -> Vec<ChatLink> {
+fn merged<'a>(
+    events: impl Iterator<Item = &'a Event>,
+    messages: u64,
+    agent: AgentKind,
+) -> Vec<ChatLink> {
     let mut items: Vec<(ChatLink, u32, u32)> = Vec::new();
     for event in events {
         if let Some((last, added, removed)) = items.last_mut() {
@@ -639,7 +652,7 @@ fn merged<'a>(events: impl Iterator<Item = &'a Event>, messages: u64) -> Vec<Cha
                 label: label(event.kind, event.action, 1, event.added, event.removed),
                 sender_label: match event.sender {
                     Sender::User => tr!("Moi"),
-                    Sender::Claude => "Claude",
+                    Sender::Claude => agent.speaker(),
                 }
                 .to_string(),
                 at: event.at,

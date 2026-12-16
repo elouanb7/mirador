@@ -4,12 +4,11 @@
 //! conversation (`chat_tools::search`), which takes over once one is opened.
 //!
 //! The messages are read once from the transcripts (about 1 s for 2.5 GB the first time), kept
-//! in memory, then only what Claude Code appended is read.
+//! in memory, then only what was appended is read.
 
 use crate::conversation::{ChatRole, Conversation, messages_of};
-use crate::transcript::Line;
+use crate::transcript::format::Format;
 use crate::util::fold;
-use memchr::memmem;
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
@@ -40,6 +39,7 @@ pub struct MessageText {
 /// A transcript read up to `end`, just after a complete line.
 #[derive(Debug, Default)]
 struct IndexedFile {
+    format: Format,
     end: u64,
     texts: Vec<MessageText>,
 }
@@ -54,6 +54,9 @@ impl IndexedFile {
         }
         if size == self.end {
             return Ok(());
+        }
+        if self.end == 0 {
+            self.format = Format::of(path);
         }
         file.seek(SeekFrom::Start(self.end))?;
         let mut file = file.take(size - self.end);
@@ -79,15 +82,14 @@ impl IndexedFile {
     }
 
     fn read_line(&mut self, line: &[u8], offset: u64) {
-        if !may_hold_words(line) {
+        if !self.format.may_hold_words(line) {
             return;
         }
-        let Some(parsed) = Line::parse(line) else {
-            return;
-        };
         self.texts.extend(
-            messages_of(&parsed, offset, None)
-                .into_iter()
+            self.format
+                .lines(line, offset)
+                .iter()
+                .flat_map(|parsed| messages_of(parsed, offset, None))
                 .filter(|m| m.role != ChatRole::Tool)
                 .map(|m| MessageText {
                     folded: fold(&m.text),
@@ -98,19 +100,6 @@ impl IndexedFile {
                 }),
         );
     }
-}
-
-/// Most of a transcript is tools' outputs and images: only the lines that may hold a prompt or
-/// an answer are decoded.
-fn may_hold_words(line: &[u8]) -> bool {
-    let has = |needle: &[u8]| memmem::find(line, needle).is_some();
-    if has(br#""type":"assistant""#) {
-        return has(br#""type":"text""#);
-    }
-    if has(br#""type":"attachment""#) {
-        return has(br#""queued_command""#);
-    }
-    has(br#""type":"user""#) && !has(br#""tool_use_id""#)
 }
 
 /// What the words matched in a conversation.
@@ -297,6 +286,7 @@ mod tests {
             callsign: String::new(),
             pinned: false,
             bookmarked: false,
+            agent: Default::default(),
         }
     }
 

@@ -666,6 +666,7 @@ Mirador est une surcouche à Claude Code : son chat doit offrir les mêmes geste
 - **Publication** : le job « Brouillon de la version » écrit `appcast.xml` et `latest.json` (`scripts/release/update_manifests.py`). Avant, il vérifie la signature de l'image disque avec la clé publique de l'app. Les notes viennent du message du tag annoté. Une version n'est proposée qu'une fois son brouillon publié : les deux apps lisent `releases/latest/download/`, qui ignore les brouillons.
 - **Visibilité** : « Mises à jour » passe en tête de Réglages › Général. « Rechercher une mise à jour… » est dans le menu Mirador (Mac) et dans le menu de l'icône de la zone de notification (Windows, Linux).
 - **0.1.0** n'a pas de mise à jour intégrée. Son brouillon reste non publié : la première version publique est la 0.2.0.
+- **L'annonce d'une version est posée sur la liste de la barre latérale** (16 décembre), pas empilée dessous : son arrivée donnait à la liste la hauteur de toutes ses lignes, le haut sortait de la fenêtre et ne se défilait plus. La molette sur l'annonce fait défiler la liste. Vérifié par `MIRADOR_CHECK_SIDEBAR=1 Mirador --bench-chat-switch <dossier>`.
 
 ## Lecture du chat, comme la nouvelle interface de Claude Code (15 décembre)
 
@@ -730,3 +731,63 @@ Mirador est une surcouche à Claude Code : son chat doit offrir les mêmes geste
 - **Chat** : le total de tokens reste toujours visible (« 1,2 M » quand la place manque), y compris pour une conversation de plus de 7 jours et dans une fenêtre détachée. Un clic à côté ferme une bulle ou quitte un champ de recherche.
 - **Contrôle** : `MIRADOR_CHECK_LINEAR=1` joue ces gestes dans une vraie fenêtre hors de l'écran. SwiftUI n'entend les gestes que dans l'app active : le contrôle fait croire à son propre processus qu'il l'est.
 - **La couleur s'arrête à Linear.** Une couleur par workspace et par tag dans toutes les vues a été essayée, puis retirée le jour même : Elouan ne parlait que de la page Linear. Ailleurs, tout reste gris, un seul orange.
+
+## « Suivi » (16 décembre, pour la 0.3)
+
+- **Une page pour ce qui est fait mais pas fini**, tous projets réunis : les « À valider » des `STATUS.md`, à cocher, puis « Non publié » (fichiers non commités, branches à pousser). Dans la barre latérale sous la Vue d'ensemble, et ⌘4.
+- **Une case cochée reste dans Mirador** (table `validated_items`, par dossier et par texte) : le `STATUS.md` n'est jamais écrit. Un point réécrit par l'agent revient à valider ; une case dont le point a quitté le fichier est oubliée. Un fichier absent garde les siennes (une autre branche peut être ouverte).
+- **Git en lecture seule**, avec le `git` de l'utilisateur : ni `fetch` ni réseau, `GIT_OPTIONAL_LOCKS=0` pour ne jamais gêner le commit d'un agent, `core.fsmonitor=false` pour qu'un dépôt ne lance aucun programme. Sur un Mac sans les outils d'Apple, `git` n'est pas appelé : il ouvrirait une fenêtre d'installation. Lecture à l'ouverture de la page puis toutes les 30 s ; 1,9 s pour 57 dépôts.
+- **Copies de travail** : les fichiers de chacune sont comptés sous leur dépôt, montré une seule fois même s'il est dans deux workspaces.
+- **« Répondre »** : un brouillon qui cite le point, dans la dernière conversation active dans ce dossier si elle accepte un message, sinon dans une nouvelle conversation du workspace. Rien ne part sans l'utilisateur.
+- **Pull requests** : celles de l'utilisateur, ouvertes, dans les projets affichés, lues avec l'outil `gh` déjà connecté. Aucune clé gardée par Mirador, une seule demande à GitHub pour tous les projets, toutes les 5 min quand la page est ouverte. L'état dit d'abord ce qui bloque (vérifications en échec, conflit, corrections demandées). Sans `gh`, une phrase dit comment l'installer.
+- **Noms** : « À boucler » et « Ce qui traîne », jugés peu professionnels par Elouan, sont devenus « Suivi » et « Non publié ».
+- **Branche dont la branche distante a été supprimée** : laissée de côté, c'est ce que laisse une pull request fusionnée. Un dépôt sans serveur distant n'a rien « à pousser ».
+- **Dépôts sans activité depuis plus de 2 semaines : repliés** sur une ligne. Sur les dépôts d'Elouan, 40 sur 57 avaient du travail qui traîne.
+
+## Codex à côté de Claude Code (16 décembre, pour la 0.3)
+
+- **Chaque session porte l'outil qui la tient** (`agent`, Claude Code par défaut). Ce qui est propre à Codex reste dans `core/src/codex/`, qui traduit ses fichiers vers le modèle commun : fil, liens, modifications et recherche servent sans changement.
+- **Lecture seule.** Mirador lit les sessions dans `$CODEX_HOME/sessions` (sinon `~/.codex`) et n'écrit rien chez Codex : ni configuration, ni hook, ni session. Les actions impossibles (renommer, répondre, continuer) ne sont pas proposées, et le cœur les refuse. « Répondre », sur la page « Suivi », passe par une session qui accepte un message.
+- **Pas d'état « En attente ».** Les fichiers de Codex n'indiquent pas une demande d'autorisation : la session reste « En cours », puis « Au repos » après 10 min. L'afficher et y répondre demande des hooks dans `~/.codex/hooks.json`, approuvés par l'utilisateur avec `/hooks` : décision à prendre.
+- **Format non garanti.** OpenAI ne présente pas le format de ces fichiers comme stable. Lecture établie sur le code source 0.178.0, jamais essayée sur une vraie session : à revérifier avec Codex installé, puis à chaque évolution.
+- **Tokens sans coût.** Les tokens de Codex sont comptés, sans équivalent API tant que Mirador ne connaît pas les tarifs. Un modèle au tarif inconnu affiche « — », et non 0 $, Claude compris.
+
+## « À relire » (16 décembre, pour la 0.3)
+
+- **Une tâche terminée se relit sur une page** : la demande, ce que l'agent dit avoir fait, les vérifications avec leur vrai résultat, puis les modifications de chaque fichier. Dans la barre latérale entre « Sessions » et « Suivi », et ⌘5.
+- **« Réussi » et « Échec » demandent une preuve** : le code de sortie quand la ligne de commande le laisse passer, ou les mots de l'outil (« test result: ok »). `cargo test | tail` ne prouve rien. Sans preuve : « Résultat inconnu », avec la raison. Le texte de l'agent n'est jamais pris pour une preuve.
+- **Une vérification refaite remplace l'ancienne**, gardée à part sous « plus ancienne, refaite depuis ». « 3 fichiers modifiés depuis » signale un résultat qui ne vaut peut-être plus ; les documents n'y comptent pas.
+- **Les modifications viennent de la conversation, pas de git** : ce que cet agent a changé, même si d'autres travaillent dans le même dossier. Ce qu'un script ou un sous-agent a modifié n'y est donc pas ; la page le dit quand elle le sait.
+- **Étendue** : la dernière demande par défaut, ou toute la conversation.
+- **Commentaires sur une ligne ou un fichier** : réunis en un brouillon dans la conversation, que l'utilisateur relit et envoie. Si la conversation ne reçoit pas de message (Codex), le brouillon s'ouvre dans une nouvelle.
+- **« Marquer comme relu »** est le même état que partout ailleurs dans Mirador, et passe à la tâche suivante.
+- **Fenêtre étroite** (moins de 760 points pour la page) : un menu « Tâche 1 sur 3 » remplace la liste.
+
+## File de tâches et alertes (16 décembre, pour la 0.3)
+
+- **File de tâches, par projet.** Une tâche ne part que sur un clic de l'utilisateur, par le lancement habituel. Elle quitte la file une fois le lancement réussi, et y reste sinon. La suivante est proposée sous la dernière session « À relire » du projet, jamais lancée seule.
+- Un workspace qui a une tâche en file est validé : la détection le garde. Les fichiers joints à une tâche en attente échappent au nettoyage hebdomadaire.
+- **Alertes : elles informent seulement**, sans son ni encoche ; rien n'est interrompu ni envoyé. « Ignorer » masque cette occurrence ; le même problème après un nouveau message de l'utilisateur est une nouvelle alerte.
+- **Seuils réglés sur 73 vraies conversations** (23 000 commandes). Commande répétée : 3 échecs de la dernière commande de la ligne, dans le même dossier, car un agent réécrit la ligne entière à chaque essai. Allers-retours : le même passage remis deux fois. Conversation presque pleine : 90 % de la taille de ses deux derniers résumés automatiques, s'ils concordent à 5 % près ; la limite n'est jamais déduite du modèle.
+- **Rythme du forfait** : seuils raisonnés et non mesurés, à revoir dès qu'une limite aura été atteinte.
+- **Angles morts** : une commande suivie d'un filtre (`| tail`) cache son échec ; une modification faite par un script ne se voit pas.
+- Le cœur des alertes ne connaît que des étapes neutres ; chaque outil a son adaptateur. Seul celui de Claude Code est écrit : pas encore d'alerte pour Codex.
+
+## Agents isolés (16 décembre, pour la 0.3)
+
+- **Une tâche peut se lancer dans une copie du projet** (worktree git), sur sa propre branche `mirador/<tâche>` : plusieurs agents travaillent sur le même projet sans se gêner. Par défaut elle se lance dans le projet, et le choix n'est pas mémorisé.
+- **Les copies sont dans `~/.mirador/copies/<projet>/<tâche>`**, hors du dépôt : ni dossier non suivi dans le projet, ni recherche ou compilation en double. Leurs sessions restent rangées sous leur projet.
+- **La fiche d'une copie est un fichier JSON à côté d'elle**, pas une ligne de la base : la version publiée et Mirador Dev ont chacune leur base. Mirador n'agit que sur les copies qui ont cette fiche, jamais sur un worktree fait par quelqu'un d'autre.
+- **Créée, intégrée et supprimée sur clic seulement.** Rien n'est poussé.
+- **« Intégrer »** est un `git merge` dans le dossier où la branche de départ est ouverte. Un conflit est détecté avant de toucher au projet ; si la fusion échoue malgré tout, elle est annulée et l'annulation vérifiée. Refusé tant qu'une session travaille dans la copie ou qu'un fichier n'est pas commité.
+- **« Supprimer »** : du travail non commité ou non intégré n'est supprimé qu'après confirmation de la perte exacte ; si le nombre de fichiers ou de commits change entre-temps, la question est reposée.
+- **Les fichiers ignorés par git** (`.env`, dépendances) ne sont pas dans la copie ; ceux qu'on y ajoute partent avec elle, sans question.
+- **« Mettre en file » n'est pas proposé** quand une copie est choisie : une tâche en file se lance dans le projet.
+
+## Signature Apple (16 décembre, pour la 0.3)
+
+- **Certificat « Developer ID Application »** au nom d'Elouan, valable jusqu'au 15 janvier 2028, clé privée dans le trousseau de son Mac. Créé sur le site d'Apple : Xcode le refusait, voyant le compte comme « Admin » et non « titulaire ».
+- **Mode renforcé (hardened runtime) sur toutes les fabrications signées**, Mirador Dev compris : ce qu'il refuse se voit avant une sortie. Une seule autorisation demandée, le micro (dictée), dans `apps/macos/Mirador.entitlements`.
+- **Notarisation** par `scripts/release/notarize.sh`, dans le workflow « Paquets » : l'app, puis l'image disque, avant la signature de mise à jour de Sparkle, qui porte sur le fichier final. Accès par une clé API App Store Connect (rôle Developer), jamais par le mot de passe du compte.
+- **Premier essai accepté** (16 décembre) : l'app signée, notarisée et agrafée est reconnue par macOS (« Notarized Developer ID »). Réponse d'Apple en 29 minutes ; le script attend jusqu'à 2 h par envoi.
+- **Secrets GitHub attendus** : `MACOS_CERTIFICATE_P12`, `MACOS_CERTIFICATE_PASSWORD`, `NOTARY_KEY`, `NOTARY_KEY_ID`, `NOTARY_ISSUER_ID`. Sans eux (un fork), l'app reste signée ad hoc, comme avant.

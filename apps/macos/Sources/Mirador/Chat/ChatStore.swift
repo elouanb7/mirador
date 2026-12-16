@@ -138,6 +138,8 @@ final class ChatStore {
     var composeErrors: [String: String] = [:]
     /// The model, the effort and Ultracode picked, until the message that takes them along.
     var choices: [String: ChatSessionChoice] = [:]
+    /// Where each new conversation works; none: in the project.
+    var folderChoices: [String: ChatFolderChoice] = [:]
 
     // MARK: Under way
 
@@ -150,6 +152,8 @@ final class ChatStore {
     var hostedBusy: Set<String> = []
     /// The sessions a launched request became: each is one request's, whichever tab waits.
     @ObservationIgnored var adoptedSessions: Set<String> = []
+    /// The copies requests were launched in (`~/…`): a session there is no other request's.
+    @ObservationIgnored var launchedCopies: Set<String> = []
 
     /// The composers' focus requests, numbered across the tabs: the field they share in a
     /// window sees each as a new one.

@@ -15,6 +15,7 @@ struct ChatLinksPanel: View {
     let onClose: () -> Void
 
     @Environment(\.chatStaticRendering) private var isStatic
+    @Environment(\.chatSpeaker) private var speaker
 
     static var width: CGFloat { ChatPanelSize.linksWidth }
 
@@ -102,7 +103,7 @@ struct ChatLinksPanel: View {
 
     private var emptyText: String {
         switch filter {
-        case .all: tr("Rien pour l’instant : les liens et les images que Claude montre s’affichent ici.")
+        case .all: tr("Rien pour l’instant : les liens et les images que \(speaker) montre s’affichent ici.")
         case .files: tr("Aucune image pour l’instant.")
         case .links: tr("Aucun lien pour l’instant.")
         }

@@ -68,6 +68,8 @@ pub struct DetectConfig {
     pub editors: Vec<(String, PathBuf)>,
     pub claude_home: PathBuf,
     pub claude_json: PathBuf,
+    /// Codex's folder, for its sessions (`codex`); empty: none.
+    pub codex_home: PathBuf,
     pub scan_roots: Vec<PathBuf>,
     /// Folders never proposed, nor anything inside them (temporary folders, Mirador's data).
     pub ignored: Vec<PathBuf>,
@@ -93,6 +95,7 @@ impl DetectConfig {
             editors: editors::default_editors(),
             claude_home: crate::paths::claude_home(),
             claude_json: crate::paths::claude_json(),
+            codex_home: crate::codex::home(),
             scan_roots,
             ignored,
             excluded: Vec::new(),
@@ -423,15 +426,31 @@ fn normalize(path: &Path, kind: SightingKind, ignored: &IgnoreList) -> Option<Pa
     (fits && !ignored.contains(&path)).then_some(path)
 }
 
-/// `<repo>/.claude/worktrees/<name>/…` belongs to `<repo>`.
+/// In the folder holding a repository's isolated copies (`isolation`): the repository's path.
+pub const COPIES_MARKER: &str = ".mirador-repository";
+
+/// `<repo>/.claude/worktrees/<name>/…` belongs to `<repo>`, and so does a folder beside a
+/// [`COPIES_MARKER`] naming it, even once that copy is removed.
 pub fn repository_of_worktree(path: &Path) -> PathBuf {
     let components: Vec<Component> = path.components().collect();
-    for i in 0..components.len().saturating_sub(1) {
-        if components[i].as_os_str() == ".claude" && components[i + 1].as_os_str() == "worktrees" {
-            return components[..i].iter().collect();
-        }
-    }
-    path.to_path_buf()
+    let end = (0..components.len().saturating_sub(1))
+        .find(|&i| {
+            components[i].as_os_str() == ".claude" && components[i + 1].as_os_str() == "worktrees"
+        })
+        .unwrap_or(components.len());
+    let path: PathBuf = components[..end].iter().collect();
+    repository_of_isolated_copy(&path).unwrap_or(path)
+}
+
+/// `<copies>/<name>/src` is `<repo>/src`, `<repo>` written in `<copies>/.mirador-repository`.
+fn repository_of_isolated_copy(path: &Path) -> Option<PathBuf> {
+    path.ancestors().skip(1).find_map(|copies| {
+        let text = std::fs::read_to_string(copies.join(COPIES_MARKER)).ok()?;
+        let mut inside = path.strip_prefix(copies).ok()?.components();
+        inside.next()?;
+        let repository = Path::new(text.lines().next()?);
+        Some(inside.fold(repository.to_path_buf(), |to, part| to.join(part)))
+    })
 }
 
 /// A path inside a git worktree (`git worktree add`), mapped to the same place in the main
@@ -514,6 +533,7 @@ mod tests {
             editors: vec![("cursor".into(), root.join("cursor"))],
             claude_home: home.join(".claude"),
             claude_json: home.join(".claude.json"),
+            codex_home: PathBuf::new(),
             scan_roots: vec![],
             ignored: vec![root.join("ignored")],
             excluded: vec![],
