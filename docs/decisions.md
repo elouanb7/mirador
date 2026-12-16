@@ -782,6 +782,7 @@ Mirador est une surcouche à Claude Code : son chat doit offrir les mêmes geste
 - **« Intégrer »** est un `git merge` dans le dossier où la branche de départ est ouverte. Un conflit est détecté avant de toucher au projet ; si la fusion échoue malgré tout, elle est annulée et l'annulation vérifiée. Refusé tant qu'une session travaille dans la copie ou qu'un fichier n'est pas commité.
 - **« Supprimer »** : du travail non commité ou non intégré n'est supprimé qu'après confirmation de la perte exacte ; si le nombre de fichiers ou de commits change entre-temps, la question est reposée.
 - **Les fichiers ignorés par git** (`.env`, dépendances) ne sont pas dans la copie ; ceux qu'on y ajoute partent avec elle, sans question.
+- **Pas sous Windows pour l'instant** : git y refuse les chemins `\\?\C:\…` que donne `canonicalize`, et l'écran n'y existe pas encore. Les tests concernés ne tournent que sur Mac et Linux ; à reprendre avec cet écran.
 - **« Mettre en file » n'est pas proposé** quand une copie est choisie : une tâche en file se lance dans le projet.
 
 ## Signature Apple (16 décembre, pour la 0.3)

@@ -1272,5 +1272,7 @@ fn listed(copy: IsolatedCopy, sessions: &[Session]) -> ListedCopy {
     }
 }
 
-#[cfg(test)]
+// Not on Windows, which has no screen for the copies yet: git refuses the `\\?\C:\…` paths that
+// `canonicalize` gives there, to settle with that screen.
+#[cfg(all(test, not(windows)))]
 mod tests;

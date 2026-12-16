@@ -370,6 +370,7 @@ mod tests {
     }
 
     /// Runs `git` in `folder` with an identity of its own, away from the user's configuration.
+    #[cfg(not(windows))]
     fn run(folder: &Path, args: &[&str]) {
         let status = Command::new("git")
             .args(["-c", "user.name=Test", "-c", "user.email=test@example.com"])
@@ -381,10 +382,7 @@ mod tests {
             ])
             .args(args)
             .current_dir(folder)
-            .env(
-                "GIT_CONFIG_GLOBAL",
-                if cfg!(windows) { "NUL" } else { "/dev/null" },
-            )
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -393,6 +391,8 @@ mod tests {
         assert!(status.success(), "git {args:?}");
     }
 
+    // Not on Windows: git refuses the paths `canonicalize` gives there (see `isolation`).
+    #[cfg(not(windows))]
     #[test]
     fn reads_a_repository_its_worktree_and_its_branches() {
         let dir = tempfile::tempdir().unwrap();

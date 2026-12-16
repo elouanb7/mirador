@@ -1,5 +1,7 @@
 //! « Copies isolées » through the server: a task's copy from its creation to its removal, with
 //! a session at work in it. Alone in its file: it sets where the copies go.
+// Not on Windows: see the tests of `core/src/isolation.rs`.
+#![cfg(not(windows))]
 
 use mirador_core::detect::{Candidate, DetectConfig};
 use mirador_core::model::SessionState;
