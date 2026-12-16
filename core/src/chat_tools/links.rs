@@ -214,6 +214,18 @@ impl LinkReader {
         })
     }
 
+    /// Where the thread shows the transcript's line `uuid` (a bookmarked answer); `None` when
+    /// the conversation no longer holds it.
+    pub fn place(
+        &mut self,
+        path: &Path,
+        cwd: Option<&Path>,
+        uuid: &str,
+    ) -> io::Result<Option<search::SearchHit>> {
+        let file = self.decoded(path, cwd)?;
+        Ok(search::place(&file.texts, uuid, file.messages))
+    }
+
     /// The transcript decoded up to its end: whole the first time, then only what Claude Code
     /// appended.
     fn decoded(&mut self, path: &Path, cwd: Option<&Path>) -> io::Result<&CachedFile> {

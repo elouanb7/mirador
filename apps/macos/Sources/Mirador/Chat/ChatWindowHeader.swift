@@ -2,8 +2,8 @@ import MiradorCore
 import SwiftUI
 
 /// The header of the detached conversation, which is also its window's title bar: the title
-/// (a click lists the conversations), its project and state, the context, « … », the pin and
-/// « Réintégrer ». Dragged, it moves the window.
+/// (a click lists the conversations), its project and state, its tokens, « + », « … », the pin
+/// and « Réintégrer ». Dragged, it moves the window.
 struct ChatWindowHeader: View {
     let title: String
     let subtitle: String
@@ -14,8 +14,8 @@ struct ChatWindowHeader: View {
     let leading: CGFloat
     /// The conversations, under the title; nil when they show beside the thread.
     let list: AnyView?
-    /// What the wide chat has as buttons.
-    let menu: AnyView
+    /// What the wide chat has as buttons; nil when there is nothing to offer.
+    let menu: AnyView?
     let actions: ChatActions
 
     static let height: CGFloat = 48
@@ -28,8 +28,10 @@ struct ChatWindowHeader: View {
                 .layoutPriority(1)
             Spacer(minLength: Theme.Space.s1)
             HStack(spacing: 2) {
-                if let tokens, tokens.contextShort != nil { ChatContextButton(tokens: tokens) }
-                more
+                if let tokens, !tokens.totalShort.isEmpty { ChatWindowTokensButton(tokens: tokens) }
+                ChatIconButton(
+                    label: tr("Nouvelle conversation dans un onglet (⌘T)"), systemImage: "plus", action: actions.tabs.new)
+                if let menu { more(menu) }
                 ChatIconButton(
                     label: style.isPinnedOnTop ? tr("Ne plus garder au premier plan") : tr("Toujours au premier plan"),
                     systemImage: style.isPinnedOnTop ? "pin.fill" : "pin", isOn: style.isPinnedOnTop,
@@ -89,12 +91,12 @@ struct ChatWindowHeader: View {
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(list == nil ? .isHeader : .isButton)
         .accessibilityAction { if list != nil { actions.showList(true) } }
-        .popover(isPresented: Binding(get: { list != nil && style.isListShown }, set: actions.showList), arrowEdge: .bottom) {
+        .popover(isPresented: Binding(get: { list != nil && style.isListShown }, set: { actions.showList($0) }), arrowEdge: .bottom) {
             list
         }
     }
 
-    private var more: some View {
+    private func more(_ menu: AnyView) -> some View {
         Menu {
             menu
         } label: {
@@ -113,8 +115,9 @@ struct ChatWindowHeader: View {
     }
 }
 
-/// « 84 k », the conversation's context: a click details its tokens and what they would cost.
-private struct ChatContextButton: View {
+/// « 1,2 M », the conversation's tokens: under the pointer its context too, a click details them
+/// and what they would cost.
+private struct ChatWindowTokensButton: View {
     let tokens: SessionTokensView
 
     @State private var isShowingCost = false
@@ -126,7 +129,7 @@ private struct ChatContextButton: View {
                 Image(systemName: "gauge.with.dots.needle.33percent")
                     .font(.system(size: 11))
                     .accessibilityHidden(true)
-                Text(tokens.contextShort ?? "")
+                Text(tokens.totalShort)
                     .font(.system(size: 11))
                     .monospacedDigit()
             }
@@ -144,9 +147,8 @@ private struct ChatContextButton: View {
         .popover(isPresented: $isShowingCost, arrowEdge: .bottom) { TokenCostDetail(tokens: tokens) }
     }
 
-    /// « Contexte 84 k · 1,2 M tokens ».
+    /// « 1,2 M tokens · contexte 84 k ».
     private var help: String {
-        let context = tokens.contextLabel.map { $0.prefix(1).uppercased() + $0.dropFirst() }
-        return [context, tokens.totalLabel].compactMap { $0 }.joined(separator: " · ")
+        [tokens.totalLabel, tokens.contextLabel].compactMap { $0 }.joined(separator: " · ")
     }
 }

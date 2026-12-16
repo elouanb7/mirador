@@ -31,6 +31,7 @@ enum MiradorMain {
         let delegate = AppDelegate()
         app.delegate = delegate
         app.setActivationPolicy(.accessory)
+        if DevBuild.isRunning, !DevBuild.takeOver() { exit(0) }
         app.run()
     }
 }

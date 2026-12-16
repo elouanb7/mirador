@@ -96,9 +96,35 @@ final class AppUpdater: NSObject {
 
     private static let log = Logger(subsystem: "app.mirador.Mirador", category: "updates")
 
+    /// Mirador Dev: the date of the build offered, newer than the one running.
+    @ObservationIgnored private var offeredBuild: Date?
+    @ObservationIgnored private var buildTimer: Timer?
+
+    /// Mirador Dev has no feed: a build that replaced this one on disk is its « new version »,
+    /// offered where an update is.
+    private func watchBuild() {
+        guard buildTimer == nil else { return }
+        buildTimer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.lookForBuild() }
+        }
+    }
+
+    private func lookForBuild() {
+        // No binary for a moment: `dev.sh` is replacing the app.
+        guard let launched = DevBuild.launchedBuild, let build = DevBuild.buildDate(), build > launched,
+              build != offeredBuild else { return }
+        offeredBuild = build
+        phase = .ready(DevBuild.name(of: build))
+        installNow = { DevBuild.relaunch() }
+    }
+
     /// Starts Sparkle once, then follows the setting. Only a bundle built by `bundle.sh` carries
     /// the feed: `swift run` and the previews leave Sparkle off.
     func apply(automatic: Bool) {
+        if DevBuild.isRunning {
+            watchBuild()
+            return
+        }
         if updater == nil {
             guard Bundle.main.object(forInfoDictionaryKey: "SUFeedURL") != nil else { return }
             let updater = SPUUpdater(hostBundle: .main, applicationBundle: .main, userDriver: self, delegate: self)
@@ -126,6 +152,7 @@ final class AppUpdater: NSObject {
 
     /// What the menus' item says: install what is ready or found, or look.
     var actionTitle: String {
+        if DevBuild.isRunning, ready != nil { return tr("Relancer sur la nouvelle version de dev") }
         if let version = ready ?? available { return tr("Installer la version \(version) et relancer") }
         return tr("Rechercher une mise à jour…")
     }
@@ -151,6 +178,11 @@ final class AppUpdater: NSObject {
     /// Looks for a new version now; the answer shows in Réglages, without a window. Without
     /// Sparkle (`swift run`), the releases page.
     func check() {
+        if DevBuild.isRunning {
+            lookForBuild()
+            if ready == nil { phase = .upToDate }
+            return
+        }
         guard let updater else {
             NSWorkspace.shared.open(Self.releasesPage)
             return

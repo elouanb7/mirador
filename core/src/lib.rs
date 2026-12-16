@@ -33,8 +33,9 @@
 //! - [`dictation`] turns a recording into the composer's text with a cloud engine (ElevenLabs
 //!   Scribe, Wispr Flow; Apple's runs in the Mac app), then has Claude Haiku review it.
 //! - [`session_names`] reads the names Claude Code gives a session and renames it as Claude
-//!   Code does; [`pins`] keeps the sessions pinned in Mirador; [`bookmarks`] tells which
-//!   sessions hold an answer bookmarked in Claude Code.
+//!   Code does; [`pins`] keeps the sessions pinned in Mirador; [`bookmarks`] the answers
+//!   bookmarked in Mirador, beside Claude Code's; [`conversation_search`] finds a conversation
+//!   by its title or its messages.
 //! - [`recap`] (« Activité ») keeps a history of the work, day by day, and of the plan's quotas,
 //!   past Claude Code's cleanup of its transcripts, and lays out a week or a month of it.
 
@@ -52,6 +53,7 @@ pub mod claude_rules;
 pub mod claude_settings;
 pub mod client;
 pub mod conversation;
+pub mod conversation_search;
 pub mod currency;
 pub mod detect;
 pub mod dictation;

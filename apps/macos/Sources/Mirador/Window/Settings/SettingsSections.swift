@@ -163,7 +163,7 @@ struct GeneralTab: View {
             SettingsPanel {
                 SettingsRow {
                     SettingText(
-                        title: tr("Mirador \(updater.version)"), subtitle: updateSubtitle,
+                        title: DevBuild.isRunning ? "Mirador Dev \(updater.version)" : tr("Mirador \(updater.version)"), subtitle: updateSubtitle,
                         error: updater.phase == .failed ? tr("La mise à jour a échoué. Réessayer dans un moment.") : nil)
                         .help(updater.failure ?? "")
                     UpdateButton(updater: updater)
@@ -181,7 +181,12 @@ struct GeneralTab: View {
     }
 
     private var updateSubtitle: String? {
-        switch updater.phase {
+        // Mirador Dev: the build running, then the one that replaced it on disk.
+        if DevBuild.isRunning {
+            if let build = updater.ready { return tr("Une version plus récente est construite : \(build)") }
+            return AppBuild.label
+        }
+        return switch updater.phase {
         case .idle, .failed:
             SettingsIndex.updateCheck.subtitle
         case .checking:

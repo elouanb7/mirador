@@ -243,10 +243,12 @@ struct WindowToast: Equatable, Identifiable {
 }
 
 /// What the window remembers while it is open: the page, the command bar, the toast.
-/// Owned by `MainWindowController`, so it survives closing and reopening the window.
+/// Owned by `MainWindowController`, so it survives closing and reopening the window. Each tab of
+/// the detached conversations (ChatWindows) has one too, for its request and its toasts.
 @MainActor
 @Observable
-final class WindowState {
+final class WindowState: Identifiable {
+    nonisolated let id = UUID()
     var destination: WindowDestination? = .overview
     /// The section of « Vue d’ensemble » to scroll to, set by the sidebar; forgotten once scrolled to.
     var overviewJump: OverviewJump?
@@ -275,7 +277,11 @@ final class WindowState {
     var isLaunching = false
 
     /// The ⌘K chat (Chat/): `commandText` is its new conversation's draft.
-    let chat = ChatState()
+    let chat: ChatState
+
+    init(chat: ChatState = ChatState()) {
+        self.chat = chat
+    }
 
     @ObservationIgnored private var toastTask: Task<Void, Never>?
 
@@ -292,12 +298,7 @@ final class WindowState {
         picksNoWorkspace ? nil : pickedWorkspace ?? suggestion?.chosen
     }
 
-    /// The window a toast shows in: the detached conversation has its own.
-    enum ToastPlace { case main, chat, both }
-    private(set) var toastPlace = ToastPlace.main
-
-    func show(_ toast: WindowToast, for seconds: Double = 4, in place: ToastPlace = .main) {
-        toastPlace = place
+    func show(_ toast: WindowToast, for seconds: Double = 4) {
         self.toast = toast
         toastTask?.cancel()
         toastTask = Task { [weak self] in
@@ -334,5 +335,38 @@ final class WindowState {
     func startSession(in workspaceId: Int64) {
         pickedWorkspace = workspaceId
         chat.open(.new)
+    }
+
+    /// Nothing written, joined nor asked yet: a new conversation can take its place.
+    var isBlank: Bool {
+        chat.selection == .new && trimmedCommand.isEmpty && !isLaunching && !chat.dictation.holdsField
+            && chat.store.attachments[chat.newDraftKey]?.isEmpty != false
+    }
+
+    /// « Détacher », « Réintégrer »: what `other` shows comes here, its request being written
+    /// with it (after the one already here, if any).
+    func take(from other: WindowState) {
+        let store = chat.store
+        if !other.trimmedCommand.isEmpty || store.attachments[other.chat.newDraftKey]?.isEmpty == false {
+            commandText = trimmedCommand.isEmpty ? other.commandText : commandText + "\n\n" + other.commandText
+            suggestion = other.suggestion
+            if other.picksNoWorkspace { picksNoWorkspace = true } else { pickedWorkspace = other.pickedWorkspace }
+            chat.attach(store.attachments[other.chat.newDraftKey] ?? [], to: chat.newDraftKey)
+            store.choices[chat.newDraftKey] = store.choices[other.chat.newDraftKey]
+            other.forgetRequest()
+        }
+        chat.select(other.chat.selection, conversation: other.chat.selectedConversation)
+        if other.chat.selection == .launched {
+            chat.launched = other.chat.launched
+            other.chat.select(.new)
+        }
+    }
+
+    /// The new conversation's request and all that goes with it.
+    func forgetRequest() {
+        resetCommand()
+        chat.store.attachments[chat.newDraftKey] = nil
+        chat.store.composeErrors[chat.newDraftKey] = nil
+        chat.store.choices[chat.newDraftKey] = nil
     }
 }

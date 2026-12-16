@@ -9,7 +9,7 @@ use crate::model::{SessionState, Snapshot};
 use crate::present;
 use crate::transcript::scan::preview_line;
 use crate::transcript::{
-    Entry, Hunk, IMAGE_ONLY_PROMPT, Line, ToolCall, ToolOutput, lines_backward,
+    Entry, Hunk, IMAGE_ONLY_PROMPT, Line, SessionSetting, ToolCall, ToolOutput, lines_backward,
 };
 use crate::util::{first_line, truncate};
 use serde_json::Value;
@@ -69,7 +69,7 @@ pub struct Conversation {
     pub callsign: String,
     /// Pinned in Mirador (`pins`): listed first, under « Épinglées ».
     pub pinned: bool,
-    /// Claude Code holds a bookmarked answer of it (`bookmarks`).
+    /// An answer of it is bookmarked, in Mirador or in Claude Code (`bookmarks`).
     pub bookmarked: bool,
 }
 
@@ -645,6 +645,8 @@ struct CachedFile {
     /// The model and the effort of the latest line that tells.
     model: Option<String>,
     effort: Option<String>,
+    /// Ultracode, as `/effort ultracode` last answered.
+    ultracode: Option<bool>,
     /// The tools' results read so far, by call id: a result comes in a later line than its call.
     outputs: HashMap<String, ToolOutput>,
 }
@@ -698,6 +700,7 @@ impl MessageReader {
                     messages: Vec::new(),
                     model: None,
                     effort: None,
+                    ultracode: None,
                     outputs: HashMap::new(),
                 }
             });
@@ -730,7 +733,18 @@ impl MessageReader {
         Ok(messages)
     }
 
-    /// The model and the effort of the transcript's latest lines, as far as `read` went.
+    /// Ultracode was turned on in the conversation, as far as `read` went and the transcript
+    /// tells (the extension's own switch leaves no trace there).
+    pub fn ultracode_of(&self, path: &Path) -> bool {
+        self.files
+            .iter()
+            .find(|f| f.path == path)
+            .and_then(|f| f.ultracode)
+            .unwrap_or(false)
+    }
+
+    /// The model and the effort of the transcript's latest lines, as far as `read` went: the
+    /// latest answer's, or what `/model` and `/effort` set since.
     pub fn model_of(&self, path: &Path) -> (Option<String>, Option<String>) {
         self.files
             .iter()
@@ -767,6 +781,12 @@ impl CachedFile {
                 if let Some(effort) = parsed.main_effort() {
                     self.effort = Some(effort.to_string());
                 }
+                match parsed.session_setting() {
+                    Some(SessionSetting::Model(name)) => self.model = Some(name),
+                    Some(SessionSetting::Effort(level)) => self.effort = Some(level),
+                    Some(SessionSetting::Ultracode(on)) => self.ultracode = Some(on),
+                    None => {}
+                }
                 for output in parsed.tool_outputs() {
                     self.outputs.insert(output.tool_use_id.clone(), output);
                 }
@@ -797,7 +817,7 @@ impl CachedFile {
         let mut older: Vec<(u64, ChatMessage)> = Vec::new();
         let mut needed = limit - self.messages.len();
         // Older than what is known: only where nothing newer told.
-        let (mut model, mut effort) = (None, None);
+        let (mut model, mut effort, mut ultracode) = (None, None, None);
         let mut outputs: Vec<ToolOutput> = Vec::new();
         self.start = lines_backward(file, self.start, READ_BUDGET, |offset, bytes| {
             if let Some(line) = Line::parse(bytes) {
@@ -807,6 +827,12 @@ impl CachedFile {
                 }
                 if effort.is_none() {
                     effort = line.main_effort().map(str::to_string);
+                }
+                match line.session_setting() {
+                    Some(SessionSetting::Model(name)) => model = model.take().or(Some(name)),
+                    Some(SessionSetting::Effort(level)) => effort = effort.take().or(Some(level)),
+                    Some(SessionSetting::Ultracode(on)) => ultracode = ultracode.or(Some(on)),
+                    None => {}
                 }
                 let messages = with_images(messages_of(&line, offset, cwd), &line, cwd, images_dir);
                 needed = needed.saturating_sub(messages.len());
@@ -825,6 +851,7 @@ impl CachedFile {
         }
         self.model = self.model.take().or(model);
         self.effort = self.effort.take().or(effort);
+        self.ultracode = self.ultracode.or(ultracode);
     }
 }
 
@@ -1274,6 +1301,52 @@ mod tests {
             reader.model_of(file.path()),
             (Some("claude-fable-5-2".into()), Some("max".into()))
         );
+    }
+
+    #[test]
+    fn a_command_changes_the_model_and_the_effort() {
+        let said = |text: &str| {
+            json!({
+                "type": "system", "subtype": "local_command", "isMeta": false,
+                "content": format!("<local-command-stdout>{text}</local-command-stdout>"),
+                "timestamp": "2026-12-01T10:00:01.000Z", "uuid": text,
+            })
+            .to_string()
+        };
+        let mut file = transcript(&[
+            json!({
+                "type": "assistant", "effort": "xhigh", "uuid": "a1",
+                "timestamp": "2026-12-01T10:00:00.000Z",
+                "message": {"model": "claude-opus-5-5", "content": [{"type": "text", "text": "ok"}]}
+            })
+            .to_string(),
+            said("Set model to `Fable 5.2` for this session only"),
+            said("Set effort level to high (this session only): Comprehensive implementation"),
+            said("Ultracode on (this session only): dynamic workflows on every task."),
+        ]);
+        let mut reader = MessageReader::default();
+        reader.read(file.path(), None, 50).unwrap();
+        assert_eq!(
+            reader.model_of(file.path()),
+            (Some("Fable 5.2".into()), Some("high".into()))
+        );
+        assert!(reader.ultracode_of(file.path()));
+        for line in [
+            said("Set model to `Opus 5.5 (default)` for this session only"),
+            said(
+                "Set model to \u{1b}[1mSonnet 5.5\u{1b}[22m and saved as your default for new sessions",
+            ),
+            said("Ultracode off. Effort stays high."),
+        ] {
+            writeln!(file, "{line}").unwrap();
+        }
+        file.flush().unwrap();
+        reader.read(file.path(), None, 50).unwrap();
+        assert_eq!(
+            reader.model_of(file.path()).0.as_deref(),
+            Some("Sonnet 5.5")
+        );
+        assert!(!reader.ultracode_of(file.path()));
     }
 
     #[test]

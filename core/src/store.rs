@@ -198,6 +198,18 @@ DELETE FROM usage_files;
 "#,
     // 15: the Linear workspace (its id) a workspace is linked to: several can be read at once.
     "ALTER TABLE linear_routes ADD COLUMN organization TEXT;",
+    // 16: the answers bookmarked in Mirador (`bookmarks`), by the transcript's line, with their
+    // start: the list reads without the transcript.
+    r#"
+CREATE TABLE message_bookmarks (
+    session_id TEXT NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE,
+    uuid TEXT NOT NULL,
+    added_at INTEGER NOT NULL,
+    written_at INTEGER,
+    excerpt TEXT NOT NULL,
+    PRIMARY KEY (session_id, uuid)
+);
+"#,
 ];
 
 pub struct Store {
@@ -725,6 +737,56 @@ impl Store {
         let mut statement = self.conn.prepare("SELECT session_id FROM session_pins")?;
         let rows = statement.query_map([], |row| row.get(0))?;
         Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
+    // Bookmarks (`bookmarks`)
+
+    /// Bookmarks an answer in Mirador; one already there stays as it is.
+    pub fn add_bookmark(
+        &self,
+        session_id: &str,
+        bookmark: &crate::bookmarks::Bookmark,
+        excerpt: &str,
+    ) -> Result<bool> {
+        let changed = self.conn.execute(
+            "INSERT OR IGNORE INTO message_bookmarks (session_id, uuid, added_at, written_at, excerpt)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![
+                session_id,
+                bookmark.uuid,
+                bookmark.added_at,
+                bookmark.written_at,
+                excerpt
+            ],
+        )?;
+        Ok(changed > 0)
+    }
+
+    pub fn remove_bookmark(&self, session_id: &str, uuid: &str) -> Result<bool> {
+        let changed = self.conn.execute(
+            "DELETE FROM message_bookmarks WHERE session_id = ?1 AND uuid = ?2",
+            [session_id, uuid],
+        )?;
+        Ok(changed > 0)
+    }
+
+    /// The bookmarks set in Mirador: each one's session and the start of its answer.
+    pub fn bookmarks(&self) -> Result<Vec<(String, crate::bookmarks::Bookmark, String)>> {
+        let mut statement = self.conn.prepare(
+            "SELECT session_id, uuid, added_at, written_at, excerpt FROM message_bookmarks",
+        )?;
+        let rows = statement.query_map([], |row| {
+            Ok((
+                row.get(0)?,
+                crate::bookmarks::Bookmark {
+                    uuid: row.get(1)?,
+                    added_at: row.get(2)?,
+                    written_at: row.get(3)?,
+                },
+                row.get(4)?,
+            ))
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
     // « En cours » sections (`task_owners`)
@@ -1942,6 +2004,40 @@ mod tests {
         assert_eq!(recent.len(), 1);
         assert!(recent[0].in_editor && recent[0].tool_name.is_some());
         assert!(store.session_requests_since("s2", 15).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_bookmark_is_set_once_and_taken_off() {
+        use crate::bookmarks::Bookmark;
+        let store = Store::open_in_memory().unwrap();
+        store
+            .conn
+            .execute_batch("PRAGMA foreign_keys = OFF;")
+            .unwrap();
+        let answer = Bookmark {
+            uuid: "a1".into(),
+            added_at: 5,
+            written_at: Some(3),
+        };
+        assert!(store.add_bookmark("s1", &answer, "Le début").unwrap());
+        assert!(!store.add_bookmark("s1", &answer, "autre").unwrap());
+        // The whole conversation beside one of its answers.
+        let whole = Bookmark::of_conversation(8);
+        assert!(whole.is_of_conversation() && !answer.is_of_conversation());
+        assert!(store.add_bookmark("s1", &whole, "").unwrap());
+        assert!(!store.add_bookmark("s1", &whole, "").unwrap());
+        let mut kept = store.bookmarks().unwrap();
+        kept.sort_by_key(|(_, b, _)| b.added_at);
+        assert_eq!(
+            kept,
+            [
+                ("s1".to_string(), answer, "Le début".to_string()),
+                ("s1".to_string(), whole, String::new()),
+            ]
+        );
+        assert!(store.remove_bookmark("s1", "").unwrap());
+        assert!(!store.remove_bookmark("s1", "").unwrap());
+        assert_eq!(store.bookmarks().unwrap().len(), 1);
     }
 
     #[test]

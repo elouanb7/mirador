@@ -67,8 +67,8 @@ struct SessionNamingMenu: View {
     }
 }
 
-/// The small marks after a session's title: its pin, and a bookmark when Claude Code holds a
-/// bookmarked answer of it. Always grey: the signal color is for what waits.
+/// The small marks after a session's title: its pin, and a bookmark when it or an answer of it
+/// is bookmarked. Always grey: the signal color is for what waits.
 struct SessionMarks: View {
     let pinned: Bool
     let bookmarked: Bool
@@ -83,7 +83,7 @@ struct SessionMarks: View {
                 }
                 if bookmarked {
                     Image(systemName: "bookmark.fill")
-                        .help(tr("Des réponses sont marquées dans Claude Code"))
+                        .help(tr("Dans les signets"))
                 }
             }
             .font(.system(size: size))
@@ -95,7 +95,7 @@ struct SessionMarks: View {
     }
 
     private var label: String {
-        [pinned ? tr("Épinglée") : nil, bookmarked ? tr("Réponses marquées dans Claude Code") : nil]
+        [pinned ? tr("Épinglée") : nil, bookmarked ? tr("Dans les signets") : nil]
             .compactMap { $0 }
             .joined(separator: ", ")
     }

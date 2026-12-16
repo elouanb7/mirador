@@ -2,20 +2,6 @@ import AppKit
 import MiradorCore
 import SwiftUI
 
-/// What the chat asks of the app to live in a window of its own.
-@MainActor
-protocol ChatWindowPresenter: AnyObject {
-    /// The detached conversation in front, with the keyboard.
-    func showChatWindow()
-    func hideChatWindow()
-    /// « Toujours au premier plan » changed.
-    func applyChatWindowPin()
-    /// The main window in front (« Réintégrer », the pages of Réglages the chat points at).
-    func showMainWindow()
-    /// Whether the detached window has the keyboard.
-    var isChatWindowKey: Bool { get }
-}
-
 /// The sizes of the detached conversation.
 enum ChatWindowSize {
     static let initial = NSSize(width: 420, height: 640)
@@ -31,68 +17,62 @@ enum ChatWindowSize {
     static let buttonsHeight: CGFloat = 36
 }
 
-/// The conversation detached from the main window: a small window that stays over the editor
-/// while the user works there (« Toujours au premier plan », on by default), on every desktop
-/// and over full-screen apps. Clicking or writing in it leaves the editor the active app. It
-/// shows the same chat as the main window, whose state it shares: never two at once.
+/// A window of detached conversations: small, over the editor while the user works there
+/// (« Toujours au premier plan », on by default), on every desktop and over full-screen apps.
+/// Clicking or writing in it leaves the editor the active app. `ChatWindows` decides what it
+/// shows.
 @MainActor
 final class ChatWindowController: NSObject, NSWindowDelegate {
-    private let chat: ChatState
-    private let makeContent: () -> NSViewController
-    /// The window was closed (⌘W, its red button), or the chat went back to the main window.
-    private let onHide: () -> Void
-    /// Its place and size come back the next time; not in the checks.
-    private let remembersFrame: Bool
+    let model: ChatWindowModel
+    private weak var windows: ChatWindows?
     private(set) var window: NSWindow?
-    private var isClosing = false
 
-    private static let autosaveName = "MiradorChatWindow"
-
-    init(
-        chat: ChatState, remembersFrame: Bool = true, onHide: @escaping () -> Void = {},
-        content: @escaping () -> NSViewController
-    ) {
-        self.chat = chat
-        self.remembersFrame = remembersFrame
-        self.onHide = onHide
-        makeContent = content
+    init(model: ChatWindowModel, windows: ChatWindows, content: NSViewController) {
+        self.model = model
+        self.windows = windows
         super.init()
+        window = makeWindow(content)
+        applyPin()
     }
 
     var isVisible: Bool { window?.isVisible ?? false }
     var isKey: Bool { window?.isKeyWindow ?? false }
 
-    func show() {
-        let window = self.window ?? makeWindow()
-        self.window = window
-        applyPin()
+    /// `takesKeyboard`: false for the windows that come back at launch.
+    func show(takesKeyboard: Bool = true) {
+        guard let window else { return }
         if window.isMiniaturized { window.deminiaturize(nil) }
-        window.makeKeyAndOrderFront(nil)
+        if takesKeyboard { window.makeKeyAndOrderFront(nil) }
         // Over the active app's windows, Mirador being in the background.
         window.orderFrontRegardless()
     }
 
-    func hide() {
-        guard isVisible, !isClosing else { return }
-        window?.orderOut(nil)
-        chat.isWindowKey = false
-        onHide()
+    func setPinned(_ isPinned: Bool) {
+        if model.isPinnedOnTop != isPinned { model.setPinned(isPinned) }
+        applyPin()
     }
 
-    func applyPin() {
-        guard let window else { return }
-        window.level = chat.isPinnedOnTop ? .floating : .normal
+    private func applyPin() {
+        window?.level = model.isPinnedOnTop ? .floating : .normal
         // Kept in sight wherever the user goes; unpinned, it stays on its desktop as any window.
-        window.collectionBehavior = chat.isPinnedOnTop
+        window?.collectionBehavior = model.isPinnedOnTop
             ? [.canJoinAllSpaces, .fullScreenAuxiliary] : [.managed, .fullScreenAuxiliary]
     }
 
-    private func makeWindow() -> NSWindow {
+    /// Off the screen, not to come back.
+    func closeForGood() {
+        window?.delegate = nil
+        window?.orderOut(nil)
+        window?.contentViewController = nil
+        window = nil
+    }
+
+    private func makeWindow(_ content: NSViewController) -> NSWindow {
         let window = ChatPanelWindow(
             contentRect: NSRect(origin: .zero, size: ChatWindowSize.initial),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView, .nonactivatingPanel],
             backing: .buffered, defer: false)
-        window.contentViewController = makeContent()
+        window.contentViewController = content
         window.setContentSize(ChatWindowSize.initial)
         window.contentMinSize = ChatWindowSize.minimum
         window.title = tr("Conversation avec Claude")
@@ -105,72 +85,129 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
         window.allowsToolTipsWhenApplicationIsInactive = true
         window.tabbingMode = .disallowed
         window.delegate = self
-        if remembersFrame {
-            if !window.setFrameUsingName(Self.autosaveName) { Self.placeAtRight(window) }
-            window.setFrameAutosaveName(Self.autosaveName)
-        }
+        window.isPlacedFreely = windows?.hasOwnScreens ?? false
         return window
     }
 
-    /// The first time: at the right of the screen in use, where it hides the code the least.
-    private static func placeAtRight(_ window: NSWindow) {
-        guard let screen = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame else { return }
-        window.setFrameOrigin(NSPoint(
-            x: screen.maxX - window.frame.width - 24, y: screen.midY - window.frame.height / 2))
+    // MARK: Place
+
+    /// Where the last one was; the first time, at the right of the screen in use, where it hides
+    /// the code the least. A place no screen shows any more is not used.
+    func place(frame: NSRect?) {
+        guard let window else { return }
+        let screens = windows?.screens() ?? []
+        if let frame, frame.width >= ChatWindowSize.minimum.width, Self.isReachable(frame, on: screens) {
+            window.setFrame(frame, display: false)
+        } else if !window.setFrameUsingName(Self.oldAutosaveName) {
+            guard let screen = screens.first else { return }
+            window.setFrameOrigin(NSPoint(
+                x: screen.maxX - window.frame.width - 24, y: screen.midY - window.frame.height / 2))
+        }
+    }
+
+    /// Where 0.2.2 kept the place of its only window.
+    private static let oldAutosaveName = "MiradorChatWindow"
+
+    /// The size of `other`, its title under the pointer (a tab dropped at `point`), or a step
+    /// down to the right of it.
+    func place(beside other: NSWindow, at point: NSPoint?) {
+        guard let window else { return }
+        var frame = other.frame
+        if let point {
+            frame.origin = NSPoint(x: point.x - 120, y: point.y - frame.height + 20)
+        } else {
+            frame.origin = NSPoint(x: frame.minX + 28, y: frame.minY - 28)
+        }
+        let aimed = point ?? NSPoint(x: other.frame.midX, y: other.frame.midY)
+        if let visible = windows?.screens().min(by: { $0.distance(to: aimed) < $1.distance(to: aimed) }) {
+            frame.size.height = min(frame.height, visible.height)
+            frame.size.width = min(frame.width, visible.width)
+            frame.origin.x = min(max(frame.minX, visible.minX), visible.maxX - frame.width)
+            frame.origin.y = min(max(frame.minY, visible.minY), visible.maxY - frame.height)
+        }
+        window.setFrame(frame, display: false)
+    }
+
+    /// Enough of its title bar on a screen to take it.
+    private static func isReachable(_ frame: NSRect, on screens: [NSRect]) -> Bool {
+        let bar = NSRect(x: frame.minX, y: frame.maxY - 40, width: frame.width, height: 40)
+        return screens.contains { screen in
+            let shown = screen.intersection(bar)
+            return shown.width >= 80 && shown.height >= 20
+        }
     }
 
     // MARK: NSWindowDelegate
 
-    /// ⌘W or the red button: the chat closes, its drafts kept; ⌘K opens it again in this window.
-    func windowWillClose(_ notification: Notification) {
-        chat.isWindowKey = false
-        isClosing = true
-        chat.close()
-        isClosing = false
-        // Once it is off the screen.
-        DispatchQueue.main.async { [onHide] in onHide() }
-    }
+    /// ⌘W or the red button: its conversations close, their drafts kept.
+    func windowWillClose(_ notification: Notification) { windows?.windowClosed(self) }
+    func windowDidBecomeKey(_ notification: Notification) { windows?.windowBecameKey(self, true) }
+    func windowDidResignKey(_ notification: Notification) { windows?.windowBecameKey(self, false) }
+    func windowDidMove(_ notification: Notification) { windows?.windowMoved(self) }
+    func windowDidEndLiveResize(_ notification: Notification) { windows?.windowMoved(self) }
+}
 
-    func windowDidBecomeKey(_ notification: Notification) { chat.isWindowKey = true }
-    func windowDidResignKey(_ notification: Notification) { chat.isWindowKey = false }
+private extension NSRect {
+    /// From the rectangle's edge, squared; 0 inside.
+    func distance(to point: NSPoint) -> CGFloat {
+        let x = max(minX - point.x, 0, point.x - maxX)
+        let y = max(minY - point.y, 0, point.y - maxY)
+        return x * x + y * y
+    }
 }
 
 /// Takes the keyboard without making Mirador the active app. Échap is the chat's (a panel
 /// closes on it).
 private final class ChatPanelWindow: NSPanel {
+    /// The checks' screens are none of the Mac's: AppKit leaves the window where it is put.
+    var isPlacedFreely = false
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
+        isPlacedFreely ? frameRect : super.constrainFrameRect(frameRect, to: screen)
+    }
+
     override var canBecomeKey: Bool { true }
     override func cancelOperation(_ sender: Any?) {}
 }
 
-/// The chat in its own window, with what the main window gives it otherwise: the toasts, the
-/// accent, « Renommer… ».
+/// The tab shown by a detached window, with what the main window gives it otherwise: the toasts,
+/// the accent, « Renommer… ».
 struct ChatWindowRoot<Model: WindowModel>: View {
     let model: Model
-    @Bindable var state: WindowState
+    let window: ChatWindowModel
+
+    private var state: WindowState { window.selected }
 
     var body: some View {
         ZStack {
             Palette.paper
-            if state.chat.isOpen, state.chat.isDetached {
-                ChatHost(model: model, state: state)
-                    .background(ChatKeys { state.chat.handle($0) })
+            if window.isVisible {
+                ChatHost(model: model, state: state, window: window)
+                    .background(ChatKeys { state.chat.handle($0, in: window) })
             }
         }
+        .overlay { dropRing }
         .overlay(alignment: .bottom) { toastLayer }
         .ignoresSafeArea()
         .tint(Palette.run)
         .environment(\.sessionNaming, SessionNamingActions(model: model))
-        .onChange(of: state.chat.isOpen) { _, isOpen in
-            if !isOpen { state.forgetPickWithoutDraft() }
-        }
         .onChange(of: model.lastError) { _, error in
-            if let error { state.show(WindowToast(message: error, tone: .error), for: 6, in: .both) }
+            if let error, window.isFront { state.show(WindowToast(message: error, tone: .error), for: 6) }
         }
+    }
+
+    /// A tab dragged over it would join it.
+    private var dropRing: some View {
+        RoundedRectangle(cornerRadius: 12, style: .continuous)
+            .strokeBorder(Palette.focusRing, lineWidth: 2)
+            .opacity(window.isDropTarget ? 1 : 0)
+            .animation(.easeOut(duration: 0.12), value: window.isDropTarget)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 
     private var toastLayer: some View {
         ZStack {
-            if let toast = state.toast, state.toastPlace != .main {
+            if let toast = state.toast {
                 ToastView(toast: toast)
                     .id(toast.id)
                     .transition(.opacity.combined(with: .move(edge: .bottom)))

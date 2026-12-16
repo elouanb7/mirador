@@ -46,8 +46,8 @@ enum ChatToolSamples {
     static func info(newSession: Bool = false) -> ChatComposerInfo {
         ChatComposerInfo(
             models: [
-                ChatModelOption(alias: "fable", label: "Fable 5.2", detail: "le plus capable"),
                 ChatModelOption(alias: "opus", label: "Opus 5.5", detail: "par défaut"),
+                ChatModelOption(alias: "fable", label: "Fable 5.2", detail: "le plus capable"),
                 ChatModelOption(alias: "sonnet", label: "Sonnet 5.5", detail: "plus rapide"),
                 ChatModelOption(alias: "haiku", label: "Haiku 5.5", detail: "le plus léger"),
             ],
@@ -61,10 +61,12 @@ enum ChatToolSamples {
             currentModel: newSession ? nil : "Opus 5.5",
             currentModelAlias: newSession ? nil : "opus",
             currentEffort: newSession ? nil : "xhigh",
-            modelAndEffort: false,
+            ultracode: false,
+            modelAndEffort: !newSession,
             modelAndEffortHelp: newSession
-                ? "Le lien de l'extension ne transmet que la demande : modèle et effort se choisissent dans l'éditeur."
-                : "Modèle et effort se changent dans l'éditeur : /model y ouvre son sélecteur et en fait le réglage de toutes les sessions.",
+                ? tr("L'extension ouvre une nouvelle conversation avec le modèle et l'effort par défaut. Ils se changent ici dès que la conversation est ouverte.")
+                : tr("Pour cette conversation seulement, à partir du prochain message. Le réglage par défaut ne change pas."),
+            launchModelAndEffortHelp: tr("Pour cette conversation seulement. Le réglage par défaut ne change pas."),
             attachments: true,
             attachmentsHelp: "Les fichiers hors du projet sont copiés dans .mirador/attachments, ignoré par git, puis cités avec @.",
             commandsHelp: "Les commandes qui ouvrent une fenêtre de l'extension se lancent dans l'éditeur.",
@@ -119,7 +121,8 @@ extension WindowPreviews {
             linksOpen: Bool = false,
             filter: ChatLinkFilter = .all,
             attachments: [ChatAttachment] = [],
-            popup: ChatPopup? = nil
+            popup: ChatPopup? = nil,
+            choice: ChatSessionChoice = .unchanged
         ) -> ChatPanel {
             ChatPanel(
                 conversations: conversations,
@@ -141,7 +144,8 @@ extension WindowPreviews {
                 links: links,
                 isLinksPanelOpen: linksOpen,
                 linkFilter: filter,
-                tools: ChatComposerTools(info: ChatToolSamples.info(), attachments: attachments, popup: popup),
+                tools: ChatComposerTools(
+                    info: ChatToolSamples.info(), attachments: attachments, popup: popup, choice: choice, choiceRoute: .nextMessage),
                 scrollRequest: nil
             )
         }
@@ -156,8 +160,12 @@ extension WindowPreviews {
             ("mention", panel(draft: "Ajoute aussi le scope dans @oid", attachments: [ChatToolSamples.attachments[1]],
                               popup: ChatPopup(kind: .files, query: "oid", token: NSRange(location: 27, length: 4),
                                                files: ChatToolSamples.files, hasLoaded: true)), false),
-            ("model", panel(draft: "", popup: ChatPopup(kind: .model)), false),
-            ("effort", panel(draft: "", popup: ChatPopup(kind: .effort)), false),
+            ("model", panel(
+                draft: "", popup: ChatPopup(kind: .model, models: ["opus", "fable", "sonnet", "haiku"], selected: 2),
+                choice: ChatSessionChoice(model: "sonnet", effort: "high", ultracode: nil)), false),
+            ("effort", panel(
+                draft: "", popup: ChatPopup(kind: .effort),
+                choice: ChatSessionChoice(model: "sonnet", effort: "high", ultracode: nil)), false),
         ]
         for (name, chat, withLinks) in shots {
             let width: CGFloat = withLinks ? 1440 : 1180

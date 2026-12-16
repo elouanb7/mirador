@@ -141,7 +141,7 @@ fn the_setting_is_off_by_default() {
     let dir = tempfile::tempdir().unwrap();
     let handle = start(&dir);
     let error = handle
-        .start_hosted_session(dir.path(), "Bonjour")
+        .start_hosted_session(dir.path(), "Bonjour", &Default::default())
         .unwrap_err();
     assert!(error.contains("Réglages"), "{error}");
     assert!(handle.hosted().running().is_empty());

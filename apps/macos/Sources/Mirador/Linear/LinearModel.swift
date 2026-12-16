@@ -42,6 +42,44 @@ final class LinearState {
     /// Issues whose « Lancer avec Claude » is under way.
     var launching: Set<String> = []
 
+    /// The issue whose detail is open, the one before it last.
+    private(set) var openedIds: [String] = []
+    /// The details read, shown at once when opened again (then read again).
+    private(set) var details: [String: LinearIssueDetail] = [:]
+    private(set) var detailErrors: [String: String] = [:]
+    private(set) var loadingDetails: Set<String> = []
+
+    /// The open issue, as the board has it now, with its detail once read.
+    var opened: LinearOpenedIssue? {
+        guard let id = openedIds.last else { return nil }
+        return LinearOpenedIssue(
+            id: id, issue: board?.issue(id: id), detail: details[id], isLoading: loadingDetails.contains(id),
+            error: detailErrors[id], canGoBack: openedIds.count > 1)
+    }
+
+    /// `isWithin`: from the detail of another one (its parent, a sub-issue).
+    func open(_ id: String, isWithin: Bool) {
+        guard openedIds.last != id else { return }
+        openedIds = isWithin ? openedIds + [id] : [id]
+    }
+
+    func openPrevious() { if openedIds.count > 1 { openedIds.removeLast() } }
+    func closeDetail() { openedIds = [] }
+
+    func isReadingDetail(of id: String) { loadingDetails.insert(id) }
+
+    func receive(detail: Result<LinearIssueDetail, any Error>, of id: String) {
+        loadingDetails.remove(id)
+        switch detail {
+        case .success(let detail):
+            details[id] = detail
+            detailErrors[id] = nil
+        case .failure(let error):
+            // What was read before stays.
+            if details[id] == nil { detailErrors[id] = coreErrorMessage(error) }
+        }
+    }
+
     @ObservationIgnored private var page: WebPage?
 
     func coreAnswered() { revision += 1 }
@@ -124,6 +162,8 @@ protocol LinearModel: AnyObject {
     /// An issue dropped in another column (« Passer en »): it moves at once, then Linear is told.
     /// Returns the error to show when Linear refused (the issue went back), nil otherwise.
     func moveLinearIssue(_ issueId: String, to column: String) async -> String?
+    /// An issue in full, read from Linear into `linear`.
+    func readLinearDetail(_ issueId: String) async
     /// The Linear key's words and page, for « Ajouter un workspace Linear ».
     func linearKeyInfo() async -> ApiKeyView?
     /// Checks a pasted key with Linear, then saves it next to the others.
@@ -172,6 +212,13 @@ extension AppModel: LinearModel {
         let result = await Task.detached { Result { try core.moveLinearIssue(issueId: issueId, column: column) } }.value
         if case .failure(let error) = result { return coreErrorMessage(error) }
         return nil
+    }
+
+    func readLinearDetail(_ issueId: String) async {
+        guard let core, !linear.loadingDetails.contains(issueId) else { return }
+        linear.isReadingDetail(of: issueId)
+        let detail = await Task.detached { Result { try core.linearIssueDetail(issueId: issueId) } }.value
+        linear.receive(detail: detail, of: issueId)
     }
 
     func linearKeyInfo() async -> ApiKeyView? {

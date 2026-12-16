@@ -14,8 +14,11 @@
 //!   team, a whole Linear workspace; then the title's keywords).
 //! - [`choices`]: what a workspace can be linked to, for its page.
 //! - [`columns`]: the board's columns, the teams' states merged by name.
-//! - [`filter`]: the page's filters and its order, as Linear is asked for them.
+//! - [`filter`]: the page's filters and its order, as Linear is asked for them;
+//!   [`search`]: what is typed in its search.
 //! - [`board`]: the columns and their cards, in words ready to draw.
+//! - [`detail`]: one issue in full: its description, sub-issues, comments.
+//! - [`look`]: the colors and the initials Linear gives its things.
 //! - [`links`]: an issue launched from Mirador is linked to the session that starts for it.
 //! - [`service`]: the pages read, the polling, the keys, moving an issue, « Lancer avec
 //!   Claude ».
@@ -27,10 +30,13 @@ pub mod api;
 pub mod board;
 pub mod choices;
 pub mod columns;
+pub mod detail;
 pub mod filter;
 pub mod keys;
 pub mod links;
+pub mod look;
 pub mod routing;
+pub mod search;
 pub mod secret;
 pub mod service;
 
@@ -62,7 +68,7 @@ pub struct Issue {
     pub project: Option<Project>,
     /// The git branch Linear suggests.
     pub branch_name: Option<String>,
-    pub labels: Vec<String>,
+    pub labels: Vec<Label>,
     #[serde(default)]
     pub assignee: Option<User>,
     /// Pull requests attached to the issue (GitHub, GitLab).
@@ -84,14 +90,25 @@ pub struct Issue {
     pub archived: bool,
 }
 
-/// A member of a Linear workspace.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// A label, with the color it has in Linear (`#rrggbb`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Label {
+    pub name: String,
+    pub color: String,
+}
+
+/// A member of a Linear workspace ([`look::person`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct User {
     pub id: String,
     pub name: String,
+    /// « CD ».
+    pub initials: String,
+    /// Behind the initials, `#rrggbb`.
+    pub color: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct IssueState {
     /// The team's workflow state; empty when not read.
     #[serde(default)]
@@ -100,6 +117,9 @@ pub struct IssueState {
     pub name: String,
     /// Linear's category: `triage`, `backlog`, `unstarted`, `started`, `completed`, `canceled`.
     pub kind: String,
+    /// `#rrggbb`.
+    #[serde(default)]
+    pub color: String,
 }
 
 impl IssueState {
@@ -126,18 +146,24 @@ impl IssueState {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Team {
     pub id: String,
     /// « ELO ».
     pub key: String,
     pub name: String,
+    /// `#rrggbb`; `None`: the team has none.
+    #[serde(default)]
+    pub color: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Project {
     pub id: String,
     pub name: String,
+    /// `#rrggbb`.
+    #[serde(default)]
+    pub color: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -323,9 +349,9 @@ mod tests {
     #[test]
     fn states_in_categories() {
         let state = |name: &str, kind: &str| IssueState {
-            id: String::new(),
             name: name.into(),
             kind: kind.into(),
+            ..IssueState::default()
         };
         assert!(state("Todo", "unstarted").is_not_started());
         assert!(state("Backlog", "backlog").is_not_started());

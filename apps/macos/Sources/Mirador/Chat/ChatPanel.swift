@@ -39,6 +39,10 @@ struct ChatActions {
     var togglePinOnTop: () -> Void = {}
     /// The conversations in a menu, in a narrow window.
     var showList: (Bool) -> Void = { _ in }
+    /// A detached window's tabs.
+    var tabs = ChatTabActions()
+    /// The search and the bookmarks of the list, and where its rows can open.
+    var list = ChatListActions()
     /// The panels of a narrow window, once something was picked in them.
     var closeSidePanels: () -> Void = {}
     /// « Images et liens »: open or fold the panel, filter it, go to a link's message.
@@ -59,10 +63,14 @@ struct ChatActions {
     var hosted = ChatHostedActions()
 }
 
-/// The chat in a window of its own (ChatWindowController): what its header shows.
+/// The chat in a window of its own (ChatWindows): what its header and its tab bar show.
 struct ChatWindowStyle: Equatable {
     var isPinnedOnTop = true
     var isListShown = false
+    /// None: no tab bar (a conversation alone, in the only detached window).
+    var tabs: [ChatTabItem] = []
+    /// The other detached windows: « Regrouper les fenêtres », « Déplacer dans l’autre fenêtre ».
+    var otherWindows: [ChatWindowChoice] = []
 }
 
 /// The ⌘K chat (`Chat.tpl`): the conversations on the left (those waiting first), the selected
@@ -140,6 +148,8 @@ struct ChatPanel: View {
     /// In its own window: narrow, its title the window's, the conversations in a menu. Nil over
     /// the main window.
     var window: ChatWindowStyle? = nil
+    /// The list's search and its bookmarks.
+    var list = ChatListTools()
 
     /// The conversation « Continuer dans Mirador » asks about.
     @State private var confirmsContinue: String?
@@ -208,7 +218,8 @@ struct ChatPanel: View {
         .environment(\.chatGutter, gutter)
     }
 
-    private var conversationList: some View {
+    /// `isMenu`: under the title of a narrow window.
+    private func conversationList(isMenu: Bool = false) -> some View {
         ChatConversationList(
             conversations: conversations,
             hasLoaded: hasLoadedConversations,
@@ -219,13 +230,17 @@ struct ChatPanel: View {
             now: now,
             onSelect: actions.select,
             onOpenIntegrations: actions.openIntegrations,
+            tools: list,
+            actions: actions.list,
+            onNew: window == nil ? { actions.select(.new) } : actions.tabs.new,
+            isMenu: isMenu,
             previewRenaming: renamingSessionId
         )
     }
 
     private var overMainWindow: some View {
         HStack(spacing: 0) {
-            conversationList
+            conversationList()
                 .frame(width: Self.listWidth)
                 .background(Palette.sidebar)
 
@@ -258,7 +273,7 @@ struct ChatPanel: View {
             let room = proxy.size.width - (showsList ? Self.listWidth + 1 : 0)
             HStack(spacing: 0) {
                 if showsList {
-                    conversationList
+                    conversationList()
                         .padding(.top, ChatWindowSize.buttonsHeight - Theme.Space.s4)
                         .frame(width: Self.listWidth)
                         .background(Palette.sidebar)
@@ -272,11 +287,14 @@ struct ChatPanel: View {
                         tokens: selection.sessionId == nil ? nil : tokens,
                         style: style,
                         leading: showsList ? 20 : ChatWindowSize.buttonsWidth,
-                        list: showsList ? nil : AnyView(conversationList.frame(width: 320, height: 440)),
-                        menu: AnyView(windowMenu),
+                        list: showsList ? nil : AnyView(conversationList(isMenu: true).frame(width: 320, height: 460)),
+                        menu: hasWindowMenu ? AnyView(windowMenu) : nil,
                         actions: actions
                     )
                     Rectangle().fill(Palette.line).frame(height: 1)
+                    if !style.tabs.isEmpty {
+                        ChatTabBar(tabs: style.tabs, windows: style.otherWindows, actions: actions.tabs)
+                    }
                     conversation(sidePanelBeside: room >= ChatWindowSize.withSidePanel)
                 }
                 .frame(maxWidth: .infinity)
@@ -317,6 +335,9 @@ struct ChatPanel: View {
         if let selected, selection.sessionId != nil {
             Button(tr("Rechercher dans la conversation"), action: actions.find.open)
             Toggle(tr("Vue concentrée"), isOn: Binding(get: { isFocusView }, set: { _ in actions.toggleFocusView() }))
+            ChatBookmarkMenuItem(isBookmarked: list.isBookmarked(selected.sessionId)) {
+                actions.list.setConversationBookmark(selected.sessionId, $0)
+            }
             Divider()
             Button(tr("Images et liens"), action: actions.toggleLinks)
             if let changes, !changes.files.isEmpty {
@@ -335,9 +356,20 @@ struct ChatPanel: View {
                         .disabled(isContinuing)
                 }
             }
-            Divider()
         }
-        Button(tr("Nouvelle conversation")) { actions.select(.new) }
+        if let window, !window.otherWindows.isEmpty {
+            Divider()
+            if let tab = window.tabs.first(where: \.isSelected) {
+                ChatTabMoveItems(
+                    tab: tab.id, canLeave: window.tabs.count > 1, windows: window.otherWindows, move: actions.tabs.moveTo)
+            }
+            Button(tr("Regrouper les fenêtres en onglets"), action: actions.tabs.gather)
+        }
+    }
+
+    /// « … » has something to offer.
+    private var hasWindowMenu: Bool {
+        (selected != nil && selection.sessionId != nil) || window?.otherWindows.isEmpty == false
     }
 
     /// Stopping the session here ends Claude's turn: asked first while it works.
@@ -487,12 +519,12 @@ struct ChatPanel: View {
             Spacer(minLength: Theme.Space.s2)
 
             if let selected, selection.sessionId != nil {
-                // Everything when there is room; the tokens go first, then the words of the
-                // links' button.
+                // Everything when there is room; then the tokens shorten (« 1,2 M »), then the
+                // buttons' words go. The tokens never do.
                 ViewThatFits(in: .horizontal) {
-                    headerActions(selected, showsTokens: true, isCompact: false)
-                    headerActions(selected, showsTokens: false, isCompact: false)
-                    headerActions(selected, showsTokens: false, isCompact: true)
+                    headerActions(selected, shortensTokens: false, isCompact: false)
+                    headerActions(selected, shortensTokens: true, isCompact: false)
+                    headerActions(selected, shortensTokens: true, isCompact: true)
                 }
             }
 
@@ -565,10 +597,10 @@ struct ChatPanel: View {
         .accessibilityElement(children: .combine)
     }
 
-    private func headerActions(_ selected: ConversationView, showsTokens: Bool, isCompact: Bool) -> some View {
+    private func headerActions(_ selected: ConversationView, shortensTokens: Bool, isCompact: Bool) -> some View {
         HStack(spacing: Theme.Space.s2) {
-            if showsTokens, let tokens {
-                ChatTokensButton(tokens: tokens)
+            if let tokens {
+                ChatTokensButton(tokens: tokens, isShort: shortensTokens)
             }
             if let changes, !changes.files.isEmpty {
                 ChangesToggle(changes: changes, isOn: isChangesPanelOpen, action: actions.toggleChanges)
@@ -588,6 +620,13 @@ struct ChatPanel: View {
                         : tr("Vue concentrée : les messages, les outils repliés (⌃⌥F)"),
                     systemImage: "text.alignleft", isOn: isFocusView, action: actions.toggleFocusView
                 )
+                let isBookmarked = list.isBookmarked(selected.sessionId)
+                ChatIconButton(
+                    label: isBookmarked
+                        ? tr("Retirer la conversation des signets (⌘D)")
+                        : tr("Ajouter la conversation aux signets (⌘D)"),
+                    systemImage: isBookmarked ? "bookmark.fill" : "bookmark", isOn: isBookmarked
+                ) { actions.list.setConversationBookmark(selected.sessionId, !isBookmarked) }
             }
             if let hosted {
                 // The session leaves Mirador for the editor: stopped here first. Once stopped,
@@ -605,7 +644,13 @@ struct ChatPanel: View {
                     .disabled(isContinuing)
                     .help(tr("Poursuivre cette conversation dans Mirador, sans la fenêtre de \(opensIn)"))
                 }
-                HeaderFillButton(title: tr("Ouvrir dans \(opensIn)")) { actions.openInCursor(selected.sessionId) }
+                if isCompact {
+                    ChatIconButton(label: tr("Ouvrir dans \(opensIn)"), systemImage: "arrow.up.forward.app") {
+                        actions.openInCursor(selected.sessionId)
+                    }
+                } else {
+                    HeaderFillButton(title: tr("Ouvrir dans \(opensIn)")) { actions.openInCursor(selected.sessionId) }
+                }
             }
         }
         .fixedSize()
@@ -890,20 +935,22 @@ extension ChatComposerMode {
 // MARK: - Header pieces
 
 /// « 1,2 M tokens », dotted: a click shows the context and what they would cost by the API.
-private struct ChatTokensButton: View {
+struct ChatTokensButton: View {
     let tokens: SessionTokensView
+    /// « 1,2 M » alone.
+    var isShort = false
     @State private var isShowingCost = false
     @State private var isHovered = false
 
     var body: some View {
         Button { isShowingCost.toggle() } label: {
-            Text(text)
+            Text(isShort && !tokens.totalShort.isEmpty ? tokens.totalShort : text)
                 .font(.system(size: 12))
                 .monospacedDigit()
                 .foregroundStyle(Palette.ink2)
                 .underline(pattern: .dot, color: Palette.ink3)
                 .lineLimit(1)
-                .padding(.horizontal, 10)
+                .padding(.horizontal, isShort ? 6 : 10)
                 .frame(height: 28)
                 .background(
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
@@ -924,8 +971,9 @@ private struct ChatTokensButton: View {
     private var text: String { tokens.totalLabel }
 
     private var help: String {
-        tokens.contextLabel.map { tr("\($0.prefix(1).uppercased() + $0.dropFirst()) · équivalent en coût d’API") }
+        let words = tokens.contextLabel.map { tr("\($0.prefix(1).uppercased() + $0.dropFirst()) · équivalent en coût d’API") }
             ?? tr("Équivalent en coût d’API")
+        return isShort ? "\(text) · \(words)" : words
     }
 }
 
@@ -1085,8 +1133,9 @@ private struct HeaderFillButton: View {
 
 // MARK: - Conversation list
 
-/// The left column: « Nouvelle conversation », the conversations waiting for the user, the
-/// recent ones (the launched request still waiting on top), and Claude's usage at the bottom.
+/// The left column: the search and « + », the conversations waiting for the user, the recent
+/// ones (the launched request still waiting on top) or « Signets », and Claude's usage at the
+/// bottom.
 private struct ChatConversationList: View {
     let conversations: [ConversationView]
     let hasLoaded: Bool
@@ -1097,43 +1146,28 @@ private struct ChatConversationList: View {
     let now: Int64
     let onSelect: (ChatSelection) -> Void
     let onOpenIntegrations: () -> Void
+    var tools = ChatListTools()
+    var actions = ChatListActions()
+    /// « Nouvelle conversation »: in place of the one shown, or in a tab of its own.
+    let onNew: () -> Void
+    /// In the menu under a narrow window's title.
+    var isMenu = false
     /// The previews' conversation in « Renommer… ».
     var previewRenaming: String? = nil
 
     @Environment(\.chatStaticRendering) private var isStatic
-    @State private var isNewHovered = false
+    /// The result ↑ and ↓ moved to; the first one until then.
+    @State private var highlightedMatch: String?
     /// « Renommer… » and « Épingler » (core `session_names`, `pins`).
     @Environment(\.sessionNaming) private var naming
     @State private var renaming = SessionRenaming()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Button {
-                onSelect(.new)
-            } label: {
-                HStack(spacing: Theme.Space.s2) {
-                    Image(systemName: "plus")
-                        .font(.system(size: 13))
-                        .foregroundStyle(Palette.ink)
-                    Text(tr("Nouvelle conversation"))
-                        .font(.system(size: 13))
-                        .foregroundStyle(Palette.ink)
-                    Spacer(minLength: 0)
-                    KeyCaps(keys: ["⌘", "N"])
-                }
-                .padding(.leading, 10)
-                .padding(.trailing, 8)
-                .frame(height: 32)
-                .background(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(selection == .new || isNewHovered ? Palette.controlFillHover : Palette.controlFill)
-                )
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .onHover { isNewHovered = $0 }
-            .keyboardShortcut("n", modifiers: .command)
-            .accessibilityAddTraits(selection == .new ? .isSelected : [])
+            ChatListHead(
+                tools: tools, actions: actions, takesKeyboard: isMenu, isNew: selection == .new, onNew: onNew,
+                onMove: moveHighlight, onSubmit: openHighlighted
+            )
 
             list
                 .frame(maxHeight: .infinity, alignment: .top)
@@ -1146,9 +1180,32 @@ private struct ChatConversationList: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 16)
+        .onChange(of: tools.matches) { highlightedMatch = nil }
         .onChange(of: conversations.map(\.title)) {
             renaming.received(Dictionary(conversations.map { ($0.sessionId, $0.title) }) { first, _ in first })
         }
+    }
+
+    // MARK: Over the results
+
+    /// The result ↩ opens.
+    private var highlighted: ConversationMatch? {
+        let matches = tools.orderedMatches
+        return matches.first { $0.conversation.sessionId == highlightedMatch } ?? matches.first
+    }
+
+    private func moveHighlight(_ delta: Int) -> Bool {
+        let matches = tools.orderedMatches
+        guard !tools.showsBookmarks, let highlighted,
+              let index = matches.firstIndex(where: { $0.conversation.sessionId == highlighted.conversation.sessionId })
+        else { return false }
+        highlightedMatch = matches[min(max(index + delta, 0), matches.count - 1)].conversation.sessionId
+        return true
+    }
+
+    private func openHighlighted() {
+        guard !tools.isSearching, !tools.showsBookmarks, let highlighted else { return }
+        actions.openMatch(highlighted)
     }
 
     /// « Épinglées », first whatever their state (a waiting one shows it by its shape).
@@ -1166,7 +1223,7 @@ private struct ChatConversationList: View {
 
     @ViewBuilder
     private var list: some View {
-        if conversations.isEmpty && launched == nil {
+        if tools.matches == nil, !tools.showsBookmarks, conversations.isEmpty, launched == nil {
             VStack(alignment: .leading, spacing: 4) {
                 if hasLoaded {
                     Text(tr("Aucune conversation"))
@@ -1186,14 +1243,35 @@ private struct ChatConversationList: View {
         } else if isStatic {
             Color.clear
                 .overlay(alignment: .top) {
-                    sections.fixedSize(horizontal: false, vertical: true)
+                    rows.fixedSize(horizontal: false, vertical: true)
                 }
                 .clipped()
         } else {
             // The scroll bar runs in the column's right padding (12), not over the rows.
-            LaneScrollView(lane: 12) {
-                sections
+            ScrollViewReader { proxy in
+                LaneScrollView(lane: 12) {
+                    rows
+                }
+                .onChange(of: highlightedMatch) { _, id in if let id { proxy.scrollTo(id) } }
             }
+        }
+    }
+
+    /// What a search found, the bookmarks, or the conversations.
+    @ViewBuilder
+    private var rows: some View {
+        if tools.showsBookmarks {
+            ChatBookmarkList(
+                tools: tools, current: conversations.first { $0.sessionId == selection.sessionId }, now: now,
+                actions: actions
+            )
+        } else if tools.matches != nil {
+            ChatMatchList(
+                tools: tools, selection: selection, highlighted: highlighted?.conversation.sessionId, now: now,
+                actions: actions
+            )
+        } else {
+            sections
         }
     }
 
@@ -1223,7 +1301,9 @@ private struct ChatConversationList: View {
             // The time of the user's last message: the one the list is ordered by (Claude's
             // activity does not move a row, so showing it read as out of order).
             timeLabel: timeAgo(nowMs: now, atMs: conversation.lastPromptAt > 0 ? conversation.lastPromptAt : conversation.lastActivityAt),
-            naming: rowNaming(conversation)
+            naming: rowNaming(conversation),
+            isBookmarked: tools.isBookmarked(conversation.sessionId),
+            listActions: actions
         ) {
             onSelect(.session(conversation.sessionId))
         }
@@ -1256,7 +1336,7 @@ private struct ConversationRowNaming {
 }
 
 /// « En attente », « Récentes »: 12 medium, 24 pt above, 8 below.
-private struct SectionLabel: View {
+struct SectionLabel: View {
     let text: String
     let color: Color
 
@@ -1277,6 +1357,9 @@ private struct ConversationRow: View {
     let isSelected: Bool
     let timeLabel: String
     var naming: ConversationRowNaming? = nil
+    /// The conversation itself, not only an answer of it.
+    var isBookmarked = false
+    var listActions = ChatListActions()
     let onSelect: () -> Void
 
     @State private var isHovered = false
@@ -1296,7 +1379,9 @@ private struct ConversationRow: View {
                             .lineLimit(1)
                             .truncationMode(.tail)
                         Spacer(minLength: 0)
-                        SessionMarks(pinned: conversation.pinned, bookmarked: conversation.bookmarked)
+                        SessionMarks(pinned: conversation.pinned, bookmarked: marksBookmark && !showsBookmarkButton)
+                        // The button's room.
+                        if showsBookmarkButton { Color.clear.frame(width: 16, height: 1) }
                     }
                     // The field takes the title's place (over it, out of the button).
                     .opacity(naming?.isRenaming == true ? 0 : 1)
@@ -1327,15 +1412,35 @@ private struct ConversationRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .onHover { isHovered = $0 }
         .help(conversation.lastMessage ?? title)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(spokenLabel)
         .accessibilityValue(conversation.lastMessage ?? "")
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
         .overlay(alignment: .topLeading) { renameField }
-        .contextMenu { namingMenu }
+        .overlay(alignment: .topTrailing) {
+            if showsBookmarkButton {
+                ChatIconButton(
+                    label: isBookmarked ? tr("Retirer la conversation des signets") : tr("Ajouter la conversation aux signets"),
+                    systemImage: isBookmarked ? "bookmark.fill" : "bookmark", size: 22
+                ) { listActions.setConversationBookmark(conversation.sessionId, !isBookmarked) }
+                .padding(.top, 6)
+                .padding(.trailing, 4)
+            }
+        }
+        .onHover { isHovered = $0 }
+        .contextMenu {
+            ChatOpenElsewhereMenu(conversation: conversation, actions: listActions)
+            if listActions.openInTab != nil || listActions.openInWindow != nil { Divider() }
+            namingMenu
+            ChatBookmarkMenuItem(isBookmarked: isBookmarked) {
+                listActions.setConversationBookmark(conversation.sessionId, $0)
+            }
+        }
     }
+
+    private var showsBookmarkButton: Bool { isHovered && naming?.isRenaming != true }
+    private var marksBookmark: Bool { conversation.bookmarked || isBookmarked }
 
     /// Title, workspace, pin, place, state and time, for VoiceOver.
     private var spokenLabel: String {
@@ -1404,7 +1509,7 @@ private struct LaunchedRow: View {
 }
 
 /// Selection (`sel` with a `line` ring) or hover of a row.
-private struct RowBackground: View {
+struct RowBackground: View {
     let isSelected: Bool
     var isHovered = false
 

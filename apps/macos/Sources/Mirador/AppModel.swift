@@ -15,9 +15,10 @@ final class AppModel {
 
     /// Called when a request arrives (the notch plays its sound).
     @ObservationIgnored var onNewRequest: (() -> Void)?
-    /// The session whose conversation the chat shows, in the window the user works in: its
-    /// requests are answered there, the notch leaves them out and makes no sound.
-    private(set) var focusedConversation: String?
+    /// The session whose conversation the chat shows, in the window the user works in (by the
+    /// chat's place, each tells its own): its requests are answered there, the notch leaves them
+    /// out and makes no sound.
+    private(set) var focusedConversations: [UUID: String] = [:]
     /// Called with every new state (the menu bar item on a Mac without notch).
     @ObservationIgnored var onSnapshot: ((CoreSnapshot) -> Void)?
     /// « Ouvrir » on a session Mirador runs (Sessions sans éditeur): its conversation in the
@@ -60,7 +61,7 @@ final class AppModel {
         do {
             let next = try core.snapshot()
             let known = Set(snapshot.pending.map(\.id))
-            let arrived = next.pending.contains { !known.contains($0.id) && $0.sessionId != focusedConversation }
+            let arrived = next.pending.contains { !known.contains($0.id) && !focusedConversations.values.contains($0.sessionId) }
             snapshot = next
             workspaces = (try? core.workspaces()) ?? workspaces
             workspaceTags = (try? core.workspaceTags()) ?? workspaceTags
@@ -81,14 +82,14 @@ final class AppModel {
         }
     }
 
-    func setFocusedConversation(_ sessionId: String?) {
-        if focusedConversation != sessionId { focusedConversation = sessionId }
+    func setFocusedConversation(_ sessionId: String?, in place: UUID) {
+        if focusedConversations[place] != sessionId { focusedConversations[place] = sessionId }
     }
 
     /// What waits, without what the chat shows (answered there).
     var notchRequests: [RequestView] {
-        guard let focusedConversation else { return snapshot.pending }
-        return snapshot.pending.filter { $0.sessionId != focusedConversation }
+        guard !focusedConversations.isEmpty else { return snapshot.pending }
+        return snapshot.pending.filter { !focusedConversations.values.contains($0.sessionId) }
     }
 
     func allow(_ id: Int64) { send { try $0.allow(requestId: id) } }
@@ -250,7 +251,9 @@ final class AppModel {
     // MARK: « Brancher Claude Code » and the rules
 
     /// `mirador-hook` inside Mirador.app (Contents/Helpers), or next to the binary in development.
+    /// Mirador Dev names the released app's: the hooks stay as they are.
     var hookPath: String {
+        if DevBuild.isRunning, let released = DevBuild.releasedHook { return released }
         let bundled = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/mirador-hook")
         if FileManager.default.isExecutableFile(atPath: bundled.path) { return bundled.path }
         return Bundle.main.executableURL?.deletingLastPathComponent()
@@ -339,7 +342,7 @@ final class AppModel {
 
     // MARK: Editor window
 
-    private static let accessibilityAskedKey = "accessibilityAsked"
+    static let accessibilityAskedKey = "accessibilityAsked"
 
     /// The extension's link goes to the window in front: put the workspace's Cursor window there
     /// first (Accessibility; the core tells which window shows the workspace). Without the

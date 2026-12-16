@@ -125,7 +125,13 @@ pub async fn launch_hosted(
                 "Les sessions sans éditeur sont désactivées : Réglages › Éditeurs › Sans éditeur."
             )));
         }
-        core.launch_hosted(target.ffi(), text, suggested_id)
+        // The model and the effort are not chosen in this app yet: the user's defaults.
+        core.launch_hosted(
+            target.ffi(),
+            text,
+            suggested_id,
+            ffi::ChatSessionChoice::default(),
+        )
     })
     .await
 }

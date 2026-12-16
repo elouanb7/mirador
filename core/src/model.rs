@@ -237,7 +237,7 @@ pub struct Snapshot {
     /// The sessions the user pinned in Mirador (`pins`), by id. Filled by the engine.
     #[serde(default)]
     pub pinned: std::collections::BTreeSet<String>,
-    /// The sessions where Claude Code holds at least one bookmarked answer (`bookmarks`), by
+    /// The sessions with an answer bookmarked in Mirador or in Claude Code (`bookmarks`), by
     /// id. Filled by the server.
     #[serde(default)]
     pub bookmarked: std::collections::BTreeSet<String>,
@@ -310,7 +310,7 @@ impl Snapshot {
         self.pinned.contains(session_id)
     }
 
-    /// Claude Code holds a bookmarked answer of this session (`bookmarks`).
+    /// An answer of this session is bookmarked, in Mirador or in Claude Code (`bookmarks`).
     pub fn is_bookmarked(&self, session_id: &str) -> bool {
         self.bookmarked.contains(session_id)
     }

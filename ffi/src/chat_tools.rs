@@ -187,15 +187,47 @@ pub struct ChatComposerInfo {
     pub current_model_alias: Option<String>,
     /// The session's effort level (`xhigh`).
     pub current_effort: Option<String>,
-    /// The model and the effort can be chosen from Mirador.
+    /// Ultracode was turned on in the session, as far as its transcript tells.
+    pub ultracode: bool,
+    /// The model and the effort can be chosen from Mirador (through the editor).
     pub model_and_effort: bool,
+    /// How the choice goes, or why there is none.
     pub model_and_effort_help: String,
+    /// The same for a new session started in Mirador's terminal, where they always can.
+    pub launch_model_and_effort_help: String,
     /// Files can be mentioned and joined.
     pub attachments: bool,
     pub attachments_help: String,
     pub commands_help: String,
     /// The folder the files are listed from and joined to, `~/…`.
     pub folder: Option<String>,
+}
+
+/// The model, the effort and Ultracode picked in the composer; `None`: left as they are.
+#[derive(Debug, Clone, Default, PartialEq, Eq, uniffi::Record)]
+pub struct ChatSessionChoice {
+    /// `opus`.
+    pub model: Option<String>,
+    /// `xhigh`.
+    pub effort: Option<String>,
+    pub ultracode: Option<bool>,
+}
+
+impl From<ChatSessionChoice> for compose::SessionChoice {
+    fn from(choice: ChatSessionChoice) -> Self {
+        Self {
+            model: choice.model,
+            effort: choice.effort,
+            ultracode: choice.ultracode,
+        }
+    }
+}
+
+/// What to send in a conversation open in the editor, each as a message of its own, before the
+/// user's: `/model opus`, `/effort high`. Claude Code applies them for this session only.
+#[uniffi::export]
+pub fn session_choice_commands(choice: ChatSessionChoice) -> Vec<String> {
+    compose::SessionChoice::from(choice).commands()
 }
 
 #[uniffi::export]
@@ -292,14 +324,20 @@ impl MiradorCore {
                 .unwrap_or_default(),
             ChatTarget::Workspace { .. } | ChatTarget::Scratch => (None, None),
         };
+        let (ultracode, hosted) = match &target {
+            ChatTarget::Session { session_id } => (
+                self.handle.conversation_ultracode(session_id),
+                self.handle.hosted().is_running(session_id),
+            ),
+            ChatTarget::Workspace { .. } | ChatTarget::Scratch => (false, false),
+        };
         let models = compose::models();
-        let alias = model.as_deref().and_then(|id| {
-            models
-                .iter()
-                .find(|m| id.contains(&format!("-{}-", m.alias)))
-                .map(|m| m.alias.clone())
-        });
-        let capabilities = compose::capabilities(route);
+        let alias = model.as_deref().and_then(compose::model_alias);
+        let mut capabilities = compose::capabilities(route);
+        if hosted {
+            capabilities.model_and_effort = false;
+            capabilities.model_and_effort_help = compose::hosted_model_help();
+        }
         ChatComposerInfo {
             models: models
                 .into_iter()
@@ -320,8 +358,10 @@ impl MiradorCore {
             current_model: model.as_deref().map(conversation::model_label),
             current_model_alias: alias,
             current_effort: effort,
+            ultracode,
             model_and_effort: capabilities.model_and_effort,
             model_and_effort_help: capabilities.model_and_effort_help,
+            launch_model_and_effort_help: compose::hosted_launch_model_help(),
             attachments: capabilities.attachments,
             attachments_help: capabilities.attachments_help,
             commands_help: capabilities.commands_help,
@@ -404,11 +444,11 @@ impl MiradorCore {
         if *target == ChatTarget::Scratch {
             return self.handle.scratch_folder().ok();
         }
-        let snapshot = self.handle.snapshot().ok()?;
         match target {
             ChatTarget::Scratch => None,
-            ChatTarget::Session { session_id } => Some(snapshot.session(session_id)?.cwd.clone()),
+            ChatTarget::Session { session_id } => self.handle.session_folder(session_id),
             ChatTarget::Workspace { workspace_id } => {
+                let snapshot = self.handle.snapshot().ok()?;
                 let workspace = snapshot.workspaces.iter().find(|w| w.id == *workspace_id)?;
                 workspace.folders.first().cloned().or_else(|| {
                     let key = Path::new(&workspace.key);

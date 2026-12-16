@@ -885,6 +885,7 @@ private struct OverviewTextFilter: View {
                 Capsule().strokeBorder(Palette.focusRing, lineWidth: 1)
             }
         }
+        .onOutsideClick { isFocused = false }
     }
 }
 

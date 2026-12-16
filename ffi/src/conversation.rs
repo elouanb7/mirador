@@ -6,7 +6,7 @@ use super::{CoreError, MiradorCore, SessionState, failed, state};
 use mirador_core::{conversation, integration, paths, tr, usage};
 
 /// A conversation in the chat's list.
-#[derive(Debug, Clone, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct ConversationView {
     pub session_id: String,
     /// The workspace of the session; `None` when no workspace shown covers it.
@@ -46,7 +46,7 @@ pub struct ConversationView {
     /// Pinned in Mirador: listed first, under « Épinglées ».
     #[uniffi(default = false)]
     pub pinned: bool,
-    /// Claude Code holds at least one bookmarked answer of it.
+    /// An answer of it is bookmarked, in Mirador or in Claude Code.
     #[uniffi(default = false)]
     pub bookmarked: bool,
 }
@@ -57,6 +57,17 @@ pub enum ChatRole {
     Assistant,
     /// A tool Claude called, in one short line.
     Tool,
+}
+
+/// A conversation a search found.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct ConversationMatch {
+    pub conversation: ConversationView,
+    /// The latest message holding the words, around them; `None` when only the title or the
+    /// project matches.
+    pub excerpt: Option<String>,
+    /// How many messages hold the words.
+    pub messages: u32,
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
@@ -184,6 +195,46 @@ impl MiradorCore {
             .collect())
     }
 
+    /// One conversation, whatever its age: a tab kept open, a bookmark's; `None` when Mirador
+    /// does not know the session. Reads the store: call it off the main thread.
+    pub fn conversation(&self, session_id: String) -> Result<Option<ConversationView>, CoreError> {
+        Ok(self
+            .handle
+            .conversation(&session_id)
+            .map_err(failed)?
+            .map(|c| {
+                let mut view = conversation_view(c);
+                view.hosted = self.handle.hosted().is_running(&view.session_id);
+                view.launched_in_mirador =
+                    view.hosted || self.handle.hosted_history().contains(&view.session_id);
+                view
+            }))
+    }
+
+    /// « Rechercher une conversation » : the conversations matching `query` by their title or
+    /// their project, then by their messages; older than the list's 7 days too. Reads the
+    /// transcripts (about a second the first time): call it off the main thread.
+    pub fn search_conversations(&self, query: String) -> Result<Vec<ConversationMatch>, CoreError> {
+        let history = self.handle.hosted_history();
+        let hosted = self.handle.hosted();
+        Ok(self
+            .handle
+            .search_conversations(&query)
+            .map_err(failed)?
+            .into_iter()
+            .map(|found| {
+                let mut view = conversation_view(found.conversation);
+                view.hosted = hosted.is_running(&view.session_id);
+                view.launched_in_mirador = view.hosted || history.contains(&view.session_id);
+                ConversationMatch {
+                    conversation: view,
+                    excerpt: found.excerpt,
+                    messages: found.messages,
+                }
+            })
+            .collect())
+    }
+
     /// The last `limit` messages of a session, oldest first, read from its transcript (only
     /// what was appended since the last call is decoded). Reads files: call it off the main
     /// thread.
@@ -229,6 +280,15 @@ impl MiradorCore {
     /// the main thread.
     pub fn conversation_model(&self, session_id: String) -> Option<String> {
         self.handle.conversation_model(&session_id).ok().flatten()
+    }
+
+    /// The tokens of a conversation, whatever its age; `None` when Claude has not answered in it.
+    /// May read its transcript: call it off the main thread.
+    pub fn conversation_tokens(&self, session_id: String) -> Option<super::SessionTokensView> {
+        self.handle
+            .tokens_of(&session_id)
+            .filter(|t| t.used.answers > 0)
+            .map(|t| super::tokens_view(&t))
     }
 
     /// The plan's usage limits, as the status line last received them; `None` when none

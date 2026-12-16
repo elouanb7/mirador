@@ -193,6 +193,49 @@ fn a_session_without_hooks_shows_with_its_conversation() {
     );
 }
 
+/// `@` in a conversation lists the session's folder: also in one past the 7 days of the list.
+#[test]
+fn an_old_session_keeps_its_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let transcripts = dir.path().join(".claude/projects/-w-app");
+    let folder = dir.path().join("app");
+    std::fs::create_dir_all(&transcripts).unwrap();
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("rules.ts"), "").unwrap();
+    let at = mirador_core::util::now_ms() - 30 * 24 * 3_600_000;
+    let of_folder = |line: String| {
+        let mut value: Value = serde_json::from_str(&line).unwrap();
+        value["cwd"] = json!(folder);
+        value.to_string()
+    };
+    append(
+        &transcripts.join("s9.jsonl"),
+        &[
+            of_folder(line(
+                "user",
+                at,
+                json!({"role": "user", "content": "Les règles"}),
+            )),
+            of_folder(line(
+                "assistant",
+                at + 1_000,
+                json!({"role": "assistant", "stop_reason": "end_turn",
+                       "content": [{"type": "text", "text": "Voilà."}]}),
+            )),
+        ],
+    );
+    let (handle, _, _) = start(dir.path());
+    handle.scan_transcripts();
+    assert!(handle.snapshot().unwrap().session("s9").is_none());
+    let found = handle.session_folder("s9").expect("its folder");
+    assert_eq!(found, folder);
+    assert_eq!(
+        handle.workspace_files(&found, "rul", 10)[0].name,
+        "rules.ts"
+    );
+    assert!(handle.session_folder("unknown").is_none());
+}
+
 #[test]
 fn the_status_line_hands_over_the_usage() {
     let dir = tempfile::tempdir().unwrap();

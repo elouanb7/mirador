@@ -198,9 +198,9 @@ enum SettingsIndex {
         subtitle: tr("Les demandes suivantes restent dans la fenêtre"),
         keywords: [tr("nombre, aperçu")]) }
     static var notchWindow: SettingsEntry { SettingsEntry(
-        anchor: .notchWindow, tab: .notch, title: tr("Petite fenêtre flottante"),
-        subtitle: tr("Les mêmes demandes dans une petite fenêtre au-dessus des autres, en plus de l’encoche : à poser sur l’écran de son choix"),
-        keywords: [tr("détacher, flottant, écran, moniteur, externe, deuxième, au premier plan")]) }
+        anchor: .notchWindow, tab: .notch, title: tr("Encoche détachée"),
+        subtitle: tr("Les mêmes demandes dans une petite fenêtre au premier plan, à poser où l’on veut. Aussi depuis l’encoche ouverte : « Détacher », ou la tirer vers le bas"),
+        keywords: [tr("détacher, petite fenêtre flottante, écran, moniteur, externe, deuxième, au premier plan")]) }
     static var notchRaiseEditor: SettingsEntry { SettingsEntry(
         anchor: .notchRaiseEditor, tab: .notch, title: tr("Ramener l’éditeur quand une autorisation l’attend"),
         subtitle: tr("La fenêtre de la session passe devant, sans rien répondre"),

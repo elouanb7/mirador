@@ -18,6 +18,8 @@ url = "2"
 toml = "1"
 thiserror = "2"
 tempfile = "3"
+# The transcripts' lines and the few worth decoding, in the search over the conversations.
+memchr = "2"
 # Transcript dates (RFC 3339), and the local time a usage limit resets at.
 chrono = { version = "0.4", default-features = false, features = ["clock", "std", "serde"] }
 # Plain HTTP to Ollama on this machine, HTTPS to Linear's API (rustls, Mozilla's roots): no

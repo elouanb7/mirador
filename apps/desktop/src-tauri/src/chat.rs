@@ -704,7 +704,15 @@ pub async fn chat_composer_info(
     target: TargetArg,
 ) -> CommandResult<ComposerInfoView> {
     off_main(&mirador, move |core| {
-        let info = core.chat_composer_info(target.ffi());
+        let is_new = !matches!(target, TargetArg::Session { .. });
+        let mut info = core.chat_composer_info(target.ffi());
+        // Shown, not chosen, in this app: a conversation open in the editor has no composer here.
+        if is_new {
+            info.model_and_effort_help = tr!(
+                "Le lien de l'extension ne transmet que la demande : modèle et effort se choisissent dans l'éditeur."
+            )
+            .to_string();
+        }
         Ok(ComposerInfoView {
             models: info
                 .models
@@ -727,7 +735,7 @@ pub async fn chat_composer_info(
             current_model: info.current_model,
             current_model_alias: info.current_model_alias,
             current_effort: info.current_effort,
-            model_and_effort: info.model_and_effort,
+            model_and_effort: false,
             model_and_effort_help: info.model_and_effort_help,
             attachments: info.attachments,
             attachments_help: info.attachments_help,

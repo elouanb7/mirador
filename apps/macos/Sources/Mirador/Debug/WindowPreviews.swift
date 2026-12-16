@@ -754,7 +754,7 @@ struct WindowReplica<Page: View>: View {
             PlanUsageFooter(usage: WindowSample.usage)
                 .padding(.horizontal, 10)
 
-            SidebarSettingsButton(isSelected: selection == .settings) {}
+            SidebarFoot(isSettingsSelected: selection == .settings) {}
                 .padding(.horizontal, 10)
                 .padding(.bottom, 10)
         }
@@ -1663,15 +1663,23 @@ extension WindowPreviews {
             ("offline", LinearSamples.offlineBoard(workspaces: data.workspaces), .board, 1180, 760),
             ("empty", LinearSamples.emptyBoard, .board, 1180, 760),
         ]
-        for (name, board, layout, width, height) in pages {
+        for (name, board, layout, width, height) in pages + [
+            ("detail", board, .board, 1440, 1000), ("list-narrow", board, .list, 1000, 1100),
+        ] {
             try write("window-linear-\(name)-\(suffix).png", scheme: scheme, to: directory) {
                 WindowReplica(data: data, selection: .linear, title: "Linear", width: width, height: height) {
-                    LinearPage(board: board, layout: .constant(layout), workspaces: data.workspaces, picks: ["issue-MIR-151": 8]) {
+                    LinearPage(
+                        board: board, layout: .constant(layout), workspaces: data.workspaces, picks: ["issue-MIR-151": 8],
+                        opened: name == "detail" ? LinearSamples.opened(on: board) : nil
+                    ) {
                         EmptyView()
                     }
                     .pageBody
                 }
             }
+        }
+        try write("window-linear-choices-\(suffix).png", scheme: scheme, to: directory) {
+            LinearChoicesSheet(workspaces: data.workspaces)
         }
         try write("window-linear-parts-\(suffix).png", scheme: scheme, to: directory) {
             LinearPartsSheet(workspaces: data.workspaces)

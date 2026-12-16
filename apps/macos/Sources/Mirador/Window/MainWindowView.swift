@@ -61,7 +61,7 @@ struct MainWindowView<Model: WindowModel>: View {
         }
         .onChange(of: model.lastError) { _, error in
             // What failed may have been asked from the detached chat: said there too.
-            if let error { state.show(WindowToast(message: error, tone: .error), for: 6, in: .both) }
+            if let error { state.show(WindowToast(message: error, tone: .error), for: 6) }
         }
         .onChange(of: model.workspaces) { _, workspaces in
             // A hidden workspace leaves its page: back to the overview.
@@ -374,7 +374,7 @@ struct MainWindowView<Model: WindowModel>: View {
 
     private var toastLayer: some View {
         ZStack {
-            if let toast = state.toast, state.toastPlace != .chat {
+            if let toast = state.toast {
                 ToastView(toast: toast)
                     .id(toast.id)
                     .transition(.opacity.combined(with: .move(edge: .bottom)))
@@ -385,7 +385,7 @@ struct MainWindowView<Model: WindowModel>: View {
         .animation(.easeOut(duration: 0.2), value: state.toast)
     }
 
-    /// ⌘K: opens the chat, or closes it; detached, its window comes in front.
+    /// ⌘K: opens the chat over the window, or closes it.
     private var shortcuts: some View {
         Button(tr("Conversations avec Claude")) {
             if state.chat.isOverWindow { state.chat.close() } else { state.chat.open() }

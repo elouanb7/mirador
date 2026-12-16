@@ -170,6 +170,7 @@ struct ChatFindBar: View {
             RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .strokeBorder(Palette.line, lineWidth: 1)
         }
+        .onOutsideClick { isFocused = false }
         .onAppear { isFocused = true }
         .onChange(of: find.focusRequest) { isFocused = true }
         .accessibilityElement(children: .contain)

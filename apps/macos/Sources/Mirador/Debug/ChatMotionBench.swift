@@ -30,8 +30,8 @@ enum ChatMotionBench {
         window.orderFrontRegardless()
         defer { window.orderOut(nil) }
         // The panel's state is a preference: as it was, at the end.
-        let linksWereOpen = state.chat.isLinksPanelOpen
-        defer { if state.chat.isLinksPanelOpen != linksWereOpen { state.chat.toggleLinksPanel() } }
+        let linksWereOpen = state.chat.showsLinksPanel
+        defer { if state.chat.showsLinksPanel != linksWereOpen { state.chat.toggleLinksPanel() } }
         wait(1)
 
         var report = ""
@@ -44,7 +44,7 @@ enum ChatMotionBench {
         line("")
 
         let ids = conversations.map(\.id)
-        if state.chat.isLinksPanelOpen { state.chat.toggleLinksPanel() }
+        if state.chat.showsLinksPanel { state.chat.toggleLinksPanel() }
         state.chat.open(.session(ids[1]))
         // Read ahead, as in the switch bench.
         let deadline = Date().addingTimeInterval(12)

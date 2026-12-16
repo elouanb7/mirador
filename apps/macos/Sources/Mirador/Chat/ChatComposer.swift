@@ -41,7 +41,8 @@ struct ChatComposerCard<Send: View>: View {
                 .frame(height: 0)
                 .overlay(alignment: popupAlignment) {
                     if let popup = tools.popup {
-                        ChatPopupList(popup: popup, info: tools.info) { actions.choose($0) }
+                        ChatPopupList(popup: popup, tools: tools, actions: actions)
+                            .onOutsideClick(keepsTyping: popup.token != nil, perform: actions.closePopup)
                             .padding(.trailing, popup.kind == .model || popup.kind == .effort ? 40 : 0)
                             .padding(.bottom, 8)
                             // Comes in softly; goes at once (no row clicked while it fades).
@@ -130,6 +131,7 @@ struct ChatComposerCard<Send: View>: View {
                     isEditable: isEditable,
                     minLines: 2,
                     isPopupOpen: tools.popup != nil,
+                    popupTakesSides: tools.popup?.kind == .effort,
                     suggestion: suggestion,
                     accessibilityLabel: placeholder,
                     onSubmit: onSubmit,
@@ -139,6 +141,8 @@ struct ChatComposerCard<Send: View>: View {
                         switch key {
                         case .up: actions.movePopup(-1)
                         case .down: actions.movePopup(1)
+                        case .left: actions.stepEffort(-1)
+                        case .right: actions.stepEffort(1)
                         case .choose: actions.choose(nil)
                         case .close: actions.closePopup()
                         }
@@ -174,15 +178,16 @@ struct ChatComposerCard<Send: View>: View {
                     .foregroundStyle(Palette.ink2)
             }
             ToolbarIconButton(
-                label: tools.canAttach ? tr("Mentionner un fichier du projet (@)") : tr("Mentionner : projet à choisir d’abord"),
-                isOn: tools.popup?.kind == .files,
-                isEnabled: tools.canAttach && isEditable,
+                label: tr("Mentionner un fichier du projet (@)"),
+                isOn: tools.popup?.kind == .files || tools.popup?.kind == .projects,
+                isEnabled: isEditable,
                 action: { toggle(.files) }
             ) {
                 Text("@")
                     .font(.system(size: 14))
                     .foregroundStyle(Palette.ink2)
             }
+            .opensPopups()
             ToolbarIconButton(
                 label: tr("Commandes (/)"),
                 isOn: tools.popup?.kind == .commands,
@@ -193,6 +198,7 @@ struct ChatComposerCard<Send: View>: View {
                     .font(.system(size: 14, design: .monospaced))
                     .foregroundStyle(Palette.ink2)
             }
+            .opensPopups()
             if let dictation {
                 DictationButton(dictation: dictation, isEnabled: isEditable, action: actions.dictate)
                 DictationStatus(dictation: dictation)
@@ -215,20 +221,24 @@ struct ChatComposerCard<Send: View>: View {
         HStack(spacing: 4) {
             if let info = tools.info, let effort {
                 ToolbarMenuButton(
-                    title: info.modelTitle,
-                    help: info.modelAndEffortHelp,
+                    title: tools.modelTitle,
+                    help: tools.choiceHelp,
                     isOn: tools.popup?.kind == .model,
+                    isPending: tools.choice.model != nil,
                     action: { toggle(.model) }
                 )
+                .opensPopups()
                 ToolbarMenuButton(
-                    title: info.effortTitle,
+                    title: tools.effortTitle,
                     style: effort,
-                    level: info.shownEffort,
+                    level: tools.ultracode ? nil : tools.effort,
                     ranks: info.efforts.count,
-                    help: info.modelAndEffortHelp,
+                    help: tools.choiceHelp,
                     isOn: tools.popup?.kind == .effort,
+                    isPending: tools.choice.effort != nil || tools.choice.ultracode != nil,
                     action: { toggle(.effort) }
                 )
+                .opensPopups()
             }
             send
                 .environment(\.sendsWithIcon, sendsWithIcon)
@@ -237,7 +247,7 @@ struct ChatComposerCard<Send: View>: View {
     }
 
     private func toggle(_ kind: ChatPopupKind) {
-        if tools.popup?.kind == kind {
+        if tools.popup?.kind == kind || (kind == .files && tools.popup?.kind == .projects) {
             actions.closePopup()
         } else {
             actions.openPopup(kind)
@@ -394,7 +404,7 @@ struct ChatSendButton: View {
 
 /// What the open list does with a key typed in the field.
 enum ComposerPopupKey {
-    case up, down, choose, close
+    case up, down, left, right, choose, close
 }
 
 /// A plain-text NSTextView sized to its lines (`minLines` to eight, then it scrolls). ↩ submits;
@@ -411,6 +421,8 @@ struct ComposerTextView: NSViewRepresentable {
     let isEditable: Bool
     var minLines: CGFloat = 1
     var isPopupOpen = false
+    /// ← and → are the open list's too (the effort).
+    var popupTakesSides = false
     /// Written in the empty field by Tab (« Réponse proposée »).
     var suggestion: String? = nil
     var accessibilityLabel = tr("Message à Claude")
@@ -471,6 +483,9 @@ struct ComposerTextView: NSViewRepresentable {
         textView.isAutomaticDashSubstitutionEnabled = false
         textView.isAutomaticTextReplacementEnabled = false
         textView.isAutomaticSpellingCorrectionEnabled = false
+        // macOS's gray predictions are marked text in the field: they would hide the `@…` being
+        // typed from its list, and go into the draft.
+        textView.inlinePredictionType = .no
         textView.string = text
         textView.setAccessibilityLabel(accessibilityLabel)
         scroll.documentView = textView
@@ -582,6 +597,12 @@ struct ComposerTextView: NSViewRepresentable {
                 return true
             case #selector(NSResponder.moveDown(_:)) where popup:
                 parent.onPopupKey(.down)
+                return true
+            case #selector(NSResponder.moveLeft(_:)) where popup && parent.popupTakesSides:
+                parent.onPopupKey(.left)
+                return true
+            case #selector(NSResponder.moveRight(_:)) where popup && parent.popupTakesSides:
+                parent.onPopupKey(.right)
                 return true
             case #selector(NSResponder.cancelOperation(_:)):
                 if popup {

@@ -41,9 +41,14 @@ struct ChatLayer<Model: WindowModel>: View {
 extension ChatState {
     /// Whether the key was for the chat: the keys of a conversation do nothing without one.
     func handle(_ key: ChatKeys.Key) -> Bool {
-        if key == .escape {
+        switch key {
+        case .escape:
             escape()
             return true
+        case .findConversation:
+            openListSearch()
+            return true
+        default: break
         }
         guard selection.sessionId != nil else { return false }
         switch key {
@@ -51,7 +56,31 @@ extension ChatState {
         case .previousPrompt: goToPrompt(-1)
         case .nextPrompt: goToPrompt(1)
         case .focusView: isFocusView.toggle()
-        case .escape: break
+        case .bookmark: bookmarks.toggleConversation()
+        default: return false
+        }
+        return true
+    }
+
+    /// In a detached window, the tabs' keys too.
+    func handle(_ key: ChatKeys.Key, in window: ChatWindowModel) -> Bool {
+        switch key {
+        case .newTab:
+            windows?.newTab(beside: self)
+        case .closeTab:
+            // The last one closes with its window, as any window does.
+            guard window.tabs.count > 1 else { return false }
+            windows?.closeTab(window.selected.id, in: window)
+        case .nextTab, .previousTab:
+            guard window.tabs.count > 1 else { return false }
+            windows?.stepTab(key == .nextTab ? 1 : -1, in: window)
+        case .tab(let number):
+            guard window.tabs.count > 1 else { return false }
+            // ⌘9: the last one, as in a browser.
+            let index = number == 9 ? window.tabs.count - 1 : number - 1
+            if window.tabs.indices.contains(index) { windows?.selectTab(window.tabs[index].id, in: window) }
+        default:
+            return handle(key)
         }
         return true
     }
@@ -131,6 +160,12 @@ enum ChatPanelSize {
 struct ChatHost<Model: WindowModel>: View {
     let model: Model
     @Bindable var state: WindowState
+    /// The detached window it shows in; nil over the main one.
+    var window: ChatWindowModel? = nil
+
+    /// Tells this view from the chat's others, for the conversation each has in front. Its window
+    /// uses it too, when it closes.
+    private var placeId: UUID { window?.id ?? state.id }
 
     /// `.key` while the window is the one the user works in.
     @Environment(\.controlActiveState) private var activeState
@@ -139,6 +174,7 @@ struct ChatHost<Model: WindowModel>: View {
     @State private var noWorkspace: OneOffSettingsView?
 
     private var chat: ChatState { state.chat }
+    private var store: ChatStore { state.chat.store }
     private var chatModel: (any ChatModel)? { model as? any ChatModel }
 
     /// The session whose conversation is on screen, if the chat is open on one.
@@ -174,7 +210,7 @@ struct ChatHost<Model: WindowModel>: View {
         guard replySuggestionKey != nil, let id = shownSessionId, let chatModel else { return }
         let suggestion = await chatModel.replySuggestion(id)
         guard !Task.isCancelled else { return }
-        if chat.replySuggestions[id] != suggestion { chat.replySuggestions[id] = suggestion }
+        if store.replySuggestions[id] != suggestion { store.replySuggestions[id] = suggestion }
     }
 
     /// What the shown conversation waits for: answered in the chat, as in Claude Code. Its
@@ -202,6 +238,8 @@ struct ChatHost<Model: WindowModel>: View {
     private static var readInterval: Duration { .seconds(2) }
     /// Between two reads of the usage.
     private static var usageInterval: Int64 { 30_000 }
+    /// Between two reads of the bookmarks: those set in Claude Code meanwhile.
+    private static var bookmarksInterval: Int64 { 10_000 }
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 30)) { context in
@@ -218,7 +256,7 @@ struct ChatHost<Model: WindowModel>: View {
                 usageMissing: chat.usageMissing,
                 modelLabel: chat.selection.sessionId.flatMap { chat.models[$0] },
                 tokens: chat.selection.sessionId.flatMap { id in
-                    model.snapshot.sessions.first { $0.sessionId == id }?.tokens
+                    store.tokens[id] ?? model.snapshot.sessions.first { $0.sessionId == id }?.tokens
                 },
                 // The sections of STATUS.md this session writes (TaskProgress.swift).
                 tasks: chat.selectedConversation.map { conversation in
@@ -249,23 +287,36 @@ struct ChatHost<Model: WindowModel>: View {
                 isFocusView: chat.isFocusView,
                 promptStep: chat.promptStep,
                 tools: tools,
-                composeError: chat.composeErrors[chat.draftKey],
+                composeError: store.composeErrors[chat.draftKey],
                 scrollRequest: chat.scrollRequest,
                 requests: conversationRequests,
                 onRequest: perform,
                 replySuggestion: replySuggestion,
                 dictation: chatModel == nil ? nil : chat.dictation,
                 canContinueInMirador: chatModel?.hostedSessionsEnabled == true,
-                isContinuing: chat.selection.sessionId.map { chat.hostedBusy.contains($0) } ?? false,
-                window: chat.isDetached
-                    ? ChatWindowStyle(isPinnedOnTop: chat.isPinnedOnTop, isListShown: chat.isListShown) : nil
+                isContinuing: chat.selection.sessionId.map { store.hostedBusy.contains($0) } ?? false,
+                window: window.map(style),
+                list: listTools
             )
         }
-        .task(id: chat.selection) { await readLoop() }
+        .environment(\.chatBookmarks, chatModel == nil ? nil : chat.bookmarks)
+        .onChange(of: state.id, initial: true) {
+            let chat = chat
+            chat.bookmarks.toggleConversation = {
+                guard let id = chat.selection.sessionId else { return }
+                setConversationBookmark(id, !listTools.isBookmarked(id))
+            }
+            chat.bookmarks.set = { messageId, bookmarked in
+                guard let id = chat.messagesSession else { return }
+                setBookmark(messageId, of: id, bookmarked)
+            }
+        }
+        // A window's tabs take turns in this view: what it reads starts again with each.
+        .task(id: ReadKey(tab: state.id, selection: chat.selection)) { await readLoop() }
         .task(id: replySuggestionKey) { await readReplySuggestion() }
         // « Langue » changed: what was read in the old one is read again.
         .onChange(of: Localizer.shared.language) {
-            chat.forgetReadings()
+            store.forgetReadings()
             Task { await read() }
         }
         // A conversation shown in the open chat counts as read.
@@ -273,11 +324,12 @@ struct ChatHost<Model: WindowModel>: View {
             if let shownSessionId { chatModel?.markSessionRead(shownSessionId) }
         }
         .onChange(of: focusedSessionId, initial: true) {
-            chatModel?.setFocusedConversation(focusedSessionId)
+            chatModel?.setFocusedConversation(focusedSessionId, in: placeId)
         }
-        // Detached or back over the main window, the chat's other view has taken over.
-        .onDisappear { if !chat.isOpen { chatModel?.setFocusedConversation(nil) } }
-        .task(id: state.commandText) { await suggestProject() }
+        .onDisappear { chatModel?.setFocusedConversation(nil, in: placeId) }
+        .task(id: SuggestionKey(tab: state.id, text: state.commandText)) { await suggestProject() }
+        .task(id: ListKey(tab: state.id, words: chat.trimmedListQuery)) { await searchConversations() }
+        .task(id: chat.showsBookmarks) { if chat.showsBookmarks { await readBookmarks() } }
         .task(id: popupQuery) { await readPopup() }
         .task(id: findRequest) { await searchConversation() }
         .task(id: infoTarget) { await readComposerInfo() }
@@ -288,9 +340,24 @@ struct ChatHost<Model: WindowModel>: View {
         }
         // Back from System Settings with the permission: the warnings go.
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            guard chat.outcomes.values.contains(.accessibilityMissing), WindowRaiser.isTrusted else { return }
-            chat.outcomes = chat.outcomes.filter { $0.value != .accessibilityMissing }
+            guard store.outcomes.values.contains(.accessibilityMissing), WindowRaiser.isTrusted else { return }
+            store.outcomes = store.outcomes.filter { $0.value != .accessibilityMissing }
         }
+    }
+
+    private struct ReadKey: Equatable {
+        let tab: UUID
+        let selection: ChatSelection
+    }
+
+    private struct SuggestionKey: Equatable {
+        let tab: UUID
+        let text: String
+    }
+
+    private struct ListKey: Equatable {
+        let tab: UUID
+        let words: String
     }
 
     // MARK: What the panel shows
@@ -305,16 +372,16 @@ struct ChatHost<Model: WindowModel>: View {
             if let hosted = hostedState(id) { return .hosted(hosted) }
             guard let conversation = chat.selectedConversation, conversation.inEditor else { return .terminal }
             guard let chatModel, chatModel.followUpEnabled else { return .followUpOff }
-            return .followUp(isSending: chatModel.followUpSendingSession == id, outcome: chat.outcomes[id])
+            return .followUp(isSending: chatModel.followUpSendingSession == id, outcome: store.outcomes[id])
         }
     }
 
     /// A session Mirador runs, or ran and that has not gone to the editor since: its composer
     /// writes into the terminal, or offers « Reprendre dans Cursor ».
     private func hostedState(_ id: String) -> ChatHostedState? {
-        let isBusy = chat.hostedBusy.contains(id)
+        let isBusy = store.hostedBusy.contains(id)
         if let view = chat.hosted[id], view.running {
-            return ChatHostedState(view: view, isSending: chat.hostedSending.contains(id), isBusy: isBusy)
+            return ChatHostedState(view: view, isSending: store.hostedSending.contains(id), isBusy: isBusy)
         }
         // Stopped: until the editor took the conversation back.
         guard let conversation = chat.selectedConversation, conversation.launchedInMirador, !conversation.inEditor
@@ -332,17 +399,17 @@ struct ChatHost<Model: WindowModel>: View {
                 get: { state.commandText },
                 set: { text in
                     state.commandText = text
-                    chat.composeErrors[ChatState.newDraftKey] = nil
+                    store.composeErrors[chat.newDraftKey] = nil
                     chat.dictation.issue = nil
                 }
             )
         case .session(let id):
             return Binding(
-                get: { chat.drafts[id] ?? "" },
+                get: { store.drafts[id] ?? "" },
                 set: { text in
-                    chat.drafts[id] = text
-                    if chat.outcomes[id] != nil { chat.outcomes[id] = nil }
-                    chat.composeErrors[id] = nil
+                    store.drafts[id] = text
+                    if store.outcomes[id] != nil { store.outcomes[id] = nil }
+                    store.composeErrors[id] = nil
                     chat.dictation.issue = nil
                 }
             )
@@ -372,7 +439,7 @@ struct ChatHost<Model: WindowModel>: View {
             noWorkspaceFolder: noWorkspace?.scratchFolder
         )
         if chatModel?.hostedSessionsEnabled == true {
-            pick.launchPlace = chat.launchPlace
+            pick.launchPlace = store.launchPlace
         }
         return pick
     }
@@ -464,10 +531,54 @@ struct ChatHost<Model: WindowModel>: View {
     private var tools: ChatComposerTools {
         ChatComposerTools(
             info: infoTarget.flatMap { chat.composerInfo[$0] },
-            attachments: chat.attachments[chat.draftKey] ?? [],
+            attachments: store.attachments[chat.draftKey] ?? [],
             popup: chat.popup,
-            canAttach: composerTarget != nil
+            canAttach: composerTarget != nil,
+            choice: store.choices[chat.draftKey] ?? .unchanged,
+            choiceRoute: choiceRoute
         )
+    }
+
+    /// How the model and the effort picked reach Claude Code.
+    private var choiceRoute: ChatChoiceRoute {
+        switch chat.selection {
+        case .new:
+            return launchesInMirador ? .launch : .unavailable
+        case .session(let id):
+            guard chat.hosted[id]?.running != true, infoTarget.flatMap({ chat.composerInfo[$0] })?.modelAndEffort == true
+            else { return .unavailable }
+            return chat.selectedConversation?.state == .running ? .afterTurn : .nextMessage
+        case .launched:
+            return .unavailable
+        }
+    }
+
+    private var launchesInMirador: Bool {
+        chatModel?.hostedSessionsEnabled == true && store.launchPlace == .mirador
+    }
+
+    /// One pick in the list: what the session has already is not asked again.
+    private func pick(_ change: (inout ChatSessionChoice) -> Void) {
+        guard choiceRoute != .unavailable else { return }
+        let key = chat.draftKey
+        var choice = store.choices[key] ?? .unchanged
+        change(&choice)
+        if let info = infoTarget.flatMap({ chat.composerInfo[$0] }), chat.selection.sessionId != nil {
+            if choice.model == info.currentModelAlias { choice.model = nil }
+            if choice.effort == info.currentEffort { choice.effort = nil }
+            if choice.ultracode == info.ultracode { choice.ultracode = nil }
+        } else if choice.ultracode == false {
+            choice.ultracode = nil
+        }
+        store.choices[key] = choice.isEmpty ? nil : choice
+    }
+
+    private func stepEffort(_ delta: Int) {
+        let tools = tools
+        let levels = (tools.info?.efforts ?? []).map(\.level)
+        guard !levels.isEmpty else { return }
+        let index = levels.firstIndex { $0 == tools.effort?.level } ?? (delta > 0 ? -1 : levels.count)
+        pick { $0.effort = levels[min(max(0, index + delta), levels.count - 1)] }
     }
 
     /// What the open list reads: its kind and query, for the target.
@@ -499,7 +610,7 @@ struct ChatHost<Model: WindowModel>: View {
             let commands = await chatModel.chatCommands(query.target, query: query.query)
             guard !Task.isCancelled, chat.popup?.kind == .commands else { return }
             chat.popup?.commands = commands
-        case .model, .effort:
+        case .model, .effort, .projects:
             return
         }
         chat.popup?.hasLoaded = true
@@ -510,8 +621,8 @@ struct ChatHost<Model: WindowModel>: View {
 
     private func readComposerInfo() async {
         guard let target = infoTarget, let chatModel else { return }
-        if let info = await chatModel.composerInfo(target), chat.composerInfo[target] != info {
-            chat.composerInfo[target] = info
+        if let info = await chatModel.composerInfo(target), store.composerInfo[target] != info {
+            store.composerInfo[target] = info
         }
     }
 
@@ -519,20 +630,25 @@ struct ChatHost<Model: WindowModel>: View {
         ChatComposerActions(
             token: { token, fromEdit in receive(token, fromEdit: fromEdit) },
             openPopup: { kind in
-                chat.popup = ChatPopup(kind: kind)
+                chat.popup = popup(kind)
                 chat.focusComposer()
             },
             closePopup: { chat.popup = nil },
             movePopup: { delta in
                 guard let popup = chat.popup else { return }
+                // ↑ raises the effort, as → does.
+                if popup.kind == .effort { return stepEffort(-delta) }
                 chat.popup?.selected = popup.moved(delta)
             },
             choose: { index in choose(index) },
+            pickEffort: { level in pick { $0.effort = level } },
+            pickUltracode: { isOn in pick { $0.ultracode = isOn } },
+            stepEffort: stepEffort,
             attach: { urls in
                 let items = ChatAttachment.joined(urls)
                 guard !items.isEmpty else { return }
                 chat.attach(items, to: chat.draftKey)
-                chat.composeErrors[chat.draftKey] = nil
+                store.composeErrors[chat.draftKey] = nil
             },
             removeAttachment: { id in chat.removeAttachment(id, from: chat.draftKey) },
             dictate: dictate,
@@ -559,6 +675,26 @@ struct ChatHost<Model: WindowModel>: View {
         }
     }
 
+    /// The models, on the one the session has or will have.
+    private var modelPopup: ChatPopup {
+        let tools = tools
+        var popup = ChatPopup(kind: .model)
+        if tools.canChooseModel { popup.models = (tools.info?.models ?? []).map(\.alias) }
+        popup.selected = popup.models.firstIndex { $0 == tools.modelAlias } ?? 0
+        return popup
+    }
+
+    /// `@` before a project is chosen: the projects first, then the files of the one picked.
+    private func popup(_ kind: ChatPopupKind, query: String = "", token: NSRange? = nil) -> ChatPopup {
+        if kind == .model { return modelPopup }
+        guard kind == .files, composerTarget == nil else { return ChatPopup(kind: kind, query: query, token: token) }
+        var popup = ChatPopup(kind: .projects, query: query, token: token)
+        let pick = projectPick
+        popup.projects = pick.choices + pick.all.filter { choice in !pick.choices.contains { $0.id == choice.id } }
+        popup.hasLoaded = true
+        return popup
+    }
+
     /// The word under the caret: `@…` opens the files, `/…` at the start the commands; elsewhere
     /// the typed list closes (a list opened with its button closes on typing only).
     private func receive(_ token: ComposerToken?, fromEdit: Bool) {
@@ -568,19 +704,21 @@ struct ChatHost<Model: WindowModel>: View {
             }
             return
         }
-        let kind: ChatPopupKind = token.kind == .mention ? .files : .commands
-        if kind == .files, composerTarget == nil { return }
+        let kind: ChatPopupKind = token.kind == .command ? .commands : composerTarget == nil ? .projects : .files
         let range = NSRange(location: Int(token.start), length: Int(token.end) - Int(token.start))
         if var popup = chat.popup, popup.kind == kind {
             if popup.query != token.query {
                 popup.query = token.query
-                popup.selected = 0
-                popup.hasLoaded = false
+                // The projects stay as they are: what is typed is the file's name.
+                if kind != .projects {
+                    popup.selected = 0
+                    popup.hasLoaded = false
+                }
             }
             popup.token = range
             if popup != chat.popup { chat.popup = popup }
         } else {
-            chat.popup = ChatPopup(kind: kind, query: token.query, token: range)
+            chat.popup = popup(token.kind == .command ? .commands : .files, query: token.query, token: range)
         }
     }
 
@@ -590,17 +728,26 @@ struct ChatHost<Model: WindowModel>: View {
         guard let popup = chat.popup else { return }
         let index = index ?? popup.selected
         guard popup.isChoosable(index) else {
-            // Nothing to choose (no match, the model, the effort): ↩ closes the list; the next
-            // one sends.
-            if popup.rowCount == 0 || popup.kind == .model || popup.kind == .effort { chat.popup = nil }
+            // Nothing to choose (no match, the model): ↩ closes the list; the next one sends.
+            if popup.rowCount == 0 || popup.kind == .model { chat.popup = nil }
             return
         }
         switch popup.kind {
         case .files:
             if let token = popup.token { replace(token, with: "") }
             chat.attach([ChatAttachment.mention(popup.files[index])], to: chat.draftKey)
+        case .projects:
+            state.pickedWorkspace = popup.projects[index].id
+            chat.popup = ChatPopup(kind: .files, query: popup.query, token: popup.token)
+            return
         case .commands:
             let name = popup.commands[index].name
+            if ["/model", "/effort"].contains(name) {
+                // Mirador's own list, rather than a command that opens one in the editor.
+                if let token = popup.token { replace(token, with: "") }
+                chat.popup = self.popup(name == "/model" ? .model : .effort)
+                return
+            }
             if let token = popup.token {
                 let text = draft.wrappedValue as NSString
                 let after = token.location + token.length
@@ -614,8 +761,11 @@ struct ChatHost<Model: WindowModel>: View {
                 }
                 draft.wrappedValue = text.isEmpty ? name + " " : name + " " + text
             }
-        case .model, .effort:
-            return
+        case .model:
+            let alias = popup.models[index]
+            pick { $0.model = alias }
+        case .effort:
+            break
         }
         chat.popup = nil
         chat.focusComposer()
@@ -629,7 +779,7 @@ struct ChatHost<Model: WindowModel>: View {
 
     private var actions: ChatActions {
         ChatActions(
-            select: { chat.select($0) },
+            select: { select($0) },
             submit: submit,
             pick: { id in
                 state.pickedWorkspace = id
@@ -651,10 +801,12 @@ struct ChatHost<Model: WindowModel>: View {
                 goToSettings()
             },
             close: { chat.close() },
-            detach: { chat.detach() },
-            reattach: { chat.reattach() },
-            togglePinOnTop: { chat.isPinnedOnTop.toggle() },
+            detach: { chat.windows?.detach() },
+            reattach: { chat.windows?.reattach(chat) },
+            togglePinOnTop: { chat.windows?.togglePin(of: chat) },
             showList: { chat.isListShown = $0 },
+            tabs: tabActions,
+            list: listActions,
             closeSidePanels: { chat.closeSidePanels() },
             toggleLinks: { chat.toggleLinksPanel() },
             filterLinks: { chat.linkFilter = $0 },
@@ -667,8 +819,8 @@ struct ChatHost<Model: WindowModel>: View {
             find: findActions,
             composer: composerActions,
             chooseLaunchPlace: { place in
-                chat.launchPlace = place
-                chat.composeErrors[ChatState.newDraftKey] = nil
+                store.launchPlace = place
+                store.composeErrors[chat.newDraftKey] = nil
                 chat.focusComposer()
             },
             hosted: hostedActions
@@ -677,13 +829,172 @@ struct ChatHost<Model: WindowModel>: View {
 
     /// Réglages, in the main window: over it, the chat gives way; in its own, it stays.
     private func goToSettings() {
-        state.destination = .settings
-        if chat.isDetached { chat.presenter?.showMainWindow() } else { chat.close() }
+        if chat.isDetached {
+            chat.windows?.showSettings()
+        } else {
+            state.destination = .settings
+            chat.close()
+        }
     }
 
-    /// Where what the chat says shows: in its window when it has one.
     private func show(_ toast: WindowToast) {
-        state.show(toast, for: 6, in: chat.isDetached ? .chat : .main)
+        state.show(toast, for: 6)
+    }
+
+    // MARK: Conversations, tabs and windows
+
+    /// In a detached window, a conversation open in another tab shows there.
+    private func select(_ selection: ChatSelection, conversation: ConversationView? = nil) {
+        if let windows = chat.windows, chat.isDetached {
+            windows.select(selection, conversation: conversation, in: chat)
+        } else {
+            // Open in a detached window: it shows there rather than twice.
+            if let id = selection.sessionId, id != chat.selection.sessionId, chat.windows?.showTab(ofSession: id) == true { return }
+            chat.select(selection, conversation: conversation)
+        }
+    }
+
+    private func style(_ window: ChatWindowModel) -> ChatWindowStyle {
+        let others = window.siblings.compactMap { chat.windows?.model($0) }
+        return ChatWindowStyle(
+            isPinnedOnTop: window.isPinnedOnTop,
+            isListShown: chat.isListShown,
+            tabs: window.tabs.count > 1 || !others.isEmpty ? window.tabs.map { tab(of: $0, in: window) } : [],
+            otherWindows: others.map { ChatWindowChoice(id: $0.id, title: tab(of: $0.selected, in: $0).title) }
+        )
+    }
+
+    private func tab(of tab: WindowState, in window: ChatWindowModel) -> ChatTabItem {
+        let isSelected = tab === window.selected
+        switch tab.chat.selection {
+        case .session(let id):
+            let conversation = store.conversation(id) ?? tab.chat.selectedConversation
+            return ChatTabItem(
+                id: tab.id, title: conversation?.title ?? tr("Conversation"),
+                place: conversation.map { $0.callsign.isEmpty ? $0.workspaceName : $0.callsign },
+                state: conversation?.state, isSelected: isSelected)
+        case .new:
+            return ChatTabItem(
+                id: tab.id, title: tab.trimmedCommand.isEmpty ? tr("Nouvelle conversation") : tab.trimmedCommand,
+                isSelected: isSelected)
+        case .launched:
+            return ChatTabItem(id: tab.id, title: tab.chat.launched?.text ?? tr("Nouvelle conversation"), isSelected: isSelected)
+        }
+    }
+
+    private var tabActions: ChatTabActions {
+        guard let window, let windows = chat.windows else { return ChatTabActions() }
+        return ChatTabActions(
+            new: { windows.newTab(beside: chat) },
+            select: { windows.selectTab($0, in: window) },
+            close: { windows.closeTab($0, in: window) },
+            move: { windows.moveTab($0, to: $1, in: window) },
+            dragOut: { windows.dragTabOut($0, from: window) },
+            dragBack: { windows.dragTabBack() },
+            drop: { windows.dropTab($0, from: window) },
+            moveTo: { windows.moveTab($0, from: window, to: $1) },
+            gather: { windows.gather(into: chat) }
+        )
+    }
+
+    private var listTools: ChatListTools {
+        ChatListTools(
+            query: chat.listQuery,
+            matches: chat.trimmedListQuery.isEmpty ? nil : chat.listMatches,
+            isSearching: chat.listSearched != chat.trimmedListQuery,
+            showsBookmarks: chat.showsBookmarks,
+            bookmarks: store.bookmarks,
+            focusRequest: chat.listFocusRequest
+        )
+    }
+
+    private var listActions: ChatListActions {
+        ChatListActions(
+            setQuery: { chat.listQuery = $0 },
+            openMatch: open,
+            showBookmarks: { chat.showsBookmarks = $0 },
+            openBookmark: { bookmark in Task { await open(bookmark) } },
+            removeBookmark: { bookmark in
+                if bookmark.wholeConversation {
+                    setConversationBookmark(bookmark.sessionId, false)
+                } else {
+                    setBookmark(bookmark.uuid, of: bookmark.sessionId, false)
+                }
+            },
+            setConversationBookmark: setConversationBookmark,
+            openInTab: chat.isDetached ? { chat.windows?.openInNewTab($0, beside: chat) } : nil,
+            openInWindow: chat.windows == nil ? nil : { chat.windows?.openInNewWindow($0) }
+        )
+    }
+
+    /// « Rechercher une conversation »: by the core off the main thread, after a pause in the
+    /// typing.
+    private func searchConversations() async {
+        let words = chat.trimmedListQuery
+        guard let chatModel, !words.isEmpty else { return chat.receive(matches: [], for: "") }
+        try? await Task.sleep(for: .milliseconds(150))
+        guard !Task.isCancelled else { return }
+        let matches = await chatModel.searchConversations(words)
+        guard !Task.isCancelled else { return }
+        chat.receive(matches: matches, for: words)
+    }
+
+    /// A result: its conversation, on the words when its messages hold them.
+    private func open(_ match: ConversationMatch) {
+        let words = chat.trimmedListQuery
+        let id = match.conversation.sessionId
+        select(.session(id), conversation: match.conversation)
+        guard match.excerpt != nil, chat.selection == .session(id) else { return }
+        chat.openFind()
+        chat.find?.query = words
+    }
+
+    // MARK: Signets
+
+    private func readBookmarks() async {
+        guard let chatModel else { return }
+        store.bookmarksReadAt = Self.now()
+        if let list = await chatModel.bookmarks() { store.receive(bookmarks: list) }
+    }
+
+    /// `messageId`: the message's, or its line's alone (a bookmark's `uuid`).
+    private func setBookmark(_ messageId: String, of sessionId: String, _ bookmarked: Bool) {
+        guard let chatModel else { return }
+        Task {
+            if let failure = await chatModel.setBookmark(sessionId, messageId: messageId, bookmarked) {
+                show(WindowToast(message: failure, tone: .error))
+            }
+            await readBookmarks()
+        }
+    }
+
+    private func setConversationBookmark(_ sessionId: String, _ bookmarked: Bool) {
+        guard let chatModel else { return }
+        Task {
+            if let failure = await chatModel.setConversationBookmark(sessionId, bookmarked) {
+                show(WindowToast(message: failure, tone: .error))
+            }
+            await readBookmarks()
+        }
+    }
+
+    /// Its conversation, scrolled to the answer.
+    private func open(_ bookmark: BookmarkView) async {
+        guard let chatModel else { return }
+        let id = bookmark.sessionId
+        var known = store.conversation(id)
+        if known == nil { known = await chatModel.conversation(id) }
+        if bookmark.wholeConversation { return select(.session(id), conversation: known) }
+        guard let place = await chatModel.bookmarkPlace(id, uuid: bookmark.uuid) else {
+            show(WindowToast(message: tr("Cette réponse n’est plus dans la conversation."), tone: .error))
+            return
+        }
+        select(.session(id), conversation: known)
+        // Open in another tab, it shows there.
+        let shown = window?.selected.chat ?? chat
+        guard shown.selection == .session(id) else { return }
+        shown.jump(to: place.messageId, messagesFromEnd: place.messagesFromEnd)
+        if shown === chat { await read() }
     }
 
     // MARK: Sessions sans éditeur
@@ -714,11 +1025,11 @@ struct ChatHost<Model: WindowModel>: View {
     private func hostedAction(
         _ id: String, success: String? = nil, _ call: @escaping @MainActor (any ChatModel) async -> String?
     ) {
-        guard let chatModel, !chat.hostedBusy.contains(id) else { return }
-        chat.hostedBusy.insert(id)
+        guard let chatModel, !store.hostedBusy.contains(id) else { return }
+        store.hostedBusy.insert(id)
         Task {
             let failure = await call(chatModel)
-            chat.hostedBusy.remove(id)
+            store.hostedBusy.remove(id)
             if let failure {
                 show(WindowToast(message: failure, tone: .error))
             } else if let success {
@@ -731,7 +1042,7 @@ struct ChatHost<Model: WindowModel>: View {
     /// The selected session's place in Mirador, if it runs or ran there in this run.
     private func readHosted(_ id: String, with chatModel: any ChatModel) async {
         let view = await chatModel.hostedSession(id)
-        if chat.hosted[id] != view { chat.hosted[id] = view }
+        if store.hosted[id] != view { store.hosted[id] = view }
     }
 
     // MARK: Reading
@@ -758,6 +1069,10 @@ struct ChatHost<Model: WindowModel>: View {
             chat.receive(conversations: list, now: now)
         }
         if let id = chat.selection.sessionId {
+            // Older than the list's days (a tab kept open, a search's, a bookmark's).
+            if chat.selectedConversation == nil, let alone = await chatModel.conversation(id) {
+                chat.receive(selected: alone)
+            }
             if chat.hosted[id] != nil || chat.selectedConversation?.launchedInMirador == true {
                 await readHosted(id, with: chatModel)
             }
@@ -767,19 +1082,22 @@ struct ChatHost<Model: WindowModel>: View {
             let links = await chatModel.conversationLinks(id)
             let changes = await chatModel.conversationChanges(id)
             let info = await chatModel.composerInfo(.session(sessionId: id))
-            if chat.models[id] != label { chat.models[id] = label }
-            if let links, chat.links[id] != links { chat.links[id] = links }
-            if let changes, chat.changes[id] != changes { chat.changes[id] = changes }
-            if let info, chat.composerInfo[.session(sessionId: id)] != info {
-                chat.composerInfo[.session(sessionId: id)] = info
+            let tokens = await chatModel.conversationTokens(id)
+            if let tokens, store.tokens[id] != tokens { store.tokens[id] = tokens }
+            if store.models[id] != label { store.models[id] = label }
+            if let links, store.links[id] != links { store.links[id] = links }
+            if let changes, store.changes[id] != changes { store.changes[id] = changes }
+            if let info, store.composerInfo[.session(sessionId: id)] != info {
+                store.composerInfo[.session(sessionId: id)] = info
             }
         }
-        if now - chat.usageReadAt >= Self.usageInterval {
-            chat.usageReadAt = now
+        if now - store.bookmarksReadAt >= Self.bookmarksInterval { await readBookmarks() }
+        if now - store.usageReadAt >= Self.usageInterval {
+            store.usageReadAt = now
             let usage = await chatModel.usage()
             let missing = usage == nil ? await chatModel.usageMissingLabel() : nil
-            if chat.usage != usage { chat.usage = usage }
-            if chat.usageMissing != missing { chat.usageMissing = missing }
+            if store.usage != usage { store.usage = usage }
+            if store.usageMissing != missing { store.usageMissing = missing }
         }
         await readAhead(with: chatModel)
     }
@@ -807,19 +1125,19 @@ struct ChatHost<Model: WindowModel>: View {
     /// with its model, its links and its composer's tools.
     private func readAhead(with chatModel: any ChatModel) async {
         let recent = chat.conversations.prefix(Self.readAheadCount).map(\.sessionId)
-        for id in chat.uncached(recent).prefix(Self.readAheadPerRound) {
+        for id in store.uncached(recent).prefix(Self.readAheadPerRound) {
             guard !Task.isCancelled else { return }
             guard let messages = await chatModel.conversationMessages(id, limit: UInt32(ChatState.messagePage)) else {
                 continue
             }
-            chat.cache(messages: messages, for: id)
-            let details = ChatState.Details(
+            store.cache(messages: messages, for: id)
+            let details = ChatStore.Details(
                 model: await chatModel.conversationModel(id),
                 links: await chatModel.conversationLinks(id),
                 changes: await chatModel.conversationChanges(id),
                 composerInfo: await chatModel.composerInfo(.session(sessionId: id))
             )
-            chat.keep(details, for: id)
+            store.keep(details, for: id)
         }
     }
 
@@ -838,7 +1156,7 @@ struct ChatHost<Model: WindowModel>: View {
         }
         switch chat.selection {
         case .new:
-            if chatModel?.hostedSessionsEnabled == true, chat.launchPlace == .mirador {
+            if launchesInMirador {
                 launchInMirador()
             } else {
                 launch()
@@ -855,7 +1173,7 @@ struct ChatHost<Model: WindowModel>: View {
 
     /// The mentions and joined files of a draft, as the core takes them.
     private func parts(of key: String) -> (mentions: [String], files: [String]) {
-        let items = chat.attachments[key] ?? []
+        let items = store.attachments[key] ?? []
         return (items.filter { $0.kind == .mention }.map(\.path), items.filter { $0.kind != .mention }.map(\.path))
     }
 
@@ -864,7 +1182,7 @@ struct ChatHost<Model: WindowModel>: View {
     /// The chat waits for its session, then shows it.
     private func launch() {
         let text = state.trimmedCommand
-        let key = ChatState.newDraftKey
+        let key = chat.newDraftKey
         let (mentions, files) = parts(of: key)
         let noWorkspace = state.picksNoWorkspace
         let workspace = state.selectedWorkspace
@@ -884,7 +1202,7 @@ struct ChatHost<Model: WindowModel>: View {
                 case .success(let composed): request = composed
                 case .failure(let error):
                     state.isLaunching = false
-                    chat.composeErrors[key] = error.message
+                    store.composeErrors[key] = error.message
                     return
                 }
             }
@@ -899,8 +1217,8 @@ struct ChatHost<Model: WindowModel>: View {
                 knownSessions: Set(chat.conversations.map(\.sessionId))
             )
             chat.select(.launched)
-            let attachments = chat.attachments[key]
-            chat.attachments[key] = nil
+            let attachments = store.attachments[key]
+            store.attachments[key] = nil
             state.resetCommand()
             if let workspace {
                 await model.launch(request, in: workspace, suggested: suggested)
@@ -916,7 +1234,7 @@ struct ChatHost<Model: WindowModel>: View {
                 chat.select(.new)
                 state.commandText = text
                 if let workspace { state.pickedWorkspace = workspace } else { state.picksNoWorkspace = true }
-                chat.attachments[key] = attachments
+                store.attachments[key] = attachments
             }
         }
     }
@@ -926,7 +1244,7 @@ struct ChatHost<Model: WindowModel>: View {
     /// owns; the chat shows the session at once. On failure the request stays in the composer.
     private func launchInMirador() {
         let text = state.trimmedCommand
-        let key = ChatState.newDraftKey
+        let key = chat.newDraftKey
         let (mentions, files) = parts(of: key)
         let noWorkspace = state.picksNoWorkspace
         let workspace = state.selectedWorkspace
@@ -935,8 +1253,9 @@ struct ChatHost<Model: WindowModel>: View {
         else { return }
         let target: ChatTarget = noWorkspace ? .scratch : workspace.map { .workspace(workspaceId: $0) } ?? .scratch
         let suggested = state.suggestion?.chosen
+        let choice = store.choices[key] ?? .unchanged
         state.isLaunching = true
-        chat.composeErrors[key] = nil
+        store.composeErrors[key] = nil
         Task {
             var request = text
             if !mentions.isEmpty || !files.isEmpty {
@@ -944,21 +1263,20 @@ struct ChatHost<Model: WindowModel>: View {
                 case .success(let composed): request = composed
                 case .failure(let error):
                     state.isLaunching = false
-                    chat.composeErrors[key] = error.message
+                    store.composeErrors[key] = error.message
                     return
                 }
             }
-            switch await chatModel.launchHosted(target, text: request, suggested: suggested) {
+            switch await chatModel.launchHosted(target, text: request, suggested: suggested, choice: choice) {
             case .success(let id):
-                chat.attachments[key] = nil
-                state.resetCommand()
+                state.forgetRequest()
                 state.isLaunching = false
-                chat.hosted[id] = await chatModel.hostedSession(id)
+                store.hosted[id] = await chatModel.hostedSession(id)
                 chat.select(.session(id))
                 await read()
             case .failure(let error):
                 state.isLaunching = false
-                chat.composeErrors[key] = error.message
+                store.composeErrors[key] = error.message
             }
         }
     }
@@ -967,14 +1285,14 @@ struct ChatHost<Model: WindowModel>: View {
     /// into its terminal (pasted, then Enter). Works with « Message de suivi » off: nothing is
     /// pasted into another app.
     private func sendToHosted(_ id: String) {
-        guard let chatModel, !chat.hostedSending.contains(id) else { return }
-        let text = (chat.drafts[id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let chatModel, !store.hostedSending.contains(id) else { return }
+        let text = (store.drafts[id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let (mentions, files) = parts(of: id)
         guard !text.isEmpty || !mentions.isEmpty || !files.isEmpty else { return }
-        chat.composeErrors[id] = nil
-        chat.hostedSending.insert(id)
+        store.composeErrors[id] = nil
+        store.hostedSending.insert(id)
         Task {
-            defer { chat.hostedSending.remove(id) }
+            defer { store.hostedSending.remove(id) }
             var message = text
             if !mentions.isEmpty || !files.isEmpty {
                 switch await chatModel.composeMessage(
@@ -982,16 +1300,16 @@ struct ChatHost<Model: WindowModel>: View {
                 {
                 case .success(let composed): message = composed
                 case .failure(let error):
-                    chat.composeErrors[id] = error.message
+                    store.composeErrors[id] = error.message
                     return
                 }
             }
             if let failure = await chatModel.sendToHosted(message, toSession: id) {
-                chat.composeErrors[id] = failure
+                store.composeErrors[id] = failure
             } else {
-                chat.drafts[id] = ""
-                chat.attachments[id] = nil
-                chat.replySuggestions[id] = nil
+                store.drafts[id] = ""
+                store.attachments[id] = nil
+                store.replySuggestions[id] = nil
             }
             await read()
         }
@@ -1002,11 +1320,13 @@ struct ChatHost<Model: WindowModel>: View {
     /// step).
     private func sendFollowUp(_ id: String) {
         guard let chatModel, chatModel.followUpEnabled, chatModel.followUpSendingSession == nil else { return }
-        let text = (chat.drafts[id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = (store.drafts[id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let (mentions, files) = parts(of: id)
         guard !text.isEmpty || !mentions.isEmpty || !files.isEmpty else { return }
-        chat.outcomes[id] = nil
-        chat.composeErrors[id] = nil
+        store.outcomes[id] = nil
+        store.composeErrors[id] = nil
+        // Picked while Claude works, they wait for a message sent once its turn is over.
+        let choice = choiceRoute == .nextMessage ? store.choices[id] : nil
         Task {
             var message = text
             if !mentions.isEmpty || !files.isEmpty {
@@ -1015,17 +1335,20 @@ struct ChatHost<Model: WindowModel>: View {
                 {
                 case .success(let composed): message = composed
                 case .failure(let error):
-                    chat.composeErrors[id] = error.message
+                    store.composeErrors[id] = error.message
                     return
                 }
             }
-            let outcome = await chatModel.sendFollowUp(message, toSession: id)
+            let outcome = await chatModel.sendFollowUp(
+                message, settings: choice.map(sessionChoiceCommands) ?? [], toSession: id)
             if outcome == .sent {
-                chat.drafts[id] = ""
-                chat.attachments[id] = nil
-                chat.replySuggestions[id] = nil
+                // Unless another was picked meanwhile.
+                if let choice, store.choices[id] == choice { store.choices[id] = nil }
+                store.drafts[id] = ""
+                store.attachments[id] = nil
+                store.replySuggestions[id] = nil
             }
-            chat.outcomes[id] = outcome
+            store.outcomes[id] = outcome
             await read()
         }
     }
@@ -1056,10 +1379,10 @@ struct ChatHost<Model: WindowModel>: View {
 }
 
 /// The chat's keys wherever the keyboard focus is in its window (a conversation row, the
-/// thread): Échap, and those of the conversation shown (⌘F, ⌥⌘↑, ⌥⌘↓, ⌃⌥F). Échap is left to
+/// thread): Échap, and those of the conversation shown (⌘F, ⌥⌘↑, ⌥⌘↓, ⌃⌥F, ⌘D). Échap is left to
 /// an input method composing text.
 struct ChatKeys: NSViewRepresentable {
-    enum Key {
+    enum Key: Equatable {
         case escape
         /// ⌘F: « Rechercher dans la conversation ».
         case find
@@ -1067,22 +1390,47 @@ struct ChatKeys: NSViewRepresentable {
         case previousPrompt, nextPrompt
         /// ⌃⌥F: « Vue concentrée ».
         case focusView
+        /// ⇧⌘F: « Rechercher une conversation ».
+        case findConversation
+        /// ⌘D: the conversation goes into « Signets », or leaves them.
+        case bookmark
+        /// In a detached window: ⌘T or ⌘N, ⌘W, ⌃Tab and ⌃⇧Tab, ⌘1 to ⌘9.
+        case newTab, closeTab, nextTab, previousTab
+        case tab(Int)
 
         init?(_ event: NSEvent) {
             // The arrows come with `.function` and `.numericPad`.
             let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
-            switch (Int(event.keyCode), modifiers) {
+            let code = Int(event.keyCode)
+            switch (code, modifiers) {
             case (Self.escapeCode, []): self = .escape
             case (Self.upCode, [.command, .option]): self = .previousPrompt
             case (Self.downCode, [.command, .option]): self = .nextPrompt
+            case (Self.tabCode, .control): self = .nextTab
+            case (Self.tabCode, [.control, .shift]): self = .previousTab
             default:
+                // The digits by their key: they need ⇧ on a French keyboard.
+                if modifiers == .command, let digit = Self.digitCodes.firstIndex(of: code) {
+                    self = .tab(digit + 1)
+                    return
+                }
                 // The letter, wherever the keyboard puts it.
-                guard event.charactersIgnoringModifiers?.lowercased() == "f" else { return nil }
-                if modifiers == .command { self = .find } else if modifiers == [.control, .option] { self = .focusView } else { return nil }
+                switch (event.charactersIgnoringModifiers?.lowercased(), modifiers) {
+                case ("f", .command): self = .find
+                case ("f", [.control, .option]): self = .focusView
+                case ("f", [.command, .shift]): self = .findConversation
+                case ("d", .command): self = .bookmark
+                case ("t", .command), ("n", .command): self = .newTab
+                case ("w", .command): self = .closeTab
+                default: return nil
+                }
             }
         }
 
         private static let escapeCode = 53
+        private static let tabCode = 48
+        /// The keys 1 to 9 above the letters.
+        private static let digitCodes = [18, 19, 20, 21, 23, 22, 26, 28, 25]
         private static let downCode = 125
         private static let upCode = 126
     }

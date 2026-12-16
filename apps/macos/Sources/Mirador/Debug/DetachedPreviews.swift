@@ -4,7 +4,7 @@ import SwiftUI
 
 extension WindowPreviews {
     /// The two windows that leave the main one and the notch, as they stand over a desktop: the
-    /// detached conversation, and « Petite fenêtre flottante » open on what waits. Their
+    /// detached conversation, and « Encoche détachée » open on what waits. Their
     /// behaviour is `WindowsCheck`'s, in real windows.
     @MainActor
     static func renderDetachedPreviews(data: WindowSample, scheme: ColorScheme, suffix: String, to directory: URL) throws {
@@ -12,6 +12,11 @@ extension WindowPreviews {
         let conversations = ChatSamples.conversations(now: now)
         let portal = conversations[0]
         let pending = data.snapshot.pending
+        let tabs = conversations.prefix(2).map { conversation in
+            ChatTabItem(
+                id: UUID(), title: conversation.title, state: conversation.state,
+                isSelected: conversation.sessionId == portal.sessionId)
+        } + [ChatTabItem(id: UUID(), title: tr("Nouvelle conversation"))]
         let chat = ChatPanel(
             conversations: conversations,
             hasLoadedConversations: true,
@@ -29,7 +34,7 @@ extension WindowPreviews {
             focusRequest: 0,
             actions: ChatActions(),
             tools: ChatComposerTools(info: ChatToolSamples.info(newSession: false)),
-            window: ChatWindowStyle(isPinnedOnTop: true, isListShown: false)
+            window: ChatWindowStyle(isPinnedOnTop: true, isListShown: false, tabs: tabs)
         )
         let notch = NotchView(
             pendingLabel: data.snapshot.pendingLabel, requests: Array(pending.prefix(2)), runningCount: data.snapshot.runningCount,

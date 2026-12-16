@@ -147,6 +147,7 @@ struct SettingsSearchField: View {
         .frame(height: 30)
         .fieldChrome(isFocused: focused)
         .onTapGesture { isFocused.wrappedValue = true }
+        .onOutsideClick { isFocused.wrappedValue = false }
     }
 }
 

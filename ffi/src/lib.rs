@@ -33,7 +33,7 @@ mod uninstall;
 
 // The Tauri shell (apps/desktop) takes this crate as a Rust library: what it builds or matches.
 pub use chat_tools::{
-    ChatLinkFilter, ChatLinkKind, ChatLinkSender, ChatTarget, SlashCommandSource,
+    ChatLinkFilter, ChatLinkKind, ChatLinkSender, ChatSessionChoice, ChatTarget, SlashCommandSource,
 };
 pub use conversation::{ChatRole, DiffKind};
 pub use dictation::{
@@ -240,7 +240,7 @@ pub struct SessionView {
     /// Pinned in Mirador (« Épingler »).
     #[uniffi(default = false)]
     pub pinned: bool,
-    /// Claude Code holds at least one bookmarked answer of it.
+    /// An answer of it is bookmarked, in Mirador or in Claude Code.
     #[uniffi(default = false)]
     pub bookmarked: bool,
 }
@@ -1800,29 +1800,35 @@ impl MiradorCore {
             session.tokens = tokens
                 .get(&session.session_id)
                 .filter(|t| t.used.answers > 0)
-                .map(|t| SessionTokensView {
-                    total: t.used.total(),
-                    total_label: t.total_label(),
-                    context: t.context,
-                    context_label: t.context_label(),
-                    detail: t.detail(),
-                    cost_label: t.cost_label(),
-                    cost_lines: t
-                        .cost_lines()
-                        .into_iter()
-                        .map(|l| TokenCostLineView {
-                            label: l.label,
-                            amount: l.amount,
-                            cost: l.cost,
-                        })
-                        .collect(),
-                    cost_note: mirador_core::transcript::tokens::cost_note(),
-                    total_short: t.total_short(),
-                    context_short: t.context_short(),
-                    cost_short: t.cost_short(),
-                    model: t.main_model(),
-                });
+                .map(tokens_view);
         }
+    }
+}
+
+pub(crate) fn tokens_view(
+    tokens: &mirador_core::transcript::tokens::SessionTokens,
+) -> SessionTokensView {
+    SessionTokensView {
+        total: tokens.used.total(),
+        total_label: tokens.total_label(),
+        context: tokens.context,
+        context_label: tokens.context_label(),
+        detail: tokens.detail(),
+        cost_label: tokens.cost_label(),
+        cost_lines: tokens
+            .cost_lines()
+            .into_iter()
+            .map(|l| TokenCostLineView {
+                label: l.label,
+                amount: l.amount,
+                cost: l.cost,
+            })
+            .collect(),
+        cost_note: mirador_core::transcript::tokens::cost_note(),
+        total_short: tokens.total_short(),
+        context_short: tokens.context_short(),
+        cost_short: tokens.cost_short(),
+        model: tokens.main_model(),
     }
 }
 

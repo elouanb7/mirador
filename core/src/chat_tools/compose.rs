@@ -20,11 +20,17 @@
 //!   the session's folder without asking, not the rest of the disk
 //!   (https://code.claude.com/docs/en/permissions, « Working directories »).
 //!
-//! What goes through neither: the model and the effort. The link has no parameter for them,
-//! and in a conversation `/model` and `/effort` open the extension's pickers (or are not in
-//! its menu) and save the choice as the default of every session
-//! (https://code.claude.com/docs/en/model-config). They are shown, read from the transcript,
-//! and changed in the editor.
+//! The model and the effort ([`SessionChoice`]):
+//!
+//! - in a conversation open in the editor, `/model opus` and `/effort high` sent as messages:
+//!   with their argument they open no picker, and Claude Code applies them « for this session
+//!   only », leaving the user's defaults alone (checked with the `claude` of the extension
+//!   2.1.347, in stream-json as the extension runs it);
+//! - a session started in Mirador's terminal takes them at launch (`claude --model --effort`),
+//!   for that session only. Once it runs, `/model` typed in a terminal would also become the
+//!   default of every session: not offered;
+//! - the extension's link has no parameter for them: a new conversation opens in the editor
+//!   with the user's defaults, then they change in the conversation.
 
 use super::links::ATTACHMENTS_FOLDER;
 use super::{Route, relative_to, resolved};
@@ -62,8 +68,8 @@ pub struct EffortOption {
 /// The models of Claude Code's aliases (https://code.claude.com/docs/en/model-config).
 pub fn models() -> Vec<ModelOption> {
     [
-        ("fable", "Fable 5.2", tr!("le plus capable")),
         ("opus", "Opus 5.5", tr!("par défaut")),
+        ("fable", "Fable 5.2", tr!("le plus capable")),
         ("sonnet", "Sonnet 5.5", tr!("plus rapide")),
         ("haiku", "Haiku 5.5", tr!("le plus léger")),
     ]
@@ -95,12 +101,93 @@ pub fn efforts() -> Vec<EffortOption> {
     .collect()
 }
 
+/// The model, the effort and Ultracode the user picked in Mirador; `None`: left as they are.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SessionChoice {
+    /// An alias of [`models`].
+    pub model: Option<String>,
+    /// A level of [`efforts`].
+    pub effort: Option<String>,
+    /// « Ultracode » : dynamic workflows on every task of the session.
+    pub ultracode: Option<bool>,
+}
+
+impl SessionChoice {
+    fn known_model(&self) -> Option<&str> {
+        let alias = self.model.as_deref()?;
+        models().iter().any(|m| m.alias == alias).then_some(alias)
+    }
+
+    fn known_effort(&self) -> Option<&str> {
+        let level = self.effort.as_deref()?;
+        efforts().iter().any(|e| e.level == level).then_some(level)
+    }
+
+    /// The commands to send in the conversation, in order, before the user's message.
+    pub fn commands(&self) -> Vec<String> {
+        let mut commands = Vec::new();
+        if let Some(model) = self.known_model() {
+            commands.push(format!("/model {model}"));
+        }
+        if let Some(effort) = self.known_effort() {
+            commands.push(format!("/effort {effort}"));
+        }
+        if let Some(on) = self.ultracode {
+            commands.push(format!(
+                "/effort ultracode {}",
+                if on { "on" } else { "off" }
+            ));
+        }
+        commands
+    }
+
+    /// The options of `claude` for a session started in Mirador's terminal. `--effort` takes
+    /// one value: Ultracode goes before the level.
+    pub fn launch_args(&self) -> Vec<String> {
+        let mut args = Vec::new();
+        if let Some(model) = self.known_model() {
+            args.extend(["--model".to_string(), model.to_string()]);
+        }
+        let effort = if self.ultracode == Some(true) {
+            Some("ultracode")
+        } else {
+            self.known_effort()
+        };
+        if let Some(effort) = effort {
+            args.extend(["--effort".to_string(), effort.to_string()]);
+        }
+        args
+    }
+}
+
+/// Whether `text` is one of [`SessionChoice::commands`]: `/model` and `/effort` with a value
+/// Mirador knows. Without one, they open the extension's picker.
+pub fn sets_model_or_effort(text: &str) -> bool {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    match words.as_slice() {
+        ["/model", alias] => models().iter().any(|m| m.alias == *alias),
+        ["/effort", level] => efforts().iter().any(|e| e.level == *level),
+        ["/effort", "ultracode", "on" | "off"] => true,
+        _ => false,
+    }
+}
+
+/// The alias of [`models`] for a model as a transcript names it: its id (`claude-opus-5-5`) or
+/// its label (« Opus 5.5 », as `/model` answers).
+pub fn model_alias(model: &str) -> Option<String> {
+    let label = crate::conversation::model_label(model).to_lowercase();
+    models()
+        .into_iter()
+        .map(|m| m.alias)
+        .find(|alias| label.split_whitespace().next() == Some(alias))
+}
+
 /// What the composer can carry for a way of sending, with a line for what it cannot.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Capabilities {
     /// The model and the effort can be chosen from Mirador.
     pub model_and_effort: bool,
-    /// Why not, in a line.
+    /// Why not, or how the choice goes, in a line.
     pub model_and_effort_help: String,
     /// `@` mentions, files and images.
     pub attachments: bool,
@@ -113,24 +200,34 @@ pub fn capabilities(route: Route) -> Capabilities {
     let (model_help, commands_help) = match route {
         Route::NewSession => (
             tr!(
-                "Le lien de l'extension ne transmet que la demande : modèle et effort se choisissent dans l'éditeur."
+                "L'extension ouvre une nouvelle conversation avec le modèle et l'effort par défaut. Ils se changent ici dès que la conversation est ouverte."
             ),
             tr!("La commande part pré-remplie avec la demande, envoyée depuis l'éditeur."),
         ),
         Route::FollowUp => (
             tr!(
-                "Modèle et effort se changent dans l'éditeur : /model y ouvre son sélecteur et en fait le réglage de toutes les sessions."
+                "Pour cette conversation seulement, à partir du prochain message. Le réglage par défaut ne change pas."
             ),
             tr!("Les commandes qui ouvrent une fenêtre de l'extension se lancent dans l'éditeur."),
         ),
     };
     Capabilities {
-        model_and_effort: false,
+        model_and_effort: route == Route::FollowUp,
         model_and_effort_help: model_help.to_string(),
         attachments: true,
         attachments_help: tr!("Les fichiers hors du projet sont copiés dans .mirador/attachments, ignoré par git, puis cités avec @.").to_string(),
         commands_help: commands_help.to_string(),
     }
+}
+
+/// Why a session running in Mirador's terminal keeps its model and its effort.
+pub fn hosted_model_help() -> String {
+    tr!("Se choisissent au lancement : dans un terminal, /model deviendrait aussi le réglage de toutes les sessions.").to_string()
+}
+
+/// How they go to a session started in Mirador's terminal.
+pub fn hosted_launch_model_help() -> String {
+    tr!("Pour cette conversation seulement. Le réglage par défaut ne change pas.").to_string()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -468,8 +565,45 @@ mod tests {
     fn names_and_levels() {
         assert_eq!(safe_name("capture d’écran 1.png"), "capture-d-écran-1.png");
         assert_eq!(safe_name(".env"), "fichier.env");
-        assert_eq!(models()[1].alias, "opus");
+        assert_eq!(models()[0].alias, "opus");
         assert_eq!(efforts().last().unwrap().rank, 5);
-        assert!(!capabilities(Route::FollowUp).model_and_effort);
+        assert!(capabilities(Route::FollowUp).model_and_effort);
+        assert!(!capabilities(Route::NewSession).model_and_effort);
+    }
+
+    #[test]
+    fn the_model_and_the_effort_as_commands_and_options() {
+        let choice = SessionChoice {
+            model: Some("fable".into()),
+            effort: Some("xhigh".into()),
+            ultracode: Some(true),
+        };
+        assert_eq!(
+            choice.commands(),
+            ["/model fable", "/effort xhigh", "/effort ultracode on"]
+        );
+        assert_eq!(
+            choice.launch_args(),
+            ["--model", "fable", "--effort", "ultracode"]
+        );
+        assert!(choice.commands().iter().all(|c| sets_model_or_effort(c)));
+        assert!(SessionChoice::default().commands().is_empty());
+        // Nothing but what the lists offer ever reaches a command line.
+        let unknown = SessionChoice {
+            model: Some("opus; rm".into()),
+            effort: Some("énorme".into()),
+            ultracode: None,
+        };
+        assert!(unknown.commands().is_empty() && unknown.launch_args().is_empty());
+        assert!(!sets_model_or_effort("/model"));
+        assert!(!sets_model_or_effort("/model opus et réponds"));
+    }
+
+    #[test]
+    fn the_alias_of_an_id_or_a_label() {
+        assert_eq!(model_alias("claude-opus-5-5").as_deref(), Some("opus"));
+        assert_eq!(model_alias("claude-opus-5-5[1m]").as_deref(), Some("opus"));
+        assert_eq!(model_alias("Fable 5.2").as_deref(), Some("fable"));
+        assert_eq!(model_alias("autre-modele"), None);
     }
 }
