@@ -1,5 +1,6 @@
 # The packages of Mirador: macOS (the SwiftUI app, apps/macos) and Windows and Linux (Tauri 2,
-# apps/desktop). None is signed yet.
+# apps/desktop). The Mac's is signed and notarized by Apple when the repository has the secrets
+# for it (« Signing certificate » below); the others are not signed yet.
 # Pull requests: the Tauri checks only, on Linux (a few minutes). On `main`, a tag `v*` or a manual
 # run (Actions › Paquets › Run workflow, any branch): the three packages. A tag `v*` also drafts
 # one release with all of them, to publish by hand.
@@ -198,7 +199,8 @@ jobs:
     if: github.event_name != 'pull_request'
     # macOS 26 and its Xcode: the app's minimum, and actool for the layered icon.
     runs-on: macos-26
-    timeout-minutes: 40
+    # Two answers of Apple's to wait for, up to 2 h each (notarize.sh).
+    timeout-minutes: 300
     steps:
       - uses: actions/checkout@v4
 
@@ -211,8 +213,33 @@ jobs:
           xcodebuild -version
           swift --version
 
-      # Signed ad hoc: no certificate on the runner. MIRADOR_SIGN_IDENTITY (a Developer ID
-      # imported into the keychain) is the place for a real signature later.
+      # The « Developer ID Application » certificate and its key, in a keychain of this run only.
+      # Without them (a fork), the app is signed ad hoc and not notarized.
+      - name: Signing certificate
+        env:
+          MACOS_CERTIFICATE_P12: ${{ secrets.MACOS_CERTIFICATE_P12 }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+        run: |
+          if [ -z "$MACOS_CERTIFICATE_P12" ]; then
+            echo "::warning::No MACOS_CERTIFICATE_P12: the app is signed ad hoc, not notarized"
+            exit 0
+          fi
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          password=$(openssl rand -hex 24)
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          printf '%s' "$MACOS_CERTIFICATE_P12" | base64 --decode > "$RUNNER_TEMP/certificate.p12"
+          security import "$RUNNER_TEMP/certificate.p12" -k "$keychain" \
+            -P "$MACOS_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          rm -f "$RUNNER_TEMP/certificate.p12"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" > /dev/null
+          security list-keychains -d user -s "$keychain" login.keychain-db
+          identity=$(security find-identity -v -p codesigning "$keychain" \
+            | sed -n 's/.*) \([0-9A-F]\{40\}\) "Developer ID Application: .*/\1/p' | head -n 1)
+          [ -n "$identity" ] || { echo "::error::No valid Developer ID in MACOS_CERTIFICATE_P12"; exit 1; }
+          echo "MIRADOR_SIGN_IDENTITY=$identity" >> "$GITHUB_ENV"
+
       - name: Mirador.app
         run: apps/macos/bundle.sh
 
@@ -223,6 +250,16 @@ jobs:
           test -x "$app/Contents/Helpers/mirador-hook"
           lipo -archs "$app/Contents/MacOS/Mirador"
           /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$app/Contents/Info.plist"
+
+      # Apple checks the app, and its answer is attached to it: it opens without a warning, even
+      # offline. Before the disk image, which carries the app with it.
+      - name: Notarize the app
+        if: env.MIRADOR_SIGN_IDENTITY != ''
+        env:
+          NOTARY_KEY: ${{ secrets.NOTARY_KEY }}
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
+        run: scripts/release/notarize.sh apps/macos/Mirador.app
 
       # The window people see when they open it: the app and a link to Applications.
       - name: Disk image
@@ -237,6 +274,18 @@ jobs:
             "dist/Mirador_${version}_aarch64.dmg"
           hdiutil verify "dist/Mirador_${version}_aarch64.dmg"
           ls -l dist
+
+      # Before the update signature below: notarizing changes the file.
+      - name: Notarize the disk image
+        if: env.MIRADOR_SIGN_IDENTITY != ''
+        env:
+          NOTARY_KEY: ${{ secrets.NOTARY_KEY }}
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
+        run: |
+          dmg=$(ls dist/*.dmg)
+          codesign --sign "$MIRADOR_SIGN_IDENTITY" --timestamp "$dmg"
+          scripts/release/notarize.sh "$dmg"
 
       # Signed with Mirador's EdDSA key for Sparkle: the appcast carries the signature, which the
       # app checks against Info.plist's SUPublicEDKey before installing. sign_update comes with
