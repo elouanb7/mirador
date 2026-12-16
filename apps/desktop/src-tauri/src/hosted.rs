@@ -126,7 +126,12 @@ pub async fn launch_hosted(
             )));
         }
         // The model and the effort are not chosen in this app yet: the user's defaults.
-        core.launch_hosted(target.ffi(), text, suggested_id, ffi::ChatSessionChoice::default())
+        core.launch_hosted(
+            target.ffi(),
+            text,
+            suggested_id,
+            ffi::ChatSessionChoice::default(),
+        )
     })
     .await
 }
