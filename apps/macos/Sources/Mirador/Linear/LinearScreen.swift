@@ -37,6 +37,7 @@ struct LinearScreen: View {
             picks: state.picks,
             launching: state.launching,
             shown: state.shown,
+            opened: state.opened,
             actions: actions
         ) {
             LinearWebTab(
@@ -88,11 +89,20 @@ struct LinearScreen: View {
             refresh: { model.refreshLinear() },
             show: { model.showLinear($0) },
             loadMore: { model.loadMoreLinear($0) },
+            open: { id in
+                state.open(id, isWithin: state.openedIds.last.map { state.details[$0]?.names(id) == true } ?? false)
+                Task { await model.readLinearDetail(id) }
+            },
+            openPrevious: { state.openPrevious() },
+            closeDetail: { state.closeDetail() },
+            hideColumn: { model.showLinear(state.shown.togglingColumn($0)) },
             move: { issue, column in
                 Task {
                     if let error = await model.moveLinearIssue(issue.id, to: column) {
                         onToast(WindowToast(message: error, tone: .error))
                     }
+                    // Its panel follows.
+                    if state.openedIds.contains(issue.id) { await model.readLinearDetail(issue.id) }
                 }
             },
             addKey: { isAddingKey = true },
@@ -275,8 +285,7 @@ struct LinearLaunchBar: View {
                 workspaces: workspaces,
                 picked: picked,
                 isLaunching: isLaunching,
-                actions: actions,
-                prominent: true
+                actions: actions
             )
             .fixedSize()
         }
@@ -286,4 +295,9 @@ struct LinearLaunchBar: View {
         .windowOverlay(radius: Theme.Radius.xl)
         .frame(maxWidth: 760)
     }
+}
+
+extension LinearIssueDetail {
+    /// Its parent or one of its sub-issues.
+    func names(_ id: String) -> Bool { parent?.id == id || children.contains { $0.id == id } }
 }

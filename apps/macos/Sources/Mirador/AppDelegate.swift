@@ -7,7 +7,7 @@ import MiradorCore
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private let model = AppModel()
     private var notch: NotchController?
-    /// « Petite fenêtre flottante »: the notch's content in a window of its own, while it is on.
+    /// « Encoche détachée »: the notch's content in a window of its own, while it is on.
     private var notchWindow: NotchWindowController?
     private var window: MainWindowController?
     private var menuBar: MenuBarItem?
@@ -43,7 +43,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         notch = NotchController(model: model)
         notch?.onOpenWindow = { [weak self] in self?.showWindow() }
-        NotchWindowSetting.shared.onChange = { [weak self] isOpen in self?.showNotchWindow(isOpen) }
+        NotchWindowSetting.shared.onChange = { [weak self] isOpen in self?.showNotchWindow(isOpen, byUser: true) }
+        NotchWindowSetting.shared.onPull = { [weak self] pointer in self?.notchWindow?.follow(pointer) }
+        NotchWindowSetting.shared.onDrop = { [weak self] in self?.notchWindow?.drop() }
         model.onOpenConversation = { [weak self] sessionId in self?.showConversation(sessionId) }
         AppUpdater.shared.openUpdates = { [weak self] in self?.showUpdates() }
         model.onSnapshot = { [weak self] snapshot in
@@ -51,14 +53,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.updateMenuBar(snapshot)
         }
         model.refresh()
-        if NotchWindowSetting.shared.isOpen { showNotchWindow(true) }
+        if NotchWindowSetting.shared.isOpen { showNotchWindow(true, byUser: false) }
+        if ChatWindows.hasWindowsToRestore {
+            window = window ?? MainWindowController(model: model)
+            window?.restoreChatWindows()
+        }
         if shortcut == nil {
             // ⌃⌥Espace when the settings could not be read (cahier des charges: raccourci global).
             shortcut = GlobalShortcut { [weak self] in self?.showChat() }
         }
     }
 
-    private func showNotchWindow(_ isOpen: Bool) {
+    private func showNotchWindow(_ isOpen: Bool, byUser: Bool) {
         guard isOpen else {
             notchWindow?.hide()
             return
@@ -68,7 +74,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             notchWindow?.onOpenWindow = { [weak self] in self?.showWindow() }
             applySettings()
         }
-        notchWindow?.show()
+        notchWindow?.show(byUser: byUser)
     }
 
     /// Réglages › « Icône dans le Dock » and « Icône dans la barre des menus ». A Mac without a
@@ -119,6 +125,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// started in the meantime): quick when none runs.
     func applicationWillTerminate(_ notification: Notification) {
         model.core?.stopAllHosted()
+        if DevBuild.isRunning { DevBuild.willTerminate() }
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {

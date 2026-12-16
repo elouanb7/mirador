@@ -7,7 +7,9 @@
 //! of a Linear workspace filtered out is neither offered nor applied.
 
 use super::api::Catalog;
-use super::{Issue, Organization};
+use super::look;
+use super::search::Search;
+use super::{Issue, Organization, User};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
@@ -91,6 +93,15 @@ pub fn sort(issues: &mut [Issue], by: Sort) {
 pub struct Source {
     pub organization: Organization,
     pub catalog: Catalog,
+    /// The key's owner, « Moi »; `None` while Linear has not said who.
+    pub viewer_id: Option<String>,
+}
+
+impl Source {
+    fn viewer(&self) -> Option<&User> {
+        let id = self.viewer_id.as_ref()?;
+        self.catalog.users.iter().find(|u| &u.id == id)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -111,6 +122,10 @@ pub struct FacetOption {
     pub detail: Option<String>,
     /// The Linear workspace it belongs to, when several are read.
     pub section: Option<String>,
+    /// A label's, a team's, a project's, a person's, `#rrggbb`.
+    pub color: Option<String>,
+    /// A person's, « CD ».
+    pub initials: Option<String>,
     pub selected: bool,
 }
 
@@ -128,10 +143,13 @@ pub struct Facet {
 }
 
 /// An option being built.
+#[derive(Default)]
 struct Seen {
     title: String,
     detail: Option<String>,
     section: Option<String>,
+    color: Option<String>,
+    initials: Option<String>,
 }
 
 /// The filter as it applies: an id that no Linear workspace read knows any more (a team deleted,
@@ -144,7 +162,7 @@ pub fn effective(filter: &Filter, sources: &[Source]) -> Filter {
     };
     let known_label = |name: &String| {
         name == NO_LABEL
-            || catalogs().any(|c| c.labels.iter().any(|l| l.eq_ignore_ascii_case(name)))
+            || catalogs().any(|c| c.labels.iter().any(|l| l.name.eq_ignore_ascii_case(name)))
     };
     let known_user = |id: &String| {
         id == ME || id == NOBODY || catalogs().any(|c| c.users.iter().any(|u| &u.id == id))
@@ -175,9 +193,9 @@ pub fn keeps_team(filter: &Filter, organization: &str, team: &str) -> bool {
 }
 
 /// The conditions of Linear's `IssueFilter` for a Linear workspace (`filter` made
-/// [`effective`]), without the teams and states: each column asks for its own states, those of
+/// [`effective`], and what is searched), without the teams and states: each column asks for its own states, those of
 /// the teams kept ([`with_states`]). `None` when the filters keep none of its issues.
-pub fn query(filter: &Filter, source: &Source) -> Option<Vec<Value>> {
+pub fn query(filter: &Filter, search: Option<&Search>, source: &Source) -> Option<Vec<Value>> {
     let organization = &source.organization.id;
     if !opens(filter, organization) {
         return None;
@@ -256,6 +274,7 @@ pub fn query(filter: &Filter, source: &Source) -> Option<Vec<Value>> {
                     json!({ "or": alternatives })
                 }
             })
+            .chain(search.into_iter().flat_map(Search::conditions))
             .collect(),
     )
 }
@@ -284,7 +303,7 @@ pub fn matches(issue: &Issue, filter: &Filter, viewer: Option<&str>) -> bool {
             filter
                 .labels
                 .iter()
-                .any(|l| l != NO_LABEL && l.eq_ignore_ascii_case(label))
+                .any(|l| l != NO_LABEL && l.eq_ignore_ascii_case(&label.name))
         });
         if !none && !some {
             return false;
@@ -317,16 +336,15 @@ pub fn facets(filter: &Filter, sources: &[Source]) -> Vec<Facet> {
         .iter()
         .filter(|s| opens(filter, &s.organization.id))
         .collect();
-    let seen = |title: String, detail: Option<String>, section: Option<String>| Seen {
+    let named = |title: String| Seen {
         title,
-        detail,
-        section,
+        ..Seen::default()
     };
 
     let mut organizations = BTreeMap::new();
     for source in sources {
         let o = &source.organization;
-        organizations.insert(o.id.clone(), seen(o.name.clone(), None, None));
+        organizations.insert(o.id.clone(), named(o.name.clone()));
     }
 
     let mut teams = BTreeMap::new();
@@ -334,11 +352,13 @@ pub fn facets(filter: &Filter, sources: &[Source]) -> Vec<Facet> {
         for team in &source.catalog.teams {
             teams.insert(
                 team.id.clone(),
-                seen(
-                    name_or(&team.name, &team.key),
-                    Some(team.key.clone()),
-                    section(&source.organization),
-                ),
+                Seen {
+                    title: name_or(&team.name, &team.key),
+                    detail: Some(team.key.clone()),
+                    section: section(&source.organization),
+                    color: team.color.clone(),
+                    ..Seen::default()
+                },
             );
         }
     }
@@ -348,45 +368,68 @@ pub fn facets(filter: &Filter, sources: &[Source]) -> Vec<Facet> {
         for project in &source.catalog.projects {
             projects.insert(
                 project.id.clone(),
-                seen(project.name.clone(), None, section(&source.organization)),
+                Seen {
+                    title: project.name.clone(),
+                    section: section(&source.organization),
+                    color: project.color.clone(),
+                    ..Seen::default()
+                },
             );
         }
     }
     projects.insert(
         NO_PROJECT.to_string(),
-        seen(tr!("Sans projet").to_string(), None, None),
+        named(tr!("Sans projet").to_string()),
     );
 
     // Labels by name, across the Linear workspaces.
     let mut labels: BTreeMap<String, Seen> = BTreeMap::new();
-    for name in open.iter().flat_map(|s| s.catalog.labels.iter()) {
+    for label in open.iter().flat_map(|s| s.catalog.labels.iter()) {
         labels
-            .entry(name.to_lowercase())
-            .or_insert_with(|| seen(name.clone(), None, None));
+            .entry(label.name.to_lowercase())
+            .or_insert_with(|| Seen {
+                title: label.name.clone(),
+                color: Some(label.color.clone()),
+                ..Seen::default()
+            });
     }
     for name in filter.labels.iter().filter(|l| *l != NO_LABEL) {
-        labels
-            .entry(name.to_lowercase())
-            .or_insert_with(|| seen(name.clone(), None, None));
+        labels.entry(name.to_lowercase()).or_insert_with(|| Seen {
+            title: name.clone(),
+            color: Some(look::GRAY.to_string()),
+            ..Seen::default()
+        });
     }
-    labels.insert(
-        NO_LABEL.to_string(),
-        seen(tr!("Sans label").to_string(), None, None),
-    );
+    labels.insert(NO_LABEL.to_string(), named(tr!("Sans label").to_string()));
 
     let mut assignees = BTreeMap::new();
     for source in &open {
         for user in &source.catalog.users {
+            // The key's owner is « Moi » already; under their name only while a filter kept it.
+            let is_me = source.viewer().is_some_and(|me| me.id == user.id);
+            if is_me && !filter.assignees.contains(&user.id) {
+                continue;
+            }
             assignees.insert(
                 user.id.clone(),
-                seen(user.name.clone(), None, section(&source.organization)),
+                Seen {
+                    section: section(&source.organization),
+                    ..person(user)
+                },
             );
         }
     }
-    assignees.insert(ME.to_string(), seen(tr!("Moi").to_string(), None, None));
+    let me = open.iter().find_map(|s| s.viewer());
+    assignees.insert(
+        ME.to_string(),
+        Seen {
+            title: tr!("Moi").to_string(),
+            ..me.map(person).unwrap_or_default()
+        },
+    );
     assignees.insert(
         NOBODY.to_string(),
-        seen(tr!("Sans assignation").to_string(), None, None),
+        named(tr!("Sans assignation").to_string()),
     );
 
     let chosen_labels: Vec<String> = filter.labels.iter().map(|l| l.to_lowercase()).collect();
@@ -405,6 +448,15 @@ pub fn facets(filter: &Filter, sources: &[Source]) -> Vec<Facet> {
     .filter(|f| f.active || f.options.len() > 1)
     .filter(|f| f.kind != FacetKind::Organization || several)
     .collect()
+}
+
+fn person(user: &User) -> Seen {
+    Seen {
+        title: user.name.clone(),
+        color: Some(user.color.clone()),
+        initials: Some(user.initials.clone()),
+        ..Seen::default()
+    }
 }
 
 fn name_or(name: &str, fallback: &str) -> String {
@@ -431,6 +483,8 @@ fn facet(kind: FacetKind, seen: BTreeMap<String, Seen>, chosen: &[String]) -> Fa
             title: seen.title,
             detail: seen.detail,
             section: seen.section,
+            color: seen.color,
+            initials: seen.initials,
         })
         .collect();
     // « Moi » first, « Sans projet » last; by Linear workspace, then by name.
@@ -483,7 +537,7 @@ fn facet(kind: FacetKind, seen: BTreeMap<String, Seen>, chosen: &[String]) -> Fa
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::linear::User;
+    use crate::linear::Label;
     use crate::linear::api::{self, tests::fixture};
     use crate::linear::routing::tests::issues;
 
@@ -499,6 +553,7 @@ pub(crate) mod tests {
         Source {
             organization: organization("org-atelier", "Atelier Nord", "atelier"),
             catalog: api::parse_catalog(&fixture(api::tests::CATALOG)["data"]),
+            viewer_id: Some("user-1".into()),
         }
     }
 
@@ -511,14 +566,18 @@ pub(crate) mod tests {
                     id: "team-other-stu".into(),
                     key: "STU".into(),
                     name: "Studio".into(),
+                    color: None,
                 }],
-                labels: vec!["Claude".into(), "Design".into()],
-                users: vec![User {
-                    id: "user-9".into(),
-                    name: "Bastien".into(),
-                }],
+                labels: ["Claude", "Design"]
+                    .map(|name| Label {
+                        name: name.into(),
+                        color: "#f7c8c1".into(),
+                    })
+                    .into(),
+                users: vec![look::person("user-9", "Bastien", None, None, None)],
                 ..Catalog::default()
             },
+            viewer_id: None,
         }
     }
 
@@ -563,9 +622,65 @@ pub(crate) mod tests {
         let assignees = facet_of(&facets, FacetKind::Assignee);
         assert_eq!(
             titles(assignees),
-            ["Moi", "Sans assignation", "Camille", "Elouan", "Bastien"]
+            ["Moi", "Sans assignation", "Camille", "Bastien"],
+            "the key's owner once, as « Moi »"
         );
         assert_eq!(assignees.label, "Toutes les assignations");
+        // Kept by their name in an older filter: still there to untick.
+        let older = Filter {
+            assignees: list(&["user-1"]),
+            ..Filter::default()
+        };
+        let facets = super::facets(&older, &[studio(), atelier()]);
+        let assignees = facet_of(&facets, FacetKind::Assignee);
+        assert!(titles(assignees).contains(&"Elouan"));
+        assert_eq!(assignees.label, "Elouan");
+    }
+
+    #[test]
+    fn options_carry_their_color() {
+        let facets = facets(&Filter::default(), &[studio(), atelier()]);
+        let option = |kind: FacetKind, title: &str| {
+            let options = &facet_of(&facets, kind).options;
+            options.iter().find(|o| o.title == title).unwrap().clone()
+        };
+        let color = |kind: FacetKind, title: &str| option(kind, title).color;
+        assert_eq!(color(FacetKind::Team, "Elouan").as_deref(), Some("#5e6ad2"));
+        assert_eq!(color(FacetKind::Team, "Jalon"), None);
+        assert_eq!(
+            color(FacetKind::Project, "Portail client").as_deref(),
+            Some("#4cb782")
+        );
+        // The first Linear workspace's, for a label of both.
+        assert_eq!(
+            color(FacetKind::Label, "Claude").as_deref(),
+            Some("#f7c8c1")
+        );
+        assert_eq!(color(FacetKind::Label, "Sans label"), None);
+        let me = option(FacetKind::Assignee, "Moi");
+        assert_eq!(me.initials.as_deref(), Some("EB"), "the key's owner");
+        assert_eq!(me.color.as_deref(), Some("#26b5ce"));
+        assert_eq!(
+            option(FacetKind::Assignee, "Sans assignation").initials,
+            None
+        );
+    }
+
+    #[test]
+    fn a_search_adds_to_the_filters() {
+        let search = Search::parse("scope").unwrap();
+        let sources = [atelier()];
+        let filter = Filter {
+            labels: list(&["claude"]),
+            ..Filter::default()
+        };
+        let conditions = query(&filter, Some(&search), &sources[0]).unwrap();
+        assert_eq!(conditions.len(), 2);
+        assert_eq!(conditions[1..], search.conditions());
+        assert_eq!(
+            query(&Filter::default(), Some(&search), &sources[0]).unwrap(),
+            search.conditions()
+        );
     }
 
     #[test]
@@ -584,14 +699,14 @@ pub(crate) mod tests {
     #[test]
     fn asks_linear_for_what_the_filters_keep() {
         let sources = [atelier(), studio()];
-        assert_eq!(query(&Filter::default(), &sources[0]), Some(vec![]));
+        assert_eq!(query(&Filter::default(), None, &sources[0]), Some(vec![]));
         let filter = Filter {
             projects: list(&["project-portail", NO_PROJECT]),
             labels: list(&["claude"]),
             assignees: list(&[ME, NOBODY, "user-2"]),
             ..Filter::default()
         };
-        let conditions = query(&filter, &sources[0]).unwrap();
+        let conditions = query(&filter, None, &sources[0]).unwrap();
         assert_eq!(
             with_states(&conditions, &["state-todo".into()]),
             json!({ "and": [
@@ -609,30 +724,30 @@ pub(crate) mod tests {
             ] })
         );
         // « Studio Bleu » has none of those projects but issues without one.
-        assert!(query(&filter, &sources[1]).is_some());
+        assert!(query(&filter, None, &sources[1]).is_some());
         let only_portail = Filter {
             projects: list(&["project-portail"]),
             ..Filter::default()
         };
-        assert_eq!(query(&only_portail, &sources[1]), None);
+        assert_eq!(query(&only_portail, None, &sources[1]), None);
         // A team of « Atelier Nord » keeps nothing of « Studio Bleu ».
         let elo = Filter {
             teams: list(&["team-elo"]),
             ..Filter::default()
         };
-        assert_eq!(query(&elo, &sources[1]), None);
-        assert!(query(&elo, &sources[0]).is_some());
+        assert_eq!(query(&elo, None, &sources[1]), None);
+        assert!(query(&elo, None, &sources[0]).is_some());
         let studio_only = Filter {
             organizations: list(&["org-studio"]),
             ..Filter::default()
         };
-        assert_eq!(query(&studio_only, &sources[0]), None);
+        assert_eq!(query(&studio_only, None, &sources[0]), None);
         let no_label = Filter {
             labels: list(&[NO_LABEL]),
             ..Filter::default()
         };
         assert_eq!(
-            query(&no_label, &sources[0]).unwrap(),
+            query(&no_label, None, &sources[0]).unwrap(),
             [json!({ "labels": { "length": { "eq": 0 } } })]
         );
     }

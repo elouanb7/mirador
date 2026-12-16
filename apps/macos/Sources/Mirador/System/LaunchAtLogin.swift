@@ -21,6 +21,8 @@ enum LaunchAtLogin {
         }
         let service = SMAppService.mainApp
         if enabled {
+            // The released app is the one to open at login; Mirador Dev takes its place by hand.
+            guard !DevBuild.isRunning else { throw LaunchAtLoginError.devBuild }
             guard service.status != .enabled else { return }
             try service.register()
         } else {
@@ -37,11 +39,14 @@ enum LaunchAtLogin {
 
 enum LaunchAtLoginError: LocalizedError {
     case notInAppBundle
+    case devBuild
 
     var errorDescription: String? {
         switch self {
         case .notInAppBundle:
             tr("L'ouverture à la connexion ne fonctionne que depuis Mirador.app.")
+        case .devBuild:
+            tr("Mirador Dev ne s’ouvre pas à la connexion : c’est Mirador qui s’ouvre.")
         }
     }
 }

@@ -148,6 +148,8 @@ struct Shared {
     editors: Mutex<Vec<editors::Editor>>,
     /// Kept by the tokens' thread only.
     token_meter: Mutex<TokenMeter>,
+    /// The tokens of the older conversations the user opened.
+    older_token_meter: Mutex<TokenMeter>,
     /// Each session's tokens, by session id, as last read.
     tokens: Mutex<HashMap<String, SessionTokens>>,
     /// Each session's minutes of work of the last two days, by session id, as last read (the
@@ -157,8 +159,10 @@ struct Shared {
     hosted: hosted::HostedSessions,
     /// Claude Code's bookmarks files, kept by the transcripts' thread (`bookmarks`).
     bookmark_reader: Mutex<crate::bookmarks::BookmarkReader>,
-    /// The sessions holding a bookmarked answer, as last read.
-    bookmarked: Mutex<BTreeSet<String>>,
+    /// Claude Code's bookmarks, as last read.
+    bookmarks: Mutex<crate::bookmarks::Bookmarks>,
+    /// The messages of the conversations, for the search over them (`conversation_search`).
+    conversation_index: crate::conversation_search::ConversationIndex,
     /// Each workspace's `STATUS.md` as last read, read again when its date changes.
     project_status: Mutex<project_status::StatusCache>,
     /// The notices whose editor window the app should bring up, oldest first
@@ -254,11 +258,13 @@ impl Server {
             fetching_rates: AtomicBool::new(false),
             editors: Mutex::new(editors::all(&config.detect.home)),
             token_meter: Mutex::new(TokenMeter::default()),
+            older_token_meter: Mutex::new(TokenMeter::default()),
             tokens: Mutex::new(HashMap::new()),
             activity: Mutex::new(HashMap::new()),
             hosted: hosted::HostedSessions::new(config.on_change.clone()),
             bookmark_reader: Mutex::new(crate::bookmarks::BookmarkReader::default()),
-            bookmarked: Mutex::new(BTreeSet::new()),
+            bookmarks: Mutex::new(crate::bookmarks::Bookmarks::new()),
+            conversation_index: crate::conversation_search::ConversationIndex::default(),
             project_status: Mutex::new(project_status::StatusCache::default()),
             editor_raises: Mutex::new(Vec::new()),
             recap_syncing: AtomicBool::new(false),
@@ -635,6 +641,167 @@ impl ServerHandle {
         Ok(())
     }
 
+    /// « Mettre un signet » (`true`) or « Retirer le signet » (`false`) on an answer of
+    /// Claude's (`message_id`: the thread's). Reads its transcript: call it off the main
+    /// thread. The apps are told. Errors are sentences.
+    pub fn set_bookmark(
+        &self,
+        session_id: &str,
+        message_id: &str,
+        bookmarked: bool,
+    ) -> Result<(), String> {
+        use crate::bookmarks::{self, Bookmark, BookmarkError};
+        let uuid = bookmarks::uuid_of(message_id).ok_or(BookmarkError::NoAnswer.to_string())?;
+        let changed = if bookmarked {
+            let (path, _) = self.transcript_of(session_id)?;
+            let answer = self
+                .shared
+                .conversation_index
+                .message(&path, uuid)
+                .filter(|m| m.role == conversation::ChatRole::Assistant)
+                .ok_or(BookmarkError::NoAnswer.to_string())?;
+            let state = self.shared.lock();
+            let store = state.engine.store();
+            if store.session(session_id).map_err(internal)?.is_none() {
+                return Err(BookmarkError::UnknownSession.to_string());
+            }
+            let bookmark = Bookmark {
+                uuid: uuid.to_string(),
+                added_at: now_ms(),
+                written_at: (answer.at > 0).then_some(answer.at),
+            };
+            store
+                .add_bookmark(
+                    session_id,
+                    &bookmark,
+                    &crate::bookmarks::excerpt(&answer.text),
+                )
+                .map_err(internal)?
+        } else {
+            let removed = self
+                .shared
+                .lock()
+                .engine
+                .store()
+                .remove_bookmark(session_id, uuid)
+                .map_err(internal)?;
+            let theirs = lock(&self.shared.bookmarks)
+                .get(session_id)
+                .is_some_and(|list| list.iter().any(|b| b.uuid == uuid));
+            if theirs && !removed {
+                return Err(BookmarkError::ClaudeCodes.to_string());
+            }
+            removed
+        };
+        if changed {
+            self.shared.notify();
+        }
+        Ok(())
+    }
+
+    /// « Ajouter la conversation aux signets » (`true`) or the opposite. Claude Code has no such
+    /// bookmark: it is Mirador's alone. The apps are told.
+    pub fn set_conversation_bookmark(
+        &self,
+        session_id: &str,
+        bookmarked: bool,
+    ) -> Result<(), String> {
+        use crate::bookmarks::{Bookmark, BookmarkError, WHOLE_CONVERSATION};
+        let changed = {
+            let state = self.shared.lock();
+            let store = state.engine.store();
+            if !bookmarked {
+                store
+                    .remove_bookmark(session_id, WHOLE_CONVERSATION)
+                    .map_err(internal)?
+            } else if store.session(session_id).map_err(internal)?.is_none() {
+                return Err(BookmarkError::UnknownSession.to_string());
+            } else {
+                store
+                    .add_bookmark(session_id, &Bookmark::of_conversation(now_ms()), "")
+                    .map_err(internal)?
+            }
+        };
+        if changed {
+            self.shared.notify();
+        }
+        Ok(())
+    }
+
+    /// « Signets » : every bookmarked answer, Mirador's and Claude Code's, the latest set first;
+    /// each answer once (Mirador's when both have it). Reads the transcripts Claude Code's are
+    /// in the first time: call it off the main thread.
+    pub fn bookmarks(&self) -> Result<Vec<crate::bookmarks::ShownBookmark>, String> {
+        use crate::bookmarks::ShownBookmark;
+        let (own, snapshot) = {
+            let state = self.shared.lock();
+            (
+                state.engine.store().bookmarks().map_err(internal)?,
+                state.engine.snapshot_since(0, now_ms()).map_err(internal)?,
+            )
+        };
+        let title = |session_id: &str| {
+            snapshot
+                .session(session_id)
+                .and_then(|s| s.title.as_deref())
+                .map(|t| crate::util::first_line(t, crate::engine::MAX_TITLE_CHARS))
+                .filter(|t| !t.is_empty())
+                .unwrap_or_else(|| conversation::untitled().to_string())
+        };
+        let mut shown: Vec<ShownBookmark> = own
+            .into_iter()
+            .map(|(session_id, bookmark, excerpt)| ShownBookmark {
+                title: title(&session_id),
+                session_id,
+                bookmark,
+                excerpt,
+                from_claude_code: false,
+            })
+            .collect();
+        let theirs = lock(&self.shared.bookmarks).clone();
+        for (session_id, list) in theirs {
+            // A session Mirador does not know has no conversation to open.
+            if snapshot.session(&session_id).is_none() {
+                continue;
+            }
+            let path = self.transcript_of(&session_id).ok().map(|(path, _)| path);
+            for bookmark in list {
+                if shown
+                    .iter()
+                    .any(|s| s.session_id == session_id && s.bookmark.uuid == bookmark.uuid)
+                {
+                    continue;
+                }
+                let excerpt = path
+                    .as_deref()
+                    .and_then(|p| self.shared.conversation_index.message(p, &bookmark.uuid))
+                    .map(|m| crate::bookmarks::excerpt(&m.text))
+                    .unwrap_or_default();
+                shown.push(ShownBookmark {
+                    title: title(&session_id),
+                    session_id: session_id.clone(),
+                    bookmark,
+                    excerpt,
+                    from_claude_code: true,
+                });
+            }
+        }
+        shown.sort_by_key(|s| std::cmp::Reverse(s.bookmark.added_at));
+        Ok(shown)
+    }
+
+    /// Where the thread shows a bookmarked answer. Reads the transcript: off the main thread.
+    pub fn bookmark_place(
+        &self,
+        session_id: &str,
+        uuid: &str,
+    ) -> Result<Option<chat_tools::search::SearchHit>, String> {
+        let (path, cwd) = self.transcript_of(session_id)?;
+        lock(&self.shared.links)
+            .place(&path, cwd.as_deref(), uuid)
+            .map_err(|e| tr!("Conversation illisible : {0}", e))
+    }
+
     // « Ponctuelle » (`one_off`)
 
     /// « Marquer ponctuelle » (`true`) or « Remettre dans Non classé » (`false`) on a session
@@ -844,10 +1011,15 @@ impl ServerHandle {
     }
 
     /// Starts Claude Code in `folder` with the user's first message, in a terminal Mirador
-    /// owns; returns the session id. The session is listed at once (« En cours »), before a hook
+    /// owns, with the model and the effort they picked; returns the session id. The session is listed at once (« En cours »), before a hook
     /// or its transcript tells of it, and remembered as Mirador's. Reads the login environment
     /// the first time: call it off the interface's thread. Errors are sentences.
-    pub fn start_hosted_session(&self, folder: &Path, prompt: &str) -> Result<String, String> {
+    pub fn start_hosted_session(
+        &self,
+        folder: &Path,
+        prompt: &str,
+        choice: &chat_tools::compose::SessionChoice,
+    ) -> Result<String, String> {
         if !self.app_settings()?.hosted_sessions {
             return Err(tr!(
                 "Les sessions sans éditeur sont désactivées dans Réglages › Éditeurs."
@@ -858,7 +1030,8 @@ impl ServerHandle {
             chat_tools::commands::sendable(text, Some(folder))
         })
         .map_err(|e| e.to_string())?;
-        let spawn = hosted::command::claude_spawn(folder, &prompt).map_err(|e| e.to_string())?;
+        let spawn =
+            hosted::command::claude_spawn(folder, &prompt, choice).map_err(|e| e.to_string())?;
         self.host(spawn, &prompt)
     }
 
@@ -943,6 +1116,16 @@ impl ServerHandle {
         lock(&self.shared.tokens).clone()
     }
 
+    /// A session's tokens, read from its transcript when it is older than those read every 3 s.
+    /// Call it off the main thread. `None` without a transcript.
+    pub fn tokens_of(&self, session_id: &str) -> Option<SessionTokens> {
+        if let Some(tokens) = lock(&self.shared.tokens).get(session_id) {
+            return Some(tokens.clone());
+        }
+        let (path, _) = self.transcript_of(session_id).ok()?;
+        Some(lock(&self.shared.older_token_meter).update(&path).0)
+    }
+
     /// Each session's minutes of work of the last two days (subagents included), by session id,
     /// as last read from the transcripts (every 3 s). Never waits for the transcripts.
     pub fn day_activity(&self) -> HashMap<String, Vec<ActivityMinute>> {
@@ -997,6 +1180,54 @@ impl ServerHandle {
         }))
     }
 
+    /// Every conversation known, past the 7 days of the list, with the transcripts by session.
+    #[allow(clippy::type_complexity)]
+    fn every_conversation(
+        &self,
+    ) -> Result<(Vec<conversation::Conversation>, HashMap<String, PathBuf>), String> {
+        let mut snapshot = {
+            let state = self.shared.lock();
+            state.engine.snapshot_since(0, now_ms()).map_err(internal)?
+        };
+        snapshot.bookmarked = self.shared.snapshot()?.bookmarked;
+        let (previews, listed) = {
+            let scanner = lock(&self.shared.transcripts);
+            (scanner.previews(), scanner.files())
+        };
+        let mut transcripts: HashMap<String, PathBuf> = listed.into_iter().collect();
+        for session in &snapshot.sessions {
+            if let Some(path) = session.transcript_path.as_ref().filter(|p| p.is_file()) {
+                transcripts.insert(session.session_id.clone(), path.clone());
+            }
+        }
+        let list = conversation::list(&snapshot, |id| previews.get(id).cloned());
+        Ok((list, transcripts))
+    }
+
+    /// One conversation, whatever its age: a tab kept open, a bookmark's. `None` when Mirador
+    /// does not know the session.
+    pub fn conversation(
+        &self,
+        session_id: &str,
+    ) -> Result<Option<conversation::Conversation>, String> {
+        let (list, _) = self.every_conversation()?;
+        Ok(list.into_iter().find(|c| c.session_id == session_id))
+    }
+
+    /// « Rechercher une conversation » : the conversations matching `query`, by their title,
+    /// their project or their messages, past the 7 days of the list too. Reads the transcripts
+    /// (about a second the first time): call it off the main thread.
+    pub fn search_conversations(
+        &self,
+        query: &str,
+    ) -> Result<Vec<crate::conversation_search::ConversationMatch>, String> {
+        let (list, transcripts) = self.every_conversation()?;
+        Ok(self
+            .shared
+            .conversation_index
+            .search(list, &transcripts, query))
+    }
+
     /// The last `limit` messages of a session, oldest first, read from its transcript. Reads
     /// files: call it off the main thread.
     pub fn conversation_messages(
@@ -1025,8 +1256,15 @@ impl ServerHandle {
         ))
     }
 
+    /// « Ultracode » was turned on in the session, as far as its transcript tells. After
+    /// [`Self::conversation_model_parts`], which reads it.
+    pub fn conversation_ultracode(&self, session_id: &str) -> bool {
+        self.transcript_of(session_id)
+            .is_ok_and(|(path, _)| lock(&self.shared.messages).ultracode_of(&path))
+    }
+
     /// The model id and the effort of the session's latest answer, from its transcript
-    /// (`claude-opus-5-5`, `xhigh`). Reads files.
+    /// (`claude-opus-5-5`, `xhigh`), or the model's name once `/model` changed it. Reads files.
     pub fn conversation_model_parts(
         &self,
         session_id: &str,
@@ -1086,6 +1324,24 @@ impl ServerHandle {
         limit: usize,
     ) -> Vec<chat_tools::files::WorkspaceFile> {
         lock(&self.shared.files).search(folder, query, limit)
+    }
+
+    /// The folder a session works in, whatever its age; the first of its workspace's when that
+    /// one is gone (a worktree removed since).
+    pub fn session_folder(&self, session_id: &str) -> Option<PathBuf> {
+        let folder = {
+            let state = self.shared.lock();
+            let session = state.engine.store().session(session_id).ok().flatten();
+            session.map(|s| s.cwd)
+        }
+        .or_else(|| self.transcript_of(session_id).ok()?.1)?;
+        if folder.is_dir() {
+            return Some(folder);
+        }
+        let workspace_id = self.conversation(session_id).ok()??.workspace_id?;
+        let snapshot = self.snapshot().ok()?;
+        let workspace = snapshot.workspaces.iter().find(|w| w.id == workspace_id)?;
+        workspace.folders.iter().find(|f| f.is_dir()).cloned()
     }
 
     /// A session's transcript and folder.
@@ -1188,13 +1444,13 @@ impl Shared {
     }
 
     /// Reads Claude Code's bookmarks again (`bookmarks`), in the user folders of every VS Code
-    /// editor Mirador knows (a folder that is not there costs nothing). Returns whether the
-    /// sessions holding one changed.
+    /// editor Mirador knows (a folder that is not there costs nothing). Returns whether they
+    /// changed.
     fn read_bookmarks(&self) -> bool {
         let editors = lock(&self.editors).clone();
         let dirs = crate::bookmarks::dirs(&self.detect.home, &editors);
         let found = lock(&self.bookmark_reader).read(&dirs);
-        let mut kept = lock(&self.bookmarked);
+        let mut kept = lock(&self.bookmarks);
         if *kept == found {
             return false;
         }
@@ -1907,15 +2163,18 @@ impl Shared {
         // The hosted sessions' screens first, never under the state's lock.
         let blocked = self.hosted.dialogs();
         let now = now_ms();
-        let (mut snapshot, dialogs) = {
+        let (mut snapshot, dialogs, bookmarks) = {
             let state = self.lock();
             let snapshot = state.engine.snapshot(now).map_err(internal)?;
             let store = state.engine.store();
             let dialogs = hosted::waiting::listed(blocked, now, |id| hook_waits(store, id));
-            (snapshot, dialogs)
+            (snapshot, dialogs, store.bookmarks().map_err(internal)?)
         };
-        // Claude Code's bookmarks, as last read (`bookmarks`).
-        snapshot.bookmarked = lock(&self.bookmarked).clone();
+        // Mirador's bookmarks, and Claude Code's as last read (`bookmarks`).
+        snapshot.bookmarked = lock(&self.bookmarks).keys().cloned().collect();
+        snapshot
+            .bookmarked
+            .extend(bookmarks.into_iter().map(|(session, _, _)| session));
         // What a session Mirador runs waits for in its terminal, in the same queue.
         hosted::waiting::apply(&mut snapshot, dialogs);
         Ok(snapshot)

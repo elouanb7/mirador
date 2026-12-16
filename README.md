@@ -42,18 +42,18 @@ Mirador watches every Claude Code session on your machine. When one needs you, t
 
 **Start work in the right project.** Press <kbd>⌘K</kbd> (or <kbd>⌃⌥Space</kbd> from any app), describe the task, and Mirador suggests the workspace. It opens your editor there with the prompt filled in. You press Enter.
 
-**Follow conversations in one place.** Read any recent session with its diffs, command output, tables, images and links. Search it, jump from one of your requests to the next, copy an answer or a block of code, list the files Claude changed, or fold its tools away to keep only the messages. Dictate with your Mac's own speech recognition.
+**Follow conversations in one place.** Read any recent session with its diffs, command output, tables, images and links. Search it, jump from one of your requests to the next, copy an answer or a block of code, list the files Claude changed, or fold its tools away to keep only the messages. On the Mac, find a conversation by its title, its project or any word in it, and bookmark the conversations and answers worth coming back to. Dictate with your Mac's own speech recognition.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/chat-dark.webp">
   <img src="docs/images/chat-light.webp" alt="The chat: recent conversations on the left, Claude's plan and test results on the right">
 </picture>
 
-**Keep Mirador beside your editor.** Detach a conversation into its own small window, which stays on top while you work, on any desktop. On the Mac, the notch can also open as a small floating window, handy on a second screen.
+**Keep Mirador beside your editor.** On the Mac, detach a conversation into its own small window, which stays on top while you work, on any desktop. Open others in tabs, and drag a tab out to give it a window of its own. The notch detaches too: pull it down, and drop it on the screen you like.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/detached-dark.webp">
-  <img src="docs/images/detached-light.webp" alt="Two small windows over the desktop: a detached conversation, and the floating notch with a question and a permission">
+  <img src="docs/images/detached-light.webp" alt="Two small windows over the desktop: detached conversations in tabs, and the detached notch with a question and a permission">
 </picture>
 
 **Know where your plan goes.** Usage limits, tokens per day and per workspace, active time, and what the same tokens would have cost through the API, in your own currency (30 to choose from). Mirador keeps this history even after Claude Code cleans up its old conversations.
@@ -79,9 +79,9 @@ Mirador watches every Claude Code session on your machine. When one needs you, t
 **And also:**
 
 - Task progress for each session, read from a `STATUS.md` that Claude keeps up to date (optional rule).
-- Your Linear board inside Mirador: every issue, one column per state, drag a card to change its state in Linear, start an issue with Claude in the right workspace with one click. Link a workspace to a Linear workspace, team or project; filter by team, project, label or assignee (macOS).
+- Your Linear issues inside Mirador, as a board or a list, in the colors they have in Linear: search them, choose which columns show, open one to read it in full, drag a card to change its state in Linear, start an issue with Claude in the right workspace with one click. Link a workspace to a Linear workspace, team or project; filter by team, project, label or assignee (macOS).
 - Live thumbnails of your editor windows (macOS, off by default).
-- Follow-up messages sent to an open session from Mirador (macOS, off by default).
+- Follow-up messages sent to an open session from Mirador, with the model, the effort and Ultracode you pick for that conversation only (macOS, off by default).
 - Sessions that run inside Mirador, without an editor window (trial, off by default).
 - Your "Always allow" rules in one place: filter them, remove them, or paste several at once.
 - English and French.
@@ -97,7 +97,8 @@ Mirador watches every Claude Code session on your machine. When one needs you, t
 | **Requests appear in** | The notch, the island of the 2026 OLED MacBook Pro, or a capsule at the top of the screen on other Macs | A floating window that stays on top |
 | **Overview, workspaces, chat, activity** | Yes | Yes |
 | **Dictation** | Apple (on your Mac), ElevenLabs, Wispr Flow | ElevenLabs, Wispr Flow |
-| **Conversation in its own window, notch as a floating window too** | Yes | No (requests already have their floating window) |
+| **Detached conversations (windows and tabs), detached notch** | Yes | No (requests already have their floating window) |
+| **Search across conversations, bookmarks** | Yes | No |
 | **Linear, thumbnails, follow-up messages** | Yes | No |
 
 Mirador is developed and tested on Apple silicon, on a MacBook Pro with a notch. Support for the island is built from its owners' published measurements and checked on a simulated screen; it has not been tried on the real machine yet. The package is built for Apple silicon; on an Intel Mac, build from source (untested).
@@ -294,6 +295,8 @@ For the Windows and Linux app, run `npm run typecheck` and `npm run format:check
 apps/macos/build-core.sh      # after any change in core/ or ffi/
 open apps/macos/Package.swift # opens the project in Xcode
 ```
+
+To try your changes with your real sessions, `apps/macos/dev.sh` builds **Mirador Dev** and puts it in your Applications folder, next to the released Mirador. Open it: the released app quits, and comes back when you quit Mirador Dev. It works on a copy of your data and needs no change to your Claude Code settings. It needs the released Mirador installed, since Claude Code's hooks call that one. The first time, macOS asks for its permissions and keychain access as for a new app.
 
 `Mirador --render-previews <folder>` draws the notch in all its states to PNG files, and `--render-window-previews <folder>` does the same for the main window. Neither starts the app.
 

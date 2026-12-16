@@ -11,6 +11,22 @@ protocol ChatModel: DictationServices {
     /// Most recent first; nil when the core could not read them (the last list stays).
     /// Reads the store and the transcripts off the main thread.
     func conversations() async -> [ConversationView]?
+    /// One conversation, whatever its age (a tab kept open, a bookmark's); nil when unknown.
+    func conversation(_ sessionId: String) async -> ConversationView?
+    /// « Rechercher une conversation »: by their titles, projects and messages, older than the
+    /// list's 7 days too. Reads the transcripts off the main thread.
+    func searchConversations(_ query: String) async -> [ConversationMatch]
+    /// « Signets »: Claude's answers bookmarked here or in Claude Code; nil when they could not
+    /// be read.
+    func bookmarks() async -> [BookmarkView]?
+    /// « Mettre un signet » or « Retirer le signet » on an answer. Nil, or why not.
+    func setBookmark(_ sessionId: String, messageId: String, _ bookmarked: Bool) async -> String?
+    /// A whole conversation's. Returns the error's sentence.
+    func setConversationBookmark(_ sessionId: String, _ bookmarked: Bool) async -> String?
+    /// The tokens of a conversation, whatever its age; nil when it has none.
+    func conversationTokens(_ sessionId: String) async -> SessionTokensView?
+    /// Where the thread shows a bookmarked answer; nil when its conversation lost it.
+    func bookmarkPlace(_ sessionId: String, uuid: String) async -> ConversationHit?
     /// The last `limit` messages, oldest first; nil when the transcript could not be read.
     /// Reads files off the main thread.
     func conversationMessages(_ sessionId: String, limit: UInt32) async -> [ChatMessageView]?
@@ -26,13 +42,17 @@ protocol ChatModel: DictationServices {
     /// The session whose message is on its way into Cursor, if any (one at a time).
     var followUpSendingSession: String? { get }
     /// Pastes the message into the session's conversation in Cursor, then sends it there.
-    /// Only after the user's ↩ or click.
-    func sendFollowUp(_ text: String, toSession sessionId: String) async -> FollowUpSender.Outcome
+    /// Only after the user's ↩ or click. `settings`: the commands that set the model and the
+    /// effort picked, sent before it, each as a message of its own.
+    func sendFollowUp(
+        _ text: String, settings: [String], toSession sessionId: String
+    ) async -> FollowUpSender.Outcome
     /// The conversation was read in Mirador: a session « À relire » goes « Au repos ».
     func markSessionRead(_ sessionId: String)
-    /// The conversation shown in the chat while the window is in front (nil otherwise): its
+    /// The conversation shown in the chat while its window is in front (nil otherwise): its
     /// requests are answered in the chat, not in the notch.
-    func setFocusedConversation(_ sessionId: String?)
+    /// `place`: the one of the chat's views that shows it (the main window, a detached one).
+    func setFocusedConversation(_ sessionId: String?, in place: UUID)
 
     // « Images et liens » and the composer's tools (chat_tools in the core).
 
@@ -73,8 +93,11 @@ protocol ChatModel: DictationServices {
     /// it ended); nil for the others. Off the main thread.
     func hostedSession(_ sessionId: String) async -> HostedSessionView?
     /// « Lancer dans Mirador »: Claude Code in the project (or the scratch folder), the request
-    /// as its first message. The new session's id, or why it could not start.
-    func launchHosted(_ target: ChatTarget, text: String, suggested: Int64?) async -> Result<String, ChatComposeError>
+    /// as its first message, with the model and the effort picked. The new session's id, or why
+    /// it could not start.
+    func launchHosted(
+        _ target: ChatTarget, text: String, suggested: Int64?, choice: ChatSessionChoice
+    ) async -> Result<String, ChatComposeError>
     /// The user's message, written into the session's terminal (pasted, then Enter). Nil when
     /// it went, else why not.
     func sendToHosted(_ text: String, toSession sessionId: String) async -> String?
@@ -100,11 +123,20 @@ extension ChatModel {
     // Nor changes or search.
     func conversationChanges(_ sessionId: String) async -> ConversationChangesView? { nil }
     func searchConversation(_ sessionId: String, query: String) async -> [ConversationHit] { [] }
+    func conversation(_ sessionId: String) async -> ConversationView? { nil }
+    func searchConversations(_ query: String) async -> [ConversationMatch] { [] }
+    func bookmarks() async -> [BookmarkView]? { nil }
+    func setBookmark(_ sessionId: String, messageId: String, _ bookmarked: Bool) async -> String? { nil }
+    func setConversationBookmark(_ sessionId: String, _ bookmarked: Bool) async -> String? { nil }
+    func conversationTokens(_ sessionId: String) async -> SessionTokensView? { nil }
+    func bookmarkPlace(_ sessionId: String, uuid: String) async -> ConversationHit? { nil }
 
     // The previews' models run no session.
     var hostedSessionsEnabled: Bool { false }
     func hostedSession(_ sessionId: String) async -> HostedSessionView? { nil }
-    func launchHosted(_ target: ChatTarget, text: String, suggested: Int64?) async -> Result<String, ChatComposeError> {
+    func launchHosted(
+        _ target: ChatTarget, text: String, suggested: Int64?, choice: ChatSessionChoice
+    ) async -> Result<String, ChatComposeError> {
         .failure(ChatComposeError(message: tr("Sessions sans éditeur indisponibles.")))
     }
     func sendToHosted(_ text: String, toSession sessionId: String) async -> String? { nil }
@@ -128,6 +160,59 @@ extension AppModel: ChatModel {
     func conversations() async -> [ConversationView]? {
         guard let core else { return nil }
         return await Task.detached { try? core.conversations() }.value
+    }
+
+    func conversation(_ sessionId: String) async -> ConversationView? {
+        guard let core else { return nil }
+        return await Task.detached { (try? core.conversation(sessionId: sessionId)) ?? nil }.value
+    }
+
+    func searchConversations(_ query: String) async -> [ConversationMatch] {
+        guard let core else { return [] }
+        return await Task.detached { (try? core.searchConversations(query: query)) ?? [] }.value
+    }
+
+    func bookmarks() async -> [BookmarkView]? {
+        guard let core else { return nil }
+        return await Task.detached { try? core.bookmarks() }.value
+    }
+
+    func setBookmark(_ sessionId: String, messageId: String, _ bookmarked: Bool) async -> String? {
+        guard let core else { return tr("Le cœur de Mirador n’a pas démarré.") }
+        let failure: String? = await Task.detached {
+            do {
+                try core.setBookmark(sessionId: sessionId, messageId: messageId, bookmarked: bookmarked)
+                return nil
+            } catch {
+                return coreErrorMessage(error)
+            }
+        }.value
+        refresh()
+        return failure
+    }
+
+    func setConversationBookmark(_ sessionId: String, _ bookmarked: Bool) async -> String? {
+        guard let core else { return tr("Le cœur de Mirador n’a pas démarré.") }
+        let failure: String? = await Task.detached {
+            do {
+                try core.setConversationBookmark(sessionId: sessionId, bookmarked: bookmarked)
+                return nil
+            } catch {
+                return coreErrorMessage(error)
+            }
+        }.value
+        refresh()
+        return failure
+    }
+
+    func conversationTokens(_ sessionId: String) async -> SessionTokensView? {
+        guard let core else { return nil }
+        return await Task.detached { core.conversationTokens(sessionId: sessionId) }.value
+    }
+
+    func bookmarkPlace(_ sessionId: String, uuid: String) async -> ConversationHit? {
+        guard let core else { return nil }
+        return await Task.detached { (try? core.bookmarkPlace(sessionId: sessionId, uuid: uuid)) ?? nil }.value
     }
 
     func conversationMessages(_ sessionId: String, limit: UInt32) async -> [ChatMessageView]? {
@@ -159,8 +244,10 @@ extension AppModel: ChatModel {
         FollowUpSender.shared.sendingSession
     }
 
-    func sendFollowUp(_ text: String, toSession sessionId: String) async -> FollowUpSender.Outcome {
-        await FollowUpSender.shared.send(text, toSession: sessionId)
+    func sendFollowUp(
+        _ text: String, settings: [String], toSession sessionId: String
+    ) async -> FollowUpSender.Outcome {
+        await FollowUpSender.shared.send(text, after: settings, toSession: sessionId)
     }
 
     func conversationLinks(_ sessionId: String) async -> ConversationLinksView? {
@@ -248,11 +335,13 @@ extension AppModel: ChatModel {
         return await Task.detached { core.hostedSession(sessionId: sessionId) }.value
     }
 
-    func launchHosted(_ target: ChatTarget, text: String, suggested: Int64?) async -> Result<String, ChatComposeError> {
+    func launchHosted(
+        _ target: ChatTarget, text: String, suggested: Int64?, choice: ChatSessionChoice
+    ) async -> Result<String, ChatComposeError> {
         guard let core else { return .failure(ChatComposeError(message: tr("Le cœur de Mirador n’a pas démarré."))) }
         let result = await Task.detached { () -> Result<String, ChatComposeError> in
             do {
-                return .success(try core.launchHosted(target: target, text: text, suggestedId: suggested))
+                return .success(try core.launchHosted(target: target, text: text, suggestedId: suggested, choice: choice))
             } catch {
                 return .failure(ChatComposeError(message: coreErrorMessage(error)))
             }
@@ -364,413 +453,4 @@ struct ChatScrollRequest: Equatable {
     /// The message is a tool's whose card opens: a change picked in « Modifications ».
     var opensTool = false
     let serial: Int
-}
-
-/// The chat's state while the window lives (owned by `WindowState`): open or not, the
-/// conversation shown, what was read last, the drafts.
-@MainActor
-@Observable
-final class ChatState {
-    var isOpen = false
-    var selection: ChatSelection = .new
-
-    // MARK: Its own window
-
-    /// « Détacher »: the chat in a window of its own (ChatWindowController) rather than over the
-    /// main one. A choice of the user's, kept across launches (UserDefaults: about this Mac's
-    /// screens, not the core's settings).
-    private(set) var isDetached: Bool = UserDefaults.standard.bool(forKey: ChatState.detachedKey) {
-        didSet { UserDefaults.standard.set(isDetached, forKey: Self.detachedKey) }
-    }
-    static let detachedKey = "chat.detached"
-    /// « Toujours au premier plan »: its window over the other apps'.
-    var isPinnedOnTop: Bool = UserDefaults.standard.object(forKey: ChatState.pinnedKey) as? Bool ?? true {
-        didSet {
-            UserDefaults.standard.set(isPinnedOnTop, forKey: Self.pinnedKey)
-            presenter?.applyChatWindowPin()
-        }
-    }
-    static let pinnedKey = "chat.pinnedOnTop"
-    /// Its window has the keyboard.
-    var isWindowKey = false
-    /// The conversations, in a menu under the title of a narrow window.
-    var isListShown = false
-    /// « Images et liens » in its window: over the thread when narrow, so closed at first.
-    private(set) var isWindowLinksPanelOpen = false
-    /// The app's windows; nil in the previews.
-    @ObservationIgnored weak var presenter: (any ChatWindowPresenter)?
-
-    /// Over the main window, which lets go of the pointer meanwhile.
-    var isOverWindow: Bool { isOpen && !isDetached }
-
-    /// Out of the main window, as it stands: its conversation, its drafts, its keyboard.
-    func detach() {
-        guard !isDetached else { return }
-        isDetached = true
-        isListShown = false
-        isWindowLinksPanelOpen = false
-        presenter?.showChatWindow()
-        focusRequest += 1
-    }
-
-    /// « Réintégrer »: back over the main window.
-    func reattach() {
-        guard isDetached else { return }
-        isDetached = false
-        isWindowKey = false
-        presenter?.hideChatWindow()
-        presenter?.showMainWindow()
-        focusRequest += 1
-    }
-    /// Most recent first, as the core gave them.
-    private(set) var conversations: [ConversationView] = []
-    /// The conversations were read at least once (empty list vs. not read yet).
-    private(set) var hasLoadedConversations = false
-    /// The messages of `messagesSession`, oldest first.
-    private(set) var messages: [ChatMessageView] = []
-    private(set) var messagesSession: String?
-    /// How many of the conversation's latest messages are read: a page at first, one more each
-    /// time the thread is scrolled to its top.
-    private(set) var messageLimit = ChatState.messagePage
-    /// The limit of the last read received for the selected conversation.
-    private(set) var readLimit = ChatState.messagePage
-    /// The core gave as many messages as asked: older ones may be left.
-    var canLoadOlder: Bool { messages.count >= readLimit && !isLoadingOlder }
-    /// A page asked for is being read. Not « nothing older »: the thread keeps its place for it.
-    var isLoadingOlder: Bool { messageLimit > readLimit }
-    static let messagePage = 60
-
-    /// The latest page of each conversation read lately, most recent last: switching back to
-    /// one shows it at once, while it is read again.
-    @ObservationIgnored private var messageCache: [String: [ChatMessageView]] = [:]
-    @ObservationIgnored private var cacheOrder: [String] = []
-    static let cachedConversations = 16
-
-    /// Of these conversations (most recent first), those not read yet: read ahead between two
-    /// rounds, so opening one does not wait.
-    func uncached(_ sessionIds: [String]) -> [String] {
-        sessionIds.filter { messageCache[$0] == nil }
-    }
-
-    /// A conversation read ahead: kept for when it is opened, its Markdown made off the main
-    /// thread meanwhile.
-    func cache(messages list: [ChatMessageView], for sessionId: String) {
-        let page = Array(list.suffix(Self.messagePage))
-        if messageCache[sessionId] != page {
-            messageCache[sessionId] = page
-            ChatMarkdown.prepare(page)
-        }
-        cacheOrder.removeAll { $0 == sessionId }
-        cacheOrder.append(sessionId)
-        while cacheOrder.count > Self.cachedConversations {
-            let dropped = cacheOrder.removeFirst()
-            messageCache[dropped] = nil
-            aheadDetails[dropped] = nil
-        }
-    }
-
-    /// The model, the links and the composer's tools of a conversation read ahead: shown with
-    /// its messages when it is opened, in the same frame (not one after the other as each is
-    /// read). Not observed: reading ahead redraws nothing.
-    struct Details {
-        var model: String?
-        var links: ConversationLinksView?
-        var changes: ConversationChangesView?
-        var composerInfo: ChatComposerInfo?
-    }
-
-    @ObservationIgnored private var aheadDetails: [String: Details] = [:]
-
-    func keep(_ details: Details, for sessionId: String) {
-        guard messageCache[sessionId] != nil else { return }
-        aheadDetails[sessionId] = details
-    }
-
-    /// Forgets what the core wrote in the interface's language, after it changed: the
-    /// conversations read ahead (the tools' lines), their details and the plan's usage are
-    /// read again.
-    func forgetReadings() {
-        messageCache = [:]
-        cacheOrder = []
-        aheadDetails = [:]
-        usageReadAt = 0
-    }
-
-    /// The next page of older messages, read at the next round.
-    func loadOlder() {
-        guard canLoadOlder else { return }
-        messageLimit += Self.messagePage
-    }
-    var usage: UsageView?
-    /// Why `usage` is nil, in the core's words.
-    var usageMissing: String?
-    /// « Opus 5.5 · effort très élevé », by session.
-    var models: [String: String] = [:]
-    /// When `usage` was last asked for (ms), to ask less often than the messages.
-    @ObservationIgnored var usageReadAt: Int64 = 0
-    var launched: LaunchedRequest?
-    /// Follow-up drafts, by session.
-    var drafts: [String: String] = [:]
-    /// « Réponse proposée », by session: shown in place of an empty draft, Tab writes it.
-    var replySuggestions: [String: String] = [:]
-    /// The last follow-up result, by session.
-    var outcomes: [String: FollowUpSender.Outcome] = [:]
-
-    // MARK: Sessions sans éditeur
-
-    /// Where each session Mirador started stands, as last read (core `hosted_session`).
-    var hosted: [String: HostedSessionView] = [:]
-    /// The sessions whose message is on its way into their terminal.
-    var hostedSending: Set<String> = []
-    /// The sessions with an action under way (« Interrompre », « Arrêter », « Reprendre… », a
-    /// dialog's button): their buttons wait.
-    var hostedBusy: Set<String> = []
-    /// Where « Lancer » starts a new conversation while the trial is on. A choice of the user's,
-    /// kept across launches (a display preference: UserDefaults, not the core's settings).
-    var launchPlace: ChatLaunchPlace =
-        ChatLaunchPlace(rawValue: UserDefaults.standard.string(forKey: ChatState.launchPlaceKey) ?? "") ?? .editor
-    {
-        didSet { UserDefaults.standard.set(launchPlace.rawValue, forKey: Self.launchPlaceKey) }
-    }
-    static let launchPlaceKey = "chat.launchPlace"
-    /// Bumped to move the keyboard focus to the composer.
-    private(set) var focusRequest = 0
-    /// A read is under way (reads are not stacked).
-    @ObservationIgnored var isReading = false
-
-    /// The selected conversation, from the last list; kept when it leaves the list.
-    private(set) var selectedConversation: ConversationView?
-
-    /// « Dictée » in the composer: one at a time; it stops when the chat closes or another
-    /// conversation shows, its text going to the draft it was for.
-    let dictation = DictationController()
-
-    // MARK: Links and files
-
-    /// « Images et liens », by session, as last read.
-    var links: [String: ConversationLinksView] = [:]
-    /// The panel at the right of the thread is open. A choice of the user's, kept across
-    /// launches (a display preference: UserDefaults, not the core's settings).
-    var isLinksPanelOpen: Bool = UserDefaults.standard.object(forKey: ChatState.linksPanelKey) as? Bool ?? true {
-        didSet { UserDefaults.standard.set(isLinksPanelOpen, forKey: Self.linksPanelKey) }
-    }
-    static let linksPanelKey = "chat.linksPanelOpen"
-    var linkFilter: ChatLinkFilter = .all
-    /// The message the thread scrolls to (a link's), once it is read.
-    private(set) var scrollRequest: ChatScrollRequest?
-
-    // MARK: Reading the thread
-
-    /// « Modifications », by session, as last read.
-    var changes: [String: ConversationChangesView] = [:]
-    /// « Modifications » is open, in the place of « Images et liens »; closed with the
-    /// conversation.
-    private(set) var isChangesPanelOpen = false
-    /// « Rechercher dans la conversation », while its bar is open.
-    var find: ChatFind?
-    /// « Vue concentrée »: the messages alone, the tools of a turn folded into one line. A
-    /// choice of the user's, kept across launches (UserDefaults, as the links' panel).
-    var isFocusView: Bool = UserDefaults.standard.bool(forKey: ChatState.focusViewKey) {
-        didSet { UserDefaults.standard.set(isFocusView, forKey: Self.focusViewKey) }
-    }
-    static let focusViewKey = "chat.focusView"
-    /// The user's message above or below, asked with ⌥⌘↑ or ⌥⌘↓.
-    private(set) var promptStep: ChatPromptStep?
-
-    func goToPrompt(_ delta: Int) {
-        promptStep = ChatPromptStep(delta: delta, serial: (promptStep?.serial ?? 0) + 1)
-    }
-
-    func toggleChangesPanel() {
-        isChangesPanelOpen.toggle()
-    }
-
-    /// ⌘F: opens the bar; already open, its field takes the keyboard again.
-    func openFind() {
-        guard selection.sessionId != nil else { return }
-        if find == nil { find = ChatFind() } else { find?.focusRequest += 1 }
-    }
-
-    func closeFind() {
-        find = nil
-        focusRequest += 1
-    }
-
-    // MARK: Composer tools
-
-    /// What the composer offers, by target (models, efforts, what cannot be carried).
-    var composerInfo: [ChatTarget: ChatComposerInfo] = [:]
-    /// Mentions and joined files of each draft (`ChatState.newDraftKey` for a new conversation).
-    var attachments: [String: [ChatAttachment]] = [:]
-    /// The list open above the composer, if any.
-    var popup: ChatPopup?
-    /// Why a draft's message could not be put together, by draft.
-    var composeErrors: [String: String] = [:]
-    static let newDraftKey = "new"
-
-    /// The draft the composer shows: the session's, or the new conversation's.
-    var draftKey: String { selection.sessionId ?? Self.newDraftKey }
-
-    /// Opens the chat on a session's conversation (the overview's rows, the notch).
-    func openConversation(_ sessionId: String) {
-        open(.session(sessionId))
-    }
-
-    func open(_ selection: ChatSelection? = nil) {
-        if let selection { select(selection) }
-        isOpen = true
-        if isDetached { presenter?.showChatWindow() }
-        focusRequest += 1
-    }
-
-    /// Behind « Modifications », it comes back in front rather than closing.
-    func toggleLinksPanel() {
-        let opens = isChangesPanelOpen || !showsLinksPanel
-        isChangesPanelOpen = false
-        if isDetached { isWindowLinksPanelOpen = opens } else { isLinksPanelOpen = opens }
-    }
-
-    var showsLinksPanel: Bool { isDetached ? isWindowLinksPanelOpen : isLinksPanelOpen }
-
-    /// A link or a change was picked in a panel that covers the thread: it goes.
-    func closeSidePanels() {
-        isChangesPanelOpen = false
-        if isDetached { isWindowLinksPanelOpen = false } else { isLinksPanelOpen = false }
-    }
-
-    /// Scrolls the thread to a message (the one a link was sent in, a change, a search's),
-    /// reading older pages first when it is further up than those read.
-    func jump(to messageId: String, messagesFromEnd: UInt64, opensTool: Bool = false) {
-        let needed = Int(clamping: messagesFromEnd)
-        if needed > messageLimit {
-            // Whole pages, and one more above for its context.
-            messageLimit = (needed / Self.messagePage + 1) * Self.messagePage
-        }
-        scrollRequest = ChatScrollRequest(
-            messageId: messageId, opensTool: opensTool, serial: (scrollRequest?.serial ?? 0) + 1)
-    }
-
-    func attach(_ items: [ChatAttachment], to key: String) {
-        var list = attachments[key] ?? []
-        for item in items where !list.contains(where: { $0.path == item.path }) {
-            list.append(item)
-        }
-        attachments[key] = list
-    }
-
-    func removeAttachment(_ id: UUID, from key: String) {
-        attachments[key]?.removeAll { $0.id == id }
-    }
-
-    func close() {
-        dictation.detach()
-        find = nil
-        isListShown = false
-        isOpen = false
-        if isDetached { presenter?.hideChatWindow() }
-    }
-
-    func select(_ selection: ChatSelection) {
-        if selection != self.selection {
-            messageLimit = Self.messagePage
-            readLimit = Self.messagePage
-            popup = nil
-            find = nil
-            isChangesPanelOpen = false
-            dictation.detach()
-        }
-        isListShown = false
-        let previous = self.selection
-        self.selection = selection
-        selectedConversation = selection.sessionId.flatMap { id in conversations.first { $0.sessionId == id } }
-        // Read before: shown at once, the next read brings what changed since.
-        if let id = selection.sessionId, id != messagesSession, let cached = messageCache[id] {
-            messages = cached
-            messagesSession = id
-            if let details = aheadDetails[id] { apply(details, for: id) }
-        } else if selection.sessionId != nil, previous.sessionId == nil, messagesSession != selection.sessionId {
-            // From a new conversation: « Lecture… » rather than a conversation shown long ago.
-            messages = []
-            messagesSession = nil
-        }
-        if selection == .new {
-            // « Nouvelle conversation » again: the launched request is left to Cursor.
-            launched = nil
-        }
-        focusRequest += 1
-    }
-
-    func focusComposer() {
-        focusRequest += 1
-    }
-
-    /// What was read ahead, where nothing newer was read since.
-    private func apply(_ details: Details, for id: String) {
-        if models[id] == nil, let model = details.model { models[id] = model }
-        if links[id] == nil, let found = details.links { links[id] = found }
-        if changes[id] == nil, let found = details.changes { changes[id] = found }
-        let target = ChatTarget.session(sessionId: id)
-        if composerInfo[target] == nil, let info = details.composerInfo { composerInfo[target] = info }
-    }
-
-    /// The messages to show: those of the selected conversation once read; until then, those
-    /// of the conversation shown before (`messagesSession`), so the thread does not go blank.
-    var shownMessages: [ChatMessageView] {
-        guard selection.sessionId != nil, messagesSession != nil else { return [] }
-        return messages
-    }
-
-    /// The selected conversation's messages are being read for the first time.
-    var isLoadingMessages: Bool {
-        guard let id = selection.sessionId else { return false }
-        return id != messagesSession
-    }
-
-    /// Only what changed is set: an equal list read every 2 s redraws nothing.
-    func receive(conversations list: [ConversationView], now: Int64) {
-        if conversations != list { conversations = list }
-        if !hasLoadedConversations { hasLoadedConversations = true }
-        if let id = selection.sessionId, let current = list.first(where: { $0.sessionId == id }),
-           selectedConversation != current
-        {
-            selectedConversation = current
-        }
-        adoptLaunchedSession(from: list, now: now)
-    }
-
-    func receive(messages list: [ChatMessageView], for sessionId: String, limit: Int) {
-        cache(messages: list, for: sessionId)
-        guard selection.sessionId == sessionId else { return }
-        if readLimit != limit { readLimit = limit }
-        if messagesSession != sessionId || messages != list {
-            messages = list
-            messagesSession = sessionId
-        }
-    }
-
-    /// Stand-in until the core links a launch to its session (see docs/decisions.md, « Chat
-    /// ⌘K »): the first conversation that was not there at launch, active since then, in the
-    /// launch's workspace (or its scratch folder) or titled after its request, is the launched
-    /// one.
-    private func adoptLaunchedSession(from list: [ConversationView], now: Int64) {
-        guard let launched else { return }
-        if now - launched.at > LaunchedRequest.expiry {
-            self.launched = nil
-            if selection == .launched { select(.new) }
-            return
-        }
-        let prefix = String(launched.text.prefix(24)).lowercased()
-        let found = list.first { conversation in
-            !launched.knownSessions.contains(conversation.sessionId)
-                && conversation.lastActivityAt >= launched.at - 5_000
-                && ((launched.workspaceId != nil && conversation.workspaceId == launched.workspaceId)
-                    || (launched.folder != nil && conversation.folder == launched.folder)
-                    || conversation.title.lowercased().hasPrefix(prefix))
-        }
-        guard let found else { return }
-        self.launched = nil
-        if selection == .launched {
-            select(.session(found.sessionId))
-        }
-    }
 }

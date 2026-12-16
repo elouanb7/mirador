@@ -1,5 +1,9 @@
-//! Claude Code's bookmarks, read only: a session where the user bookmarked at least one of
-//! Claude's answers (« Bookmark response » in the editor) carries a mark in Mirador.
+//! « Signets » : the conversations and the answers of Claude's the user wants to find again.
+//!
+//! Those set in Mirador live in its base (`message_bookmarks`), with the start of the answer:
+//! they read without the transcript. A whole conversation's has no line of the transcript
+//! ([`WHOLE_CONVERSATION`]). Claude Code's (« Bookmark response » in the editor) show
+//! beside them, read only: each is taken off where it was set.
 //!
 //! The editor's extension keeps them per session in the editor's user folder:
 //! `<User>/globalStorage/anthropic.claude-code/session-bookmarks/<session id>.json`, written as
@@ -14,7 +18,7 @@
 
 use crate::editors::{Editor, Family};
 use serde_json::Value;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -68,25 +72,99 @@ pub fn dirs(home: &Path, editors: &[Editor]) -> Vec<PathBuf> {
     dirs
 }
 
-/// A session's file holds at least one bookmark, as the extension reads it.
-pub fn has_bookmarks(text: &str) -> bool {
+/// The `uuid` of a bookmark set on a whole conversation.
+pub const WHOLE_CONVERSATION: &str = "";
+
+/// A bookmarked answer, or conversation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Bookmark {
+    /// The transcript's line holding the answer; [`WHOLE_CONVERSATION`] for a conversation.
+    pub uuid: String,
+    /// Milliseconds.
+    pub added_at: i64,
+    /// When the answer was written, when known.
+    pub written_at: Option<i64>,
+}
+
+impl Bookmark {
+    /// A whole conversation's, set at `added_at` (ms).
+    pub fn of_conversation(added_at: i64) -> Bookmark {
+        Bookmark {
+            uuid: WHOLE_CONVERSATION.to_string(),
+            added_at,
+            written_at: None,
+        }
+    }
+
+    pub fn is_of_conversation(&self) -> bool {
+        self.uuid == WHOLE_CONVERSATION
+    }
+}
+
+/// A bookmark as the lists show it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShownBookmark {
+    pub session_id: String,
+    /// The conversation's name.
+    pub title: String,
+    pub bookmark: Bookmark,
+    /// The start of the answer, one line; empty when its transcript no longer holds it, and for
+    /// a whole conversation.
+    pub excerpt: String,
+    /// Set in Claude Code: it is taken off there.
+    pub from_claude_code: bool,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum BookmarkError {
+    #[error("{}", tr!("Session introuvable."))]
+    UnknownSession,
+    #[error("{}", tr!("Ce message ne peut pas porter de signet."))]
+    NoAnswer,
+    #[error("{}", tr!("Ce signet a été posé dans Claude Code : il se retire là-bas."))]
+    ClaudeCodes,
+}
+
+/// The start of an answer, as a bookmark keeps it.
+const EXCERPT_CHARS: usize = 160;
+
+/// The start of `answer`, on one line, without its Markdown marks.
+pub fn excerpt(answer: &str) -> String {
+    let line = crate::transcript::scan::preview_line(answer).unwrap_or_default();
+    crate::util::truncate(&line, EXCERPT_CHARS)
+}
+
+/// The transcript's line a thread's message (`<uuid>:<rank>`) comes from; `None` when the line
+/// has no id of its own (`@<offset>`).
+pub fn uuid_of(message_id: &str) -> Option<&str> {
+    let (uuid, _) = message_id.rsplit_once(':')?;
+    (!uuid.is_empty() && !uuid.starts_with('@')).then_some(uuid)
+}
+
+/// The bookmarks of a session's file, as the extension reads it.
+pub fn parse(text: &str) -> Vec<Bookmark> {
     let Ok(value) = serde_json::from_str::<Value>(text) else {
-        return false;
+        return Vec::new();
     };
     if !value.get("updatedAt").is_some_and(Value::is_number) {
-        return false;
+        return Vec::new();
     }
+    let ms = |entry: &Value, key: &str| entry.get(key).and_then(Value::as_f64).map(|n| n as i64);
     value
         .get("bookmarks")
         .and_then(Value::as_array)
-        .is_some_and(|list| {
-            list.iter().any(|entry| {
-                let uuid = entry.get("uuid").and_then(Value::as_str).unwrap_or("");
-                !uuid.is_empty()
-                    && uuid.chars().count() <= MAX_UUID_CHARS
-                    && entry.get("addedAt").is_some_and(Value::is_number)
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| {
+            let uuid = entry.get("uuid").and_then(Value::as_str)?;
+            (!uuid.is_empty() && uuid.chars().count() <= MAX_UUID_CHARS).then_some(())?;
+            Some(Bookmark {
+                uuid: uuid.to_string(),
+                added_at: ms(entry, "addedAt")?,
+                written_at: ms(entry, "writtenAt"),
             })
         })
+        .collect()
 }
 
 /// The session a file is about: `<session id>.json`.
@@ -106,14 +184,17 @@ fn session_of(path: &Path) -> Option<String> {
 /// Reads the bookmarks folders again; a file is read only when it changed.
 #[derive(Debug, Default)]
 pub struct BookmarkReader {
-    /// Each file as last read: its date, its size, whether it holds a bookmark.
-    files: HashMap<PathBuf, (Option<SystemTime>, u64, bool)>,
+    /// Each file as last read: its date, its size, its bookmarks.
+    files: HashMap<PathBuf, (Option<SystemTime>, u64, Vec<Bookmark>)>,
 }
 
+/// Claude Code's bookmarks, by session.
+pub type Bookmarks = BTreeMap<String, Vec<Bookmark>>;
+
 impl BookmarkReader {
-    /// The sessions with at least one bookmark in `dirs`.
-    pub fn read(&mut self, dirs: &[PathBuf]) -> BTreeSet<String> {
-        let mut marked = BTreeSet::new();
+    /// The bookmarks in `dirs`; a session without any is left out.
+    pub fn read(&mut self, dirs: &[PathBuf]) -> Bookmarks {
+        let mut marked = Bookmarks::new();
         let mut seen = Vec::new();
         for dir in dirs {
             let Ok(entries) = std::fs::read_dir(dir) else {
@@ -136,14 +217,21 @@ impl BookmarkReader {
                     .files
                     .get(&path)
                     .filter(|(at, size, _)| (*at, *size) == stamp)
-                    .map(|(_, _, marked)| *marked);
-                let has = known.unwrap_or_else(|| {
-                    std::fs::read_to_string(&path).is_ok_and(|text| has_bookmarks(&text))
+                    .map(|(_, _, found)| found.clone());
+                let found = known.unwrap_or_else(|| {
+                    std::fs::read_to_string(&path).map_or_else(|_| Vec::new(), |text| parse(&text))
                 });
-                self.files.insert(path.clone(), (stamp.0, stamp.1, has));
+                self.files
+                    .insert(path.clone(), (stamp.0, stamp.1, found.clone()));
                 seen.push(path);
-                if has {
-                    marked.insert(session_id);
+                if !found.is_empty() {
+                    // The same session in two editors: both lists, each answer once.
+                    let list: &mut Vec<Bookmark> = marked.entry(session_id).or_default();
+                    for bookmark in found {
+                        if !list.iter().any(|b| b.uuid == bookmark.uuid) {
+                            list.push(bookmark);
+                        }
+                    }
                 }
             }
         }
@@ -156,6 +244,10 @@ impl BookmarkReader {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    fn sessions(found: &Bookmarks) -> Vec<&str> {
+        found.keys().map(String::as_str).collect()
+    }
 
     #[test]
     fn the_user_folder_is_the_systems() {
@@ -192,10 +284,24 @@ mod tests {
     #[test]
     fn a_file_counts_with_one_good_bookmark() {
         let good = json!({"updatedAt": 1, "bookmarks": [{"uuid": "a1", "addedAt": 2}]});
-        assert!(has_bookmarks(&good.to_string()));
+        assert_eq!(
+            parse(&good.to_string()),
+            [Bookmark {
+                uuid: "a1".into(),
+                added_at: 2,
+                written_at: None
+            }]
+        );
         let with_project = json!({"updatedAt": 1, "projects": "/p",
             "bookmarks": [{"uuid": "", "addedAt": 2}, {"uuid": "b", "addedAt": 3, "writtenAt": 4}]});
-        assert!(has_bookmarks(&with_project.to_string()));
+        assert_eq!(
+            parse(&with_project.to_string()),
+            [Bookmark {
+                uuid: "b".into(),
+                added_at: 3,
+                written_at: Some(4)
+            }]
+        );
         for bad in [
             json!({"updatedAt": 1, "bookmarks": []}),
             json!({"bookmarks": [{"uuid": "a1", "addedAt": 2}]}),
@@ -203,10 +309,17 @@ mod tests {
             json!({"updatedAt": 1, "bookmarks": [{"uuid": "x".repeat(129), "addedAt": 2}]}),
             json!({"updatedAt": "1", "bookmarks": [{"uuid": "a1", "addedAt": 2}]}),
         ] {
-            assert!(!has_bookmarks(&bad.to_string()), "{bad}");
+            assert!(parse(&bad.to_string()).is_empty(), "{bad}");
         }
-        assert!(!has_bookmarks("{"));
-        assert!(!has_bookmarks(""));
+        assert!(parse("{").is_empty());
+        assert!(parse("").is_empty());
+    }
+
+    #[test]
+    fn the_line_a_message_comes_from() {
+        assert_eq!(uuid_of("0a1b-2c:1"), Some("0a1b-2c"));
+        assert_eq!(uuid_of("@1204:0"), None);
+        assert_eq!(uuid_of("0a1b"), None);
     }
 
     #[test]
@@ -231,11 +344,11 @@ mod tests {
         let dirs = vec![cursor.clone(), code.clone(), root.path().join("absent")];
         let mut reader = BookmarkReader::default();
         let found = reader.read(&dirs);
-        assert_eq!(found, BTreeSet::from(["s1".to_string(), "s2".to_string()]));
+        assert_eq!(sessions(&found), ["s1", "s2"]);
 
         // The last bookmark taken off: the extension removes the file.
         std::fs::remove_file(code.join("s2.json")).unwrap();
-        assert_eq!(reader.read(&dirs), BTreeSet::from(["s1".to_string()]));
+        assert_eq!(sessions(&reader.read(&dirs)), ["s1"]);
         // A file that changed is read again.
         std::fs::write(
             cursor.join("s1.json"),

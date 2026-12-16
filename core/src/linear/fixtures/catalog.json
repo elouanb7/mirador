@@ -8,9 +8,9 @@
         {"id": "state-stu-done", "name": "Done", "type": "completed", "position": 3},
         {"id": "state-stu-canceled", "name": "Canceled", "type": "canceled", "position": 4}
       ]}},
-      {"id": "team-elo", "key": "ELO", "name": "Elouan", "states": {"nodes": [
+      {"id": "team-elo", "key": "ELO", "name": "Elouan", "color": "#5E6AD2", "states": {"nodes": [
         {"id": "state-review", "name": "In Review", "type": "started", "position": 3},
-        {"id": "state-backlog", "name": "Backlog", "type": "backlog", "position": 0},
+        {"id": "state-backlog", "name": "Backlog", "type": "backlog", "position": 0, "color": "#bec2c8"},
         {"id": "state-todo", "name": "Todo", "type": "unstarted", "position": 1},
         {"id": "state-progress", "name": "In Progress", "type": "started", "position": 2},
         {"id": "state-done", "name": "Done", "type": "completed", "position": 4},
@@ -25,15 +25,15 @@
       ]}}
     ]},
     "projects": {"nodes": [
-      {"id": "project-portail", "name": "Portail client"},
+      {"id": "project-portail", "name": "Portail client", "color": "#4cb782"},
       {"id": "project-bornes", "name": "bornes"},
       {"id": "project-broken"}
     ]},
     "issueLabels": {"nodes": [
-      {"name": "claude"}, {"name": "Feature"}, {"name": "Claude"}, {"name": "Bug"}
+      {"name": "claude", "color": "#eb5757"}, {"name": "Feature", "color": "#bb87fc"}, {"name": "Claude", "color": "#000000"}, {"name": "Bug"}
     ]},
     "users": {"nodes": [
-      {"id": "user-2", "name": "Camille"}, {"id": "user-1", "name": "Elouan"}, {"id": "user-3"}
+      {"id": "user-2", "name": "Camille"}, {"id": "user-1", "name": "Elouan", "displayName": "elouan", "initials": "EB", "avatarBackgroundColor": "#26b5ce"}, {"id": "user-3"}
     ]}
   }
 }

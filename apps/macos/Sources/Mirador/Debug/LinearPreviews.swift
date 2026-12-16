@@ -8,6 +8,26 @@ import SwiftUI
 enum LinearSamples {
     static let toLaunchCount: UInt32 = 3
 
+    private static let labelColors = [
+        "Bug": "#eb5757", "Feature": "#bb87fc", "Amélioration": "#4ea7fc", "claude": "#26b5ce", "i18n": "#4cb782",
+        "Design": "#f2c94c",
+    ]
+    private static let stateColors = [
+        "Backlog": "#bec2c8", "Todo": "#8a8f98", "In Progress": "#f2c94c", "In Review": "#4cb782",
+        "Done": "#5e6ad2", "Canceled": "#95a2b3",
+    ]
+    private static let teamColors = [
+        "Portail": "#5e6ad2", "Commissions": "#26b5ce", "Flotte": "#4cb782", "Bornes": "#bb87fc",
+        "Mirador": "#eb5757",
+    ]
+    static let people = [
+        "Elouan": LinearPerson(id: "me", name: "Elouan", initials: "EB", color: "#5e6ad2"),
+        "Camille": LinearPerson(id: "user-2", name: "Camille", initials: "CD", color: "#26a269"),
+    ]
+    static let labels = { (names: [String]) in
+        names.map { LinearLabel(name: $0, color: labelColors[$0] ?? "#95a2b3") }
+    }
+
     static func board(workspaces: [WorkspaceView]) -> LinearBoardView {
         let name = { (id: Int64) in workspaces.first { $0.id == id }?.name }
         let choice = { (id: Int64) -> WorkspaceChoice? in
@@ -29,9 +49,12 @@ enum LinearSamples {
             issue("COM-31", "Arrondir les commissions au centime près", "Todo", .unstarted,
                   workspace: 3, name: name(3), route: "Équipe COM",
                   team: "Commissions", assignee: "Elouan", priority: "Haute", due: "Pour le 12 décembre"),
-            issue("FLO-14", "Alerte quand un contrôle technique approche", "Todo", .unstarted,
+            issue("FLO-14",
+                  "Prévenir le garage et le conducteur dès qu’un contrôle technique approche, puis relancer chaque semaine tant que le rendez-vous n’est pas pris, avec le détail du véhicule et la liste des garages proches",
+                  "Todo", .unstarted,
                   workspace: 4, name: name(4), route: "Équipe FLO",
-                  team: "Flotte", assignee: "Camille"),
+                  team: "Flotte", assignee: "Camille", labels: ["Feature", "Amélioration", "Design", "i18n"],
+                  priority: "Basse"),
         ]
         let started = [
             issue("BOR-143", "Export USB des réponses de la borne", "In Progress", .started,
@@ -44,7 +67,7 @@ enum LinearSamples {
                   team: "Flotte", assignee: "Elouan", due: "Pour demain", canLaunch: false),
             issue("COM-29", "Relevé mensuel des commissions en PDF", "In Progress", .started,
                   workspace: 3, name: name(3), route: "Équipe COM",
-                  team: "Commissions", assignee: "Camille"),
+                  team: "Commissions", assignee: "Camille", labels: ["Amélioration"]),
         ]
         let review = [
             issue("POR-128", "Refresh token OIDC du studio", "In Review", .started,
@@ -78,6 +101,7 @@ enum LinearSamples {
                 column("completed:done", "Done", .completed, done, more: true),
                 column("canceled:canceled", "Canceled", .canceled, canceled),
             ],
+            columnOptions: columnOptions(),
             toLaunchCount: toLaunchCount,
             facets: facets,
             sorts: sorts,
@@ -91,8 +115,20 @@ enum LinearSamples {
         more: Bool = false, loading: Bool = false
     ) -> LinearColumnView {
         LinearColumnView(
-            key: key, title: title, kind: kind, emptyLabel: "Aucune issue.", issues: issues, more: more,
+            key: key, title: title, kind: kind, color: stateColors[title] ?? "#95a2b3", emptyLabel: "Aucune issue.", issues: issues, more: more,
             loading: loading)
+    }
+
+    static func columnOptions(hidden: Set<String> = []) -> [LinearColumnOption] {
+        let columns: [(String, String, LinearStateKind)] = [
+            ("backlog:backlog", "Backlog", .backlog), ("unstarted:todo", "Todo", .unstarted),
+            ("started:in progress", "In Progress", .started), ("started:in review", "In Review", .started),
+            ("completed:done", "Done", .completed), ("canceled:canceled", "Canceled", .canceled),
+        ]
+        return columns.map { key, title, kind in
+            LinearColumnOption(
+                key: key, title: title, kind: kind, color: stateColors[title] ?? "#95a2b3", shown: !hidden.contains(key))
+        }
     }
 
     /// Every column of the sample teams, in the board's order.
@@ -120,42 +156,44 @@ enum LinearSamples {
         LinearFacet(
             kind: .project, title: "Projet", label: "Tous les projets", active: false,
             options: [
-                option("p1", "Portail client", section: "Atelier Nord"),
+                option("p1", "Portail client", section: "Atelier Nord", color: "#5e6ad2"),
                 option("none", "Sans projet"),
             ]),
         LinearFacet(
             kind: .label, title: "Label", label: "Tous les labels", active: false,
             options: [
-                option("bug", "Bug"),
-                option("claude", "claude"),
-                option("feature", "Feature"),
-                option("i18n", "i18n"),
+                option("bug", "Bug", color: "#eb5757"),
+                option("claude", "claude", color: "#26b5ce"),
+                option("feature", "Feature", color: "#bb87fc"),
+                option("i18n", "i18n", color: "#4cb782"),
                 option("none", "Sans label"),
             ]),
         LinearFacet(
             kind: .assignee, title: "Assignation", label: "Toutes les assignations", active: false,
             options: [
-                option("me", "Moi"),
+                option("me", "Moi", color: "#5e6ad2", initials: "EB"),
                 option("none", "Sans assignation"),
-                option("user-2", "Camille", section: "Atelier Nord"),
+                option("user-2", "Camille", section: "Atelier Nord", color: "#26a269", initials: "CD"),
             ]),
     ]
 
     static func teams(selected: Set<String>) -> [LinearFacetOption] {
         [
-            option("t1", "Bornes", detail: "BOR", section: "Atelier Nord", selected: selected),
-            option("t2", "Commissions", detail: "COM", section: "Atelier Nord", selected: selected),
-            option("t3", "Flotte", detail: "FLO", section: "Atelier Nord", selected: selected),
-            option("t4", "Portail", detail: "POR", section: "Atelier Nord", selected: selected),
-            option("t5", "Mirador", detail: "MIR", section: "Elouan", selected: selected),
+            option("t1", "Bornes", detail: "BOR", section: "Atelier Nord", color: teamColors["Bornes"], selected: selected),
+            option("t2", "Commissions", detail: "COM", section: "Atelier Nord", color: teamColors["Commissions"], selected: selected),
+            option("t3", "Flotte", detail: "FLO", section: "Atelier Nord", color: teamColors["Flotte"], selected: selected),
+            option("t4", "Portail", detail: "POR", section: "Atelier Nord", color: teamColors["Portail"], selected: selected),
+            option("t5", "Mirador", detail: "MIR", section: "Elouan", color: teamColors["Mirador"], selected: selected),
         ]
     }
 
     private static func option(
-        _ id: String, _ title: String, detail: String? = nil, section: String? = nil,
-        selected: Set<String> = []
+        _ id: String, _ title: String, detail: String? = nil, section: String? = nil, color: String? = nil,
+        initials: String? = nil, selected: Set<String> = []
     ) -> LinearFacetOption {
-        LinearFacetOption(id: id, title: title, detail: detail, section: section, selected: selected.contains(id))
+        LinearFacetOption(
+            id: id, title: title, detail: detail, section: section, color: color, initials: initials,
+            selected: selected.contains(id))
     }
 
     /// « Portail » and « Commissions » chosen, « Moi » for the assignee: Linear read the columns
@@ -181,6 +219,45 @@ enum LinearSamples {
         return board
     }
 
+    /// « Ajouter le scope studio au portail » in full.
+    static func opened(on board: LinearBoardView) -> LinearOpenedIssue {
+        let issue = board.columns[1].issues[0]
+        let related = { (identifier: String, title: String, state: String, kind: LinearStateKind) in
+            LinearRelatedIssue(
+                id: identifier, identifier: identifier, title: title, url: "https://linear.app/atelier/issue/\(identifier)",
+                stateLabel: state, stateKind: kind, stateColor: stateColors[state] ?? "#95a2b3")
+        }
+        let detail = LinearIssueDetail(
+            issue: issue,
+            description: """
+            Le studio se connecte au portail avec les mêmes comptes, mais il ne doit voir que ses propres projets.
+
+            ## À faire
+            - Ajouter `studio` aux scopes demandés à la connexion
+            - Refuser un jeton sans ce scope
+            - **Documenter** la démarche pour les autres clients
+
+            Les jetons déjà émis restent valables jusqu’à leur expiration.
+            """,
+            createdLabel: "Créée le 1 décembre par Camille", updatedLabel: "Modifiée il y a 2 h",
+            parent: related("POR-101", "Ouvrir le portail aux studios", "In Progress", .started),
+            children: [
+                related("POR-143", "Déclarer le scope côté serveur", "Done", .completed),
+                related("POR-144", "Écran d’erreur quand le scope manque", "Todo", .unstarted),
+            ],
+            comments: [
+                LinearComment(
+                    id: "c1", author: people["Camille"]!, body: "Le studio attend ça pour **jeudi** : c’est le seul point bloquant.",
+                    atLabel: "il y a 3 h"),
+                LinearComment(id: "c2", author: people["Elouan"]!, body: "Je le prends ce matin.", atLabel: "il y a 2 h"),
+            ],
+            moreComments: false,
+            attachments: [
+                LinearAttachment(title: "Maquette du sélecteur de studio", subtitle: "Figma", url: "https://example.com/maquette"),
+            ])
+        return LinearOpenedIssue(id: issue.id, issue: issue, detail: detail)
+    }
+
     /// Linear could not be read: the last issues stay, with the sentence.
     static func offlineBoard(workspaces: [WorkspaceView]) -> LinearBoardView {
         var board = board(workspaces: workspaces)
@@ -198,6 +275,7 @@ enum LinearSamples {
         error: nil,
         syncing: false,
         columns: [],
+        columnOptions: [],
         toLaunchCount: 0,
         facets: [],
         sorts: sorts,
@@ -273,6 +351,7 @@ enum LinearSamples {
             column: "\(kindKey(kind)):\(state.lowercased())",
             stateLabel: state,
             stateKind: kind,
+            stateColor: stateColors[state] ?? "#95a2b3",
             workspaceId: workspace,
             workspaceName: name,
             routeLabel: route,
@@ -282,13 +361,19 @@ enum LinearSamples {
             statusLabel: status,
             pullRequestUrl: pullRequest,
             teamName: team,
+            teamKey: String(identifier.prefix(3)),
+            teamColor: teamColors[team],
+            projectName: team == "Portail" ? "Portail client" : nil,
+            projectColor: team == "Portail" ? "#5e6ad2" : nil,
             organizationName: organization,
-            assigneeName: assignee,
-            labels: labels,
+            assignee: assignee.flatMap { people[$0] },
+            labels: self.labels(labels),
+            priority: ["Urgente": .urgent, "Haute": .high, "Moyenne": .medium, "Basse": .low][priority ?? ""] ?? .none,
             priorityLabel: priority,
             urgent: priority == "Urgente",
             dueLabel: due,
             overdue: overdue,
+            updatedLabel: "il y a 2 h",
             canLaunch: canLaunch ?? (kind != .completed && kind != .canceled),
             columns: columnKeys
         )
@@ -304,6 +389,38 @@ enum LinearSamples {
         case .canceled: "canceled"
         case .other: "other"
         }
+    }
+}
+
+/// The lists opened from a card and from the bar: an issue's workspace (none yet, chosen,
+/// searched), then who it is assigned to.
+struct LinearChoicesSheet: View {
+    let workspaces: [WorkspaceView]
+
+    var body: some View {
+        let issues = LinearSamples.board(workspaces: workspaces).columns
+        HStack(alignment: .top, spacing: 24) {
+            list(issues[0].issues[0], chosen: nil)
+            list(issues[1].issues[0], chosen: issues[1].issues[0].workspaceId)
+            list(issues[1].issues[0], chosen: issues[1].issues[0].workspaceId, query: "com")
+            panel(
+                LinearFacetList(
+                    facet: LinearSamples.board(workspaces: workspaces).facets.first { $0.kind == .assignee }!,
+                    onToggle: { _ in }, onClear: {}))
+        }
+        .padding(28)
+        .background(Palette.paper)
+    }
+
+    private func list(_ issue: LinearIssueView, chosen: Int64?, query: String = "") -> some View {
+        panel(LinearWorkspaceList(issue: issue, workspaces: workspaces, chosen: chosen, query: query) { _ in })
+    }
+
+    private func panel(_ content: some View) -> some View {
+        content
+            .background(RoundedRectangle(cornerRadius: Theme.Radius.lg, style: .continuous).fill(Palette.overlay))
+            .environment(\.drawsScrollsAsClips, true)
+            .environment(\.drawsFieldsAsText, true)
     }
 }
 

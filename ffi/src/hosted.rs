@@ -3,7 +3,7 @@
 //! the bridge. Every call below follows the user's click or ↩: nothing is written into a
 //! session on its own.
 
-use super::chat_tools::{ChatTarget, sends_command};
+use super::chat_tools::{ChatSessionChoice, ChatTarget, sends_command};
 use super::{CoreError, MiradorCore, RequestKind, RequestView, failed, open_then_link};
 use mirador_core::hosted::{self, DialogKind, ShownDialog};
 use mirador_core::model::{Snapshot, TerminalDialog, Workspace};
@@ -80,6 +80,7 @@ impl MiradorCore {
         target: ChatTarget,
         text: String,
         suggested_id: Option<i64>,
+        choice: ChatSessionChoice,
     ) -> Result<String, CoreError> {
         let folder = match &target {
             ChatTarget::Scratch => self.handle.ready_scratch_folder().map_err(failed)?,
@@ -94,7 +95,7 @@ impl MiradorCore {
         };
         let session_id = self
             .handle
-            .start_hosted_session(&folder, &text)
+            .start_hosted_session(&folder, &text, &choice.into())
             .map_err(failed)?;
         if let ChatTarget::Workspace { workspace_id } = target {
             if suggested_id != Some(workspace_id) {

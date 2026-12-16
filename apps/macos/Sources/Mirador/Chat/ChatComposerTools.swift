@@ -127,10 +127,27 @@ enum PastedImage {
 enum ChatPopupKind: Equatable {
     /// `@`: the project's files.
     case files
+    /// `@` in a new conversation whose project is not chosen yet: the projects, then the files
+    /// of the one picked.
+    case projects
     /// `/`: the commands.
     case commands
+    /// The models.
     case model
+    /// The effort and Ultracode.
     case effort
+}
+
+/// How the model and the effort picked reach Claude Code.
+enum ChatChoiceRoute: Equatable {
+    /// `/model` and `/effort` sent in the conversation before the next message.
+    case nextMessage
+    /// The same, once Claude's turn under way is over.
+    case afterTurn
+    /// The options of the session Mirador starts.
+    case launch
+    /// Not from here: the core says why.
+    case unavailable
 }
 
 /// The list open above the composer: what it completes, its rows, the row ↩ chooses.
@@ -143,6 +160,9 @@ struct ChatPopup: Equatable {
     var token: NSRange?
     var files: [WorkspaceFileView] = []
     var commands: [SlashCommandView] = []
+    var projects: [WorkspaceChoice] = []
+    /// The models' aliases, when one can be picked.
+    var models: [String] = []
     /// The rows were read for `query` at least once.
     var hasLoaded = false
     var selected = 0
@@ -151,7 +171,9 @@ struct ChatPopup: Equatable {
         switch kind {
         case .files: files.count
         case .commands: commands.count
-        case .model, .effort: 0
+        case .projects: projects.count
+        case .model: models.count
+        case .effort: 0
         }
     }
 
@@ -160,7 +182,9 @@ struct ChatPopup: Equatable {
         switch kind {
         case .files: files.indices.contains(index)
         case .commands: commands.indices.contains(index) && commands[index].unavailable == nil
-        case .model, .effort: false
+        case .projects: projects.indices.contains(index)
+        case .model: models.indices.contains(index)
+        case .effort: false
         }
     }
 
@@ -182,8 +206,45 @@ struct ChatComposerTools: Equatable {
     var info: ChatComposerInfo?
     var attachments: [ChatAttachment] = []
     var popup: ChatPopup?
-    /// `@`, `/` and joined files are possible (a project is known).
+    /// Files can be joined (a project is known).
     var canAttach = true
+    /// What the user picked for the next message, or for the launch.
+    var choice = ChatSessionChoice.unchanged
+    var choiceRoute = ChatChoiceRoute.unavailable
+
+    var canChooseModel: Bool { choiceRoute != .unavailable }
+
+    /// The model the next message will have: the one picked, else the session's.
+    var modelAlias: String? { choice.model ?? info?.currentModelAlias }
+
+    /// « Opus 5.5 », or « Modèle » when the session does not tell (a new one).
+    var modelTitle: String {
+        if let picked = choice.model, let model = info?.models.first(where: { $0.alias == picked }) { return model.label }
+        return info?.currentModel ?? tr("Modèle")
+    }
+
+    var effort: ChatEffortOption? {
+        let level = choice.effort ?? info?.currentEffort
+        return info?.efforts.first { $0.level == level }
+    }
+
+    var ultracode: Bool { choice.ultracode ?? info?.ultracode ?? false }
+
+    /// « Effort élevé », « Ultracode », or « Effort ».
+    var effortTitle: String {
+        if ultracode { return "Ultracode" }
+        guard let effort else { return tr("Effort") }
+        return tr("Effort \(effort.label.lowercased())")
+    }
+
+    /// How the choice goes, or why there is none.
+    var choiceHelp: String {
+        switch choiceRoute {
+        case .nextMessage, .unavailable: info?.modelAndEffortHelp ?? ""
+        case .afterTurn: tr("Claude travaille : le choix part avec le premier message envoyé après son tour, pour cette conversation seulement.")
+        case .launch: info?.launchModelAndEffortHelp ?? ""
+        }
+    }
 }
 
 /// What the composer's tools do (all after a key or a click).
@@ -196,6 +257,11 @@ struct ChatComposerActions {
     var movePopup: (Int) -> Void = { _ in }
     /// ↩, Tab or a click on a row (nil: the selected one).
     var choose: (Int?) -> Void = { _ in }
+    /// The model, the effort and Ultracode, for the next message or the launch.
+    var pickEffort: (String) -> Void = { _ in }
+    var pickUltracode: (Bool) -> Void = { _ in }
+    /// ← (−1) or → (+1) in the effort's list.
+    var stepEffort: (Int) -> Void = { _ in }
     var attach: ([URL]) -> Void = { _ in }
     var removeAttachment: (UUID) -> Void = { _ in }
     /// The microphone or ⇧⌘D: starts the dictation, or stops it.
@@ -494,6 +560,8 @@ struct ToolbarMenuButton: View {
     var ranks = 5
     let help: String
     var isOn = false
+    /// Picked, not sent yet.
+    var isPending = false
     let action: () -> Void
 
     @State private var isHovered = false
@@ -502,7 +570,7 @@ struct ToolbarMenuButton: View {
         Button(action: action) {
             HStack(spacing: 4) {
                 if style == .bars, let level {
-                    EffortBars(rank: Int(level.rank), ranks: ranks)
+                    EffortBars(rank: Int(level.rank), ranks: ranks, color: isPending ? Palette.run : Palette.ink2)
                 } else {
                     Text(style == .level ? level?.label ?? title : title)
                         .lineLimit(1)
@@ -512,7 +580,7 @@ struct ToolbarMenuButton: View {
                     .accessibilityHidden(true)
             }
             .font(.system(size: 12))
-            .foregroundStyle(Palette.ink2)
+            .foregroundStyle(isPending ? Palette.run : Palette.ink2)
             .padding(.horizontal, 8)
             .frame(height: 28)
             .background(
@@ -534,12 +602,13 @@ struct ToolbarMenuButton: View {
 private struct EffortBars: View {
     let rank: Int
     let ranks: Int
+    var color = Palette.ink2
 
     var body: some View {
         HStack(spacing: 2) {
             ForEach(1...max(1, ranks), id: \.self) { bar in
                 RoundedRectangle(cornerRadius: 1)
-                    .fill(bar <= rank ? Palette.ink2 : Palette.controlFillHover)
+                    .fill(bar <= rank ? color : Palette.controlFillHover)
                     .frame(width: 3, height: 10)
             }
         }
@@ -549,20 +618,26 @@ private struct EffortBars: View {
 
 // MARK: - Lists
 
-/// The list above the composer: files for `@`, commands for `/`, the model or the effort.
-/// ↑↓ move, ↩ or Tab choose, Échap closes; a click chooses too.
+/// The list above the composer: files for `@` (the projects first when none is chosen), commands
+/// for `/`, the models, the effort. ↑↓ move (the effort too, with ←→), ↩ or Tab choose, Échap
+/// closes; a click chooses too.
 struct ChatPopupList: View {
     let popup: ChatPopup
-    let info: ChatComposerInfo?
-    let onChoose: (Int) -> Void
+    let tools: ChatComposerTools
+    let actions: ChatComposerActions
+
+    private var info: ChatComposerInfo? { tools.info }
+
+    private func onChoose(_ index: Int) { actions.choose(index) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             switch popup.kind {
             case .files: files
             case .commands: commands
+            case .projects: projects
             case .model: models
-            case .effort: efforts
+            case .effort: effort
             }
         }
         .padding(6)
@@ -576,8 +651,8 @@ struct ChatPopupList: View {
     private var width: CGFloat {
         switch popup.kind {
         case .files, .commands: 420
-        case .model: 280
-        case .effort: 240
+        case .projects: 320
+        case .model, .effort: 300
         }
     }
 
@@ -585,6 +660,7 @@ struct ChatPopupList: View {
         switch popup.kind {
         case .files: tr("Fichiers du projet")
         case .commands: tr("Commandes")
+        case .projects: tr("Projet où chercher le fichier")
         case .model: tr("Modèle")
         case .effort: tr("Effort")
         }
@@ -669,13 +745,50 @@ struct ChatPopupList: View {
         return all[first..<min(all.count, first + 8)]
     }
 
+    // MARK: Projects
+
+    /// `@` without a project: where to look for the file.
+    @ViewBuilder
+    private var projects: some View {
+        PopupLabel(text: tr("Projet où chercher le fichier"))
+        if popup.projects.isEmpty {
+            emptyRow(tr("Aucun projet"))
+        }
+        ForEach(visible(popup.projects), id: \.offset) { index, project in
+            PopupRow(isSelected: index == popup.selected, isEnabled: true, action: { onChoose(index) }) {
+                HStack(spacing: 10) {
+                    Image(systemName: "folder")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Palette.ink3)
+                        .frame(width: 14)
+                        .accessibilityHidden(true)
+                    Text(project.name)
+                        .font(.system(size: 13))
+                        .foregroundStyle(Palette.ink)
+                        .lineLimit(1)
+                        .layoutPriority(1)
+                    Spacer(minLength: 8)
+                    Text(project.client ?? "")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Palette.ink3)
+                        .lineLimit(1)
+                }
+            }
+        }
+    }
+
     // MARK: Model and effort
 
+    /// The models; a click or ↩ picks one and closes the list.
     @ViewBuilder
     private var models: some View {
-        ForEach(info?.models ?? [], id: \.alias) { model in
-            let current = model.alias == info?.currentModelAlias
-            PopupRow(isSelected: current, isEnabled: info?.modelAndEffort ?? false, action: {}) {
+        let canChoose = tools.canChooseModel
+        ForEach(Array((info?.models ?? []).enumerated()), id: \.element.alias) { index, model in
+            let current = model.alias == tools.modelAlias
+            PopupRow(
+                isSelected: canChoose ? index == popup.selected : current, isEnabled: canChoose,
+                action: { onChoose(index) }
+            ) {
                 HStack(alignment: .firstTextBaseline, spacing: 10) {
                     Text(model.label)
                         .font(.system(size: 13))
@@ -689,27 +802,48 @@ struct ChatPopupList: View {
             }
             .accessibilityAddTraits(current ? .isSelected : [])
         }
-        PopupNote(text: info?.modelAndEffortHelp ?? "")
+        PopupNote(text: tools.choiceHelp)
     }
 
+    /// The effort from the lowest to the highest, then Ultracode; the list stays open.
     @ViewBuilder
-    private var efforts: some View {
-        let ranks = info?.efforts.count ?? 5
-        ForEach(info?.efforts ?? [], id: \.level) { effort in
-            let current = effort.level == info?.currentEffort
-            PopupRow(isSelected: current, isEnabled: info?.modelAndEffort ?? false, action: {}) {
-                HStack(spacing: 10) {
-                    Text(effort.label)
-                        .font(.system(size: 13))
-                        .foregroundStyle(Palette.ink)
-                    Spacer(minLength: 8)
-                    EffortBars(rank: Int(effort.rank), ranks: ranks)
-                    CurrentMark(isCurrent: current)
-                }
+    private var effort: some View {
+        let canChoose = tools.canChooseModel
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(tr("Effort"))
+                    .foregroundStyle(Palette.ink)
+                Spacer(minLength: 8)
+                Text(tools.effort?.label ?? tr("par défaut"))
+                    .foregroundStyle(tools.choice.effort == nil ? Palette.ink2 : Palette.run)
             }
-            .accessibilityAddTraits(current ? .isSelected : [])
+            .font(.system(size: 13))
+            .accessibilityHidden(true)
+            EffortSlider(efforts: info?.efforts ?? [], level: tools.effort?.level, onPick: actions.pickEffort)
         }
-        PopupNote(text: info?.modelAndEffortHelp ?? "")
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .opacity(canChoose ? 1 : 0.6)
+        .disabled(!canChoose)
+        PopupRule()
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(verbatim: "Ultracode")
+                    .font(.system(size: 13))
+                    .foregroundStyle(Palette.ink)
+                Text(tr("Des agents en parallèle à chaque tâche"))
+                    .font(.system(size: 11))
+                    .foregroundStyle(Palette.ink3)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 8)
+            SettingsSwitch(label: "Ultracode", isOn: tools.ultracode, onChange: actions.pickUltracode)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .opacity(canChoose ? 1 : 0.6)
+        .disabled(!canChoose)
+        PopupNote(text: tools.choiceHelp)
     }
 
     @ViewBuilder
@@ -776,7 +910,90 @@ private struct CurrentMark: View {
     }
 }
 
-/// Why a list cannot be chosen from here, under it.
+/// A small heading over a list's rows.
+private struct PopupLabel: View {
+    let text: String
+
+    var body: some View {
+        Text(text)
+            .font(.system(size: 11, weight: .medium))
+            .foregroundStyle(Palette.ink3)
+            .padding(.horizontal, 10)
+            .padding(.top, 6)
+            .padding(.bottom, 4)
+            .accessibilityAddTraits(.isHeader)
+    }
+}
+
+private struct PopupRule: View {
+    var body: some View {
+        Rectangle().fill(Palette.line).frame(height: 1)
+            .padding(.horizontal, 4)
+            .padding(.vertical, 4)
+    }
+}
+
+/// The effort, from the lowest to the highest: a track with a stop for each, dragged or clicked.
+private struct EffortSlider: View {
+    let efforts: [ChatEffortOption]
+    let level: String?
+    let onPick: (String) -> Void
+
+    private static let thumb: CGFloat = 16
+
+    private var index: Int? { efforts.firstIndex { $0.level == level } }
+
+    var body: some View {
+        GeometryReader { proxy in
+            let room = max(1, proxy.size.width - Self.thumb)
+            let step = room / CGFloat(max(1, efforts.count - 1))
+            ZStack(alignment: .leading) {
+                Capsule().fill(Palette.controlFillHover)
+                    .frame(height: 4)
+                    .padding(.horizontal, Self.thumb / 2 - 2)
+                if let index {
+                    Capsule().fill(Palette.run)
+                        .frame(width: CGFloat(index) * step + 4, height: 4)
+                        .padding(.leading, Self.thumb / 2 - 2)
+                }
+                ForEach(efforts.indices, id: \.self) { stop in
+                    Circle()
+                        .fill(stop <= (index ?? -1) ? Palette.run : Palette.ink3)
+                        .frame(width: 4, height: 4)
+                        .offset(x: Self.thumb / 2 - 2 + CGFloat(stop) * step)
+                }
+                if let index {
+                    Circle()
+                        .fill(Color.white)
+                        .overlay(Circle().strokeBorder(Color.black.opacity(0.16), lineWidth: 0.5))
+                        .shadow(color: .black.opacity(0.18), radius: 1.5, y: 0.5)
+                        .frame(width: Self.thumb, height: Self.thumb)
+                        .offset(x: CGFloat(index) * step)
+                }
+            }
+            .frame(maxHeight: .infinity)
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 0).onChanged { value in
+                    guard !efforts.isEmpty else { return }
+                    let stop = Int(((value.location.x - Self.thumb / 2) / step).rounded())
+                    let picked = min(max(0, stop), efforts.count - 1)
+                    if picked != index { onPick(efforts[picked].level) }
+                }
+            )
+        }
+        .frame(height: 20)
+        .accessibilityElement()
+        .accessibilityLabel(tr("Effort"))
+        .accessibilityValue(index.map { efforts[$0].label } ?? tr("par défaut"))
+        .accessibilityAdjustableAction { direction in
+            let next = (index ?? 0) + (direction == .increment ? 1 : -1)
+            if efforts.indices.contains(next) { onPick(efforts[next].level) }
+        }
+    }
+}
+
+/// How the choice goes, or why a list cannot be chosen from here, under it.
 private struct PopupNote: View {
     let text: String
 
@@ -797,18 +1014,4 @@ private struct PopupNote: View {
                 }
         }
     }
-}
-
-extension ChatComposerInfo {
-    /// « Opus 5.5 », or « Modèle » when the session does not tell (a new one).
-    var modelTitle: String { currentModel ?? tr("Modèle") }
-
-    /// « Effort élevé », or « Effort ».
-    var effortTitle: String {
-        guard let effort = shownEffort else { return tr("Effort") }
-        return tr("Effort \(effort.label.lowercased())")
-    }
-
-    /// The session's effort, when it is one of the list's.
-    var shownEffort: ChatEffortOption? { efforts.first { $0.level == currentEffort } }
 }

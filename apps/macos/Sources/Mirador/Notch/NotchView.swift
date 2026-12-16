@@ -17,8 +17,13 @@ enum NotchAction: Equatable, Sendable {
     case terminal(Int64, action: Int)
     /// « Ouvrir Mirador »: the window, in front.
     case openWindow
-    /// The small floating window, beside the notch: opened, or closed when it is open.
+    /// « Détacher » : the small floating window, beside the notch, opened; or closed when it is
+    /// open (« Rattacher »).
     case toggleFloatingWindow
+    /// The open notch pulled by its head: the floating window under the pointer, at each of its
+    /// moves, then dropped there.
+    case pullOut
+    case dropOut
 }
 
 /// The notch (`Encoche`): collapsed around the hardware notch (nothing at rest,
@@ -63,6 +68,8 @@ struct NotchView: View {
     /// Unknown (infinite) until measured: a queue rather than a notch past the screen.
     @State private var stackedHeight: CGFloat = .infinity
     @State private var footerHeight: CGFloat = 24
+    /// The head was pulled far enough: the floating window follows the pointer.
+    @State private var isPulledOut = false
 
     /// Room the expanded shadow (`shadow-notch`: 0 18 48) needs around the view, so the panel
     /// that hosts it does not clip it.
@@ -344,6 +351,25 @@ struct NotchView: View {
             }
         }
         .frame(height: 24)
+        .contentShape(Rectangle())
+        .gesture(pull, isEnabled: !isFloating)
+    }
+
+    /// How far the head is pulled before the window leaves the notch.
+    private static let pullDistance: CGFloat = 36
+
+    private var pull: some Gesture {
+        DragGesture(minimumDistance: 6, coordinateSpace: .global)
+            .onChanged { value in
+                guard isPulledOut || hypot(value.translation.width, value.translation.height) > Self.pullDistance else { return }
+                isPulledOut = true
+                onAction(.pullOut)
+            }
+            .onEnded { _ in
+                guard isPulledOut else { return }
+                isPulledOut = false
+                onAction(.dropOut)
+            }
     }
 
     /// « 2 demandes · 3 en cours ».
@@ -356,15 +382,20 @@ struct NotchView: View {
             .lineLimit(1)
     }
 
-    /// In the notch: its content in a small window too, for the other screens. In that window:
-    /// its ✕.
+    /// In the notch, « Détacher » : its content in a small window too, to put anywhere. In that
+    /// window: its ✕.
     private var floatingWindowButton: some View {
-        let label = hasFloatingWindow || isFloating ? tr("Fermer la petite fenêtre") : tr("Ouvrir aussi dans une petite fenêtre")
+        let isOpen = hasFloatingWindow || isFloating
+        let label = isOpen ? tr("Rattacher l’encoche") : tr("Détacher l’encoche (ou la tirer vers le bas)")
         return Button {
             onAction(.toggleFloatingWindow)
         } label: {
-            Image(systemName: isFloating ? "xmark" : hasFloatingWindow ? "pip.exit" : "pip.enter")
-                .font(.system(size: isFloating ? 11 : 13, weight: .medium))
+            if isFloating {
+                Image(systemName: "xmark")
+                    .font(.system(size: 11, weight: .medium))
+            } else {
+                Text(isOpen ? tr("Rattacher") : tr("Détacher"))
+            }
         }
         .buttonStyle(.notchLink)
         .help(label)

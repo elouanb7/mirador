@@ -25,6 +25,9 @@ final class NotchController {
     /// island is above the notch and may receive them in its place.
     private var pointerMonitor: Any?
     private var isPointerInside = false
+    /// Its window is being pulled out: the notch stays open until it is dropped, its head
+    /// holding the gesture.
+    private var isPulled = false
     /// What the notch shows, its shadow left out.
     private var contentSize: CGSize = .zero
 
@@ -102,6 +105,13 @@ final class NotchController {
             collapse()
         case .toggleFloatingWindow:
             NotchWindowSetting.shared.isOpen.toggle()
+            collapse()
+        case .pullOut:
+            isPulled = true
+            NotchWindowSetting.shared.pull(to: pointer)
+        case .dropOut:
+            isPulled = false
+            NotchWindowSetting.shared.onDrop?()
             collapse()
         }
     }
@@ -199,7 +209,7 @@ final class NotchController {
     }
 
     private func collapse() {
-        guard state.isExpanded else { return }
+        guard state.isExpanded, !isPulled else { return }
         // Opened again before the delay is over, the notch stays open.
         closeTask?.cancel()
         state.isExpanded = false
@@ -326,7 +336,7 @@ struct NotchRoot: View {
         .onGeometryChange(for: CGSize.self) { $0.size } action: { onSize($0) }
         .onChange(of: isAnswerable) { _, isAnswerable in onAnswerable(isAnswerable) }
         .contextMenu {
-            Toggle(tr("Petite fenêtre flottante"), isOn: Bindable(NotchWindowSetting.shared).isOpen)
+            Toggle(tr("Encoche détachée"), isOn: Bindable(NotchWindowSetting.shared).isOpen)
             Divider()
             Button(tr("Quitter Mirador")) { NSApp.terminate(nil) }
         }

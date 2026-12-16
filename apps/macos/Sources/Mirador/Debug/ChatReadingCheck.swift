@@ -66,6 +66,14 @@ enum ChatReadingCheck {
         wait(0.4)
         print("Échap: search \(chat.find == nil ? "closed" : "still open"), chat \(chat.isOpen ? "open" : "closed")")
 
+        chat.focusComposer()
+        wait(0.4)
+        WindowsCheck.typeAt(in: window, chat: chat, name: "Main window")
+        picture("6-at")
+        chat.popup = nil
+        chat.store.drafts[conversation.id] = nil
+        wait(0.3)
+
         press(.letterF, [.control, .option], in: window)
         wait(0.6)
         print("⌃⌥F: focus view \(chat.isFocusView ? "on" : "off")")

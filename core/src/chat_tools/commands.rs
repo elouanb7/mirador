@@ -10,7 +10,9 @@
 //!   every command of the menu can go;
 //! - a follow-up is pasted into the conversation and sent: only the commands that work as a
 //!   message do (a command or a skill, `/compact`, `/plan`…). Those that open a dialog of the
-//!   extension (`/model`, `/usage`, `/mcp`…) are run in the editor; `/clear` is never sent.
+//!   extension (`/usage`, `/mcp`…) are run in the editor; `/clear` is never sent. `/model` and
+//!   `/effort` go with their value only (`compose::sets_model_or_effort`): alone, the menu opens
+//!   Mirador's own list.
 
 use super::Route;
 use crate::util::truncate;
@@ -66,7 +68,7 @@ const BUILT_IN: &[(&str, &str, bool)] = &[
         true,
     ),
     ("/init", tr_key!("Écrire le CLAUDE.md du projet"), true),
-    ("/model", tr_key!("Changer de modèle et d'effort"), false),
+    ("/model", tr_key!("Changer de modèle et d'effort"), true),
     (
         "/btw",
         tr_key!("Poser une question à part, hors de la conversation"),
@@ -156,6 +158,9 @@ pub fn sendable(text: &str, folder: Option<&Path>) -> bool {
 /// [`sendable`] with the user's commands and skills under `home`.
 pub fn sendable_in(home: &Path, text: &str, folder: Option<&Path>) -> bool {
     let name = text.split_whitespace().next().unwrap_or_default();
+    if matches!(name, "/model" | "/effort") {
+        return super::compose::sets_model_or_effort(text);
+    }
     commands_in(home, folder, Route::FollowUp, "")
         .iter()
         .any(|c| c.name == name && c.unavailable.is_none())
@@ -443,13 +448,17 @@ mod tests {
     fn a_follow_up_takes_only_what_works_as_a_message() {
         let (dir, home) = (project(), home());
         let all = commands_in(home.path(), Some(dir.path()), Route::FollowUp, "");
-        let model = all.iter().find(|c| c.name == "/model").unwrap();
-        assert_eq!(model.unavailable.as_deref(), Some(OPENS_A_DIALOG));
+        let usage = all.iter().find(|c| c.name == "/usage").unwrap();
+        assert_eq!(usage.unavailable.as_deref(), Some(OPENS_A_DIALOG));
         let can = |text: &str| sendable_in(home.path(), text, Some(dir.path()));
         assert!(can("/compact garde les décisions"));
         assert!(can("/deploiement-preprod main"));
         assert!(can("/standup"));
-        assert!(!can("/model sonnet"));
+        assert!(can("/model sonnet"));
+        assert!(can("/effort high"));
+        // Alone, they open the extension's picker.
+        assert!(!can("/model"));
+        assert!(!can("/effort"));
         assert!(!can("/clear"));
         assert!(!can("/inconnue"));
     }

@@ -139,7 +139,12 @@ impl Engine {
     /// « Non classé » are named (`one_off`), and the pinned ones (`pins`); each session goes by
     /// the name Claude Code shows (`session_names`).
     pub fn snapshot(&self, now: i64) -> Result<Snapshot, StoreError> {
-        let mut snapshot = self.store.snapshot(now - SESSION_WINDOW_MS)?;
+        self.snapshot_since(now - SESSION_WINDOW_MS, now)
+    }
+
+    /// [`Self::snapshot`] with the sessions active since `since`: all of them for 0.
+    pub fn snapshot_since(&self, since: i64, now: i64) -> Result<Snapshot, StoreError> {
+        let mut snapshot = self.store.snapshot(since)?;
         crate::one_off::apply(&self.store, &mut snapshot, &self.home)?;
         // Claude Code's names over the first prompts, and the pins (`session_names`, `pins`).
         crate::session_names::apply(&self.store, &mut snapshot)?;
@@ -740,6 +745,10 @@ mod tests {
             ),
             (2, "<command-name>/rename</command-name>"),
             (3, "<system-reminder>x</system-reminder>"),
+            (
+                3,
+                "<cross-session-message from=\"uds:/tmp/cc-socks/1.sock\">\nBonjour\n</cross-session-message>",
+            ),
         ] {
             e.handle(
                 &event(USER_PROMPT_SUBMIT, json!({"prompt": prompt})),

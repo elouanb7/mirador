@@ -7,7 +7,7 @@ use super::columns::{self, Column};
 use super::filter::{self, Facet, Filter, Sort, Source};
 use super::links::is_pending;
 use super::routing::{self, Target};
-use super::{Issue, Link};
+use super::{Issue, Label, Link, User, detail};
 use crate::model::{Session, SessionState};
 use crate::present;
 use chrono::{NaiveDate, TimeZone};
@@ -26,6 +26,8 @@ pub struct Card {
     pub state_label: String,
     /// Linear's category of that state: `backlog`, `started`…
     pub state_kind: String,
+    /// Linear's, `#rrggbb`.
+    pub state_color: String,
     pub workspace_id: Option<i64>,
     pub workspace_name: Option<String>,
     /// Why this workspace: « Projet Portail client », « Équipe ELO »; « Workspace à choisir »
@@ -41,11 +43,19 @@ pub struct Card {
     pub pull_request_url: Option<String>,
     /// « Produit ».
     pub team_name: String,
+    /// « ELO ».
+    pub team_key: String,
+    pub team_color: Option<String>,
+    /// « Portail client ».
+    pub project_name: Option<String>,
+    pub project_color: Option<String>,
     /// Its Linear workspace, « Atelier Nord », when several are read.
     pub organization_name: Option<String>,
     /// Who it is assigned to.
-    pub assignee_name: Option<String>,
-    pub labels: Vec<String>,
+    pub assignee: Option<User>,
+    pub labels: Vec<Label>,
+    /// Linear's scale: 1 urgent, 2 high, 3 medium, 4 low, 0 none.
+    pub priority: u8,
     /// « Urgente », « Haute », « Moyenne », « Basse »; `None` without one.
     pub priority_label: Option<String>,
     /// « Urgente »: worth a stronger color.
@@ -54,6 +64,8 @@ pub struct Card {
     /// date, or once done or canceled.
     pub due_label: Option<String>,
     pub overdue: bool,
+    /// When Linear last changed it: « il y a 2 h ».
+    pub updated_label: String,
     /// Open and without a session: « Lancer avec Claude » is offered.
     pub can_launch: bool,
     /// The columns its team has: where it can be dropped (its own included), in its team's
@@ -117,6 +129,7 @@ pub fn card(
         column: columns::key_of(&issue.state),
         state_label: issue.state.name.clone(),
         state_kind: issue.state.kind.clone(),
+        state_color: issue.state.color.clone(),
         workspace_id: workspace.map(|w| w.id),
         workspace_name: workspace.map(|w| w.name.clone()),
         route_label: routing
@@ -131,17 +144,21 @@ pub fn card(
         status_label,
         pull_request_url: pull_request.map(|pr| pr.url.clone()),
         team_name: issue.team.name.clone(),
+        team_key: issue.team.key.clone(),
+        team_color: issue.team.color.clone(),
+        project_name: issue.project.as_ref().map(|p| p.name.clone()),
+        project_color: issue.project.as_ref().and_then(|p| p.color.clone()),
         organization_name: None,
-        assignee_name: issue
-            .assignee
-            .as_ref()
-            .map(|a| a.name.clone())
-            .filter(|n| !n.is_empty()),
+        assignee: issue.assignee.clone(),
         labels: issue.labels.clone(),
+        priority: issue.priority,
         priority_label: priority_label(issue.priority).map(str::to_string),
         urgent: issue.priority == 1,
         overdue: due.is_some_and(|due| due < today),
         due_label: due.map(|due| due_words(due, today)),
+        updated_label: detail::millis(&issue.updated_at)
+            .map(|at| present::ago(now, at))
+            .unwrap_or_default(),
         can_launch: !closed && !with_claude(link, now),
         columns: columns::keys_of_team(states, &issue.team.id),
     }
@@ -183,12 +200,25 @@ pub struct ColumnView {
     pub title: String,
     /// Linear's category: `backlog`, `unstarted`, `started`, `completed`, `canceled`, `triage`.
     pub kind: String,
+    /// Linear's, the first team's: `#rrggbb`.
+    pub color: String,
     pub empty_label: String,
     pub cards: Vec<Card>,
     /// Linear has more: « Voir plus » reads the next page.
     pub more: bool,
     /// A page is being read.
     pub loading: bool,
+}
+
+/// A column the page can show or not.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ColumnOption {
+    /// [`columns::key`], for [`Shown::hidden_columns`].
+    pub key: String,
+    pub title: String,
+    pub kind: String,
+    pub color: String,
+    pub shown: bool,
 }
 
 /// Where the reading of Linear stands.
@@ -210,7 +240,10 @@ pub struct Board {
     pub subtitle: String,
     pub error: Option<String>,
     pub syncing: bool,
+    /// Those shown.
     pub columns: Vec<ColumnView>,
+    /// Every column of the teams kept, in the board's order.
+    pub column_options: Vec<ColumnOption>,
     /// For the sidebar, whatever the filters: the issues assigned to the user, still to do, that
     /// no session took.
     pub to_launch: usize,
@@ -222,6 +255,16 @@ pub struct Board {
 pub struct Shown {
     pub filter: Filter,
     pub sort: Sort,
+    /// As typed ([`super::search`]).
+    pub search: String,
+    /// The columns not shown ([`columns::key`]), which are not read either.
+    pub hidden_columns: Vec<String>,
+}
+
+impl Shown {
+    pub fn hides(&self, column: &str) -> bool {
+        self.hidden_columns.iter().any(|key| key == column)
+    }
 }
 
 /// A column and what was read of it, in every Linear workspace.
@@ -236,6 +279,7 @@ pub struct Loaded {
 /// What a board is made of: the pages read, then Mirador's side.
 #[derive(Clone, Copy)]
 pub struct Input<'a> {
+    /// Every column, those not shown too.
     pub columns: &'a [Loaded],
     /// The Linear workspaces read.
     pub sources: &'a [Source],
@@ -279,8 +323,20 @@ pub fn build(input: &Input, shown: &Shown, now: i64) -> Board {
             .map_or(&[], |s| s.catalog.states.as_slice())
     };
     let columns = if sync.has_key { input.columns } else { &[] };
+    let column_options = columns
+        .iter()
+        .map(|loaded| ColumnOption {
+            key: loaded.column.key.clone(),
+            title: loaded.column.title.clone(),
+            kind: loaded.column.kind.clone(),
+            color: loaded.column.color.clone(),
+            shown: !shown.hides(&loaded.column.key),
+        })
+        .collect();
+    let searched = shown.search.trim();
     let columns: Vec<ColumnView> = columns
         .iter()
+        .filter(|loaded| !shown.hides(&loaded.column.key))
         .map(|loaded| {
             let mut issues = loaded.issues.clone();
             filter::sort(&mut issues, shown.sort);
@@ -288,8 +344,11 @@ pub fn build(input: &Input, shown: &Shown, now: i64) -> Board {
                 key: loaded.column.key.clone(),
                 title: loaded.column.title.clone(),
                 kind: loaded.column.kind.clone(),
+                color: loaded.column.color.clone(),
                 empty_label: if loaded.loading {
                     tr!("Lecture…").to_string()
+                } else if !searched.is_empty() {
+                    tr!("Aucune issue pour « {0} ».", searched)
                 } else if filtered {
                     tr!("Aucune issue avec ces filtres.").to_string()
                 } else {
@@ -325,6 +384,7 @@ pub fn build(input: &Input, shown: &Shown, now: i64) -> Board {
         syncing: sync.syncing,
         to_launch,
         columns,
+        column_options,
         facets,
     }
 }
@@ -481,8 +541,15 @@ mod tests {
         assert_eq!(todo.workspace_name.as_deref(), Some("Portail client"));
         assert_eq!(todo.route_label, "Projet Portail client");
         assert_eq!(todo.status_label, None);
-        assert_eq!(todo.assignee_name.as_deref(), Some("Elouan"));
-        assert_eq!(todo.labels, ["claude", "Feature"]);
+        assert_eq!(todo.assignee.as_ref().unwrap().name, "Elouan");
+        assert_eq!(todo.assignee.as_ref().unwrap().initials, "EB");
+        assert_eq!(todo.labels[0].name, "claude");
+        assert_eq!(todo.labels[0].color, "#eb5757");
+        assert_eq!((todo.priority, todo.team_key.as_str()), (2, "ELO"));
+        assert_eq!(todo.state_color, "#e2e2e2");
+        assert_eq!(todo.team_color.as_deref(), Some("#5e6ad2"));
+        assert_eq!(todo.project_name.as_deref(), Some("Portail client"));
+        assert_eq!(todo.project_color.as_deref(), Some("#4cb782"));
         assert_eq!(
             todo.columns,
             [
@@ -552,6 +619,7 @@ mod tests {
                 ..Filter::default()
             },
             sort: Sort::Priority,
+            ..Shown::default()
         };
         let board = build(&input, &shown, NOW);
         assert_eq!(
@@ -571,6 +639,45 @@ mod tests {
             .find(|f| f.kind == filter::FacetKind::Team)
             .unwrap();
         assert_eq!(team.label, "Jalon");
+    }
+
+    #[test]
+    fn hidden_columns_stay_offered() {
+        let workspaces = registry();
+        let targets = targets(&workspaces, &[]);
+        let columns = loaded();
+        let sources = [atelier()];
+        let sync = sync();
+        let input = Input {
+            columns: &columns,
+            sources: &sources,
+            targets: &targets,
+            links: &[],
+            sessions: &[],
+            sync: &sync,
+            mine: &[],
+        };
+        let shown = Shown {
+            hidden_columns: vec!["canceled:canceled".into(), "started:gone".into()],
+            search: " scope ".into(),
+            ..Shown::default()
+        };
+        let board = build(&input, &shown, NOW);
+        assert_eq!(board.columns.len(), 6);
+        assert!(board.columns.iter().all(|c| c.kind != "canceled"));
+        assert_eq!(board.column_options.len(), 7);
+        let hidden: Vec<&str> = board
+            .column_options
+            .iter()
+            .filter(|o| !o.shown)
+            .map(|o| o.title.as_str())
+            .collect();
+        assert_eq!(hidden, ["Canceled"]);
+        assert_eq!(board.columns[0].color, "#bec2c8");
+        assert_eq!(
+            column(&board, "Done").empty_label,
+            "Aucune issue pour « scope »."
+        );
     }
 
     #[test]

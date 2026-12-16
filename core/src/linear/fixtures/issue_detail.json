@@ -1,0 +1,63 @@
+{
+  "data": {
+    "issue": {
+      "id": "issue-142",
+      "identifier": "ELO-142",
+      "title": "Ajouter le scope studio au portail client",
+      "url": "https://linear.app/atelier/issue/ELO-142/ajouter-le-scope-studio-au-portail",
+      "branchName": "elouan/elo-142-ajouter-le-scope-studio",
+      "priority": 2, "dueDate": "2026-12-12", "updatedAt": "2026-12-11T09:00:00.000Z", "archivedAt": null,
+      "state": {"id": "state-todo", "name": "Todo", "type": "unstarted", "color": "#e2e2e2"},
+      "team": {"id": "team-elo", "key": "ELO", "name": "Elouan", "color": "#5e6ad2"},
+      "project": {"id": "project-portail", "name": "Portail client", "color": "#4cb782"},
+      "assignee": {"id": "user-1", "name": "Elouan", "displayName": "elouan", "initials": "EB", "avatarBackgroundColor": "#26b5ce"},
+      "labels": {"nodes": [{"name": "claude", "color": "#eb5757"}]},
+      "attachments": {"nodes": [{"url": "https://github.com/atelier/portail/pull/12"}]},
+      "description": "Le studio doit voir **ses** commandes.\n\n![maquette](https://uploads.linear.app/a/b/c?signature=abc)",
+      "createdAt": "2026-12-03T10:00:00.000Z",
+      "creator": {"id": "user-2", "name": "Camille Dupont", "displayName": "camille", "initials": "CD", "avatarBackgroundColor": "#4cb782"},
+      "botActor": null,
+      "externalUserCreator": null,
+      "parent": {
+        "id": "issue-100", "identifier": "ELO-100", "title": "Ouvrir le portail aux studios",
+        "url": "https://linear.app/atelier/issue/ELO-100/ouvrir-le-portail",
+        "state": {"id": "state-progress", "name": "In Progress", "type": "started", "color": "#f2c94c"}
+      },
+      "children": {"nodes": [
+        {
+          "id": "issue-145", "identifier": "ELO-145", "title": "Page des commandes", "subIssueSortOrder": 20.5,
+          "url": "https://linear.app/atelier/issue/ELO-145/page-des-commandes",
+          "state": {"id": "state-todo", "name": "Todo", "type": "unstarted"}
+        },
+        {
+          "id": "issue-144", "identifier": "ELO-144", "title": "Scope OIDC", "subIssueSortOrder": -3,
+          "url": "https://linear.app/atelier/issue/ELO-144/scope-oidc",
+          "state": {"id": "state-done", "name": "Done", "type": "completed", "color": "#5e6ad2"}
+        },
+        {"id": "issue-broken", "identifier": "ELO-146", "title": "Sans état"}
+      ]},
+      "comments": {
+        "nodes": [
+          {
+            "id": "comment-3", "body": "Vu avec le client.", "createdAt": "2026-12-09T10:00:00.000Z",
+            "user": null, "botActor": null, "externalUser": {"id": "ext-1", "name": "Sam (Slack)", "displayName": "sam"}
+          },
+          {
+            "id": "comment-2", "body": "PR ouverte.", "createdAt": "2026-12-05T10:00:00.000Z",
+            "user": null, "botActor": {"name": "GitHub", "userDisplayName": null}, "externalUser": null
+          },
+          {
+            "id": "comment-1", "body": "Par quoi commencer ?", "createdAt": "2026-12-04T10:00:00.000Z",
+            "user": {"id": "user-2", "name": "Camille Dupont", "displayName": "camille", "initials": "CD", "avatarBackgroundColor": "#4cb782"},
+            "botActor": null, "externalUser": null
+          }
+        ],
+        "pageInfo": {"hasNextPage": true}
+      },
+      "files": {"nodes": [
+        {"title": "#12 Scope studio", "subtitle": "Ouverte {createdAt__since}", "url": "https://github.com/atelier/portail/pull/12"},
+        {"title": "Portail, écran studio", "subtitle": "Maquette", "url": "https://www.figma.com/file/abc/portail"}
+      ]}
+    }
+  }
+}

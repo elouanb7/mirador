@@ -60,3 +60,14 @@ pub(super) fn find(texts: &[IndexedText], query: &str, messages: u64) -> Vec<Sea
         })
         .collect()
 }
+
+/// The first message of the transcript's line `uuid`.
+pub(super) fn place(texts: &[IndexedText], uuid: &str, messages: u64) -> Option<SearchHit> {
+    texts
+        .iter()
+        .find(|text| crate::bookmarks::uuid_of(&text.message_id) == Some(uuid))
+        .map(|text| SearchHit {
+            message_id: text.message_id.clone(),
+            messages_from_end: messages.saturating_sub(text.index),
+        })
+}

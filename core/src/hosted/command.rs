@@ -2,6 +2,7 @@
 //! Agent SDK), in the project's folder, with the user's login environment.
 
 use super::HostedError;
+use crate::chat_tools::compose::SessionChoice;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
@@ -29,14 +30,13 @@ pub fn new_session_id() -> String {
 /// in a terminal) that submits the user's first message itself once it is ready, after its own
 /// setup screens (folder trust, first run). Passing it there rather than typing it means
 /// nothing can land in one of those screens by mistake. `--` keeps a message that starts with
-/// `-` from being read as an option.
-pub fn claude_args(session_id: &str, prompt: &str) -> Vec<String> {
-    vec![
-        "--session-id".to_string(),
-        session_id.to_string(),
-        "--".to_string(),
-        prompt.to_string(),
-    ]
+/// `-` from being read as an option. The model and the effort picked go as options, for this
+/// session only.
+pub fn claude_args(session_id: &str, prompt: &str, choice: &SessionChoice) -> Vec<String> {
+    let mut args = vec!["--session-id".to_string(), session_id.to_string()];
+    args.extend(choice.launch_args());
+    args.extend(["--".to_string(), prompt.to_string()]);
+    args
 }
 
 /// `claude --resume <id>`: the same conversation goes on, under the same id (no
@@ -97,9 +97,13 @@ pub fn find_claude(path_var: Option<&OsStr>, home: &Path) -> Option<PathBuf> {
 
 /// Everything to start Claude Code for `prompt` in `folder`. Reads the login environment the
 /// first time (up to a few seconds): call it off the interface's thread.
-pub fn claude_spawn(folder: &Path, prompt: &str) -> Result<Spawn, HostedError> {
+pub fn claude_spawn(
+    folder: &Path,
+    prompt: &str,
+    choice: &SessionChoice,
+) -> Result<Spawn, HostedError> {
     let session_id = new_session_id();
-    let args = claude_args(&session_id, prompt);
+    let args = claude_args(&session_id, prompt, choice);
     spawn_in(folder, session_id, args)
 }
 
@@ -139,13 +143,31 @@ mod tests {
 
     #[test]
     fn the_command_line_is_interactive() {
-        let args = claude_args("0a1b", "-v ? Corrige le bug");
+        let args = claude_args("0a1b", "-v ? Corrige le bug", &SessionChoice::default());
         assert_eq!(args, ["--session-id", "0a1b", "--", "-v ? Corrige le bug"]);
         assert!(
             !args.iter().any(|a| a == "-p" || a == "--print"),
             "never -p"
         );
         assert_eq!(claude_resume_args("0a1b"), ["--resume", "0a1b"]);
+        let picked = SessionChoice {
+            model: Some("opus".into()),
+            effort: Some("high".into()),
+            ultracode: None,
+        };
+        assert_eq!(
+            claude_args("0a1b", "Bonjour", &picked),
+            [
+                "--session-id",
+                "0a1b",
+                "--model",
+                "opus",
+                "--effort",
+                "high",
+                "--",
+                "Bonjour"
+            ]
+        );
         let id = new_session_id();
         assert!(uuid::Uuid::parse_str(&id).is_ok() && id.len() == 36);
         assert_ne!(id, new_session_id());
@@ -198,7 +220,11 @@ mod tests {
     #[test]
     fn a_missing_folder_is_refused() {
         assert!(matches!(
-            claude_spawn(Path::new("/nonexistent/mirador-hosted"), "Bonjour"),
+            claude_spawn(
+                Path::new("/nonexistent/mirador-hosted"),
+                "Bonjour",
+                &SessionChoice::default()
+            ),
             Err(HostedError::NoFolder(_))
         ));
         assert!(matches!(

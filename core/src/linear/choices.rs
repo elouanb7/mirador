@@ -169,10 +169,12 @@ mod tests {
             Source {
                 organization: organization("org-atelier", "Atelier Nord", "atelier"),
                 catalog: api::parse_catalog(&fixture(api::tests::CATALOG)["data"]),
+                viewer_id: None,
             },
             Source {
                 organization: organization("org-studio", "Studio Bleu", "studio-bleu"),
                 catalog: Catalog::default(),
+                viewer_id: None,
             },
         ]
     }

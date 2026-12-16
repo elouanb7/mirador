@@ -13,7 +13,7 @@ final class MenuBarItem: NSObject {
     /// « Installer la version … » : shown once a version is downloaded (or found), read each
     /// time the menu opens (`AppUpdater`).
     private let updateItem = NSMenuItem()
-    /// « Petite fenêtre flottante », ticked while it is open.
+    /// « Encoche détachée », ticked while it is open.
     private let floatingItem = NSMenuItem()
 
     init(onOpenApp: @escaping () -> Void, onQuit: @escaping () -> Void) {
@@ -74,7 +74,7 @@ final class MenuBarItem: NSObject {
             title: tr("Ouvrir Mirador"), action: #selector(openApp), keyEquivalent: "")
         open.target = self
         menu.addItem(open)
-        floatingItem.title = tr("Petite fenêtre flottante")
+        floatingItem.title = tr("Encoche détachée")
         menu.addItem(floatingItem)
         let quit = NSMenuItem(
             title: tr("Quitter Mirador"), action: #selector(quit), keyEquivalent: "q")

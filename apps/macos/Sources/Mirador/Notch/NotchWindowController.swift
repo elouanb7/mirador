@@ -3,10 +3,10 @@ import MiradorCore
 import Observation
 import SwiftUI
 
-/// « Petite fenêtre flottante »: whether the notch's content also shows in a small window, for
-/// the screens the notch is not on. Opened from the notch, the menu bar item or Réglages ›
-/// Encoche, and kept across launches. About this Mac's screens: UserDefaults, not the core's
-/// settings.
+/// « Encoche détachée »: whether the notch's content also shows in a small window, to put
+/// anywhere and on any screen. Opened from the notch (« Détacher », or pulled down), the foot of
+/// the sidebar, the menu bar item, the Fenêtre menu or Réglages › Encoche, and kept across
+/// launches. About this Mac's screens: UserDefaults, not the core's settings.
 @MainActor
 @Observable
 final class NotchWindowSetting {
@@ -22,6 +22,15 @@ final class NotchWindowSetting {
 
     /// Set by the app: shows or hides the window.
     @ObservationIgnored var onChange: ((Bool) -> Void)?
+    /// Set by the app: puts the window under the pointer, then leaves it there.
+    @ObservationIgnored var onPull: ((CGPoint) -> Void)?
+    @ObservationIgnored var onDrop: (() -> Void)?
+
+    /// The notch pulled by its head: the window, opened if it was not, follows the pointer.
+    func pull(to pointer: CGPoint) {
+        if !isOpen { isOpen = true }
+        onPull?(pointer)
+    }
 
     private static let key = "notch.floatingWindow"
 }
@@ -83,11 +92,45 @@ final class NotchWindowController: NSObject, NSWindowDelegate {
     var window: NSWindow { panel }
     var isExpanded: Bool { state.isExpanded }
 
-    func show() {
-        // Opened by the user: what waits shows at once.
-        state.isExpanded = model.notchRequests.contains { $0.kind != .notice }
+    /// `byUser`: just asked for. It opens whole, to be seen, then folds if nothing waits; at
+    /// launch only what waits opens it.
+    func show(byUser: Bool) {
+        state.isExpanded = byUser || isAnswerable
         layOut()
         panel.orderFrontRegardless()
+        if byUser { foldSoon() }
+    }
+
+    private var isAnswerable: Bool { model.notchRequests.contains { $0.kind != .notice } }
+
+    /// How long the window stays open once shown by the user, with nothing to answer.
+    private static let introduction: Duration = .seconds(4)
+
+    private func foldSoon() {
+        foldTask?.cancel()
+        guard !isAnswerable else { return }
+        foldTask = Task { [weak self] in
+            try? await Task.sleep(for: Self.introduction)
+            guard !Task.isCancelled, let self, !self.isAnswerable else { return }
+            self.state.isExpanded = false
+        }
+    }
+
+    /// Pulled out of the notch: its head under the pointer, until `drop`.
+    func follow(_ pointer: CGPoint) {
+        foldTask?.cancel()
+        let width = contentSize.width > 0 ? contentSize.width : Theme.Size.notchWidthMax
+        place = NotchWindowPlace(
+            corner: CGPoint(x: pointer.x - width / 2, y: pointer.y + Self.grip), isRight: false, isBottom: false)
+        layOut()
+    }
+
+    /// The pointer from the window's top edge while it is pulled: in the middle of its head.
+    private static let grip: CGFloat = 24
+
+    func drop() {
+        settle()
+        foldSoon()
     }
 
     func hide() {
@@ -107,6 +150,8 @@ final class NotchWindowController: NSObject, NSWindowDelegate {
         case .terminal(let id, let action): model.answerTerminal(id, action: action)
         case .openWindow: onOpenWindow?()
         case .toggleFloatingWindow: NotchWindowSetting.shared.isOpen = false
+        // The window is moved by the system's own drag.
+        case .pullOut, .dropOut: break
         }
     }
 
@@ -151,6 +196,10 @@ final class NotchWindowController: NSObject, NSWindowDelegate {
     /// Dropped elsewhere: held by the corner nearest to the screen's, from where it opens.
     func windowDidMove(_ notification: Notification) {
         guard !isPlacing, panel.isVisible else { return }
+        settle()
+    }
+
+    private func settle() {
         let center = CGPoint(x: panel.frame.midX, y: panel.frame.midY)
         let screen = NotchWindowPlace.nearest(to: center, among: screens())
         place = NotchWindowPlace(frame: panel.frame, in: screen)
@@ -266,7 +315,7 @@ private struct NotchWindowRoot: View {
         .contextMenu {
             Button(tr("Ouvrir Mirador")) { onAction(.openWindow) }
             Divider()
-            Button(tr("Fermer la petite fenêtre")) { onAction(.toggleFloatingWindow) }
+            Button(tr("Rattacher l’encoche")) { onAction(.toggleFloatingWindow) }
             Button(tr("Quitter Mirador")) { NSApp.terminate(nil) }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)

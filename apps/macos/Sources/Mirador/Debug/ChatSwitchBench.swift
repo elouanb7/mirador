@@ -26,6 +26,11 @@ enum ChatSwitchBench {
             try WindowsCheck.run(to: directory)
             return
         }
+        // MIRADOR_CHECK_LINEAR=1: the Linear page, its cards carried and clicked, alone.
+        if ProcessInfo.processInfo.environment["MIRADOR_CHECK_LINEAR"] == "1" {
+            LinearCheck.run(to: directory)
+            return
+        }
         try renderTools(to: directory)
         // MIRADOR_BENCH_TOOLS_ONLY=1: the tool pictures alone, no timing.
         if ProcessInfo.processInfo.environment["MIRADOR_BENCH_TOOLS_ONLY"] == "1" { return }
@@ -225,7 +230,7 @@ enum ChatSwitchBench {
         // comes back with the conversation.
         report.line("")
         report.line("## From « Nouvelle conversation » to a conversation (« Images et liens » open)")
-        let linksWere = state.chat.isLinksPanelOpen
+        let linksWere = state.chat.showsLinksPanel
         if !linksWere { state.chat.toggleLinksPanel() }
         var fromNew: [SwitchMeasure] = []
         for index in [2, 5, 8, 3] {
@@ -261,7 +266,7 @@ enum ChatSwitchBench {
         report.line("  move | main thread busy in 1 s (runs > 0.2 ms) | per run | longest run | last run")
         for _ in 0..<6 {
             probe.reset()
-            let opening = !state.chat.isLinksPanelOpen
+            let opening = !state.chat.showsLinksPanel
             let timer = Timer(timeInterval: 0.001, repeats: false) { _ in
                 MainActor.assumeIsolated {
                     probe.clickedAt = CACurrentMediaTime()
@@ -719,11 +724,54 @@ final class BenchChatModel: WindowModel, ChatModel {
     }
     var followUpEnabled: Bool { true }
     var followUpSendingSession: String? { nil }
-    func sendFollowUp(_ text: String, toSession sessionId: String) async -> FollowUpSender.Outcome { .sent }
+    /// What would have gone into the editor, in order.
+    private(set) var sent: [String] = []
+    func sendFollowUp(
+        _ text: String, settings: [String], toSession sessionId: String
+    ) async -> FollowUpSender.Outcome {
+        sent += settings + [text]
+        return .sent
+    }
     func markSessionRead(_ sessionId: String) {}
     /// The conversation whose requests the notch would leave out, as last told.
-    private(set) var focused: String?
-    func setFocusedConversation(_ sessionId: String?) { focused = sessionId }
+    var focused: String? { focusedByPlace.values.sorted().first }
+    private(set) var focusedByPlace: [UUID: String] = [:]
+    func setFocusedConversation(_ sessionId: String?, in place: UUID) { focusedByPlace[place] = sessionId }
+
+    func conversation(_ sessionId: String) async -> ConversationView? {
+        benchConversations.first { $0.id == sessionId }?.view
+    }
+
+    func searchConversations(_ query: String) async -> [ConversationMatch] {
+        benchConversations.compactMap { conversation in
+            let found = conversation.messages.filter { $0.role != .tool && $0.text.localizedStandardContains(query) }
+            guard !found.isEmpty || conversation.view.title.localizedStandardContains(query) else { return nil }
+            let excerpt = found.last.flatMap { message -> String? in
+                guard let range = message.text.range(of: query, options: [.caseInsensitive, .diacriticInsensitive]) else { return nil }
+                let start = message.text.index(range.lowerBound, offsetBy: -30, limitedBy: message.text.startIndex) ?? message.text.startIndex
+                return String(message.text[start...].prefix(120)).replacingOccurrences(of: "\n", with: " ")
+            }
+            return ConversationMatch(conversation: conversation.view, excerpt: excerpt, messages: UInt32(found.count))
+        }
+    }
+
+    private(set) var marked: [BookmarkView] = []
+    func bookmarks() async -> [BookmarkView]? { marked }
+    func setBookmark(_ sessionId: String, messageId: String, _ bookmarked: Bool) async -> String? {
+        marked.removeAll { $0.sessionId == sessionId && $0.uuid == messageId }
+        guard bookmarked, let conversation = benchConversations.first(where: { $0.id == sessionId }),
+              let message = conversation.messages.first(where: { $0.id == messageId })
+        else { return nil }
+        marked.insert(BookmarkView(
+            sessionId: sessionId, title: conversation.view.title, uuid: messageId,
+            excerpt: String(message.text.prefix(120)), at: message.at, fromClaudeCode: false), at: 0)
+        return nil
+    }
+    func bookmarkPlace(_ sessionId: String, uuid: String) async -> ConversationHit? {
+        guard let messages = benchConversations.first(where: { $0.id == sessionId })?.messages,
+              let index = messages.firstIndex(where: { $0.id == uuid }) else { return nil }
+        return ConversationHit(messageId: uuid, messagesFromEnd: UInt64(messages.count - index))
+    }
 
     func conversationLinks(_ sessionId: String) async -> ConversationLinksView? {
         guard let conversation = benchConversations.first(where: { $0.id == sessionId }) else { return nil }
@@ -755,8 +803,14 @@ final class BenchChatModel: WindowModel, ChatModel {
             .map { ConversationHit(messageId: $0.element.id, messagesFromEnd: UInt64(messages.count - $0.offset)) }
     }
 
-    func composerInfo(_ target: ChatTarget) async -> ChatComposerInfo? { ChatToolSamples.info() }
-    func chatFiles(_ target: ChatTarget, query: String) async -> [WorkspaceFileView] { [] }
+    func composerInfo(_ target: ChatTarget) async -> ChatComposerInfo? {
+        if case .session = target { return ChatToolSamples.info() }
+        return ChatToolSamples.info(newSession: true)
+    }
+    func chatFiles(_ target: ChatTarget, query: String) async -> [WorkspaceFileView] {
+        guard query.isEmpty || "rules.ts".hasPrefix(query) else { return [] }
+        return [WorkspaceFileView(path: "src/planning/rules.ts", name: "rules.ts", dir: "src/planning")]
+    }
     func chatCommands(_ target: ChatTarget, query: String) async -> [SlashCommandView] { [] }
     func composeMessage(_ target: ChatTarget, text: String, mentions: [String], attachments: [String]) async
         -> Result<String, ChatComposeError>

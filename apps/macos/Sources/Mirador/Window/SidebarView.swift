@@ -93,7 +93,7 @@ struct SidebarView: View {
                     .padding(.horizontal, 10)
             }
 
-            SidebarSettingsButton(isSelected: selection == .settings) {
+            SidebarFoot(isSettingsSelected: selection == .settings) {
                 selection = .settings
             }
             .padding(.horizontal, 10)
@@ -342,6 +342,43 @@ struct SidebarAnchorRow<Icon: View>: View {
 }
 
 /// « Réglages » at the foot of the sidebar, drawn like a row of the list.
+struct SidebarFoot: View {
+    let isSettingsSelected: Bool
+    let openSettings: () -> Void
+
+    var body: some View {
+        HStack(spacing: 4) {
+            SidebarSettingsButton(isSelected: isSettingsSelected, action: openSettings)
+            DetachedNotchButton()
+        }
+    }
+}
+
+/// « Détacher l’encoche », where it is looked for: next to « Réglages ».
+private struct DetachedNotchButton: View {
+    @State private var isHovered = false
+
+    var body: some View {
+        let isOpen = NotchWindowSetting.shared.isOpen
+        let label = isOpen ? tr("Rattacher l’encoche") : tr("Détacher l’encoche : les demandes dans une petite fenêtre au premier plan")
+        Button { NotchWindowSetting.shared.isOpen.toggle() } label: {
+            Image(systemName: isOpen ? "pip.exit" : "pip.enter")
+                .font(.system(size: 13))
+                .foregroundStyle(isOpen ? Palette.run : Palette.ink2)
+                .frame(width: Theme.Size.controlMd, height: Theme.Size.controlMd)
+                .background(
+                    RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous)
+                        .fill(isHovered ? Palette.hover : .clear))
+                .contentShape(RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+        .help(label)
+        .accessibilityLabel(label)
+        .accessibilityAddTraits(isOpen ? .isSelected : [])
+    }
+}
+
 struct SidebarSettingsButton: View {
     let isSelected: Bool
     let action: () -> Void
@@ -389,7 +426,9 @@ struct UpdateNotice: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             if updater.ready != nil {
-                Text(tr("Téléchargé : il s’installera en quittant Mirador."))
+                Text(DevBuild.isRunning
+                    ? tr("Construit pendant que celle-ci tourne.")
+                    : tr("Téléchargé : il s’installera en quittant Mirador."))
                     .font(.system(size: 11))
                     .foregroundStyle(Palette.ink3)
                     .fixedSize(horizontal: false, vertical: true)
@@ -440,7 +479,7 @@ struct UpdateButton: View {
                 .allowsHitTesting(false)
                 .accessibilityAddTraits(.updatesFrequently)
             } else if updater.incoming != nil {
-                Button(tr("Installer et relancer")) { updater.run() }
+                Button(DevBuild.isRunning ? tr("Relancer") : tr("Installer et relancer")) { updater.run() }
                     .buttonStyle(.window(.accent, size: .sm))
             } else {
                 Button(tr("Rechercher une mise à jour")) { updater.run() }

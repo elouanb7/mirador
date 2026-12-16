@@ -20,6 +20,9 @@ import os
 ///    is put back. ↩ is pressed only once the box holds exactly the message, with the same
 ///    window and box still focused.
 ///
+/// The model and the effort the user picked go the same way, just before the message, each as a
+/// message of its own (`/model opus`, `/effort high`): steps 5 again in the same box.
+///
 /// Mirador sends only after the user's click (or ↩ in the field): never on its own.
 @MainActor
 @Observable
@@ -61,7 +64,8 @@ final class FollowUpSender {
 
     // MARK: Sending
 
-    func send(_ text: String, toSession sessionId: String) async -> Outcome {
+    /// `settings`: the commands that go first (`sessionChoiceCommands`).
+    func send(_ text: String, after settings: [String] = [], toSession sessionId: String) async -> Outcome {
         guard sendingSession == nil else { return .notSent(tr("Un autre message est en cours d’envoi.")) }
         sendingSession = sessionId
         defer { sendingSession = nil }
@@ -69,9 +73,12 @@ final class FollowUpSender {
             return .notSent(tr("Le cœur de Mirador n’a pas démarré."))
         }
 
+        // All checked before anything is typed.
         let plan: FollowUpPlan
+        let texts: [String]
         do {
             plan = try core.followUpPlan(sessionId: sessionId, text: text)
+            texts = try settings.map { try core.followUpPlan(sessionId: sessionId, text: $0).text } + [plan.text]
         } catch {
             return .notSent(coreErrorMessage(error))
         }
@@ -157,20 +164,30 @@ final class FollowUpSender {
         mark("box")
 
         // 5. Paste, check, send.
-        guard expected.holds(focusedOn: input) else { return .notSent(Self.focusLost) }
-        let clipboard = Clipboard.save()
-        let ourCopy = Clipboard.put(plan.text)
-        Self.press(kVK_ANSI_V, flags: .maskCommand, to: editor.processIdentifier)
-        let pasted = await Self.wait(seconds: 1.5) { Self.normalized(input) == Self.normalized(plan.text) }
-        clipboard.restore(ifStillOurs: ourCopy)
-        guard pasted else {
-            return .notSent(tr("Le texte n’a pas pu être collé dans \(plan.editorName) : message non envoyé."))
+        for (index, text) in texts.enumerated() {
+            if index > 0 {
+                // The extension takes the command in, then gives the box back empty.
+                try? await Task.sleep(for: .milliseconds(300))
+                guard await Self.wait(seconds: 2, until: { expected.holds(focusedOn: input) && Self.isEmpty(input) }) else {
+                    return .notSent(Self.focusLost)
+                }
+            }
+            guard expected.holds(focusedOn: input) else { return .notSent(Self.focusLost) }
+            let clipboard = Clipboard.save()
+            let ourCopy = Clipboard.put(text)
+            Self.press(kVK_ANSI_V, flags: .maskCommand, to: editor.processIdentifier)
+            let pasted = await Self.wait(seconds: 1.5) { Self.normalized(input) == Self.normalized(text) }
+            clipboard.restore(ifStillOurs: ourCopy)
+            guard pasted else {
+                return .notSent(tr("Le texte n’a pas pu être collé dans \(plan.editorName) : message non envoyé."))
+            }
+            guard expected.holds(focusedOn: input) else { return .notSent(Self.focusLost) }
+            Self.press(kVK_Return, flags: plan.sendWithModifier ? .maskCommand : [], to: editor.processIdentifier)
+            let emptied = await Self.wait(seconds: 2) { Self.isEmpty(input) }
+            mark(emptied ? "sent" : "unconfirmed")
+            guard emptied else { return .unconfirmed }
         }
-        guard expected.holds(focusedOn: input) else { return .notSent(Self.focusLost) }
-        Self.press(kVK_Return, flags: plan.sendWithModifier ? .maskCommand : [], to: editor.processIdentifier)
-        let emptied = await Self.wait(seconds: 2) { Self.isEmpty(input) }
-        mark(emptied ? "sent" : "unconfirmed")
-        return emptied ? .sent : .unconfirmed
+        return .sent
     }
 
     /// How long the extension gets to bring the conversation after its link, when the window's

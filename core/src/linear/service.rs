@@ -6,7 +6,8 @@
 //! open (every 5 min otherwise), only the issues changed since: they move from column to column,
 //! and an archived one leaves. The interface says when the window opens
 //! ([`LinearService::set_window_open`]). No webhook: it would need a public address. A failed
-//! reading keeps what was read and shows a short sentence.
+//! reading keeps what was read and shows a short sentence. A column the page hides is not read
+//! until it shows again. An issue in full ([`super::detail`]) is read when the user opens it.
 //!
 //! The keys are read from the keychain once, by the polling thread (never on the interface's
 //! thread: the system may ask the user first), then kept in memory.
@@ -15,9 +16,11 @@ use super::api::{self, ApiError, Catalog, Client, Transport, WorkflowState};
 use super::board::{self, Board, Card, Loaded, Shown, SyncInfo};
 use super::choices::{self, LinkSettings};
 use super::columns;
+use super::detail::{self, Detail};
 use super::filter::{self, Source};
 use super::keys::{self, SavedKey};
 use super::routing::{self, Target};
+use super::search::Search;
 use super::secret::{self, SecretStore};
 use super::{Issue, IssueState, Link, Organization, Route, launch_prompt};
 use crate::model::{Session, Workspace, WorkspaceStatus};
@@ -35,7 +38,8 @@ pub const ACTIVE_INTERVAL_MS: i64 = 60_000;
 pub const IDLE_INTERVAL_MS: i64 = 5 * 60_000;
 /// Between two readings of the teams, their workflows, the projects: they seldom change.
 const CATALOG_INTERVAL_MS: i64 = 60 * 60_000;
-/// Issues read one by one for the embedded Linear tab, kept for « Lancer avec Claude ».
+/// Issues read one by one for the embedded Linear tab and the panel, kept for « Lancer avec
+/// Claude ».
 const MAX_EXTRA_ISSUES: usize = 20;
 /// The changes are asked from a little before the last reading: the Mac's clock and Linear's
 /// may differ, and an issue read twice is placed the same.
@@ -186,6 +190,7 @@ impl Connection {
         Some(Source {
             organization: self.saved.organization.clone()?,
             catalog: self.catalog.clone(),
+            viewer_id: self.viewer_id.clone(),
         })
     }
 
@@ -195,28 +200,47 @@ impl Connection {
 
     /// Puts an issue in the column of its state, out of any other: the most recently changed
     /// version wins. `keep: false` only takes it out (archived, or no longer kept by the
-    /// filters).
+    /// filters). One already read is never lost: it goes to its column even if that one is not
+    /// read (hidden).
     fn place(&mut self, mut issue: Issue, keep: bool) {
-        let mut newer_known = false;
+        let (mut read, mut newer_known) = (false, false);
         for page in self.pages.values_mut() {
             page.issues.retain(|known| {
                 if known.id != issue.id {
-                    true
-                } else if known.updated_at > issue.updated_at {
-                    newer_known = true;
-                    true
-                } else {
-                    false
+                    return true;
                 }
+                read = true;
+                let newer = known.updated_at > issue.updated_at;
+                newer_known |= newer;
+                newer
             });
         }
         if newer_known || !keep || issue.archived {
             return;
         }
         issue.organization = self.saved.organization.clone();
-        if let Some(page) = self.pages.get_mut(&columns::key_of(&issue.state)) {
+        let key = columns::key_of(&issue.state);
+        let page = if read {
+            Some(self.pages.entry(key).or_default())
+        } else {
+            self.pages.get_mut(&key)
+        };
+        if let Some(page) = page {
             page.issues.push(issue);
         }
+    }
+
+    /// Whether an issue read again still belongs on the board. Linear alone searches the
+    /// descriptions: one it already found stays.
+    fn keeps(&self, issue: &Issue, filter: &filter::Filter, search: Option<&Search>) -> bool {
+        let issue = Issue {
+            organization: self.saved.organization.clone(),
+            ..issue.clone()
+        };
+        filter::matches(&issue, filter, self.viewer_id.as_deref())
+            && search.is_none_or(|search| {
+                search.matches(&issue) || self.issues().any(|known| known.id == issue.id)
+            })
     }
 
     /// Its team's states, as read with the teams.
@@ -265,18 +289,19 @@ struct Reading {
 struct State {
     /// `None`: the keychain has not been read yet.
     connections: Option<Vec<Connection>>,
-    /// Read one by one (embedded Linear), most recent last.
+    /// Read one by one (embedded Linear, an issue's panel), most recent last.
     extra: Vec<Issue>,
     /// What the board shows: the pages are read for it.
     shown: Shown,
-    /// Counts the times the pages had to be read again (other filters, « Actualiser »).
+    /// Counts the times the pages had to be read again (other filters, another search,
+    /// « Actualiser »).
     generation: u64,
     attempted_at: Option<i64>,
     /// The keychain's last failure.
     keychain_error: Option<String>,
     window_open: bool,
     refresh_requested: bool,
-    /// A page is to be read now: new filters, « Voir plus ».
+    /// A page is to be read now: new filters, a column shown again, « Voir plus ».
     pages_pending: bool,
     syncing: bool,
     polling: bool,
@@ -300,6 +325,14 @@ impl State {
             .iter()
             .filter_map(Connection::source)
             .collect()
+    }
+
+    /// Remembers an issue read alone, the oldest ones going.
+    fn keep_extra(&mut self, issue: Issue) {
+        self.extra.retain(|i| i.id != issue.id);
+        self.extra.push(issue);
+        let excess = self.extra.len().saturating_sub(MAX_EXTRA_ISSUES);
+        self.extra.drain(..excess);
     }
 
     /// One sentence for the page: the workspace is named when several are read and they do not
@@ -458,19 +491,49 @@ impl LinearService {
     }
 
     /// Other filters, another order: the pages are read again for them, at once. What they
-    /// showed goes: those were other issues.
+    /// showed goes: those were other issues. Another search: what is already read and matches
+    /// stays until Linear answers. Other columns: only those not read yet are.
     fn show(&self, shown: &Shown) {
         {
             let mut state = self.lock();
             if state.shown == *shown {
                 return;
             }
-            state.shown = shown.clone();
-            state.generation += 1;
-            state.pages_pending = true;
-            for connection in state.connections_mut() {
-                connection.pages.clear();
+            let before = std::mem::replace(&mut state.shown, shown.clone());
+            let search = Search::parse(&shown.search);
+            if before.filter != shown.filter || before.sort != shown.sort {
+                state.generation += 1;
+                for connection in state.connections_mut() {
+                    connection.pages.clear();
+                }
+            } else if Search::parse(&before.search) != search {
+                state.generation += 1;
+                for connection in state.connections_mut() {
+                    for page in connection.pages.values_mut() {
+                        if let Some(search) = &search {
+                            page.issues.retain(|issue| search.matches(issue));
+                        }
+                        page.cursor = None;
+                        page.wanted = false;
+                    }
+                }
+            } else {
+                let generation = state.generation;
+                let unread = columns::columns(&state.sources(), |_, _| true)
+                    .iter()
+                    .filter(|c| before.hides(&c.key) && !shown.hides(&c.key))
+                    .any(|c| {
+                        state.connections().iter().any(|connection| {
+                            let page = connection.pages.get(&c.key);
+                            !c.state_ids(connection.id()).is_empty()
+                                && page.is_none_or(|p| p.read_in != Some(generation))
+                        })
+                    });
+                if !unread {
+                    return;
+                }
             }
+            state.pages_pending = true;
         }
         self.wake.notify_all();
     }
@@ -539,7 +602,7 @@ impl LinearService {
         self.read_linear(now, true)
     }
 
-    /// Only the pages wanted (new filters, « Voir plus »).
+    /// Only the pages wanted (new filters, a column shown again, « Voir plus »).
     pub fn read_pages(&self, now: i64) -> Result<(), String> {
         self.read_linear(now, false)
     }
@@ -629,6 +692,7 @@ impl LinearService {
             None
         };
 
+        let catalog_read = catalog.is_some();
         let (learned, jobs, generation, sort, since) = {
             let mut guard = self.lock();
             let state = &mut *guard;
@@ -659,16 +723,21 @@ impl LinearService {
             let filter = filter::effective(&state.shown.filter, &sources);
             let generation = state.generation;
             let sort = state.shown.sort.input();
+            let shown = state.shown.clone();
             let connection = state
                 .connections_mut()
                 .find(|c| c.saved.key == key)
                 .expect("found above");
-            let jobs = plan(connection, &filter, generation);
+            let jobs = plan(connection, &filter, &shown, generation);
             (learned, jobs, generation, sort, since)
         };
 
         let mut reading = Reading::default();
         for job in jobs {
+            // Typing in the search: no need to finish reading for the previous letters.
+            if self.lock().generation != generation {
+                break;
+            }
             match client.issues(&job.filter, &sort, job.first, job.after.as_deref()) {
                 Ok((issues, next)) => reading.pages.push((job, issues, next)),
                 Err(error) => {
@@ -696,6 +765,7 @@ impl LinearService {
         let state = &mut *guard;
         let current = state.generation == generation;
         let filter = filter::effective(&state.shown.filter, &state.sources());
+        let search = Search::parse(&state.shown.search);
         let extra = &mut state.extra;
         let Some(connection) = state
             .connections
@@ -705,7 +775,13 @@ impl LinearService {
         else {
             return learned;
         };
-        let read_something = !reading.pages.is_empty() || reading.changes.is_some();
+        // The next changes are asked from the oldest page read that they did not cover yet.
+        if reading.changes.is_some() {
+            connection.since = Some(now);
+        } else if !reading.pages.is_empty() {
+            connection.since.get_or_insert(now);
+        }
+        let read_something = full || catalog_read || !reading.pages.is_empty();
         // Pages read for other filters are dropped: the new ones are on their way.
         if current {
             for (job, issues, next) in reading.pages {
@@ -722,16 +798,8 @@ impl LinearService {
             }
         }
         if let Some((changes, complete)) = reading.changes {
-            let viewer = connection.viewer_id.clone();
             for issue in changes {
-                let kept = filter::matches(
-                    &Issue {
-                        organization: connection.saved.organization.clone(),
-                        ..issue.clone()
-                    },
-                    &filter,
-                    viewer.as_deref(),
-                );
+                let kept = connection.keeps(&issue, &filter, search.as_ref());
                 if let Some(known) = extra.iter_mut().find(|i| i.id == issue.id) {
                     *known = Issue {
                         organization: known.organization.clone(),
@@ -755,18 +823,17 @@ impl LinearService {
         if let Some(mine) = reading.mine {
             connection.mine = mine;
         }
-        if read_something && reading.error.is_none() {
-            connection.since = Some(now);
-        }
         match reading.error {
             Some(error) => {
                 eprintln!("mirador: linear: {error:?}");
                 connection.error = Some(error);
             }
-            None => {
+            None if read_something => {
                 connection.error = None;
                 connection.fetched_at = Some(now);
             }
+            // None of its columns was wanted.
+            None => {}
         }
         learned
     }
@@ -890,8 +957,9 @@ impl LinearService {
                     .map(|column| {
                         let mut issues = Vec::new();
                         let (mut more, mut loading) = (false, false);
+                        let hidden = state.shown.hides(&column.key);
                         for connection in state.connections() {
-                            if column.state_ids(connection.id()).is_empty() {
+                            if hidden || column.state_ids(connection.id()).is_empty() {
                                 continue;
                             }
                             let page = connection.pages.get(&column.key);
@@ -989,17 +1057,90 @@ impl LinearService {
                 None => return Ok(None),
             },
         };
+        self.card_of(&issue, now).map(Some)
+    }
+
+    fn card_of(&self, issue: &Issue, now: i64) -> Result<Card, String> {
         let inputs = self.board_inputs()?;
         let targets: Vec<Target> = routing::targets(&inputs.workspaces, &inputs.routes);
         let link = inputs.links.iter().find(|l| l.issue_id == issue.id);
-        Ok(Some(board::card(
-            &issue,
+        Ok(board::card(
+            issue,
             &targets,
             link,
             &inputs.sessions,
-            &self.states_of(&issue),
+            &self.states_of(issue),
             now,
-        )))
+        ))
+    }
+
+    /// An issue in full, by id (or identifier), read from Linear: its panel. What the board
+    /// shows of it follows, and the issue stays known (launching, moving it) when it is not on
+    /// the board. Blocks on the network: never on the interface's thread.
+    pub fn issue_detail(&self, issue_id: &str, now: i64) -> Result<Detail, String> {
+        let keys = self.keys()?;
+        if keys.is_empty() {
+            return Err(crate::i18n::translate(board::NO_KEY));
+        }
+        let organization = self
+            .known_issue(issue_id, None)
+            .and_then(|issue| issue.organization);
+        let fits = |saved: &&SavedKey| {
+            organization.is_none() || id_of(&saved.organization) == id_of(&organization)
+        };
+        for saved in keys.iter().filter(fits) {
+            match self.client(&saved.key).issue_detail(issue_id) {
+                Ok(mut raw) => {
+                    let several = {
+                        let mut state = self.lock();
+                        let connection = state.connection_mut(&saved.key);
+                        // Its name may have been learned since.
+                        raw.issue.organization = connection
+                            .map_or(saved.organization.clone(), |c| c.saved.organization.clone());
+                        state.connections().len() > 1
+                    };
+                    if self.refresh_issue(&saved.key, &raw.issue) {
+                        self.store.notify();
+                    }
+                    let mut card = self.card_of(&raw.issue, now)?;
+                    card.organization_name = raw
+                        .issue
+                        .organization
+                        .as_ref()
+                        .filter(|_| several)
+                        .map(|o| o.name.clone());
+                    return Ok(detail::detail(raw, card, now));
+                }
+                // Another Linear workspace's, or gone.
+                Err(error @ (ApiError::Graphql(_) | ApiError::Invalid(_))) => {
+                    eprintln!("mirador: linear: issue: {error:?}");
+                }
+                Err(error) => return Err(error.to_string()),
+            }
+        }
+        Err(tr!("Issue introuvable : une nouvelle lecture de Linear peut la ramener.").to_string())
+    }
+
+    /// An issue just read alone: kept, and the board's copy with it. True when the board shows
+    /// something else of it.
+    fn refresh_issue(&self, key: &str, issue: &Issue) -> bool {
+        let mut guard = self.lock();
+        let state = &mut *guard;
+        state.keep_extra(issue.clone());
+        let filter = filter::effective(&state.shown.filter, &state.sources());
+        let search = Search::parse(&state.shown.search);
+        let Some(connection) = state.connection_mut(key) else {
+            return false;
+        };
+        let Some(known) = connection.issues().find(|i| i.id == issue.id) else {
+            return false;
+        };
+        if known == issue || known.updated_at > issue.updated_at {
+            return false;
+        }
+        let kept = connection.keeps(issue, &filter, search.as_ref());
+        connection.place(issue.clone(), kept);
+        true
     }
 
     fn read_issue(&self, identifier: &str, url_key: Option<&str>) -> Result<Option<Issue>, String> {
@@ -1010,11 +1151,7 @@ impl LinearService {
             match self.client(&saved.key).issue(identifier) {
                 Ok(mut issue) => {
                     issue.organization = saved.organization.clone();
-                    let mut state = self.lock();
-                    state.extra.retain(|i| i.id != issue.id);
-                    state.extra.push(issue.clone());
-                    let excess = state.extra.len().saturating_sub(MAX_EXTRA_ISSUES);
-                    state.extra.drain(..excess);
+                    self.lock().keep_extra(issue.clone());
                     return Ok(Some(issue));
                 }
                 Err(ApiError::Graphql(_) | ApiError::Invalid(_)) => {}
@@ -1314,12 +1451,19 @@ impl LinearService {
 
 /// The pages a Linear workspace has to read for the board: each column's first page when it was
 /// not read for these filters, the next one when « Voir plus » asked. A column the filters keep
-/// nothing of is empty without asking. Columns gone (a team filtered out, a state removed) go.
-fn plan(connection: &mut Connection, filter: &filter::Filter, generation: u64) -> Vec<Job> {
+/// nothing of is empty without asking. A hidden one waits, with what was read of it. Columns gone
+/// (a team filtered out, a state removed) go.
+fn plan(
+    connection: &mut Connection,
+    filter: &filter::Filter,
+    shown: &Shown,
+    generation: u64,
+) -> Vec<Job> {
     let Some(source) = connection.source() else {
         return Vec::new();
     };
-    let conditions = filter::query(filter, &source);
+    let search = Search::parse(&shown.search);
+    let conditions = filter::query(filter, search.as_ref(), &source);
     let columns = columns::columns(std::slice::from_ref(&source), |o, t| {
         filter::keeps_team(filter, o, t)
     });
@@ -1327,7 +1471,7 @@ fn plan(connection: &mut Connection, filter: &filter::Filter, generation: u64) -
         .pages
         .retain(|key, _| columns.iter().any(|c| &c.key == key));
     let mut jobs = Vec::new();
-    for column in columns {
+    for column in columns.into_iter().filter(|c| !shown.hides(&c.key)) {
         let page = connection.pages.entry(column.key.clone()).or_default();
         let Some(conditions) = &conditions else {
             *page = Page {
@@ -1368,6 +1512,7 @@ mod tests {
         AUTH_ERROR, CATALOG, FakeTransport, ISSUE_MOVED, ISSUES_LAST_PAGE, ISSUES_PAGE, ONE_ISSUE,
         VIEWER,
     };
+    use crate::linear::detail::tests::ISSUE_DETAIL;
     use crate::linear::filter::{Filter, ME};
     use crate::linear::secret::MemorySecret;
     use std::collections::BTreeSet;
@@ -1563,8 +1708,8 @@ mod tests {
         // ELO-142 went to In Progress; JAL-12 was archived.
         let changed = ISSUES_PAGE
             .replace(
-                r#""updatedAt": "2026-12-10T09:00:00.000Z",
-          "state": {"id": "state-todo", "name": "Todo", "type": "unstarted"}"#,
+                r##""updatedAt": "2026-12-10T09:00:00.000Z",
+          "state": {"id": "state-todo", "name": "Todo", "type": "unstarted", "color": "#E2E2E2"}"##,
                 r#""updatedAt": "2026-12-11T09:00:00.000Z",
           "state": {"id": "state-progress", "name": "In Progress", "type": "started"}"#,
             )
@@ -1623,6 +1768,255 @@ mod tests {
         assert_eq!(
             board.columns[0].empty_label,
             "Aucune issue avec ces filtres."
+        );
+    }
+
+    fn searching(text: &str) -> Shown {
+        Shown {
+            search: text.into(),
+            ..Shown::default()
+        }
+    }
+
+    fn hiding(columns: &[&str]) -> Shown {
+        Shown {
+            hidden_columns: columns.iter().map(ToString::to_string).collect(),
+            ..Shown::default()
+        }
+    }
+
+    /// The conditions of the last page asked, its states aside.
+    fn last_conditions(transport: &FakeTransport) -> Vec<Value> {
+        let calls = transport.calls.lock().unwrap();
+        let (_, call) = calls.iter().rfind(|(op, _)| op == "MiradorIssues").unwrap();
+        let mut all = call["body"]["variables"]["filter"]["and"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        all.retain(|c| !c.to_string().contains("\"state\""));
+        all
+    }
+
+    #[test]
+    fn a_search_narrows_at_once_then_asks_linear() {
+        let (service, transport, _, _) = setup(Some("k"));
+        atelier(&transport, ISSUES_PAGE);
+        service.sync(NOW).unwrap();
+        let read = asked(&transport, "MiradorIssues");
+
+        // What is read and matches stays while Linear searches; the facets do not move.
+        let before = service.board(&Shown::default(), NOW).unwrap();
+        let search = searching("portail studio");
+        let board = service.board(&search, NOW).unwrap();
+        assert_eq!(identifiers(&board, "Todo"), ["ELO-142"]);
+        assert!(identifiers(&board, "In Review").is_empty());
+        assert!(board.columns.iter().all(|c| c.loading && !c.more));
+        assert_eq!(column(&board, "Done").empty_label, "Lecture…");
+        assert_eq!(board.facets, before.facets);
+        assert_eq!(board.to_launch, before.to_launch);
+
+        // Linear finds JAL-12 too, by its description.
+        service.read_pages(NOW).unwrap();
+        assert_eq!(asked(&transport, "MiradorIssues"), 2 * read);
+        assert_eq!(
+            last_conditions(&transport),
+            Search::parse("portail studio").unwrap().conditions()
+        );
+        let board = service.board(&search, NOW).unwrap();
+        assert_eq!(identifiers(&board, "In Review"), ["JAL-12"]);
+        assert!(board.columns.iter().all(|c| !c.loading));
+        assert_eq!(
+            column(&board, "Done").empty_label,
+            "Aucune issue pour « portail studio »."
+        );
+
+        // A space more: the same search.
+        service.board(&searching("portail studio "), NOW).unwrap();
+        service.read_pages(NOW).unwrap();
+        assert_eq!(asked(&transport, "MiradorIssues"), 2 * read);
+
+        // Erased: what is there stays, the rest comes back.
+        let board = service.board(&Shown::default(), NOW).unwrap();
+        assert_eq!(identifiers(&board, "Todo"), ["ELO-142"]);
+        assert!(column(&board, "Todo").loading);
+        service.read_pages(NOW).unwrap();
+        assert!(last_conditions(&transport).is_empty());
+    }
+
+    #[test]
+    fn changes_keep_what_linear_found_in_a_description() {
+        let (service, transport, _, _) = setup(Some("k"));
+        atelier(&transport, ISSUES_LAST_PAGE);
+        let search = searching("oauth");
+        service.board(&search, NOW).unwrap();
+        service.sync(NOW).unwrap();
+        assert_eq!(
+            identifiers(&service.board(&search, NOW).unwrap(), "Todo"),
+            ["STU-3"]
+        );
+        // STU-3 changed, as did issues that the search does not find.
+        let changed = ISSUES_PAGE.replace("2026-12-10", "2026-12-11");
+        only(&transport, "MiradorChanges", 200, &changed);
+        service.sync(NOW + 60_000).unwrap();
+        let moved = ISSUES_LAST_PAGE
+            .replace("state-stu-todo", "state-stu-progress")
+            .replace(r#""name": "Todo""#, r#""name": "In Progress""#)
+            .replace("unstarted", "started")
+            .replace("2026-12-07", "2026-12-11");
+        only(&transport, "MiradorChanges", 200, &moved);
+        service.sync(NOW + 120_000).unwrap();
+        let board = service.board(&search, NOW + 120_000).unwrap();
+        assert_eq!(identifiers(&board, "In Progress"), ["STU-3"]);
+        let cards: usize = board.columns.iter().map(|c| c.cards.len()).sum();
+        assert_eq!(cards, 1);
+    }
+
+    #[test]
+    fn hidden_columns_are_read_when_shown_again() {
+        let (service, transport, _, _) = setup(Some("k"));
+        atelier(&transport, ISSUES_PAGE);
+        let hidden = hiding(&["completed:done", "canceled:canceled", "started:gone"]);
+        service.board(&hidden, NOW).unwrap();
+        service.sync(NOW).unwrap();
+        assert_eq!(asked(&transport, "MiradorIssues"), 5, "two less");
+        let board = service.board(&hidden, NOW).unwrap();
+        assert_eq!((board.columns.len(), board.column_options.len()), (5, 7));
+        assert!(board.columns.iter().all(|c| !c.loading));
+
+        // One more hidden: nothing to read, the others stay.
+        let more = hiding(&["completed:done", "canceled:canceled", "unstarted:todo"]);
+        let board = service.board(&more, NOW).unwrap();
+        assert_eq!(identifiers(&board, "In Review"), ["JAL-12"]);
+        assert!(!service.lock().pages_pending);
+
+        // Shown again: the one already read is there at once, the other is read.
+        let board = service
+            .board(&hiding(&["completed:done", "canceled:canceled"]), NOW)
+            .unwrap();
+        assert_eq!(identifiers(&board, "Todo"), ["ELO-142"]);
+        assert!(!service.lock().pages_pending);
+        let shown = hiding(&["canceled:canceled"]);
+        let board = service.board(&shown, NOW).unwrap();
+        assert!(column(&board, "Done").loading && !column(&board, "Todo").loading);
+        assert!(service.lock().pages_pending);
+        service.read_pages(NOW).unwrap();
+        assert_eq!(asked(&transport, "MiradorIssues"), 6);
+        assert!(!column(&service.board(&shown, NOW).unwrap(), "Done").loading);
+
+        // Read again while hidden (« Actualiser »): it is when shown.
+        service.board(&more, NOW).unwrap();
+        service.request_refresh();
+        service.sync(NOW + 1_000).unwrap();
+        let board = service.board(&Shown::default(), NOW + 1_000).unwrap();
+        assert!(column(&board, "Todo").loading);
+        assert!(!column(&board, "In Review").loading);
+    }
+
+    #[test]
+    fn an_issue_moved_to_a_hidden_column_is_not_lost() {
+        let (service, transport, _, _) = setup(Some("k"));
+        atelier(&transport, ISSUES_LAST_PAGE);
+        let hidden = hiding(&["completed:done"]);
+        service.board(&hidden, NOW).unwrap();
+        service.sync(NOW).unwrap();
+        // Linear refuses: back from a column that was never read.
+        transport.reply("MiradorMoveIssue", 401, AUTH_ERROR);
+        service
+            .move_issue("issue-stu-3", "completed:done")
+            .unwrap_err();
+        let board = service.board(&hidden, NOW).unwrap();
+        assert_eq!(identifiers(&board, "Todo"), ["STU-3"]);
+        // Linear accepts: it waits there.
+        only(
+            &transport,
+            "MiradorMoveIssue",
+            200,
+            r#"{"data":{"issueUpdate":{"success":true,"issue":{"state":{"id":"state-stu-done","name":"Done","type":"completed"}}}}}"#,
+        );
+        service.move_issue("issue-stu-3", "completed:done").unwrap();
+        assert!(identifiers(&service.board(&hidden, NOW).unwrap(), "Todo").is_empty());
+        let board = service.board(&Shown::default(), NOW).unwrap();
+        assert_eq!(identifiers(&board, "Done"), ["STU-3"]);
+        assert!(column(&board, "Done").loading, "still to read");
+    }
+
+    #[test]
+    fn an_issue_in_full_refreshes_the_board() {
+        let (service, transport, access, _) = setup(Some("k"));
+        atelier(&transport, ISSUES_PAGE);
+        service.sync(NOW).unwrap();
+        transport.reply("MiradorIssueDetail", 200, ISSUE_DETAIL);
+        let notices = access.notices.load(Ordering::SeqCst);
+        let detail = service.issue_detail("issue-142", NOW).unwrap();
+        assert_eq!(detail.card.identifier, "ELO-142");
+        assert_eq!(detail.card.workspace_name.as_deref(), Some("portail"));
+        assert!(!detail.card.columns.is_empty(), "where it can go");
+        assert_eq!(detail.card.organization_name, None);
+        assert_eq!(detail.comments.len(), 3);
+        // Its title changed in Linear: the board follows, and says so once.
+        let title = "Ajouter le scope studio au portail client";
+        let board = service.board(&Shown::default(), NOW).unwrap();
+        assert_eq!(column(&board, "Todo").cards[0].title, title);
+        assert_eq!(access.notices.load(Ordering::SeqCst), notices + 1);
+        service.issue_detail("issue-142", NOW).unwrap();
+        assert_eq!(access.notices.load(Ordering::SeqCst), notices + 1);
+    }
+
+    #[test]
+    fn an_issue_known_by_a_link_can_be_moved_and_launched() {
+        let (service, transport, access, workspace) = setup(Some("k"));
+        atelier(&transport, ISSUES_LAST_PAGE);
+        service.sync(NOW).unwrap();
+        assert!(service.move_issue("issue-142", "completed:done").is_err());
+        transport.reply("MiradorIssueDetail", 200, ISSUE_DETAIL);
+        let notices = access.notices.load(Ordering::SeqCst);
+        service.issue_detail("issue-142", NOW).unwrap();
+        assert_eq!(access.notices.load(Ordering::SeqCst), notices);
+        let board = service.board(&Shown::default(), NOW).unwrap();
+        assert_eq!(identifiers(&board, "Todo"), ["STU-3"], "not on the board");
+
+        transport.reply("MiradorMoveIssue", 200, ISSUE_MOVED);
+        service
+            .move_issue("issue-142", "started:in progress")
+            .unwrap();
+        assert_eq!(
+            service.known_issue("issue-142", None).unwrap().state.name,
+            "In Progress"
+        );
+        let said = service
+            .launch("issue-142", workspace, "Cursor", NOW, |_, prompt| {
+                assert!(prompt.contains("ELO-142"), "{prompt}");
+                Ok(())
+            })
+            .unwrap();
+        assert!(said.contains("ELO-142"), "{said}");
+    }
+
+    #[test]
+    fn an_issue_in_full_comes_from_its_own_linear_workspace() {
+        let (service, transport, _, _) = two_workspaces();
+        let gone = r#"{"errors": [{"message": "Entity not found: Issue"}]}"#;
+        transport.reply_to("lin_api_a", "MiradorIssueDetail", 200, ISSUE_DETAIL);
+        transport.reply_to("lin_api_b", "MiradorIssueDetail", 200, gone);
+        let detail = service.issue_detail("issue-142", NOW).unwrap();
+        assert_eq!(
+            detail.card.organization_name.as_deref(),
+            Some("Atelier Nord")
+        );
+        let before = asked(&transport, "MiradorIssueDetail");
+        // Known: only its own workspace is asked.
+        transport.replace("lin_api_a", "MiradorIssueDetail", 200, gone);
+        let error = service.issue_detail("issue-142", NOW).unwrap_err();
+        assert!(error.starts_with("Issue introuvable"), "{error}");
+        assert_eq!(asked(&transport, "MiradorIssueDetail"), before + 1);
+        transport.replace("lin_api_a", "MiradorIssueDetail", 401, AUTH_ERROR);
+        let error = service.issue_detail("issue-142", NOW).unwrap_err();
+        assert!(error.starts_with("Clé Linear refusée"), "{error}");
+        // No key: nothing is asked.
+        service.remove_keys().unwrap();
+        assert_eq!(
+            service.issue_detail("issue-142", NOW).unwrap_err(),
+            board::NO_KEY
         );
     }
 

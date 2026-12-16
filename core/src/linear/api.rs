@@ -3,7 +3,9 @@
 //! The HTTP part sits behind [`Transport`], so tests answer with JSON fixtures and never touch
 //! the network. Errors come back as short French sentences ([`ApiError`]'s `Display`).
 
-use super::{Issue, IssueState, Organization, Project, PullRequest, Team, User};
+use super::detail::{self, RawDetail};
+use super::look;
+use super::{Issue, IssueState, Label, Organization, Project, PullRequest, Team, User};
 use serde_json::{Value, json};
 use std::time::Duration;
 
@@ -16,6 +18,11 @@ pub const PAGE_SIZE: u32 = 50;
 pub const MAX_PAGE_SIZE: u32 = 250;
 /// Pages of changes read at most between two readings; past them, the columns are read again.
 const CHANGES_PAGES: usize = 4;
+/// Comments, sub-issues and attachments read with one issue.
+const DETAIL_ITEMS: u32 = 50;
+/// Seconds the images of a description stay readable: Linear signs the addresses of its files
+/// in its replies, so they open without the key (its docs, « File storage authentication »).
+const FILE_URLS_EXPIRE_IN: &str = "3600";
 
 /// Sends one GraphQL request. Returns the HTTP status and the JSON body, whatever the status:
 /// Linear explains its errors in the body.
@@ -46,6 +53,7 @@ impl Transport for HttpTransport {
             .agent
             .post(ENDPOINT)
             .header("Authorization", key)
+            .header("public-file-urls-expire-in", FILE_URLS_EXPIRE_IN)
             .send_json(body)
             .map_err(|e| e.to_string())?;
         let status = response.status().as_u16();
@@ -94,20 +102,22 @@ pub struct Catalog {
     pub projects: Vec<Project>,
     /// Every team's, in the order of their workflow.
     pub states: Vec<WorkflowState>,
-    /// The names of the labels an issue can carry (not their groups), each once.
-    pub labels: Vec<String>,
+    /// The labels an issue can carry (not their groups), each name once.
+    pub labels: Vec<Label>,
     /// Active members, by name.
     pub users: Vec<User>,
 }
 
 /// A step of a team's workflow.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct WorkflowState {
     pub id: String,
     pub name: String,
     /// Linear's category (`started`…).
     pub kind: String,
     pub position: f64,
+    /// `#rrggbb`.
+    pub color: String,
     /// Its team; empty when read for one team.
     pub team_id: String,
 }
@@ -118,17 +128,18 @@ impl WorkflowState {
             id: self.id.clone(),
             name: self.name.clone(),
             kind: self.kind.clone(),
+            color: self.color.clone(),
         }
     }
 }
 
 const ISSUE_FIELDS: &str = "fragment MiradorIssue on Issue {
   id identifier title url branchName priority dueDate updatedAt archivedAt
-  state { id name type }
-  team { id key name }
-  project { id name }
-  assignee { id name }
-  labels(first: 10) { nodes { name } }
+  state { id name type color }
+  team { id key name color }
+  project { id name color }
+  assignee { id name displayName initials avatarBackgroundColor }
+  labels(first: 10) { nodes { name color } }
   attachments(first: 5) { nodes { url } }
 }";
 
@@ -200,6 +211,40 @@ pub fn issue_request(id: &str) -> Value {
     })
 }
 
+/// One issue in full, by its id or identifier: what the board shows, its description, its
+/// parent and sub-issues, its last comments, what is attached.
+pub fn detail_request(id: &str) -> Value {
+    json!({
+        "operationName": "MiradorIssueDetail",
+        "query": format!(
+            "query MiradorIssueDetail($id: String!) {{
+  issue(id: $id) {{
+    ...MiradorIssue
+    description createdAt
+    creator {{ id name displayName initials avatarBackgroundColor }}
+    botActor {{ name userDisplayName }}
+    externalUserCreator {{ id name displayName }}
+    parent {{ ...MiradorRelated }}
+    children(first: {DETAIL_ITEMS}) {{ nodes {{ ...MiradorRelated subIssueSortOrder }} }}
+    comments(first: {DETAIL_ITEMS}) {{
+      nodes {{
+        id body createdAt
+        user {{ id name displayName initials avatarBackgroundColor }}
+        botActor {{ name userDisplayName }}
+        externalUser {{ id name displayName }}
+      }}
+      pageInfo {{ hasNextPage }}
+    }}
+    files: attachments(first: {DETAIL_ITEMS}) {{ nodes {{ title subtitle url }} }}
+  }}
+}}
+fragment MiradorRelated on Issue {{ id identifier title url state {{ id name type color }} }}
+{ISSUE_FIELDS}"
+        ),
+        "variables": { "id": id },
+    })
+}
+
 pub fn viewer_request() -> Value {
     json!({
         "operationName": "MiradorViewer",
@@ -213,12 +258,16 @@ pub fn catalog_request() -> Value {
     json!({
         "operationName": "MiradorCatalog",
         "query": "query MiradorCatalog {
-  teams(first: 100) { nodes { id key name states(first: 25) { nodes { id name type position } } } }
-  projects(first: 250, filter: { status: { type: { nin: [\"completed\", \"canceled\"] } } }) {
-    nodes { id name }
+  teams(first: 100) {
+    nodes { id key name color states(first: 25) { nodes { id name type position color } } }
   }
-  issueLabels(first: 250, filter: { isGroup: { eq: false } }) { nodes { name } }
-  users(first: 250, filter: { active: { eq: true } }) { nodes { id name } }
+  projects(first: 250, filter: { status: { type: { nin: [\"completed\", \"canceled\"] } } }) {
+    nodes { id name color }
+  }
+  issueLabels(first: 250, filter: { isGroup: { eq: false } }) { nodes { name color } }
+  users(first: 250, filter: { active: { eq: true } }) {
+    nodes { id name displayName initials avatarBackgroundColor }
+  }
 }",
     })
 }
@@ -228,7 +277,7 @@ pub fn team_states_request(team_id: &str) -> Value {
     json!({
         "operationName": "MiradorTeamStates",
         "query": "query MiradorTeamStates($id: String!) {
-  team(id: $id) { states(first: 50) { nodes { id name type position } } }
+  team(id: $id) { states(first: 50) { nodes { id name type position color } } }
 }",
         "variables": { "id": team_id },
     })
@@ -238,7 +287,7 @@ pub fn move_request(issue_id: &str, state_id: &str) -> Value {
     json!({
         "operationName": "MiradorMoveIssue",
         "query": "mutation MiradorMoveIssue($id: String!, $stateId: String!) {
-  issueUpdate(id: $id, input: { stateId: $stateId }) { success issue { state { id name type } } }
+  issueUpdate(id: $id, input: { stateId: $stateId }) { success issue { state { id name type color } } }
 }",
         "variables": { "id": issue_id, "stateId": state_id },
     })
@@ -283,25 +332,47 @@ pub fn check(status: u16, body: Value) -> Result<Value, ApiError> {
     }
 }
 
+/// A list of the reply; empty when it is not there.
+pub(super) fn nodes<'a>(data: &'a Value, pointer: &str) -> &'a [Value] {
+    data.pointer(pointer)
+        .and_then(Value::as_array)
+        .map_or(&[], Vec::as_slice)
+}
+
+/// A text of the reply, trimmed; `None` when it is empty.
+pub(super) fn field<'a>(node: &'a Value, name: &str) -> Option<&'a str> {
+    Some(node.get(name)?.as_str()?.trim()).filter(|v| !v.is_empty())
+}
+
+fn parse_label(node: &Value) -> Option<Label> {
+    Some(Label {
+        name: field(node, "name")?.into(),
+        color: look::color_or_gray(field(node, "color")),
+    })
+}
+
+/// A member (`id name displayName initials avatarBackgroundColor`).
+pub(super) fn parse_user(node: &Value) -> Option<User> {
+    let name = field(node, "name");
+    let display_name = field(node, "displayName");
+    name.or(display_name)?;
+    Some(look::person(
+        field(node, "id")?,
+        name.unwrap_or_default(),
+        display_name,
+        field(node, "initials"),
+        field(node, "avatarBackgroundColor"),
+    ))
+}
+
 /// Reads an issue from the API's JSON (the fields of `MiradorIssue`).
 pub fn parse_issue(node: &Value) -> Option<Issue> {
     let text = |pointer: &str| node.pointer(pointer).and_then(Value::as_str);
-    let names = |pointer: &str, field: &str| -> Vec<String> {
-        node.pointer(pointer)
-            .and_then(Value::as_array)
-            .map(|items| {
-                items
-                    .iter()
-                    .filter_map(|item| item.get(field).and_then(Value::as_str))
-                    .map(str::to_string)
-                    .collect()
-            })
-            .unwrap_or_default()
-    };
     let project = match (text("/project/id"), text("/project/name")) {
         (Some(id), Some(name)) => Some(Project {
             id: id.into(),
             name: name.into(),
+            color: look::color(text("/project/color")),
         }),
         _ => None,
     };
@@ -314,27 +385,26 @@ pub fn parse_issue(node: &Value) -> Option<Issue> {
             id: text("/state/id").unwrap_or_default().into(),
             name: text("/state/name")?.into(),
             kind: text("/state/type")?.into(),
+            color: look::state_color(text("/state/color"), text("/state/type")?),
         },
         team: Team {
             id: text("/team/id")?.into(),
             key: text("/team/key")?.into(),
             name: text("/team/name").unwrap_or_default().into(),
+            color: look::color(text("/team/color")),
         },
         project,
         branch_name: text("/branchName")
             .filter(|b| !b.is_empty())
             .map(str::to_string),
-        labels: names("/labels/nodes", "name"),
-        assignee: match (text("/assignee/id"), text("/assignee/name")) {
-            (Some(id), name) => Some(User {
-                id: id.into(),
-                name: name.unwrap_or_default().into(),
-            }),
-            _ => None,
-        },
-        pull_requests: names("/attachments/nodes", "url")
+        labels: nodes(node, "/labels/nodes")
             .iter()
-            .filter_map(|url| pull_request(url))
+            .filter_map(parse_label)
+            .collect(),
+        assignee: node.get("assignee").and_then(parse_user),
+        pull_requests: nodes(node, "/attachments/nodes")
+            .iter()
+            .filter_map(|item| pull_request(item.get("url")?.as_str()?))
             .collect(),
         priority: node
             .get("priority")
@@ -352,23 +422,15 @@ pub fn parse_issue(node: &Value) -> Option<Issue> {
 
 /// The teams and projects of [`catalog_request`], by name.
 pub fn parse_catalog(data: &Value) -> Catalog {
-    let nodes = |pointer: &str| {
-        data.pointer(pointer)
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default()
-    };
-    let field = |node: &Value, name: &str| -> Option<String> {
-        Some(node.get(name)?.as_str()?.trim().to_string()).filter(|v| !v.is_empty())
-    };
-    let team_nodes = nodes("/teams/nodes");
+    let team_nodes = nodes(data, "/teams/nodes");
     let mut teams: Vec<Team> = team_nodes
         .iter()
         .filter_map(|node| {
             Some(Team {
-                id: field(node, "id")?,
-                key: field(node, "key")?,
-                name: field(node, "name").unwrap_or_default(),
+                id: field(node, "id")?.into(),
+                key: field(node, "key")?.into(),
+                name: field(node, "name").unwrap_or_default().into(),
+                color: look::color(field(node, "color")),
             })
         })
         .collect();
@@ -381,7 +443,7 @@ pub fn parse_catalog(data: &Value) -> Catalog {
                 states_of(node.pointer("/states/nodes"))
                     .into_iter()
                     .map(move |state| WorkflowState {
-                        team_id: team_id.clone(),
+                        team_id: team_id.to_string(),
                         ..state
                     }),
             )
@@ -389,32 +451,31 @@ pub fn parse_catalog(data: &Value) -> Catalog {
         .flatten()
         .collect();
     states.sort_by(|a, b| a.position.total_cmp(&b.position));
-    let mut labels: Vec<String> = Vec::new();
-    for name in nodes("/issueLabels/nodes")
+    let mut labels: Vec<Label> = Vec::new();
+    for label in nodes(data, "/issueLabels/nodes")
         .iter()
-        .filter_map(|node| field(node, "name"))
+        .filter_map(parse_label)
     {
-        if !labels.iter().any(|l| l.eq_ignore_ascii_case(&name)) {
-            labels.push(name);
+        if !labels
+            .iter()
+            .any(|l| l.name.eq_ignore_ascii_case(&label.name))
+        {
+            labels.push(label);
         }
     }
-    labels.sort_by_cached_key(|l| l.to_lowercase());
-    let mut users: Vec<User> = nodes("/users/nodes")
+    labels.sort_by_cached_key(|l| l.name.to_lowercase());
+    let mut users: Vec<User> = nodes(data, "/users/nodes")
         .iter()
-        .filter_map(|node| {
-            Some(User {
-                id: field(node, "id")?,
-                name: field(node, "name")?,
-            })
-        })
+        .filter_map(parse_user)
         .collect();
     users.sort_by_cached_key(|u| u.name.to_lowercase());
-    let mut projects: Vec<Project> = nodes("/projects/nodes")
+    let mut projects: Vec<Project> = nodes(data, "/projects/nodes")
         .iter()
         .filter_map(|node| {
             Some(Project {
-                id: field(node, "id")?,
-                name: field(node, "name")?,
+                id: field(node, "id")?.into(),
+                name: field(node, "name")?.into(),
+                color: look::color(field(node, "color")),
             })
         })
         .collect();
@@ -443,11 +504,11 @@ pub fn pull_request(address: &str) -> Option<PullRequest> {
 
 /// A page of `issues`: the issues and the cursor of the next page, if any.
 pub fn parse_issues_page(data: &Value) -> Result<(Vec<Issue>, Option<String>), ApiError> {
-    let nodes = data
+    let found = data
         .pointer("/issues/nodes")
         .and_then(Value::as_array)
         .ok_or_else(|| ApiError::Invalid("issues.nodes".into()))?;
-    let issues = nodes.iter().filter_map(parse_issue).collect();
+    let issues = found.iter().filter_map(parse_issue).collect();
     let next = data
         .pointer("/issues/pageInfo/hasNextPage")
         .and_then(Value::as_bool)
@@ -477,6 +538,7 @@ fn states_of(nodes: Option<&Value>) -> Vec<WorkflowState> {
                         name: node.get("name")?.as_str()?.into(),
                         kind: node.get("type")?.as_str()?.into(),
                         position: node.get("position").and_then(Value::as_f64).unwrap_or(0.0),
+                        color: look::state_color(field(node, "color"), node.get("type")?.as_str()?),
                         team_id: String::new(),
                     })
                 })
@@ -607,6 +669,11 @@ impl Client<'_> {
             id: text("/issueUpdate/issue/state/id", &state.id),
             name: text("/issueUpdate/issue/state/name", &state.name),
             kind: text("/issueUpdate/issue/state/type", &state.kind),
+            color: look::color(
+                data.pointer("/issueUpdate/issue/state/color")
+                    .and_then(Value::as_str),
+            )
+            .unwrap_or_else(|| state.color.clone()),
         })
     }
 
@@ -614,6 +681,14 @@ impl Client<'_> {
         let data = self.call(&issue_request(id))?;
         data.get("issue")
             .and_then(parse_issue)
+            .ok_or_else(|| ApiError::Invalid("issue".into()))
+    }
+
+    /// One issue in full.
+    pub fn issue_detail(&self, id: &str) -> Result<RawDetail, ApiError> {
+        let data = self.call(&detail_request(id))?;
+        data.get("issue")
+            .and_then(detail::parse)
             .ok_or_else(|| ApiError::Invalid("issue".into()))
     }
 
@@ -751,8 +826,16 @@ pub(crate) mod tests {
             first.assignee,
             Some(User {
                 id: "user-1".into(),
-                name: "Elouan".into()
+                name: "Elouan".into(),
+                initials: "EB".into(),
+                color: "#26b5ce".into(),
             })
+        );
+        assert_eq!(first.state.color, "#e2e2e2");
+        assert_eq!(first.team.color.as_deref(), Some("#5e6ad2"));
+        assert_eq!(
+            first.project.as_ref().unwrap().color.as_deref(),
+            Some("#4cb782")
         );
         assert!(!first.archived);
         assert_eq!(issues[1].assignee, None);
@@ -762,7 +845,14 @@ pub(crate) mod tests {
             first.branch_name.as_deref(),
             Some("elouan/elo-142-ajouter-le-scope-studio")
         );
-        assert_eq!(first.labels, ["claude", "Feature"]);
+        let labels: Vec<(&str, &str)> = first
+            .labels
+            .iter()
+            .map(|l| (l.name.as_str(), l.color.as_str()))
+            .collect();
+        assert_eq!(labels, [("claude", "#eb5757"), ("Feature", look::GRAY)]);
+        // Linear gave no color: that of a new « started » state.
+        assert_eq!(issues[2].state.color, "#f2c94c");
         assert!(first.pull_requests.is_empty());
         assert_eq!(first.priority, 2);
         assert_eq!(first.due_date.as_deref(), Some("2026-12-12"));
@@ -923,7 +1013,7 @@ pub(crate) mod tests {
             name: name.into(),
             kind: kind.into(),
             position,
-            team_id: String::new(),
+            ..WorkflowState::default()
         };
         let custom = [
             state("a", "Todo", "unstarted", 0.0),
@@ -957,7 +1047,7 @@ pub(crate) mod tests {
         );
         let issue = client.issue("ELO-150").unwrap();
         assert_eq!(issue.identifier, "ELO-150");
-        assert_eq!(issue.labels, Vec::<String>::new());
+        assert!(issue.labels.is_empty());
         *transport.offline.lock().unwrap() = true;
         assert!(matches!(client.viewer(), Err(ApiError::Network(_))));
     }
@@ -994,9 +1084,26 @@ pub(crate) mod tests {
             ],
             "in the order of the workflow"
         );
-        assert_eq!(catalog.labels, ["Bug", "claude", "Feature"], "each once");
+        let labels: Vec<(&str, &str)> = catalog
+            .labels
+            .iter()
+            .map(|l| (l.name.as_str(), l.color.as_str()))
+            .collect();
+        assert_eq!(
+            labels,
+            [
+                ("Bug", look::GRAY),
+                ("claude", "#eb5757"),
+                ("Feature", "#bb87fc")
+            ],
+            "each once"
+        );
+        assert_eq!(catalog.teams[0].color.as_deref(), Some("#5e6ad2"));
+        assert_eq!(catalog.projects[1].color.as_deref(), Some("#4cb782"));
+        assert_eq!(catalog.states[0].color, "#bec2c8");
         let users: Vec<&str> = catalog.users.iter().map(|u| u.name.as_str()).collect();
         assert_eq!(users, ["Camille", "Elouan"]);
+        assert_eq!(catalog.users[1].initials, "EB");
     }
 
     #[test]

@@ -1,5 +1,5 @@
 //! Linear (V1.1), as Swift sees it: the board in words ready to draw (a column per state, read a
-//! page at a time), its filters and order, moving an issue, the keys (one per Linear workspace),
+//! page at a time), its filters, search and order, an issue in full, moving one, the keys (one per Linear workspace),
 //! « Lancer avec Claude », what each workspace is linked to.
 //! The work is in `mirador_core::linear`; this file only crosses the bridge.
 
@@ -8,10 +8,11 @@ use mirador_core::launcher;
 use mirador_core::linear::api::HttpTransport;
 use mirador_core::linear::board::{self, Board, Card, Shown};
 use mirador_core::linear::choices::LinkSettings;
+use mirador_core::linear::detail::{Detail, Related};
 use mirador_core::linear::filter::{Facet, FacetKind, Filter, Sort};
 use mirador_core::linear::secret::Keychain;
 use mirador_core::linear::service::{ConnectionView, KeyState, KeyStatus};
-use mirador_core::linear::{self, LinearService, Route};
+use mirador_core::linear::{self, LinearService, Route, User};
 use mirador_core::model::Workspace;
 use mirador_core::util::now_ms;
 use std::sync::{Arc, OnceLock};
@@ -32,6 +33,33 @@ pub enum LinearStateKind {
     Other,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, uniffi::Enum)]
+pub enum LinearPriority {
+    None,
+    Urgent,
+    High,
+    Medium,
+    Low,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct LinearLabel {
+    pub name: String,
+    /// `#rrggbb`, like every color here: Linear's.
+    pub color: String,
+}
+
+/// A member of a Linear workspace, or the integration that wrote a comment (no id then).
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct LinearPerson {
+    pub id: String,
+    pub name: String,
+    /// « CD », on its avatar.
+    pub initials: String,
+    /// The avatar's background.
+    pub color: String,
+}
+
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct LinearIssueView {
     /// Linear's id, to hand back to `launch_linear_issue`.
@@ -46,6 +74,7 @@ pub struct LinearIssueView {
     /// Linear's state: « Todo », « In Progress ».
     pub state_label: String,
     pub state_kind: LinearStateKind,
+    pub state_color: String,
     /// The workspace it goes to; `None`: to choose (`choices`).
     pub workspace_id: Option<i64>,
     pub workspace_name: Option<String>,
@@ -62,21 +91,81 @@ pub struct LinearIssueView {
     pub pull_request_url: Option<String>,
     /// « Produit ».
     pub team_name: String,
+    /// « ELO ».
+    pub team_key: String,
+    pub team_color: Option<String>,
+    /// « Portail client ».
+    pub project_name: Option<String>,
+    pub project_color: Option<String>,
     /// Its Linear workspace, when several are read.
     pub organization_name: Option<String>,
     /// Who it is assigned to.
-    pub assignee_name: Option<String>,
-    pub labels: Vec<String>,
+    pub assignee: Option<LinearPerson>,
+    pub labels: Vec<LinearLabel>,
+    pub priority: LinearPriority,
     /// « Urgente », « Haute », « Moyenne », « Basse ».
     pub priority_label: Option<String>,
     pub urgent: bool,
     /// « Pour le 12 décembre », « En retard, 3 décembre ».
     pub due_label: Option<String>,
     pub overdue: bool,
+    /// When Linear last changed it: « il y a 2 h ».
+    pub updated_label: String,
     /// Open and without a session: « Lancer avec Claude » is offered.
     pub can_launch: bool,
     /// The columns its team has (their keys): where it can be dropped, in its team's order.
     pub columns: Vec<String>,
+}
+
+/// An issue named by another: its parent, a sub-issue.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct LinearRelatedIssue {
+    /// For `linear_issue_detail`.
+    pub id: String,
+    pub identifier: String,
+    pub title: String,
+    pub url: String,
+    pub state_label: String,
+    pub state_kind: LinearStateKind,
+    pub state_color: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct LinearComment {
+    pub id: String,
+    pub author: LinearPerson,
+    /// Markdown.
+    pub body: String,
+    /// « il y a 2 h », « 3 décembre ».
+    pub at_label: String,
+}
+
+/// A pull request, a design, a link.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct LinearAttachment {
+    pub title: String,
+    pub subtitle: Option<String>,
+    pub url: String,
+}
+
+/// An issue in full, in its panel.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct LinearIssueDetail {
+    pub issue: LinearIssueView,
+    /// Markdown; empty without one. The addresses of its images (and of the comments') are good
+    /// for an hour.
+    pub description: String,
+    /// « Créée le 3 décembre par Camille ».
+    pub created_label: String,
+    /// « Modifiée il y a 2 h ».
+    pub updated_label: String,
+    pub parent: Option<LinearRelatedIssue>,
+    pub children: Vec<LinearRelatedIssue>,
+    /// Oldest first.
+    pub comments: Vec<LinearComment>,
+    /// Linear has older ones.
+    pub more_comments: bool,
+    pub attachments: Vec<LinearAttachment>,
 }
 
 /// The page's order.
@@ -104,6 +193,10 @@ pub struct LinearShown {
     pub labels: Vec<String>,
     pub assignees: Vec<String>,
     pub sort: LinearSort,
+    /// As typed: words of the title or the description, « ELO-142 », « 142 ».
+    pub search: String,
+    /// The keys of the columns not shown (`LinearColumnOption::key`); they are not read.
+    pub hidden_columns: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, uniffi::Enum)]
@@ -126,6 +219,10 @@ pub struct LinearFacetOption {
     pub detail: Option<String>,
     /// Its Linear workspace, when several are read: a title over its options.
     pub section: Option<String>,
+    /// A label's, a team's, a project's, a member's avatar.
+    pub color: Option<String>,
+    /// A member's.
+    pub initials: Option<String>,
     pub selected: bool,
 }
 
@@ -149,13 +246,25 @@ pub struct LinearColumnView {
     /// « Todo », « In Progress », as the teams named it.
     pub title: String,
     pub kind: LinearStateKind,
-    /// « Aucune issue. », « Lecture… »
+    pub color: String,
+    /// « Aucune issue. », « Aucune issue pour « import ». », « Lecture… »
     pub empty_label: String,
     pub issues: Vec<LinearIssueView>,
     /// Linear has more: its next page comes with `load_more_linear`.
     pub more: bool,
     /// A page is being read.
     pub loading: bool,
+}
+
+/// A column to show or not.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct LinearColumnOption {
+    /// For `LinearShown::hidden_columns`.
+    pub key: String,
+    pub title: String,
+    pub kind: LinearStateKind,
+    pub color: String,
+    pub shown: bool,
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
@@ -167,8 +276,10 @@ pub struct LinearBoardView {
     /// The last reading failed: the issues shown are the previous reading's.
     pub error: Option<String>,
     pub syncing: bool,
-    /// A column per state, in the workflow's order.
+    /// A column per state, in the workflow's order: those shown.
     pub columns: Vec<LinearColumnView>,
+    /// Every column of the teams kept, in the same order.
+    pub column_options: Vec<LinearColumnOption>,
     /// For the sidebar, whatever the filters: the issues assigned to the user, still to do,
     /// that no session took.
     pub to_launch_count: u32,
@@ -360,6 +471,18 @@ impl MiradorCore {
         Ok(card.map(|card| issue_view(card, &workspaces)))
     }
 
+    /// An issue in full (`LinearIssueView::id`, `LinearRelatedIssue::id`), read from Linear; the
+    /// board's copy follows, and the listener is told when it changed. Read only. Waits for
+    /// Linear: call it off the main thread.
+    pub fn linear_issue_detail(&self, issue_id: String) -> Result<LinearIssueDetail, CoreError> {
+        let detail = self
+            .linear()
+            .issue_detail(&issue_id, now_ms())
+            .map_err(failed)?;
+        let workspaces = self.registry()?;
+        Ok(detail_view(detail, &workspaces))
+    }
+
     pub fn linear_workspace_settings(
         &self,
         workspace_id: i64,
@@ -443,6 +566,8 @@ fn shown_of(shown: LinearShown) -> Shown {
             LinearSort::DueDate => Sort::DueDate,
             LinearSort::Team => Sort::Team,
         },
+        search: shown.search,
+        hidden_columns: shown.hidden_columns,
     }
 }
 
@@ -478,6 +603,8 @@ fn facet_view(facet: Facet) -> LinearFacet {
                 title: o.title,
                 detail: o.detail,
                 section: o.section,
+                color: o.color,
+                initials: o.initials,
                 selected: o.selected,
             })
             .collect(),
@@ -490,6 +617,69 @@ fn connection_view(connection: ConnectionView) -> LinearConnectionView {
         name: connection.name,
         label: connection.label,
         error: connection.error,
+    }
+}
+
+/// Linear's scale.
+fn priority(scale: u8) -> LinearPriority {
+    match scale {
+        1 => LinearPriority::Urgent,
+        2 => LinearPriority::High,
+        3 => LinearPriority::Medium,
+        4 => LinearPriority::Low,
+        _ => LinearPriority::None,
+    }
+}
+
+fn person_view(user: User) -> LinearPerson {
+    LinearPerson {
+        id: user.id,
+        name: user.name,
+        initials: user.initials,
+        color: user.color,
+    }
+}
+
+fn related_view(issue: Related) -> LinearRelatedIssue {
+    LinearRelatedIssue {
+        id: issue.id,
+        identifier: issue.identifier,
+        title: issue.title,
+        url: issue.url,
+        state_kind: state_kind(&issue.state.kind),
+        state_label: issue.state.name,
+        state_color: issue.state.color,
+    }
+}
+
+fn detail_view(detail: Detail, workspaces: &[Workspace]) -> LinearIssueDetail {
+    LinearIssueDetail {
+        issue: issue_view(detail.card, workspaces),
+        description: detail.description,
+        created_label: detail.created_label,
+        updated_label: detail.updated_label,
+        parent: detail.parent.map(related_view),
+        children: detail.children.into_iter().map(related_view).collect(),
+        comments: detail
+            .comments
+            .into_iter()
+            .map(|c| LinearComment {
+                id: c.id,
+                author: person_view(c.author),
+                body: c.body,
+                at_label: c.at_label,
+            })
+            .collect(),
+        more_comments: detail.more_comments,
+        attachments: detail
+            .attachments
+            .into_iter()
+            .map(|a| LinearAttachment {
+                title: a.title,
+                subtitle: a.subtitle,
+                url: a.url,
+            })
+            .collect(),
     }
 }
 
@@ -512,6 +702,7 @@ fn issue_view(card: Card, workspaces: &[Workspace]) -> LinearIssueView {
         column: card.column,
         state_label: card.state_label,
         state_kind: state_kind(&card.state_kind),
+        state_color: card.state_color,
         workspace_id: card.workspace_id,
         workspace_name: card.workspace_name,
         route_label: card.route_label,
@@ -520,13 +711,26 @@ fn issue_view(card: Card, workspaces: &[Workspace]) -> LinearIssueView {
         status_label: card.status_label,
         pull_request_url: card.pull_request_url,
         team_name: card.team_name,
+        team_key: card.team_key,
+        team_color: card.team_color,
+        project_name: card.project_name,
+        project_color: card.project_color,
         organization_name: card.organization_name,
-        assignee_name: card.assignee_name,
-        labels: card.labels,
+        assignee: card.assignee.map(person_view),
+        labels: card
+            .labels
+            .into_iter()
+            .map(|l| LinearLabel {
+                name: l.name,
+                color: l.color,
+            })
+            .collect(),
+        priority: priority(card.priority),
         priority_label: card.priority_label,
         urgent: card.urgent,
         due_label: card.due_label,
         overdue: card.overdue,
+        updated_label: card.updated_label,
         can_launch: card.can_launch,
         columns: card.columns,
     }
@@ -548,6 +752,7 @@ fn board_view(board: Board, workspaces: &[Workspace]) -> LinearBoardView {
                 kind: state_kind(&c.kind),
                 key: c.key,
                 title: c.title,
+                color: c.color,
                 empty_label: c.empty_label,
                 issues: c
                     .cards
@@ -556,6 +761,17 @@ fn board_view(board: Board, workspaces: &[Workspace]) -> LinearBoardView {
                     .collect(),
                 more: c.more,
                 loading: c.loading,
+            })
+            .collect(),
+        column_options: board
+            .column_options
+            .into_iter()
+            .map(|c| LinearColumnOption {
+                kind: state_kind(&c.kind),
+                key: c.key,
+                title: c.title,
+                color: c.color,
+                shown: c.shown,
             })
             .collect(),
         empty_title: mirador_core::i18n::translate(board::NO_KEY),
@@ -613,7 +829,9 @@ fn settings_view(settings: LinkSettings) -> LinearWorkspaceSettings {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mirador_core::linear::board::ColumnView;
+    use mirador_core::linear::board::{ColumnOption, ColumnView};
+    use mirador_core::linear::detail::{Attachment, Comment};
+    use mirador_core::linear::{IssueState, Label};
     use mirador_core::model::{self, WorkspaceStatus};
     use std::path::PathBuf;
 
@@ -637,6 +855,15 @@ mod tests {
         }
     }
 
+    fn camille() -> User {
+        User {
+            id: "user-2".into(),
+            name: "Camille".into(),
+            initials: "CD".into(),
+            color: "#4cb782".into(),
+        }
+    }
+
     fn card() -> Card {
         Card {
             issue_id: "issue-142".into(),
@@ -646,6 +873,7 @@ mod tests {
             column: "started:in progress".into(),
             state_label: "In Progress".into(),
             state_kind: "started".into(),
+            state_color: "#f2c94c".into(),
             workspace_id: None,
             workspace_name: None,
             route_label: board::NO_WORKSPACE.into(),
@@ -655,13 +883,22 @@ mod tests {
             status_label: Some("En attente".into()),
             pull_request_url: None,
             team_name: "Elouan".into(),
+            team_key: "ELO".into(),
+            team_color: Some("#5e6ad2".into()),
+            project_name: Some("Portail client".into()),
+            project_color: None,
             organization_name: Some("Atelier Nord".into()),
-            assignee_name: Some("Elouan".into()),
-            labels: vec!["claude".into()],
+            assignee: Some(camille()),
+            labels: vec![Label {
+                name: "claude".into(),
+                color: "#eb5757".into(),
+            }],
+            priority: 1,
             priority_label: Some("Urgente".into()),
             urgent: true,
             due_label: None,
             overdue: false,
+            updated_label: "il y a 2 h".into(),
             can_launch: false,
             columns: vec!["unstarted:todo".into(), "started:in progress".into()],
         }
@@ -677,6 +914,13 @@ mod tests {
         assert_eq!(view.session_state, Some(SessionState::Waiting));
         assert_eq!(view.choices.len(), 1, "unknown workspaces are left out");
         assert_eq!(view.choices[0].name, "Bornes");
+        assert_eq!(view.assignee.unwrap().initials, "CD");
+        assert_eq!(view.labels[0].color, "#eb5757");
+        assert_eq!(view.priority, LinearPriority::Urgent);
+        assert_eq!(
+            (priority(0), priority(4)),
+            (LinearPriority::None, LinearPriority::Low)
+        );
 
         let board = Board {
             connected: true,
@@ -687,10 +931,18 @@ mod tests {
                 key: "started:in progress".into(),
                 title: "In Progress".into(),
                 kind: "started".into(),
+                color: "#f2c94c".into(),
                 empty_label: "Aucune issue.".into(),
                 cards: vec![card()],
                 more: true,
                 loading: false,
+            }],
+            column_options: vec![ColumnOption {
+                key: "completed:done".into(),
+                title: "Done".into(),
+                kind: "completed".into(),
+                color: "#5e6ad2".into(),
+                shown: false,
             }],
             to_launch: 0,
             facets: vec![],
@@ -699,8 +951,77 @@ mod tests {
         assert_eq!(view.columns[0].issues[0].identifier, "ELO-142");
         assert_eq!(view.columns[0].kind, LinearStateKind::Started);
         assert!(view.columns[0].more);
+        assert_eq!(view.columns[0].color, "#f2c94c");
+        assert_eq!(view.column_options[0].kind, LinearStateKind::Completed);
+        assert!(!view.column_options[0].shown);
         assert_eq!(view.empty_title, "Aucune clé Linear enregistrée.");
         assert_eq!(view.sorts[0].title, "Dernière modification");
+    }
+
+    #[test]
+    fn what_is_shown_crosses_the_bridge() {
+        let shown = shown_of(LinearShown {
+            organizations: vec![],
+            teams: vec!["team-elo".into()],
+            projects: vec![],
+            labels: vec![],
+            assignees: vec![],
+            sort: LinearSort::Priority,
+            search: "import".into(),
+            hidden_columns: vec!["completed:done".into()],
+        });
+        assert_eq!(shown.filter.teams, ["team-elo"]);
+        assert_eq!(shown.sort, Sort::Priority);
+        assert_eq!(shown.search, "import");
+        assert!(shown.hides("completed:done"));
+    }
+
+    #[test]
+    fn an_issue_in_full_crosses_the_bridge() {
+        let related = |id: &str| Related {
+            id: id.into(),
+            identifier: "ELO-100".into(),
+            title: "Portail".into(),
+            url: "https://linear.app/a/issue/ELO-100".into(),
+            state: IssueState {
+                id: "state-done".into(),
+                name: "Done".into(),
+                kind: "completed".into(),
+                color: "#5e6ad2".into(),
+            },
+        };
+        let view = detail_view(
+            Detail {
+                card: card(),
+                description: "## But".into(),
+                created_label: "Créée le 3 décembre par Camille".into(),
+                updated_label: "Modifiée il y a 2 h".into(),
+                parent: Some(related("issue-100")),
+                children: vec![related("issue-150"), related("issue-151")],
+                comments: vec![Comment {
+                    id: "comment-1".into(),
+                    author: camille(),
+                    body: "Vu".into(),
+                    at_label: "il y a 2 h".into(),
+                }],
+                more_comments: true,
+                attachments: vec![Attachment {
+                    title: "#12 Scope studio".into(),
+                    subtitle: None,
+                    url: "https://github.com/a/b/pull/12".into(),
+                }],
+            },
+            &[],
+        );
+        assert_eq!(view.issue.identifier, "ELO-142");
+        assert_eq!(view.description, "## But");
+        let parent = view.parent.unwrap();
+        assert_eq!(parent.state_label, "Done");
+        assert_eq!(parent.state_kind, LinearStateKind::Completed);
+        assert_eq!(view.children[1].id, "issue-151");
+        assert_eq!(view.comments[0].author.name, "Camille");
+        assert!(view.more_comments);
+        assert_eq!(view.attachments[0].title, "#12 Scope studio");
     }
 
     #[test]

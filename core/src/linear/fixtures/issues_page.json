@@ -9,11 +9,11 @@
           "url": "https://linear.app/atelier/issue/ELO-142/ajouter-le-scope-studio-au-portail",
           "branchName": "elouan/elo-142-ajouter-le-scope-studio",
           "priority": 2, "dueDate": "2026-12-12", "updatedAt": "2026-12-10T09:00:00.000Z",
-          "state": {"id": "state-todo", "name": "Todo", "type": "unstarted"},
-          "team": {"id": "team-elo", "key": "ELO", "name": "Elouan"},
-          "project": {"id": "project-portail", "name": "Portail client"},
-          "assignee": {"id": "user-1", "name": "Elouan"}, "archivedAt": null,
-          "labels": {"nodes": [{"name": "claude"}, {"name": "Feature"}]},
+          "state": {"id": "state-todo", "name": "Todo", "type": "unstarted", "color": "#E2E2E2"},
+          "team": {"id": "team-elo", "key": "ELO", "name": "Elouan", "color": "#5e6ad2"},
+          "project": {"id": "project-portail", "name": "Portail client", "color": "#4cb782"},
+          "assignee": {"id": "user-1", "name": "Elouan", "displayName": "elouan", "initials": "EB", "avatarBackgroundColor": "#26b5ce"}, "archivedAt": null,
+          "labels": {"nodes": [{"name": "claude", "color": "#eb5757"}, {"name": "Feature", "color": "rouge"}]},
           "attachments": {"nodes": []}
         },
         {

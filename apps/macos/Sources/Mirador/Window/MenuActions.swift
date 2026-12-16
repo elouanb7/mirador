@@ -28,6 +28,7 @@ final class MenuActions: NSObject {
     @objc func linear(_ sender: Any?) { go?(.linear) }
     @objc func newConversation(_ sender: Any?) { newConversation?() }
     @objc func chat(_ sender: Any?) { toggleChat?() }
+    @objc func detachNotch(_ sender: Any?) { NotchWindowSetting.shared.isOpen.toggle() }
 
     /// The repository's new-issue page, filled with the version, the build and the system.
     @objc func reportProblem(_ sender: Any?) {
@@ -51,5 +52,12 @@ final class MenuActions: NSObject {
 enum AppBuild {
     static var label: String? {
         Bundle.main.object(forInfoDictionaryKey: "MiradorBuild") as? String
+    }
+}
+
+extension MenuActions: NSMenuItemValidation {
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item.action == #selector(detachNotch(_:)) { item.state = NotchWindowSetting.shared.isOpen ? .on : .off }
+        return true
     }
 }

@@ -762,18 +762,22 @@ private struct AssistantText: View {
                 .accessibilityLabel(tr("Claude : \(message.text)"))
             if foot != .none {
                 // Its room is kept: showing it moves nothing.
+                let isShown = foot == .shown || isHovered
                 HStack(spacing: 4) {
                     ChatCopyButton(label: tr("Copier la réponse")) { message.text }
+                        .opacity(isShown ? 1 : 0)
+                    ChatBookmarkButton(messageId: message.id, isShown: isShown)
                     MessageTime(at: message.at)
+                        .opacity(isShown ? 1 : 0)
                 }
                 .padding(.leading, -5)
-                .opacity(foot == .shown || isHovered ? 1 : 0)
             }
         }
         .contentShape(Rectangle())
         .onHover { if foot == .onHover { isHovered = $0 } }
         .contextMenu {
-            Button(tr("Copier le message")) { ChatPasteboard.copy(message.text) }
+            Button(tr("Copier le message"), systemImage: "doc.on.doc") { ChatPasteboard.copy(message.text) }
+            ChatAnswerBookmarkMenuItem(messageId: message.id)
         }
     }
 }

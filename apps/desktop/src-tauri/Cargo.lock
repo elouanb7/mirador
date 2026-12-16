@@ -2752,6 +2752,7 @@ dependencies = [
  "interprocess",
  "keyring",
  "libc",
+ "memchr",
  "portable-pty",
  "rusqlite",
  "serde",

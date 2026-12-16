@@ -16,6 +16,8 @@ pub struct Column {
     pub title: String,
     /// Linear's category: `triage`, `backlog`, `unstarted`, `started`, `completed`, `canceled`.
     pub kind: String,
+    /// The first team's, `#rrggbb`.
+    pub color: String,
     /// (Linear workspace's id, a team's state).
     pub states: Vec<(String, WorkflowState)>,
 }
@@ -59,6 +61,7 @@ pub fn columns(sources: &[Source], keep: impl Fn(&str, &str) -> bool) -> Vec<Col
                     key,
                     title: state.name.trim().to_string(),
                     kind: state.kind.clone(),
+                    color: state.color.clone(),
                     states: vec![entry],
                 }),
             }
@@ -126,6 +129,7 @@ mod tests {
         Source {
             organization: organization("org-atelier", "Atelier Nord", "atelier"),
             catalog: api::parse_catalog(&fixture(api::tests::CATALOG)["data"]),
+            viewer_id: None,
         }
     }
 
@@ -147,6 +151,8 @@ mod tests {
         );
         let todo = &columns[1];
         assert_eq!(todo.key, "unstarted:todo");
+        assert_eq!(todo.color, "#e2e2e2");
+        assert_eq!(columns[0].color, "#bec2c8");
         let mut ids = todo.state_ids("org-atelier");
         ids.sort();
         assert_eq!(

@@ -73,6 +73,12 @@ pub struct Line {
     /// The reasoning effort the line ran with: `low`, `medium`, `high`, `xhigh`, `max`.
     #[serde(deserialize_with = "lenient_string")]
     pub effort: Option<String>,
+    /// `local_command`…: what a `system` line is.
+    #[serde(deserialize_with = "lenient_string")]
+    pub subtype: Option<String>,
+    /// A `system` line's text (a user's or Claude's are in `message`).
+    #[serde(deserialize_with = "lenient_string")]
+    pub content: Option<String>,
     /// What Claude Code attached to a prompt, on a line of its own (`type: attachment`): a file
     /// the user mentioned with `@`, among others. Only its kind and its path are read.
     #[serde(deserialize_with = "lenient_attachment")]
@@ -217,6 +223,16 @@ pub enum Entry {
     Interrupted,
 }
 
+/// A setting of the session changed by a command of the user's.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SessionSetting {
+    /// « Opus 5.5 », as Claude Code says it.
+    Model(String),
+    /// `xhigh`.
+    Effort(String),
+    Ultracode(bool),
+}
+
 /// Text blocks of a user line that are context the editor attached, not the prompt.
 const CONTEXT_TAGS: &[&str] = &[
     "ide_opened_file",
@@ -224,9 +240,12 @@ const CONTEXT_TAGS: &[&str] = &[
     "ide_diagnostics",
     "system-reminder",
 ];
-/// A user line starting with one of these is a slash command, its output, or a note from
-/// Claude Code: not a prompt.
+/// A user line starting with one of these is a slash command, its output, a note from Claude
+/// Code, or a message another session or an agent sent: not a prompt of the user's.
 const NOT_A_PROMPT: &[&str] = &[
+    "<cross-session-message",
+    "<agent-message",
+    "Another Claude session sent a message:",
     "<command-name>",
     "<command-message>",
     "<command-args>",
@@ -262,6 +281,38 @@ impl Line {
             return None;
         }
         self.effort.as_deref().filter(|e| !e.is_empty())
+    }
+
+    /// What `/model` or `/effort` answered in the conversation: the model or the effort from
+    /// there on, before an answer tells.
+    pub fn session_setting(&self) -> Option<SessionSetting> {
+        if self.sidechain
+            || self.kind.as_deref() != Some("system")
+            || self.subtype.as_deref() != Some("local_command")
+        {
+            return None;
+        }
+        let said = self
+            .content
+            .as_deref()?
+            .trim()
+            .strip_prefix("<local-command-stdout>")?;
+        if let Some(rest) = said.strip_prefix("Set model to ") {
+            // « `Opus 5.5 (default)` for this session only »; in bold in a terminal.
+            let rest = without_styles(rest).replace('`', "");
+            let name = rest.split(" for this").next()?.split(" and saved").next()?;
+            let name = name.trim().trim_end_matches(" (default)");
+            return (!name.is_empty()).then(|| SessionSetting::Model(name.to_string()));
+        }
+        if let Some(rest) = said.strip_prefix("Set effort level to ") {
+            let level = rest.split([' ', ':', '<']).next()?;
+            return (!level.is_empty()).then(|| SessionSetting::Effort(level.to_string()));
+        }
+        if said.starts_with("Ultracode on") {
+            return Some(SessionSetting::Ultracode(true));
+        }
+        said.starts_with("Ultracode off")
+            .then_some(SessionSetting::Ultracode(false))
     }
 
     /// Decodes one line; `None` for anything that is not a JSON object.
@@ -524,6 +575,16 @@ pub fn typed_prompt(text: &str) -> Option<String> {
     }
     let text = without_leading_blocks(&text);
     (!text.is_empty() && leading_block(&text).is_none()).then_some(text)
+}
+
+/// Without a terminal's styles (`ESC[1m`…).
+fn without_styles(text: &str) -> String {
+    let mut parts = text.split('\u{1b}');
+    let mut plain = parts.next().unwrap_or_default().to_string();
+    for part in parts {
+        plain.push_str(part.split_once('m').map_or("", |(_, after)| after));
+    }
+    plain
 }
 
 /// Without the editor's context tags, wherever they are.

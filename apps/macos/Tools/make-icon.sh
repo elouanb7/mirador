@@ -6,13 +6,16 @@
 # in the installed Xcode's design generation (26 or 27: no --design-generation, which older
 # ictool builds may not know); AppKit then draws it on the macOS grid (824px body in a 1024px
 # canvas) at every size of an .iconset (16 to 1024, with the @2x variants), and iconutil packs them.
-# Run it again after any change to AppIcon.icon.
+# Run it again after any change to AppIcon.icon. With MIRADOR_DEV=1, the same for the icon of
+# « Mirador Dev », AppIconDev.icon and AppIconDev.icns.
 # Usage: Tools/make-icon.sh [folder]  (the folder, optional, also receives the .iconset PNGs and
 # one 1024px PNG per style: Default, Dark, ClearLight, ClearDark, TintedLight, TintedDark)
 set -eu
 APP_DIR=$(cd "$(dirname "$0")/.." && pwd)
-ICON="$APP_DIR/Resources/AppIcon.icon"
-OUT="$APP_DIR/Resources/AppIcon.icns"
+NAME=AppIcon
+[ -z "${MIRADOR_DEV:-}" ] || NAME=AppIconDev
+ICON="$APP_DIR/Resources/$NAME.icon"
+OUT="$APP_DIR/Resources/$NAME.icns"
 ICTOOL="$(xcode-select -p)/../Applications/Icon Composer.app/Contents/Executables/ictool"
 if [ ! -x "$ICTOOL" ]; then
     echo "make-icon.sh: ictool not found ($ICTOOL). Install Xcode 26 or later." >&2
@@ -21,7 +24,7 @@ fi
 
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
-ICONSET="$WORK/AppIcon.iconset"
+ICONSET="$WORK/$NAME.iconset"
 mkdir -p "$ICONSET" "$APP_DIR/Resources"
 
 # Renders one style of the icon, full bleed (the canvas is the icon's body).
@@ -76,7 +79,7 @@ if [ $# -gt 0 ]; then
     mkdir -p "$1"
     cp "$ICONSET"/*.png "$1"/
     for style in Default Dark ClearLight ClearDark TintedLight TintedDark; do
-        render "$style" 1024 "$1/AppIcon-$style.png"
+        render "$style" 1024 "$1/$NAME-$style.png"
     done
 fi
 echo "$OUT"

@@ -187,7 +187,7 @@ pub fn has_label(issue: &Issue, label: &str) -> bool {
     issue
         .labels
         .iter()
-        .any(|l| l.trim().eq_ignore_ascii_case(label.trim()))
+        .any(|l| l.name.trim().eq_ignore_ascii_case(label.trim()))
 }
 
 impl Target<'_> {
