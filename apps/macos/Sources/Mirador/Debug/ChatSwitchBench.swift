@@ -31,6 +31,11 @@ enum ChatSwitchBench {
             SidebarCheck.run(to: directory)
             return
         }
+        // MIRADOR_CHECK_FULLSCREEN=1: the top of the sidebar in full screen, alone.
+        if ProcessInfo.processInfo.environment["MIRADOR_CHECK_FULLSCREEN"] == "1" {
+            FullScreenCheck.run(to: directory)
+            return
+        }
         // MIRADOR_CHECK_LINEAR=1: the Linear page, its cards carried and clicked, alone.
         if ProcessInfo.processInfo.environment["MIRADOR_CHECK_LINEAR"] == "1" {
             LinearCheck.run(to: directory)

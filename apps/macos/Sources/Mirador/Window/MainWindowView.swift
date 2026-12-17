@@ -14,7 +14,7 @@ struct MainWindowView<Model: WindowModel>: View {
     @State private var usage: UsageView?
 
     var body: some View {
-        NavigationSplitView {
+        NavigationSplitView(columnVisibility: sidebarVisibility) {
             SidebarView(
                 selection: $state.destination,
                 workspaces: model.workspaces,
@@ -37,6 +37,24 @@ struct MainWindowView<Model: WindowModel>: View {
             // stop their hover effects, so they stop taking the pointer while the chat is open.
             .allowsHitTesting(!state.chat.isOverWindow)
             .navigationSplitViewColumnWidth(min: 200, ideal: Theme.Size.sidebarWidth, max: 300)
+            // In full screen the window's three buttons leave the top of the sidebar: macOS keeps
+            // its button at the right, alone, with nothing at its left. It goes where the three
+            // were. Folded, the sidebar gives it back to macOS, beside the page's title.
+            .toolbar(removing: movesSidebarButton ? .sidebarToggle : nil)
+            .toolbar {
+                if movesSidebarButton {
+                    // `.navigation` would put it beside the page's title.
+                    ToolbarItem(placement: .automatic) {
+                        Button {
+                            withAnimation { state.isSidebarHidden = true }
+                        } label: {
+                            Label(tr("Masquer la barre latérale"), systemImage: "sidebar.left")
+                        }
+                        .help(tr("Masquer la barre latérale"))
+                    }
+                    ToolbarSpacer(.flexible)
+                }
+            }
         } detail: {
             detail
                 .allowsHitTesting(!state.chat.isOverWindow)
@@ -319,6 +337,17 @@ struct MainWindowView<Model: WindowModel>: View {
     }
 
     // MARK: Toolbar
+
+    /// The sidebar shown or folded, for the split view.
+    private var sidebarVisibility: Binding<NavigationSplitViewVisibility> {
+        Binding(
+            get: { state.isSidebarHidden ? .detailOnly : .all },
+            set: { state.isSidebarHidden = $0 == .detailOnly }
+        )
+    }
+
+    /// Full screen, the sidebar shown: its button at the left of its band.
+    private var movesSidebarButton: Bool { state.isFullScreen && !state.isSidebarHidden }
 
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
