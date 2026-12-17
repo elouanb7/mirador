@@ -14,18 +14,11 @@
 - [x] Contrôles : 807 tests Rust, clippy, app Mac
 - [x] Carte de question à aperçus : réponses qui se chevauchaient sur une fenêtre large, corrigé (commit 68de289)
 - [x] Réglages › Outils d'IA et vraies icônes (commit 6d2d90d) ; 12 outils « À venir », liste d'Elouan (27b519b)
-- [x] Champ de la nouvelle tâche : projet dans la barre, « Lancer dans Mirador » par défaut (cde1dff) ; 811 tests Rust ; Mirador Dev réinstallée à 12:27
+- [x] Champ de la nouvelle tâche : projet dans la barre, « Lancer dans Mirador » par défaut (cde1dff) ; menu de « Lancer » avec le choix de l'éditeur et la copie isolée, pièce jointe avant le projet (b6b2712) ; 812 tests Rust ; Mirador Dev réinstallée à 13:10
 - [ ] Étiquette `v0.3.1` et publication après l'accord d'Elouan
 
-## En cours : menu de « Lancer » (choix de l'éditeur, copie isolée), pièce jointe
-- [x] Menu ⌄ de « Lancer » : Mirador, puis chaque éditeur coché dans Réglages › Éditeurs (icône, celui du workspace en premier) ; le cœur lance dans l'éditeur choisi
-- [x] « Dans une copie isolée » dans ce menu, toujours visible (grisée sans projet ni dépôt git) ; retirée du menu du projet
-- [x] Pièce jointe active avant le choix du projet ; message après lancement avec le nom de l'éditeur
-- [x] Traductions, aperçus, contrôles (812 tests Rust, clippy, app Mac, Tauri), README, `docs/decisions.md`
-- [ ] Mirador Dev
-
 ## Fait récemment
-- 17 décembre, pour la 0.3.1 : champ de la nouvelle tâche (projet dans la barre, « Lancer dans Mirador » par défaut, Cursor au menu) ; Réglages › Outils d'IA et vraies icônes ; carte de question corrigée ; résumés sans Markdown.
+- 17 décembre, pour la 0.3.1 : champ de la nouvelle tâche (projet dans la barre, « Lancer dans Mirador » par défaut, l'éditeur et la copie isolée au menu ⌄, pièce jointe avant le projet) ; Réglages › Outils d'IA et vraies icônes ; carte de question corrigée ; résumés sans Markdown.
 - 17 décembre : 0.3.0 publiée (Mac notarisé, Windows, Linux) ; pages sur toute la largeur, règle dans `CLAUDE.md`.
 - 16 décembre, dans la 0.3.0 : page « Suivi » (⌘4), page « À relire » (⌘5), tâches dans une copie isolée du projet, file de tâches par projet, alertes d'agent bloqué, sessions Codex en lecture seule, app signée et notarisée par Apple, annonce de mise à jour posée sur la liste. Détail dans `docs/decisions.md`.
 - 0.2.0 et 0.2.1 le 14 décembre, 0.2.2 le 15, 0.2.3 le 16 (Linear aux couleurs de Linear, onglets et fenêtres de chat, signets, Mirador Dev, encoche détachée) ; mises à jour depuis l'app, sans fenêtre de Sparkle. Détail dans `docs/decisions.md`.
