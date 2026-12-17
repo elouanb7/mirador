@@ -202,11 +202,12 @@ final class AppModel {
         return picked ?? first
     }
 
-    /// Opens the workspace in Cursor and fills in the request there (the user sends it).
-    func launch(_ text: String, in workspaceId: Int64, suggested: Int64?) async {
-        raiseEditorWindow(ofWorkspace: workspaceId)
+    /// Opens the workspace in its editor (or `editor`, picked in « Lancer »'s menu) and fills in
+    /// the request there (the user sends it).
+    func launch(_ text: String, in workspaceId: Int64, suggested: Int64?, editor: EditorView?) async {
+        raiseEditorWindow(ofWorkspace: workspaceId, bundleIdentifier: editor?.bundleIdentifier)
         await background {
-            try $0.launch(workspaceId: workspaceId, text: text, suggestedId: suggested)
+            try $0.launch(workspaceId: workspaceId, text: text, suggestedId: suggested, editorId: editor?.id)
         }
     }
 
@@ -357,9 +358,10 @@ final class AppModel {
     /// first (Accessibility; the core tells which window shows the workspace). Without the
     /// permission, asks once, then the core's `open -a` does what it can. Returns whether a
     /// window came to the front.
+    /// `bundleIdentifier`: the editor to look in, when not the workspace's own.
     @discardableResult
-    func raiseEditorWindow(ofWorkspace id: Int64) -> Bool {
-        let bundle = workspaces.first { $0.id == id }?.editorBundleIdentifier
+    func raiseEditorWindow(ofWorkspace id: Int64, bundleIdentifier: String? = nil) -> Bool {
+        let bundle = bundleIdentifier ?? workspaces.first { $0.id == id }?.editorBundleIdentifier
         return raiseEditorWindow(bundleIdentifier: bundle) { core, windows in
             core.editorWindowForWorkspace(workspaceId: id, windows: windows)
         }

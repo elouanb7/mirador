@@ -5,6 +5,7 @@
 
 uniffi::setup_scaffolding!();
 
+mod ai_tools;
 mod alerts;
 mod app_links;
 mod chat_tools;
@@ -663,22 +664,24 @@ impl MiradorCore {
         self.project_suggestion(&text, &workspaces, &combined)
     }
 
-    /// « Lancer » : opens the workspace in Cursor, then the extension with the request filled
-    /// in (not sent: the user sends it, the session stays interactive). When the user picked
-    /// another workspace than the suggested one, the choice is kept as an example for next time.
-    /// Waits for the editor: call it off the main thread.
+    /// « Lancer » : opens the workspace in its editor (or `editor_id`, picked in « Lancer »'s
+    /// menu), then the extension with the request filled in (not sent: the user sends it, the
+    /// session stays interactive). When the user picked another workspace than the suggested
+    /// one, the choice is kept as an example for next time. Waits for the editor: call it off
+    /// the main thread.
     pub fn launch(
         &self,
         workspace_id: i64,
         text: String,
         suggested_id: Option<i64>,
+        editor_id: Option<String>,
     ) -> Result<(), CoreError> {
         let workspaces = self.registry()?;
         let workspace = workspaces
             .iter()
             .find(|w| w.id == workspace_id)
             .ok_or_else(|| failed(tr!("Workspace n° {0} introuvable.", workspace_id)))?;
-        let editor = self.launch_editor(workspace_id);
+        let editor = self.chosen_launch_editor(Some(workspace_id), editor_id.as_deref())?;
         self.open_prefilled(&editor, &workspace.open_target(), &text)?;
         if suggested_id != Some(workspace_id) {
             self.remember_example(&text, workspace_id)?;
@@ -742,6 +745,23 @@ impl MiradorCore {
             .collect();
         list.sort_by_key(|e| (!e.installed, !e.claude_extension));
         list
+    }
+
+    /// The editors « Lancer »'s menu offers for a new conversation, after « Dans Mirador »: the
+    /// project's editor first (the one of Réglages without a project), then the other editors
+    /// chosen in Réglages › Éditeurs whose Claude Code extension can receive the request. No
+    /// scan: cheap enough for every refresh.
+    pub fn launch_editors(&self, workspace_id: Option<i64>) -> Vec<EditorView> {
+        let home = paths::home();
+        let first = match workspace_id {
+            Some(id) => self.launch_editor(id),
+            None => self.editor(),
+        };
+        self.handle
+            .launch_editors(first)
+            .iter()
+            .map(|e| editor_view(e, &home))
+            .collect()
     }
 
     /// The editors whose windows Mirador watches (thumbnails, putting a window in front): the
@@ -1082,6 +1102,32 @@ impl MiradorCore {
         } else {
             self.editor()
         }
+    }
+
+    /// Where a new conversation starts in an editor: `editor_id` when the user picked one in
+    /// « Lancer »'s menu (it must be one of [`Self::launch_editors`]), else the project's editor,
+    /// or the one of Réglages without a project.
+    pub(crate) fn chosen_launch_editor(
+        &self,
+        workspace_id: Option<i64>,
+        editor_id: Option<&str>,
+    ) -> Result<editors::Editor, CoreError> {
+        let first = match workspace_id {
+            Some(id) => self.launch_editor(id),
+            None => self.editor(),
+        };
+        let Some(id) = editor_id else {
+            return Ok(first);
+        };
+        self.handle
+            .launch_editors(first)
+            .into_iter()
+            .find(|e| e.id == id)
+            .ok_or_else(|| {
+                failed(tr!(
+                    "Cet éditeur ne peut pas recevoir la demande : choisis-en un autre dans le menu de « Lancer »."
+                ))
+            })
     }
 
     /// Each workspace's editor.
@@ -1434,6 +1480,10 @@ pub struct SettingsView {
     /// read the plan's usage limits. On by default.
     #[uniffi(default = true)]
     pub usage_from_claude_code: bool,
+    /// « Afficher les sessions Codex » (Réglages › Outils d'IA) : Codex's sessions listed
+    /// beside Claude Code's, read only. On by default.
+    #[uniffi(default = true)]
+    pub show_codex_sessions: bool,
     /// « Réponse proposée » : a short reply in the chat's field when Claude ends with « Fait / À
     /// valider / Suite » (Jev, then Claude Haiku; `reply_suggestion`). Off by default.
     #[uniffi(default = false)]
@@ -1442,8 +1492,8 @@ pub struct SettingsView {
     /// waiting, at work or to review; the pinned ones and the one open stay. Off by default.
     #[uniffi(default = false)]
     pub sidebar_hide_idle: bool,
-    /// « Sessions sans éditeur (essai) » : the chat can start Claude Code in a terminal Mirador
-    /// owns, without an editor window. Off by default.
+    /// « Sessions sans éditeur » while they were a trial: read by the Windows and Linux
+    /// interface only. The Mac offers them always.
     #[uniffi(default = false)]
     pub hosted_sessions: bool,
     /// « Dictée » : who turns the composer's dictation into text (Apple's on the Mac by
@@ -1655,6 +1705,7 @@ fn settings_view(s: AppSettings) -> SettingsView {
         picker_haiku: s.picker_haiku,
         picker_ollama: s.picker_ollama,
         usage_from_claude_code: s.usage_from_claude_code,
+        show_codex_sessions: s.show_codex_sessions,
         suggest_replies: s.suggest_replies,
         sidebar_hide_idle: s.sidebar_hide_idle,
         hosted_sessions: s.hosted_sessions,
@@ -1714,6 +1765,7 @@ fn app_settings(v: SettingsView) -> AppSettings {
         picker_haiku: v.picker_haiku,
         picker_ollama: v.picker_ollama,
         usage_from_claude_code: v.usage_from_claude_code,
+        show_codex_sessions: v.show_codex_sessions,
         suggest_replies: v.suggest_replies,
         sidebar_hide_idle: v.sidebar_hide_idle,
         hosted_sessions: v.hosted_sessions,

@@ -10,6 +10,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
     case notch
     case workspaces
     case cursor
+    case aiTools
     case integrations
     case apiKeys
     case picker
@@ -25,6 +26,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .notch: tr("Encoche")
         case .workspaces: tr("Workspaces")
         case .cursor: tr("Éditeurs")
+        case .aiTools: tr("Outils d’IA")
         case .integrations: tr("Intégrations")
         case .apiKeys: tr("Clés API")
         case .picker: tr("Choix du projet")
@@ -40,6 +42,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .notch: "rectangle.topthird.inset.filled"
         case .workspaces: "folder"
         case .cursor: "macwindow.on.rectangle"
+        case .aiTools: "cpu"
         case .integrations: "puzzlepiece.extension"
         case .apiKeys: "key"
         case .picker: "arrow.triangle.branch"
@@ -67,6 +70,9 @@ enum SettingsRowID: Hashable {
     case editorList, defaultEditor, setupAgain
     case liveThumbnails, followUp, hostedSessions
     case claudeCode, usageFromClaudeCode, statusRule, closingLinesRule, linearConnection
+    /// One tool of « Outils d’IA », by its core id (`codex`), and the list of those to come.
+    case aiTool(String)
+    case codexSessions, upcomingTools
     case apiKey(ApiKeyKind)
     case pickerStep(PickerStepKind)
     case replySuggestion
@@ -256,27 +262,41 @@ enum SettingsIndex {
         subtitle: tr("Fragile : dépend de la mise en page de l’extension Claude Code"),
         keywords: [tr("message à claude, envoyer, accessibilité, fenêtres")]) }
     static var hostedSessions: SettingsEntry { SettingsEntry(
-        anchor: .hostedSessions, tab: .cursor, title: tr("Sessions sans éditeur (essai)"),
-        subtitle: tr("Le chat lance Claude Code dans Mirador, sans fenêtre d’éditeur"),
-        keywords: [tr("terminal, sans cursor, lancer dans mirador, essai, pty, claude code, reprendre")]) }
+        anchor: .hostedSessions, tab: .cursor, title: tr("Sessions sans éditeur"),
+        subtitle: tr("« Lancer » démarre Claude Code dans Mirador ; son menu ouvre l’éditeur à la place"),
+        keywords: [tr("terminal, sans cursor, lancer dans mirador, pty, claude code, reprendre, éditeur")]) }
 
     static var usageFromClaudeCode: SettingsEntry { SettingsEntry(
-        anchor: .usageFromClaudeCode, tab: .integrations, title: tr("Quotas demandés à Claude Code"),
+        anchor: .usageFromClaudeCode, tab: .aiTools, title: tr("Quotas demandés à Claude Code"),
         subtitle: tr("Claude Code lancé sans message, comme « /usage » : aucun token dépensé"),
         keywords: [tr("quotas, usage, forfait, limites, 5 heures, semaine, consommation")]) }
 
     static var claudeCode: SettingsEntry { SettingsEntry(
-        anchor: .claudeCode, tab: .integrations, title: "Claude Code",
+        anchor: .claudeCode, tab: .aiTools, title: "Claude Code",
         subtitle: tr("Les hooks qui envoient à Mirador les demandes d’autorisation et les questions, et la ligne d’état qui relève l’usage du forfait"),
         keywords: [tr("connecter, déconnecter, hooks, settings.json, notification, usage, forfait, ligne d’état, statusline")]) }
     static var statusRule: SettingsEntry { SettingsEntry(
-        anchor: .statusRule, tab: .integrations, title: tr("Suivi des tâches dans STATUS.md"),
+        anchor: .statusRule, tab: .aiTools, title: tr("Suivi des tâches dans STATUS.md"),
         subtitle: tr("La règle de ~/.claude/CLAUDE.md qui fait tenir à Claude l’état du projet et les étapes de la tâche en cours"),
         keywords: ["claude.md", "status.md", tr("règle, en cours, jauge, tâches, étapes, état du projet, instructions, mémoire")]) }
     static var closingLinesRule: SettingsEntry { SettingsEntry(
-        anchor: .closingLinesRule, tab: .integrations, title: tr("Lignes de fin des réponses"),
+        anchor: .closingLinesRule, tab: .aiTools, title: tr("Lignes de fin des réponses"),
         subtitle: tr("En option : Claude finit ses réponses par « Fait — À valider — Suite », d’où viennent le résumé sous la session et « Réponse proposée »"),
         keywords: ["claude.md", tr("règle, fait, à valider, suite, résumé, réponse proposée, option")]) }
+    static var codex: SettingsEntry { SettingsEntry(
+        anchor: .aiTool("codex"), tab: .aiTools, title: "Codex",
+        subtitle: tr("Ses sessions à côté de celles de Claude Code, en lecture seule"),
+        keywords: ["openai", "chatgpt", "~/.codex", tr("outil, agent, ia")]) }
+    static var codexSessions: SettingsEntry { SettingsEntry(
+        anchor: .codexSessions, tab: .aiTools, title: tr("Afficher les sessions Codex"),
+        subtitle: tr("Dans la vue d’ensemble, les workspaces et le chat ; rien n’est envoyé à Codex"),
+        keywords: ["codex", "openai", tr("masquer, cacher, lecture seule, sessions")]) }
+    static var upcomingTools: SettingsEntry { SettingsEntry(
+        anchor: .upcomingTools, tab: .aiTools, title: tr("Autres outils"),
+        subtitle: tr("OpenCode, Gemini CLI, Cursor Agent, Mistral Vibe et d’autres : à venir"),
+        keywords: ["opencode", "gemini", "cursor agent", "mistral", "vibe", "kimi", "grok", "hermes", "muse", "devin", "fx",
+                   "antigravity", "copilot", "github", tr("à venir, prochainement, outil, agent, ia")]) }
+
     static var linearConnection: SettingsEntry { SettingsEntry(
         anchor: .linearConnection, tab: .integrations, title: "Linear",
         subtitle: tr("Les issues de Linear, une colonne par état, lancées avec Claude"),
@@ -404,7 +424,8 @@ enum SettingsIndex {
         ]
         let lastTabs: [SettingsEntry] = [
             editorList, defaultEditor, setupAgain, liveThumbnails, followUp, hostedSessions,
-            claudeCode, usageFromClaudeCode, statusRule, closingLinesRule, linearConnection,
+            claudeCode, usageFromClaudeCode, statusRule, closingLinesRule, codex, codexSessions, upcomingTools,
+            linearConnection,
         ]
         return firstTabs + workspacesTab + lastTabs + keyEntries + stepEntries
             + [replySuggestionEntry(replySuggestion)] + dictationEntries(dictation) + storageEntries(storage)

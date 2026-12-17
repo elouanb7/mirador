@@ -5,9 +5,30 @@ import UniformTypeIdentifiers
 
 // MARK: - Card
 
+/// Where « Modèle » and « Effort » sit in the composer, for their lists to open above them.
+private struct ToolbarMenuAnchors: PreferenceKey {
+    struct Value {
+        var model: Anchor<CGRect>?
+        var effort: Anchor<CGRect>?
+    }
+
+    static var defaultValue: Value { Value() }
+
+    static func reduce(value: inout Value, nextValue: () -> Value) {
+        let next = nextValue()
+        value.model = next.model ?? value.model
+        value.effort = next.effort ?? value.effort
+    }
+}
+
+private extension ChatPopupKind {
+    /// Opened by a click on its button, rather than by a sign typed in the field.
+    var opensFromItsButton: Bool { self == .model || self == .effort }
+}
+
 /// The composer (`chat_composer`): the chips of the files going with the message, the field,
-/// then the toolbar (paperclip, `@`, `/`, the microphone, the model, the effort, the send
-/// button). The lists open above it. ↩ sends, ⇧↩ adds a line, Échap closes the open list, then
+/// then the toolbar (paperclip, `@`, `/`, the microphone, `accessory` (a new conversation's
+/// project), the model, the effort, the send button). The lists open above it. ↩ sends, ⇧↩ adds a line, Échap closes the open list, then
 /// the chat; while dictating, ↩ and Échap stop the recording. Files and images dropped or
 /// pasted on it are joined.
 struct ChatComposerCard<Send: View>: View {
@@ -22,6 +43,8 @@ struct ChatComposerCard<Send: View>: View {
     let actions: ChatComposerActions
     /// « Dictée »: the microphone in the toolbar, the words heard in the field.
     var dictation: DictationController? = nil
+    /// After the microphone: the project of a new conversation (`ChatProjectChip`).
+    var accessory: AnyView? = nil
     let onSubmit: () -> Void
     let onEscape: () -> Void
     @ViewBuilder var send: Send
@@ -37,13 +60,13 @@ struct ChatComposerCard<Send: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             // The list's anchor: its bottom 8 pt above the card, growing upwards over the thread.
+            // The model's and the effort's lists open from their buttons instead (below).
             Color.clear
                 .frame(height: 0)
-                .overlay(alignment: popupAlignment) {
-                    if let popup = tools.popup {
+                .overlay(alignment: .bottomLeading) {
+                    if let popup = tools.popup, !popup.kind.opensFromItsButton {
                         ChatPopupList(popup: popup, tools: tools, actions: actions)
                             .onOutsideClick(keepsTyping: popup.token != nil, perform: actions.closePopup)
-                            .padding(.trailing, popup.kind == .model || popup.kind == .effort ? 40 : 0)
                             .padding(.bottom, 8)
                             // Comes in softly; goes at once (no row clicked while it fades).
                             .transition(.asymmetric(insertion: .opacity, removal: .identity))
@@ -52,6 +75,32 @@ struct ChatComposerCard<Send: View>: View {
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: tools.popup != nil)
                 .zIndex(1)
             card
+        }
+        // « Modèle » and « Effort »: their list right above the button clicked, rather than above
+        // the card's right end, far from a button that the send buttons pushed to the left (17
+        // December). Its right edge on the button's: the buttons sit at the right, so that edge
+        // stays put while a choice changes the button's label, and the list with it.
+        .overlayPreferenceValue(ToolbarMenuAnchors.self) { anchors in
+            GeometryReader { proxy in
+                if let popup = tools.popup, popup.kind.opensFromItsButton,
+                   let anchor = popup.kind == .model ? anchors.model : anchors.effort {
+                    let button = proxy[anchor]
+                    let width = proxy.size.width
+                    Color.clear
+                        .frame(width: width, height: 0)
+                        .overlay(alignment: .bottomLeading) {
+                            ChatPopupList(popup: popup, tools: tools, actions: actions)
+                                .onOutsideClick(keepsTyping: false, perform: actions.closePopup)
+                                .alignmentGuide(.leading) { list in
+                                    -max(0, min(button.maxX - list.width, width - list.width))
+                                }
+                                .padding(.bottom, 6)
+                                .transition(.asymmetric(insertion: .opacity, removal: .identity))
+                        }
+                        .offset(y: button.minY)
+                }
+            }
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: tools.popup != nil)
         }
     }
 
@@ -89,13 +138,6 @@ struct ChatComposerCard<Send: View>: View {
             }
         }
         .modifier(DropFiles(isEnabled: tools.canAttach && !isStatic, isTargeted: $isDropTargeted, receive: receive))
-    }
-
-    private var popupAlignment: Alignment {
-        switch tools.popup?.kind {
-        case .model, .effort: .bottomTrailing
-        default: .bottomLeading
-        }
     }
 
     /// The field holds the words being dictated: no placeholder over them.
@@ -169,7 +211,8 @@ struct ChatComposerCard<Send: View>: View {
     private var toolbar: some View {
         HStack(spacing: 4) {
             ToolbarIconButton(
-                label: tools.canAttach ? tr("Joindre un fichier ou une image") : tr("Joindre : projet à choisir d’abord"),
+                // Only a launched request (nothing to type) takes no file: one label is enough.
+                label: tr("Joindre un fichier ou une image"),
                 isEnabled: tools.canAttach && isEditable,
                 action: pickFiles
             ) {
@@ -203,6 +246,13 @@ struct ChatComposerCard<Send: View>: View {
                 DictationButton(dictation: dictation, isEnabled: isEditable, action: actions.dictate)
                 DictationStatus(dictation: dictation)
             }
+            if let accessory {
+                // Its whole name before the spacer takes any room; the model and the effort
+                // (priority 1) still come first.
+                accessory
+                    .padding(.leading, 2)
+                    .layoutPriority(0.5)
+            }
             Spacer(minLength: 8)
             // Less text where the card is narrow (the detached conversation).
             ViewThatFits(in: .horizontal) {
@@ -210,8 +260,6 @@ struct ChatComposerCard<Send: View>: View {
                 modelAndSend(effort: .level)
                 modelAndSend(effort: .bars)
                 modelAndSend(effort: .bars, sendsWithIcon: true)
-                // « Mettre en file » goes before the model and the effort do.
-                modelAndSend(effort: .bars, sendsWithIcon: true, offersQueue: false)
                 modelAndSend(effort: nil, sendsWithIcon: true)
             }
             .layoutPriority(1)
@@ -220,7 +268,7 @@ struct ChatComposerCard<Send: View>: View {
 
     /// The right end of the toolbar; `effort` nil: the send button alone.
     private func modelAndSend(
-        effort: ToolbarMenuButton.Style?, sendsWithIcon: Bool = false, offersQueue: Bool = true
+        effort: ToolbarMenuButton.Style?, sendsWithIcon: Bool = false
     ) -> some View {
         HStack(spacing: 4) {
             if let info = tools.info, let effort {
@@ -232,6 +280,7 @@ struct ChatComposerCard<Send: View>: View {
                     action: { toggle(.model) }
                 )
                 .opensPopups()
+                .anchorPreference(key: ToolbarMenuAnchors.self, value: .bounds) { ToolbarMenuAnchors.Value(model: $0) }
                 ToolbarMenuButton(
                     title: tools.effortTitle,
                     style: effort,
@@ -243,10 +292,10 @@ struct ChatComposerCard<Send: View>: View {
                     action: { toggle(.effort) }
                 )
                 .opensPopups()
+                .anchorPreference(key: ToolbarMenuAnchors.self, value: .bounds) { ToolbarMenuAnchors.Value(effort: $0) }
             }
             send
                 .environment(\.sendsWithIcon, sendsWithIcon)
-                .environment(\.offersQueue, offersQueue)
                 .padding(.leading, 4)
         }
     }
@@ -351,8 +400,6 @@ private enum DroppedItem: Sendable {
 extension EnvironmentValues {
     /// The send button without its title, where the composer is too narrow for it.
     @Entry var sendsWithIcon = false
-    /// False: no room for « Mettre en file » (TaskQueue.swift).
-    @Entry var offersQueue = true
 }
 
 /// The send button (`mi-go`): 30 pt on `ink`, an arrow; or « Lancer dans Cursor » for a new
@@ -404,6 +451,253 @@ struct ChatSendButton: View {
         .onHover { isHovered = $0 }
         .help(help)
         .accessibilityLabel(isSending ? tr("Envoi en cours") : (title ?? tr("Envoyer")))
+    }
+}
+
+/// A new conversation's send button: « Lancer dans Mirador » (↩) by default, and at its right a
+/// ⌄ whose list picks where this one starts, Mirador or one of the editors (« Lancer dans Kiro »
+/// ↗ then), and whether it works in an isolated copy of the project. The list answers while the
+/// field is still empty.
+struct ChatLaunchButton: View {
+    let place: ChatLaunchPlace
+    /// The editor ↗ opens (« Cursor »): the one picked, else the project's.
+    let editorName: String
+    let help: String
+    let isEnabled: Bool
+    let isSending: Bool
+    /// What the list shows: the editors, the project, its copy.
+    var pick: ChatProjectPick? = nil
+    var onChooseMirador: () -> Void = {}
+    var onChooseEditor: (EditorView) -> Void = { _ in }
+    var onChooseFolder: (ChatFolderChoice) -> Void = { _ in }
+    let action: () -> Void
+
+    @State private var isHovered = false
+    @State private var isMenuHovered = false
+    @State private var isMenuOpen = false
+    @Environment(\.sendsWithIcon) private var isIconOnly
+
+    private var title: String {
+        place == .mirador ? tr("Lancer dans Mirador") : tr("Lancer dans \(editorName)")
+    }
+
+    private var isLit: Bool { isEnabled || isSending }
+
+    var body: some View {
+        HStack(spacing: 0) {
+            Button(action: action) {
+                HStack(spacing: 6) {
+                    if isSending {
+                        ProgressView()
+                            .controlSize(.small)
+                            .tint(Palette.paper)
+                    } else {
+                        if !isIconOnly {
+                            Text(title)
+                                .font(.system(size: 12, weight: .medium))
+                                .lineLimit(1)
+                        }
+                        Image(systemName: place == .mirador ? "arrow.up" : "arrow.up.forward")
+                            .font(.system(size: 13, weight: .semibold))
+                    }
+                }
+                .foregroundStyle(isLit ? Palette.paper : Palette.ink3)
+                .padding(.leading, isIconOnly ? 8 : 10)
+                .padding(.trailing, 8)
+                .frame(minWidth: 30, minHeight: 30, maxHeight: 30)
+                .background(Palette.paper.opacity(isHovered && isEnabled ? 0.07 : 0))
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(!isEnabled || isSending)
+            .onHover { isHovered = $0 }
+            .help(help)
+            .accessibilityLabel(isSending ? tr("Envoi en cours") : title)
+
+            Rectangle()
+                .fill(isLit ? Palette.paper.opacity(0.25) : Palette.line)
+                .frame(width: 1, height: 16)
+                .accessibilityHidden(true)
+
+            Button { isMenuOpen.toggle() } label: {
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(isLit ? Palette.paper : Palette.ink2)
+                    .frame(width: 24, height: 30)
+                    .background(Palette.paper.opacity((isMenuHovered || isMenuOpen) && isLit ? 0.07 : 0))
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(isSending)
+            .onHover { isMenuHovered = $0 }
+            .popover(isPresented: $isMenuOpen, arrowEdge: .top) {
+                ChatLaunchMenu(
+                    place: place,
+                    pick: pick ?? ChatProjectPick(
+                        choices: [], all: [], selected: nil, isPicked: false,
+                        isSearching: false, hasQuery: false, isLaunching: false),
+                    onChooseMirador: {
+                        isMenuOpen = false
+                        onChooseMirador()
+                    },
+                    onChooseEditor: { editor in
+                        isMenuOpen = false
+                        onChooseEditor(editor)
+                    },
+                    onChooseFolder: { choice in
+                        isMenuOpen = false
+                        onChooseFolder(choice)
+                    }
+                )
+            }
+            .help(tr("Où lancer la session : Mirador, sans éditeur, ou un éditeur ; et dans une copie isolée"))
+            .accessibilityLabel(tr("Lieu de la session"))
+        }
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(isLit ? Palette.ink : Palette.controlFill)
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .fixedSize()
+    }
+}
+
+/// The list « Lancer »'s ⌄ opens: Mirador (the default), each editor the request can open in
+/// (the project's first, each with its own icon), then « Dans une copie isolée », always there,
+/// greyed with its reason when it cannot be made.
+struct ChatLaunchMenu: View {
+    let place: ChatLaunchPlace
+    let pick: ChatProjectPick
+    let onChooseMirador: () -> Void
+    let onChooseEditor: (EditorView) -> Void
+    let onChooseFolder: (ChatFolderChoice) -> Void
+
+    private static let width: CGFloat = 300
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 0) {
+                heading(tr("Lancer dans"))
+                PopupRow(isSelected: false, isEnabled: true, action: onChooseMirador) {
+                    row(
+                        icon: AnyView(AppIconTile(name: "Mirador", bundleIdentifier: Bundle.main.bundleIdentifier, size: 20)),
+                        title: "Mirador", detail: tr("sans éditeur"), isOn: place == .mirador)
+                }
+                .help(tr("Claude Code démarre dans Mirador, dans un terminal qu’il garde pour lui ; la conversation se suit dans le chat"))
+                ForEach(Array(pick.editors.enumerated()), id: \.element.id) { index, editor in
+                    PopupRow(isSelected: false, isEnabled: true, action: { onChooseEditor(editor) }) {
+                        row(
+                            icon: AnyView(AppIconTile(name: editor.name, bundleIdentifier: editor.bundleIdentifier, size: 20)),
+                            title: editor.name, detail: index == 0 ? firstEditorDetail : nil,
+                            isOn: place == .editor && pick.editor?.id == editor.id)
+                    }
+                    .help(tr("\(editor.name) s’ouvre dans le projet, la demande pré-remplie ; l’envoi se fait depuis \(editor.name)"))
+                }
+            }
+            .padding(6)
+            Rectangle().fill(Palette.line).frame(height: 1)
+            copyRow
+                .padding(6)
+        }
+        .frame(width: Self.width)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(tr("Lieu de la session"))
+    }
+
+    /// Why the first editor comes first.
+    private var firstEditorDetail: String {
+        pick.hasProject ? tr("celui du projet") : tr("celui des Réglages")
+    }
+
+    /// « Dans une copie isolée »: ✓ when picked; greyed, with why, without a project or a git
+    /// repository.
+    @ViewBuilder
+    private var copyRow: some View {
+        let reason = copyUnavailableReason
+        let isOn = pick.folder?.isIsolated == true
+        PopupRow(isSelected: false, isEnabled: reason == nil, action: {
+            guard let folder = pick.folder else { return }
+            var choice = folder.choice
+            choice.isIsolated.toggle()
+            onChooseFolder(choice)
+        }) {
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: "arrow.triangle.branch")
+                    .font(.system(size: 13))
+                    .foregroundStyle(Palette.ink2)
+                    .frame(width: 20, height: 18)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(tr("Dans une copie isolée"))
+                        .font(.system(size: 13))
+                        .foregroundStyle(Palette.ink)
+                        .lineLimit(1)
+                    // Why it cannot be made, under it rather than cut at its right.
+                    if let reason {
+                        Text(reason)
+                            .font(.system(size: 11))
+                            .foregroundStyle(Palette.ink3)
+                            .lineLimit(1)
+                    }
+                }
+                Spacer(minLength: 8)
+                Image(systemName: "checkmark")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(Palette.ink2)
+                    .frame(height: 18)
+                    .opacity(isOn ? 1 : 0)
+                    .accessibilityHidden(!isOn)
+            }
+        }
+        .help(copyHelp)
+    }
+
+    /// Nil when a copy can be made.
+    private var copyUnavailableReason: String? {
+        guard pick.hasProject, let folder = pick.folder else { return tr("Choisis d’abord un projet") }
+        if folder.sources?.isEmpty == true { return tr("Ce projet n’a pas de dépôt git") }
+        return nil
+    }
+
+    private var copyHelp: String {
+        guard pick.hasProject, let folder = pick.folder else {
+            return tr("Une copie isolée se fait à partir du dépôt git d’un projet : choisis d’abord le projet.")
+        }
+        if folder.sources?.isEmpty == true {
+            return tr("Ce projet n’est pas un dépôt git : une copie isolée part d’un dépôt.")
+        }
+        return tr("La session travaille dans une copie du projet, sur sa propre branche : plusieurs sessions avancent en même temps sans toucher aux mêmes fichiers. Les copies se gèrent sur la page du workspace.")
+    }
+
+    private func heading(_ title: String) -> some View {
+        Text(title)
+            .font(.system(size: 11, weight: .medium))
+            .foregroundStyle(Palette.ink3)
+            .padding(.horizontal, 10)
+            .padding(.top, 4)
+            .padding(.bottom, 4)
+    }
+
+    private func row(icon: AnyView, title: String, detail: String?, isOn: Bool) -> some View {
+        HStack(spacing: 10) {
+            icon
+            Text(title)
+                .font(.system(size: 13))
+                .foregroundStyle(Palette.ink)
+                .lineLimit(1)
+            Spacer(minLength: 8)
+            if let detail {
+                Text(detail)
+                    .font(.system(size: 11))
+                    .foregroundStyle(Palette.ink3)
+                    .lineLimit(1)
+            }
+            Image(systemName: "checkmark")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(Palette.ink2)
+                .opacity(isOn ? 1 : 0)
+                .accessibilityHidden(!isOn)
+        }
     }
 }
 
@@ -874,104 +1168,34 @@ struct ChatProjectPick: Equatable {
     var isNoWorkspace = false
     /// That folder (`~/Mirador`), once read.
     var noWorkspaceFolder: String?
-    /// « Sessions sans éditeur (essai) » on: where the session starts, Cursor or Mirador. Nil
-    /// when the trial is off (no choice shown, Cursor as always).
-    var launchPlace: ChatLaunchPlace? = nil
-    /// « Dossier » : in the project or in an isolated copy. Nil without a project.
+    /// Where « Lancer » starts the session: Mirador, or the editor picked in its menu.
+    var launchPlace: ChatLaunchPlace = .mirador
+    /// The editors « Lancer »'s menu offers: the project's first (the core's `launch_editors`).
+    var editors: [EditorView] = []
+    /// The one picked there; nil: the first.
+    var editorId: String?
+    /// In the project or in an isolated copy (« Lancer »'s menu). Nil with « Sans workspace ».
     var folder: ChatFolderPick? = nil
 
     /// The session starts in Mirador rather than in the editor.
     var launchesInMirador: Bool { launchPlace == .mirador }
-}
 
-struct ChatProjectRow: View {
-    let pick: ChatProjectPick
-    let onPick: (Int64) -> Void
-    /// « Sans workspace ».
-    var onPickNoWorkspace: () -> Void = {}
-    /// The label's column, shared with « Lancer dans » when it shows (the chips line up).
-    var labelWidth: CGFloat = 0
-
-    @Environment(\.chatIsNarrow) private var isNarrow
-
-    var body: some View {
-        // Lined up by their tops, all 24 pt high, rather than by text baseline: « Autre projet »
-        // gives none, and the label and the status rose 2 pt above the chips' text.
-        HStack(alignment: .top, spacing: Theme.Space.s2) {
-            HStack(spacing: 6) {
-                Text(tr("Projet"))
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(Palette.ink2)
-                if pick.isSearching {
-                    BusyIndicator(size: 10)
-                }
-            }
-            .frame(minWidth: labelWidth, alignment: .leading)
-            .frame(height: 24)
-
-            FlowLayout(spacing: 6, lineSpacing: 6) {
-                ForEach(pick.choices, id: \.id) { choice in
-                    Button(choice.name) { onPick(choice.id) }
-                        .buttonStyle(ChipButtonStyle(isOn: choice.id == pick.selected))
-                        .help(choice.client ?? choice.name)
-                        .accessibilityHint(choice.id == pick.selected ? tr("Projet de la demande") : tr("Choisir ce projet"))
-                }
-                otherProject
-                Button(tr("Sans workspace")) { onPickNoWorkspace() }
-                    .buttonStyle(ChipButtonStyle(isOn: pick.isNoWorkspace))
-                    .help(noWorkspaceHelp)
-                    .accessibilityHint(pick.isNoWorkspace ? tr("Dossier de la demande") : tr("Lancer hors de tout workspace"))
-                // No column of its own in a narrow window: after the chips.
-                if isNarrow { statusText }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-
-            if !isNarrow { statusText }
-        }
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(tr("Projet de la demande"))
+    /// The editor « Lancer dans … » opens: the one picked, else the project's.
+    var editor: EditorView? {
+        editors.first { $0.id == editorId } ?? editors.first
     }
 
-    private var statusText: some View {
-        Text(status)
-            .font(.calloutText)
-            .foregroundStyle(statusColor)
-            .lineLimit(1)
-            .fixedSize()
-            .frame(height: 24)
+    /// A project is chosen (not « Sans workspace »): a copy of it can be made.
+    var hasProject: Bool { selected != nil && !isNoWorkspace }
+
+    /// The project ↩ launches in, among those shown.
+    var current: WorkspaceChoice? {
+        guard let selected else { return nil }
+        return choices.first { $0.id == selected } ?? all.first { $0.id == selected }
     }
 
-    /// Any shown workspace, for when the suggestion misses it.
-    @ViewBuilder
-    private var otherProject: some View {
-        let others = pick.all.filter { choice in !pick.choices.contains { $0.id == choice.id } }
-        if !others.isEmpty {
-            ChatOtherProjectButton(projects: others, onPick: onPick)
-        }
-    }
-
-    private var current: WorkspaceChoice? {
-        pick.choices.first { $0.id == pick.selected }
-    }
-
-    /// Where « Sans workspace » starts the session.
-    private var noWorkspaceHelp: String {
-        let folder = pick.noWorkspaceFolder ?? tr("le dossier de Réglages › Workspaces")
-        return tr("Une session ponctuelle, dans \(folder), hors de tout workspace")
-    }
-
-    private var status: String {
-        if pick.isNoWorkspace { return pick.noWorkspaceFolder.map { tr("dans \($0)") } ?? tr("choisi") }
-        if current != nil { return pick.isPicked ? tr("choisi") : tr("détecté") }
-        if pick.isSearching { return tr("Recherche du projet…") }
-        if !pick.hasQuery { return tr("Détecté à la saisie") }
-        if pick.choices.isEmpty { return tr("Aucun projet trouvé") }
-        return tr("Projet à choisir")
-    }
-
-    /// Orange when the user has to choose: it is their turn.
-    private var statusColor: Color {
-        current == nil && !pick.isNoWorkspace && pick.hasQuery && !pick.isSearching && !pick.choices.isEmpty
-            ? Palette.signalText : Palette.ink3
+    /// It is the user's turn: projects were found, none is chosen.
+    var needsChoice: Bool {
+        current == nil && !isNoWorkspace && hasQuery && !isSearching && !choices.isEmpty
     }
 }

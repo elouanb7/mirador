@@ -40,15 +40,52 @@ pub fn summarize(message: &str) -> Option<String> {
         .filter(|l| is_closing_line(l))
         .collect();
     if closing.len() >= 2 {
+        let closing: Vec<String> = closing.into_iter().map(plain_line).collect();
         return Some(truncate(&closing.join("\n"), MAX_SUMMARY_CHARS * 2));
     }
-    let body: Vec<&str> = lines
+    let body: Vec<String> = lines
         .iter()
         .copied()
         .filter(|l| !l.starts_with('#') && !l.starts_with("```"))
         .take(3)
+        .map(plain_line)
         .collect();
     Some(truncate(&body.join(" "), MAX_SUMMARY_CHARS))
+}
+
+/// A line as the lists show it, in plain text: no bullet in front, `**Fait**` → Fait,
+/// `` `invoice.ts` `` → invoice.ts, `[la PR](url)` → la PR. The rest stays as Claude wrote it
+/// (`a < b`, `snake_case`).
+fn plain_line(line: &str) -> String {
+    let mut line = line.trim();
+    if let Some(rest) = ["- ", "* ", "• ", "> "]
+        .iter()
+        .find_map(|bullet| line.strip_prefix(bullet))
+    {
+        line = rest.trim_start();
+    }
+    let mut out = String::with_capacity(line.len());
+    let mut rest = line;
+    while let Some(open) = rest.find('[') {
+        out.push_str(&rest[..open]);
+        let tail = &rest[open..];
+        let link = tail
+            .find("](")
+            .filter(|&mid| !tail[1..mid].contains('['))
+            .and_then(|mid| tail[mid..].find(')').map(|close| (mid, mid + close)));
+        match link {
+            Some((mid, close)) => {
+                out.push_str(&tail[1..mid]);
+                rest = &tail[close + 1..];
+            }
+            None => {
+                out.push('[');
+                rest = &tail[1..];
+            }
+        }
+    }
+    out.push_str(rest);
+    out.replace("**", "").replace('`', "")
 }
 
 fn is_closing_line(line: &str) -> bool {
@@ -103,6 +140,23 @@ mod tests {
         assert_eq!(
             summarize(message).unwrap(),
             "Done — CSV export added.\nTo check — The column names.\nNext — The filters."
+        );
+    }
+
+    #[test]
+    fn leaves_markdown_out_of_the_closing_block() {
+        let message = "Voilà.\n\n**Fait** — Export `csv` ajouté.\n- **À valider** — [la PR #40](https://github.com/o/r/pull/40), si `a < b`.\n**Suite** — Les filtres [à voir].";
+        assert_eq!(
+            summarize(message).unwrap(),
+            "Fait — Export csv ajouté.\nÀ valider — la PR #40, si a < b.\nSuite — Les filtres [à voir]."
+        );
+    }
+
+    #[test]
+    fn leaves_markdown_out_of_the_start() {
+        assert_eq!(
+            summarize("## Bilan\n- Le bug venait de **`cache_key`**.\n* -5 % de tokens").unwrap(),
+            "Le bug venait de cache_key. -5 % de tokens"
         );
     }
 

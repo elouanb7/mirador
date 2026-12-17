@@ -50,6 +50,7 @@
 #[macro_use]
 pub mod i18n;
 
+pub mod ai_tools;
 pub mod alerts;
 pub mod allow_rules;
 pub mod answer;

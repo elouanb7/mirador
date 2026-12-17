@@ -74,6 +74,12 @@ impl IntegrationStatus {
             tr!(
                 "Quotas en attente : Claude Code les donne à la ligne d'état dans les sessions du terminal. L'extension de Cursor ne semble pas la lancer."
             )
+        } else if cfg!(target_os = "macos") {
+            // The Mac has « Outils d'IA »; Windows and Linux keep Claude Code in Intégrations
+            // until their interface gets the tab.
+            tr!(
+                "Quotas non relevés : « Connecter Claude Code » (Réglages › Outils d’IA) installe la ligne d'état qui les lit."
+            )
         } else {
             tr!(
                 "Quotas non relevés : « Connecter Claude Code » (Réglages › Intégrations) installe la ligne d'état qui les lit."

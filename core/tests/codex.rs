@@ -223,3 +223,37 @@ fn without_codex_nothing_changes() {
     assert!(handle.snapshot().unwrap().sessions.is_empty());
     assert!(!dir.path().join(".codex").exists());
 }
+
+#[test]
+fn hidden_codex_sessions_leave_the_lists_and_come_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = rollout(dir.path());
+    let at = now_ms() - 60_000;
+    append(&path, &[vec![meta(at)], turn(at)].concat());
+    let handle = start(dir.path());
+    assert!(handle.scan_transcripts());
+    assert!(handle.snapshot().unwrap().session(THREAD).is_some());
+
+    // « Afficher les sessions Codex » off: out of every list, its folder no longer read.
+    let mut settings = handle.app_settings().unwrap();
+    assert!(settings.show_codex_sessions, "on by default");
+    settings.show_codex_sessions = false;
+    handle.update_app_settings(settings.clone()).unwrap();
+    assert!(handle.snapshot().unwrap().session(THREAD).is_none());
+    assert!(handle.conversations().unwrap().is_empty());
+    assert!(
+        handle
+            .search_conversations("export ajouté")
+            .unwrap()
+            .is_empty()
+    );
+    append(&path, &turn(at + 10_000));
+    assert!(!handle.scan_transcripts(), "Codex's folder is not read");
+
+    // Back on: listed again, with what it wrote meanwhile.
+    settings.show_codex_sessions = true;
+    handle.update_app_settings(settings).unwrap();
+    assert!(handle.scan_transcripts());
+    assert!(handle.snapshot().unwrap().session(THREAD).is_some());
+    assert_eq!(handle.conversations().unwrap().len(), 1);
+}

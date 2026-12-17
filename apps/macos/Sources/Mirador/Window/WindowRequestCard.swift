@@ -429,6 +429,10 @@ private struct WindowQuestionFlow: View {
                         QuestionPreviewBox(option: previewed(in: question))
                             .frame(minWidth: 280, maxWidth: .infinity, alignment: .leading)
                     }
+                    // At its own height: given the card's, the options' rows took the height of
+                    // descriptions on one line and drew them on several, one over the other
+                    // (17 December, a tall preview on a wide window).
+                    .fixedSize(horizontal: false, vertical: true)
                 } else {
                     VStack(alignment: .leading, spacing: Theme.Space.s1) {
                         options(of: question)

@@ -111,7 +111,7 @@ struct MainWindowView<Model: WindowModel>: View {
                 onDone: { settingsModel.updateSettings($0) },
                 onConnect: { next in
                     settingsModel.updateSettings(next)
-                    SettingsNavigation.prepare(.integrations, highlight: .claudeCode)
+                    SettingsNavigation.prepare(.aiTools, highlight: .claudeCode)
                     state.destination = .settings
                 },
                 loadStatusRule: { settingsModel.statusRule() },

@@ -1,8 +1,8 @@
 import MiradorCore
 import SwiftUI
 
-// « Sessions sans éditeur (essai) »: Claude Code runs in a terminal Mirador owns, the chat is
-// its window. What runs it is the core's (`hosted`); these views show where it stands and
+// « Sessions sans éditeur »: Claude Code runs in a terminal Mirador owns, the chat is its
+// window (« Lancer » starts there by default). What runs it is the core's (`hosted`); these views show where it stands and
 // offer the user's buttons. Nothing is written into the terminal without a click or ↩.
 
 /// A session Mirador started, as the composer shows it.
@@ -49,65 +49,6 @@ struct ChatHostedActions {
     var continueHere: (String) -> Void = { _ in }
     /// A dialog's button: the session, the dialog it answers (its number), the button's index.
     var answer: (String, UInt64, Int) -> Void = { _, _, _ in }
-}
-
-// MARK: - Where a new conversation starts
-
-/// « Lancer dans » Cursor or Mirador, under the project row while the trial is on. Says, next
-/// to the choice, that a session in Mirador stops when Mirador quits.
-struct ChatLaunchPlaceRow: View {
-    let place: ChatLaunchPlace
-    /// The workspace's editor (« Cursor »).
-    let editorName: String
-    let onChoose: (ChatLaunchPlace) -> Void
-
-    @Environment(\.chatIsNarrow) private var isNarrow
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            row
-            if isNarrow {
-                note.padding(.leading, Self.labelWidth + Theme.Space.s2)
-            }
-        }
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(tr("Lieu de la session"))
-    }
-
-    private var row: some View {
-        HStack(alignment: .firstTextBaseline, spacing: Theme.Space.s2) {
-            Text(tr("Lancer dans"))
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(Palette.ink2)
-                .frame(minWidth: ChatLaunchPlaceRow.labelWidth, alignment: .leading)
-                .frame(height: 24)
-
-            HStack(spacing: 6) {
-                Button(editorName) { onChoose(.editor) }
-                    .buttonStyle(ChipButtonStyle(isOn: place == .editor))
-                    .help(tr("\(editorName) s’ouvre dans le projet, la demande pré-remplie ; l’envoi se fait depuis \(editorName)"))
-                    .accessibilityHint(place == .editor ? tr("Lieu de la demande") : tr("Lancer dans \(editorName)"))
-                Button("Mirador") { onChoose(.mirador) }
-                    .buttonStyle(ChipButtonStyle(isOn: place == .mirador))
-                    .help(tr("Claude Code tourne dans Mirador, sans fenêtre d’éditeur : la conversation se suit et se poursuit ici. La session s’arrête quand Mirador quitte ; « Reprendre dans \(editorName) » la continue dans l’éditeur."))
-                    .accessibilityHint(place == .mirador ? tr("Lieu de la demande") : tr("Lancer dans Mirador, sans éditeur"))
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-
-            if !isNarrow { note }
-        }
-    }
-
-    private var note: some View {
-        Text(place == .mirador ? tr("s’arrête quand Mirador quitte") : tr("envoi depuis \(editorName)"))
-            .font(.calloutText)
-            .foregroundStyle(place == .mirador ? Palette.ink2 : Palette.ink3)
-            .lineLimit(1)
-            .fixedSize()
-    }
-
-    /// « Lancer dans » and « Projet » share their column: the chips line up.
-    static let labelWidth: CGFloat = 72
 }
 
 // MARK: - A dialog of Claude Code's
@@ -201,9 +142,12 @@ struct ChatHostedControls: View {
 }
 
 /// A session Mirador ran, stopped since: how it ended (the terminal's last lines when it ended
-/// on its own), and « Reprendre dans Cursor ».
+/// on its own), « Continuer dans Mirador » (the same conversation, in a new terminal) and
+/// « Reprendre dans Cursor ».
 struct ChatHostedStopped: View {
     let state: ChatHostedState
+    /// Nil where no core runs sessions (the previews).
+    var onContinue: (() -> Void)? = nil
     let onResume: () -> Void
 
     var body: some View {
@@ -221,6 +165,13 @@ struct ChatHostedStopped: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 if state.isBusy {
                     BusyIndicator(size: 12)
+                }
+                if let onContinue {
+                    Button(tr("Continuer dans Mirador"), action: onContinue)
+                        .buttonStyle(.window(.secondary, size: .sm))
+                        .fixedSize()
+                        .disabled(state.isBusy)
+                        .help(tr("La même conversation reprend ici, dans un nouveau terminal de Mirador"))
                 }
                 Button(tr("Reprendre dans \(state.editorName)"), action: onResume)
                     .buttonStyle(.window(.secondary, size: .sm))

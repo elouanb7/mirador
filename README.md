@@ -40,7 +40,7 @@ Mirador watches every Claude Code session on your machine. When one needs you, t
   <img src="docs/images/overview-light.webp" alt="The Overview page: two requests waiting, then the list of sessions with their state, tokens and API cost">
 </picture>
 
-**Start work in the right project.** Press <kbd>⌘K</kbd> (or <kbd>⌃⌥Space</kbd> from any app), describe the task, and Mirador suggests the workspace. It opens your editor there with the prompt filled in. You press Enter.
+**Start work in the right project.** Press <kbd>⌘K</kbd> (or <kbd>⌃⌥Space</kbd> from any app), describe the task, and Mirador suggests the workspace. Press Enter and Claude Code starts there, inside Mirador, with your request as its first message. The Launch button's menu lets you pick an editor instead: any of the editors checked in Settings that can take the request, shown with its icon. It opens in the project with the prompt filled in. Attach files and images before you pick the project, if you like. On Windows and Linux, the project's editor is still the default.
 
 **Review what an agent did.** A finished task opens as one page: what you asked, what the agent says it did, the tests and builds it ran, then every file it changed. A check reads "Passed" only when its output or exit code proves it, never because the agent said so. Comment on a line, and Mirador gathers your comments into one message for the conversation, which you send yourself.
 
@@ -49,7 +49,7 @@ Mirador watches every Claude Code session on your machine. When one needs you, t
   <img src="docs/images/review-light.webp" alt="The To review page: three finished tasks on the left, then the request, the agent's report and three checks, one of which failed">
 </picture>
 
-**Run several agents on the same project.** Start a task in an isolated copy of the project (a git worktree) with its own branch, so two agents never edit the same files. When it's done, merge it into your branch or delete it. Both take a click, and Mirador tells you first what would be lost.
+**Run several agents on the same project.** Start a task in an isolated copy of the project (a git worktree) with its own branch, so two agents never edit the same files. On the Mac, turn it on in the Launch button's menu. When it's done, merge it into your branch or delete it. Both take a click, and Mirador tells you first what would be lost.
 
 **Line up the next tasks.** Write them down per project while an agent works. When it finishes, Mirador offers the next one, and starts it when you click. It also points out an agent that looks stuck: the same command failing again and again, the same edit going back and forth, a conversation that is almost full.
 
@@ -100,7 +100,7 @@ Mirador watches every Claude Code session on your machine. When one needs you, t
 - Your Linear issues inside Mirador, as a board or a list, in the colors they have in Linear: search them, choose which columns show, open one to read it in full, drag a card to change its state in Linear, start an issue with Claude in the right workspace with one click. Link a workspace to a Linear workspace, team or project; filter by team, project, label or assignee (macOS).
 - Live thumbnails of your editor windows (macOS, off by default).
 - Follow-up messages sent to an open session from Mirador, with the model, the effort and Ultracode you pick for that conversation only (macOS, off by default).
-- Sessions that run inside Mirador, without an editor window (trial, off by default).
+- Sessions without an editor window on Windows and Linux too (trial, off by default).
 - Your "Always allow" rules in one place: filter them, remove them, or paste several at once.
 - English and French.
 
@@ -136,7 +136,9 @@ Mirador works with the Claude Code you already use, on your existing Claude plan
 
 ### Codex
 
-Mirador also shows your Codex sessions next to the Claude Code ones, marked "Codex": conversation, changed files and tokens. It only reads them for now: approvals and messages stay in Codex. This was built from Codex's source code and has not been tried on a real session yet. If you use Codex, please [say how it went](https://github.com/elouanb7/mirador/issues).
+Mirador also shows your Codex sessions next to the Claude Code ones, marked "Codex": conversation, changed files and tokens. It only reads them for now: approvals and messages stay in Codex. To hide them, turn off **Show Codex sessions** in **Settings › AI tools**. This was built from Codex's source code and has not been tried on a real session yet. If you use Codex, please [say how it went](https://github.com/elouanb7/mirador/issues).
+
+**Settings › AI tools** lists the tools Mirador works with, and whether each one is on your Mac. OpenCode, Gemini CLI, Cursor Agent, Mistral Vibe, Kimi Code, Grok CLI, Hermes, Muse Code, Devin, fx, Antigravity and GitHub Copilot CLI are listed as coming soon.
 
 ## Install
 
@@ -278,7 +280,7 @@ No. Your sessions run in Claude Code, on your plan. The amounts in Mirador only 
 Claude Code only asks when it needs to. Commands that your rules or auto mode already allow never reach Mirador.
 
 **Requests no longer reach the notch.**
-The app was probably moved or rebuilt elsewhere. Open **Settings › Integrations** and reconnect Claude Code.
+The app was probably moved or rebuilt elsewhere. Open **Settings › AI tools** (**Settings › Integrations** on Windows and Linux) and reconnect Claude Code.
 
 **Accessibility is on, but Mirador says it isn't.**
 macOS ties the permission to the app's signature. Remove Mirador from the list with **−**, then add it again with **+**. Switching it off and on is not enough.

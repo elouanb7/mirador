@@ -87,7 +87,8 @@ struct TaskQueueActions {
     var tasks: [QueuedTaskView] = []
     var proposals: [TaskProposalView] = []
     var launching: Set<Int64> = []
-    /// « Lancer dans » Mirador is chosen in the chat (Sessions sans éditeur).
+    /// A queued task starts in Mirador, as « Lancer » does by default (the previews': in the
+    /// editor). The editor is the composer's menu's, for a task launched at once.
     var launchesInMirador = false
     var add: (Int64, String) -> Bool = { _, _ in false }
     var edit: (Int64, String) -> Bool = { _, _ in false }
@@ -107,8 +108,7 @@ extension TaskQueueActions {
         tasks = queue.taskQueue.tasks
         proposals = queue.taskQueue.proposals
         launching = queue.taskQueue.launching
-        let inMirador = (model as? any ChatModel)?.hostedSessionsEnabled == true
-            && state.chat.store.launchPlace == .mirador
+        let inMirador = model is any ChatModel
         launchesInMirador = inMirador
         add = { id, text in queue.queueTask(text, in: id) }
         edit = { id, text in queue.editQueuedTask(id, text: text) }
@@ -400,52 +400,5 @@ struct NextTaskLine: View {
 
     private var oneLine: String {
         proposal.task.text.split(whereSeparator: \.isNewline).joined(separator: " ")
-    }
-}
-
-// MARK: - In the new-task panel
-
-/// « Mettre en file », beside the launch of a new conversation: the request waits on the
-/// project's page.
-struct ChatQueueButton: View {
-    let isEnabled: Bool
-    let action: () -> Void
-
-    @State private var isHovered = false
-    @Environment(\.sendsWithIcon) private var isIconOnly
-    @Environment(\.offersQueue) private var isOffered
-
-    var body: some View {
-        if isOffered { button }
-    }
-
-    private var button: some View {
-        Button(action: action) {
-            Group {
-                if isIconOnly {
-                    Image(systemName: "text.badge.plus")
-                        .font(.system(size: 13, weight: .medium))
-                        .frame(width: 30)
-                } else {
-                    Text(tr("Mettre en file"))
-                        .font(.system(size: 12, weight: .medium))
-                        .lineLimit(1)
-                        .padding(.horizontal, 10)
-                }
-            }
-            .foregroundStyle(isEnabled ? Palette.ink : Palette.ink3)
-            .frame(height: 30)
-            .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(isHovered && isEnabled ? Palette.controlFillHover : Palette.controlFill)
-            )
-            .contentShape(Rectangle())
-            .fixedSize()
-        }
-        .buttonStyle(.plain)
-        .disabled(!isEnabled)
-        .onHover { isHovered = $0 }
-        .help(tr("Garder la demande dans la file du projet, sans rien lancer"))
-        .accessibilityLabel(tr("Mettre en file"))
     }
 }

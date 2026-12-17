@@ -227,7 +227,11 @@ pub async fn launch_without_workspace(
     mirador: State<'_, Mirador>,
     text: String,
 ) -> CommandResult<()> {
-    off_main(&mirador, move |core| core.launch_without_workspace(text)).await
+    // The editor of Réglages: this screen has no editor menu yet.
+    off_main(&mirador, move |core| {
+        core.launch_without_workspace(text, None)
+    })
+    .await
 }
 
 /// « Épingler » / « Désépingler » : first in the sidebar (pinning also validates).
@@ -324,7 +328,8 @@ pub async fn launch(
     suggested_id: Option<i64>,
 ) -> CommandResult<()> {
     off_main(&mirador, move |core| {
-        core.launch(workspace_id, text, suggested_id)
+        // The project's editor: this screen has no editor menu yet.
+        core.launch(workspace_id, text, suggested_id, None)
     })
     .await
 }

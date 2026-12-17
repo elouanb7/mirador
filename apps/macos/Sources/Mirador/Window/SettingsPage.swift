@@ -67,6 +67,9 @@ protocol SettingsModel: AnyObject {
     /// The editors of the VS Code family Mirador knows, installed first (reads the apps folders:
     /// off the main thread).
     func loadEditors() async -> [EditorView]
+    /// Réglages › Outils d’IA: Claude Code and Codex, found on this Mac or not, then the tools to
+    /// come (a few `stat` calls: off the main thread).
+    func loadAiTools() async -> [AiToolView]
     /// Réglages › Choix du projet, in the cascade's order (`PickerStepKind`).
     func pickerSteps() async -> [PickerStepView]
     func setPickerStep(_ step: PickerStepKind, enabled: Bool)
@@ -110,6 +113,7 @@ extension SettingsModel {
     var linearConnections: [LinearConnectionView] { [] }
     func removeLinearKey(_ id: String) async -> String? { nil }
     func loadEditors() async -> [EditorView] { [] }
+    func loadAiTools() async -> [AiToolView] { [] }
     func replySuggestionSetting() async -> ReplySuggestionSettingView? { nil }
     func dictationSetting() async -> DictationSettingView? { nil }
     func storageReport() async -> StorageReport? { nil }
@@ -127,6 +131,8 @@ struct SettingsPreviewState {
     var replySuggestion: ReplySuggestionSettingView?
     var dictation: DictationSettingView?
     var editors: [EditorView]?
+    /// « Outils d’IA ».
+    var aiTools: [AiToolView]?
     var highlight: SettingsRowID?
     var keyErrors: [ApiKeyKind: String] = [:]
     /// « Clés API » : editors already open.
@@ -146,11 +152,12 @@ struct SettingsPreviewState {
 
 // MARK: - Page
 
-/// « Réglages » : a column with the search field (⌘F) and the ten tabs, then the tab's panels
+/// « Réglages » : a column with the search field (⌘F) and the eleven tabs, then the tab's panels
 /// (« tour de contrôle »). Général, Encoche, Éditeurs, Choix du projet and Dictée write the
-/// core's settings; Workspaces pins, hides or shows what detection found; Intégrations plugs
-/// Mirador into Claude Code; Clés API keeps the keys in the keychain; Stockage says what takes
-/// room on the disk; Règles lists the commands Claude Code no longer asks about.
+/// core's settings; Workspaces pins, hides or shows what detection found; Outils d’IA plugs
+/// Mirador into Claude Code and shows Codex or not; Intégrations connects Linear; Clés API keeps
+/// the keys in the keychain; Stockage says what takes room on the disk; Règles lists the
+/// commands Claude Code no longer asks about.
 struct SettingsPage: View {
     /// nil: only the workspaces (no core).
     let model: (any SettingsModel)?
@@ -208,6 +215,7 @@ private struct SettingsContent: View {
     /// Read from the core off the main thread (keychain, network), whenever the settings change.
     @State private var keys: [ApiKeyView]?
     @State private var editors: [EditorView]?
+    @State private var aiTools: [AiToolView]?
     @State private var steps: [PickerStepView]?
     /// « Dossiers ponctuels »: separate from the settings object, read on appear and after a
     /// change made here.
@@ -239,6 +247,7 @@ private struct SettingsContent: View {
         _replySuggestion = State(initialValue: preview?.replySuggestion)
         _dictation = State(initialValue: preview?.dictation)
         _editors = State(initialValue: preview?.editors)
+        _aiTools = State(initialValue: preview?.aiTools)
         _highlight = State(initialValue: preview?.highlight)
         _oneOff = State(initialValue: preview?.oneOff)
         _storage = State(initialValue: preview?.storage)
@@ -375,7 +384,9 @@ private struct SettingsContent: View {
             .scrollEdgeEffectStyle(.soft, for: .top)
             .scrollContentBackground(.hidden)
         } else {
+            // The previews: each row at its own height, as in the scroll view.
             content
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -441,22 +452,30 @@ private struct SettingsContent: View {
             case .cursor:
                 CursorTab(settings: settings, onChange: onChange, editors: editors)
                     .task { editors = await model.loadEditors() }
-            case .integrations:
-                IntegrationsTab(
+            case .aiTools:
+                AiToolsTab(
+                    tools: aiTools,
                     status: integration ?? model.claudeIntegration(),
                     usageLabel: usageLabel,
                     removeOtherApps: $removeOtherApps,
                     replaceNotifications: $replaceNotifications,
                     onConnect: { confirmation = $0 },
                     onDisconnect: { confirmation = $0 },
-                    linear: model.linearConnection,
-                    onOpenLinearKey: { go(to: .apiKeys, highlight: .apiKey(.linear)) },
                     settings: settings,
                     onChange: onChange,
                     statusRule: statusRule ?? model.statusRule(),
                     statusRuleError: statusRuleError,
                     showsRuleText: page.preview?.showsRuleText ?? false,
                     onStatusRule: { confirmation = $0 }
+                )
+                .task {
+                    // The previews hand their tools over; the app asks the core each time.
+                    if page.preview?.aiTools == nil { aiTools = await model.loadAiTools() }
+                }
+            case .integrations:
+                IntegrationsTab(
+                    linear: model.linearConnection,
+                    onOpenLinearKey: { go(to: .apiKeys, highlight: .apiKey(.linear)) }
                 )
             case .apiKeys:
                 ApiKeysTab(

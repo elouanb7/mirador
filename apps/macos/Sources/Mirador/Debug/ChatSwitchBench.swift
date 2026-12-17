@@ -31,6 +31,11 @@ enum ChatSwitchBench {
             SidebarCheck.run(to: directory)
             return
         }
+        // MIRADOR_CHECK_QUESTION=1: a long question with previews on the overview's card, alone.
+        if ProcessInfo.processInfo.environment["MIRADOR_CHECK_QUESTION"] == "1" {
+            QuestionCheck.run(to: directory)
+            return
+        }
         // MIRADOR_CHECK_LINEAR=1: the Linear page, its cards carried and clicked, alone.
         if ProcessInfo.processInfo.environment["MIRADOR_CHECK_LINEAR"] == "1" {
             LinearCheck.run(to: directory)
@@ -696,7 +701,7 @@ final class BenchChatModel: WindowModel, ChatModel {
     func ignoreWorkspace(_ id: Int64) {}
     func detectWorkspaces() async {}
     func suggestProject(for text: String) async -> ProjectSuggestion? { nil }
-    func launch(_ text: String, in workspaceId: Int64, suggested: Int64?) async {}
+    func launch(_ text: String, in workspaceId: Int64, suggested: Int64?, editor: EditorView?) async {}
     func openSession(_ sessionId: String) async {}
 
     /// Off the main thread, after `delay` ms, one at a time.

@@ -984,7 +984,7 @@ private final class SampleModel: WindowModel {
         )
     }
 
-    func launch(_ text: String, in workspaceId: Int64, suggested: Int64?) async {}
+    func launch(_ text: String, in workspaceId: Int64, suggested: Int64?, editor: EditorView?) async {}
     func openSession(_ sessionId: String) async {}
 }
 
@@ -1716,10 +1716,13 @@ extension WindowPreviews {
         let portal = conversations[0]
         let terminal = conversations[5]
         let all = data.workspaces.map { WorkspaceChoice(id: $0.id, name: $0.name, client: $0.client) }
-        let pick = ChatProjectPick(
+        var pick = ChatProjectPick(
             choices: Array(data.choices.prefix(3)), all: all, selected: data.choices[0].id,
             isPicked: false, isSearching: false, hasQuery: true, isLaunching: false
         )
+        // « Lancer »'s editors: the project's first, then the others chosen in Réglages.
+        pick.editors = ChatLaunchSamples.editors
+        pick.folder = ChatFolderPick(sources: [IsolationSamples.source], choice: ChatFolderChoice())
         let launched = LaunchedRequest(
             text: "Afficher la version de l’app dans le pied de page", workspaceId: 8,
             workspaceName: "Mirador", at: now - WindowSample.minute, knownSessions: []
@@ -1755,7 +1758,11 @@ extension WindowPreviews {
                 modelLabel: modelLabel,
                 tokens: selection.sessionId == nil ? nil : data.snapshot.sessions.first?.tokens,
                 opensIn: "Cursor",
-                launchEditor: "Cursor",
+                // As the chat does: the editor picked in « Lancer »'s list, else the project's.
+                launchEditor: {
+                    if case .newConversation(let pick) = composer { return pick.editor?.name ?? "Cursor" }
+                    return "Cursor"
+                }(),
                 now: now,
                 composer: composer,
                 draft: .constant(draft),
@@ -1792,9 +1799,19 @@ extension WindowPreviews {
         noWorkspace.isNoWorkspace = true
         noWorkspace.noWorkspaceFolder = "~/Mirador"
 
-        // « Sessions sans éditeur (essai) » on: where the session starts, Mirador chosen.
-        var inMirador = pick
-        inMirador.launchPlace = .mirador
+        // « Lancer »'s list: Kiro picked for this one rather than Mirador.
+        var inEditor = pick
+        inEditor.launchPlace = .editor
+        inEditor.editorId = "kiro"
+        // The project's button: the user's turn (found, none chosen), then a search under way.
+        var toChoose = pick
+        toChoose.selected = nil
+        var searching = toChoose
+        searching.isSearching = true
+        // Chosen by a click, in an isolated copy.
+        var inCopy = pick
+        inCopy.isPicked = true
+        inCopy.folder = ChatFolderPick(sources: [IsolationSamples.source], choice: ChatFolderChoice(isIsolated: true))
         // The portal's session, run by Mirador: « Mirador » on its row, its terminal's state
         // under the composer.
         var hostedList = conversations
@@ -1859,14 +1876,24 @@ extension WindowPreviews {
                                usageMissing: "Quotas non relevés : « Connecter Claude Code » (Réglages › Intégrations) installe la ligne d'état qui les lit.",
                                composer: .terminal), ""),
             ("launched", panel(selection: .launched, launched: launched, composer: .launched), ""),
-            ("launch-choice", panel(selection: .new, composer: .newConversation(inMirador), draft: "Ajoute le scope studio au portail"),
+            ("launch-editor", panel(selection: .new, composer: .newConversation(inEditor), draft: "Ajoute le scope studio au portail"),
              "Ajoute le scope studio au portail"),
+            ("project-choose", panel(selection: .new, composer: .newConversation(toChoose), draft: "Ajoute le scope studio au portail"),
+             "Ajoute le scope studio au portail"),
+            ("project-searching", panel(selection: .new, composer: .newConversation(searching), draft: "Ajoute le scope studio"),
+             "Ajoute le scope studio"),
+            ("project-copy", panel(selection: .new, composer: .newConversation(inCopy), draft: "Ajoute l’export PDF des tournées"),
+             "Ajoute l’export PDF des tournées"),
             ("hosted", panel(conversations: hostedList, selection: .session(portal.sessionId), messages: messages,
                              composer: .hosted(ChatHostedState(view: hostedView)), draft: "Lance aussi les tests e2e du studio."), ""),
             ("hosted-dialog", panel(conversations: trustList, selection: .session(portal.sessionId), messages: Array(messages.prefix(1)),
                                     composer: .hosted(ChatHostedState(view: trustView))), ""),
-            ("hosted-stopped", panel(conversations: stoppedList, selection: .session(portal.sessionId), messages: messages,
-                                     composer: .hosted(ChatHostedState(view: stoppedView))), ""),
+            ("hosted-stopped", {
+                var stopped = panel(conversations: stoppedList, selection: .session(portal.sessionId), messages: messages,
+                                    composer: .hosted(ChatHostedState(view: stoppedView)))
+                stopped.canContinueInMirador = true
+                return stopped
+            }(), ""),
             ("empty", panel(conversations: [], selection: .new, usage: nil,
                             composer: .newConversation(ChatProjectPick(
                                 choices: [], all: all, selected: nil, isPicked: false,
@@ -1877,7 +1904,87 @@ extension WindowPreviews {
                 ChatPreviewWindow(data: data, width: 1180, height: 820, draft: draft, panel: chat)
             }
         }
+
+        // The composer of a conversation in its own narrow window: the project's name stays.
+        var longName = pick
+        longName.choices[0].name = "Internationalisation de l’application"
+        for (name, narrowPick) in [("narrow-new", pick), ("narrow-choose", toChoose), ("narrow-long", longName), ("narrow-copy", inCopy)] {
+            try write("window-chat-\(name)-\(suffix).png", scheme: scheme, to: directory) {
+                VStack(alignment: .leading, spacing: 10) {
+                    ChatComposerCard(
+                        text: .constant("Ajoute le scope studio au portail"), placeholder: "", focusRequest: 0,
+                        tools: ChatComposerTools(info: ChatToolSamples.info(newSession: true)), actions: ChatComposerActions(),
+                        accessory: AnyView(ChatProjectChip(
+                            pick: narrowPick, onPick: { _ in }, onPickNoWorkspace: {})),
+                        onSubmit: {}, onEscape: {}
+                    ) {
+                        ChatLaunchButton(
+                            place: narrowPick.launchPlace, editorName: narrowPick.editor?.name ?? "Cursor", help: "",
+                            isEnabled: narrowPick.selected != nil, isSending: false, pick: narrowPick, action: {})
+                    }
+                    if let folder = narrowPick.folder, folder.isIsolated {
+                        ChatCopyLine(pick: folder, projectName: narrowPick.current?.name ?? "", onChoose: { _ in })
+                            .padding(.horizontal, 4)
+                    }
+                }
+                .padding(Theme.Space.s3)
+                .frame(width: ChatWindowSize.initial.width)
+                .background(Palette.paper)
+                .environment(\.chatIsNarrow, true)
+                .environment(\.chatStaticRendering, true)
+            }
+        }
+
+        // The list the project's button opens (a popover, drawn on its own): the projects found,
+        // the others, « Sans workspace ».
+        var menuPick = inCopy
+        menuPick.noWorkspaceFolder = "~/Mirador"
+        try write("window-chat-project-menu-\(suffix).png", scheme: scheme, to: directory) {
+            ChatProjectMenu(pick: menuPick, onPick: { _ in }, onPickNoWorkspace: {})
+                .background(Palette.panel)
+                .padding(Theme.Space.s4)
+                .background(Palette.paper)
+        }
+
+        // The list « Lancer »'s ⌄ opens (a popover, drawn on its own): Mirador by default; Kiro
+        // picked, in a copy; no project yet (the editor of Réglages first, no copy); a project
+        // without git.
+        var kiroInCopy = inCopy
+        kiroInCopy.launchPlace = .editor
+        kiroInCopy.editorId = "kiro"
+        var withoutGit = pick
+        withoutGit.folder = ChatFolderPick(sources: [], choice: ChatFolderChoice())
+        let launchMenus: [(ChatLaunchPlace, ChatProjectPick)] = [
+            (.mirador, pick), (.editor, kiroInCopy), (.mirador, toChoose), (.mirador, withoutGit),
+        ]
+        try write("window-chat-launch-menu-\(suffix).png", scheme: scheme, to: directory) {
+            HStack(alignment: .top, spacing: Theme.Space.s4) {
+                ForEach(Array(launchMenus.enumerated()), id: \.offset) { _, menu in
+                    ChatLaunchMenu(
+                        place: menu.0, pick: menu.1, onChooseMirador: {}, onChooseEditor: { _ in }, onChooseFolder: { _ in })
+                        .background(Palette.panel)
+                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                }
+            }
+            .padding(Theme.Space.s4)
+            .background(Palette.paper)
+        }
     }
+}
+
+/// « Lancer »'s editors in the previews: their icons come from the apps installed on this Mac.
+enum ChatLaunchSamples {
+    static let editors: [EditorView] = [
+        EditorView(
+            id: "cursor", name: "Cursor", family: .vsCode, installed: true, claudeExtension: true, canLaunch: true,
+            bundleIdentifier: "com.todesktop.230313mzl4w4u92"),
+        EditorView(
+            id: "kiro", name: "Kiro", family: .vsCode, installed: true, claudeExtension: true, canLaunch: true,
+            bundleIdentifier: "dev.kiro.desktop"),
+        EditorView(
+            id: "antigravity", name: "Antigravity", family: .vsCode, installed: true, claudeExtension: true,
+            canLaunch: true, bundleIdentifier: "com.google.antigravity"),
+    ]
 }
 
 // MARK: - Réglages
@@ -1890,8 +1997,8 @@ extension WindowPreviews {
         data: WindowSample, scheme: ColorScheme, suffix: String, to directory: URL
     ) throws {
         let heights: [SettingsTab: CGFloat] = [
-            .general: 1400, .notch: 1240, .workspaces: 1320, .cursor: 1120,
-            .integrations: 1240, .apiKeys: 1100, .picker: 760, .dictation: 820, .storage: 760, .rules: 640,
+            .general: 1400, .notch: 1240, .workspaces: 1320, .cursor: 1120, .aiTools: 1680,
+            .integrations: 760, .apiKeys: 1100, .picker: 760, .dictation: 820, .storage: 760, .rules: 640,
         ]
         for tab in SettingsTab.allCases {
             var state = SettingsSamples.state
@@ -1932,7 +2039,7 @@ extension WindowPreviews {
                 storage: SettingsSamples.storage.items,
                 workspaces: data.workspaces, rules: SampleSettingsModel.plain.rules,
                 oneOffFolders: SettingsSamples.oneOff.folders)
-            for query in ["claude.md", "status", "jauge", "désinstaller", "fait", "raccourci", "clé", "dock", "son", "haiku", "jev", "linear", "apple", "règle", "ecran", "imprimante", "bornes", "atelier", "pnpm", "ponctuel", "sans workspace", "sauvegarde", "dictée", "micro", "wispr", "superwhisper", "espace", "disque", "cache", "vider", "historique", "cleanupperioddays"] {
+            for query in ["claude.md", "status", "jauge", "codex", "gemini", "openai", "désinstaller", "fait", "raccourci", "clé", "dock", "son", "haiku", "jev", "linear", "apple", "règle", "ecran", "imprimante", "bornes", "atelier", "pnpm", "ponctuel", "sans workspace", "sauvegarde", "dictée", "micro", "wispr", "superwhisper", "espace", "disque", "cache", "vider", "historique", "cleanupperioddays"] {
                 let titles = SettingsIndex.search(query, in: entries).map { "\($0.tab.title) › \($0.title)" }
                 print("Search « \(query) » → \(titles.isEmpty ? "nothing" : titles.joined(separator: ", "))")
             }
@@ -1950,7 +2057,7 @@ extension WindowPreviews {
 
         // « Suivi des tâches dans STATUS.md » : its text unfolded; a rule of the user's own.
         var rule = SettingsSamples.state
-        rule.tab = .integrations
+        rule.tab = .aiTools
         rule.showsRuleText = true
         rule.highlight = .statusRule
         try writeSettings("window-settings-status-rule-\(suffix).png", state: rule, height: 1500, data: data, scheme: scheme, to: directory)
@@ -2182,9 +2289,59 @@ enum SettingsSamples {
         return report
     }
 
+    /// « Outils d’IA » as `ffi/src/ai_tools.rs` sends it: Claude Code and Codex installed (their
+    /// apps found by the core where this Mac has them), then the tools to come.
+    static let aiTools: [AiToolView] = [
+        AiToolView(
+            id: "claude-code", name: "Claude Code", installed: true, upcoming: false, state: "Installé",
+            role: "Ses demandes et ses questions arrivent dans l’encoche ; ses sessions se rangent par workspace et se suivent dans le chat.",
+            folder: "~/.claude", appPath: "/Applications/Claude.app",
+            bundleIdentifier: "com.anthropic.claudefordesktop"),
+        AiToolView(
+            id: "codex", name: "Codex", installed: false, upcoming: false, state: "Non installé",
+            role: "Ses sessions s’affichent à côté de celles de Claude Code, en lecture seule : rien ne lui est envoyé.",
+            folder: "~/.codex", appPath: nil, bundleIdentifier: "com.openai.codex"),
+        AiToolView(
+            id: "opencode", name: "OpenCode", installed: false, upcoming: true, state: "À venir",
+            role: nil, folder: nil, appPath: nil, bundleIdentifier: nil),
+        AiToolView(
+            id: "gemini-cli", name: "Gemini CLI", installed: false, upcoming: true, state: "À venir",
+            role: nil, folder: nil, appPath: nil, bundleIdentifier: nil),
+        AiToolView(
+            id: "cursor-agent", name: "Cursor Agent", installed: false, upcoming: true, state: "À venir",
+            role: nil, folder: nil, appPath: nil, bundleIdentifier: nil),
+        AiToolView(
+            id: "mistral-vibe", name: "Mistral Vibe", installed: false, upcoming: true, state: "À venir",
+            role: nil, folder: nil, appPath: nil, bundleIdentifier: nil),
+        AiToolView(
+            id: "kimi-code", name: "Kimi Code", installed: false, upcoming: true, state: "À venir",
+            role: nil, folder: nil, appPath: nil, bundleIdentifier: nil),
+        AiToolView(
+            id: "grok-cli", name: "Grok CLI", installed: false, upcoming: true, state: "À venir",
+            role: nil, folder: nil, appPath: nil, bundleIdentifier: nil),
+        AiToolView(
+            id: "hermes", name: "Hermes", installed: false, upcoming: true, state: "À venir",
+            role: nil, folder: nil, appPath: nil, bundleIdentifier: nil),
+        AiToolView(
+            id: "muse-code", name: "Muse Code", installed: false, upcoming: true, state: "À venir",
+            role: nil, folder: nil, appPath: nil, bundleIdentifier: nil),
+        AiToolView(
+            id: "devin", name: "Devin", installed: false, upcoming: true, state: "À venir",
+            role: nil, folder: nil, appPath: nil, bundleIdentifier: nil),
+        AiToolView(
+            id: "fx", name: "fx", installed: false, upcoming: true, state: "À venir",
+            role: nil, folder: nil, appPath: nil, bundleIdentifier: nil),
+        AiToolView(
+            id: "antigravity", name: "Antigravity", installed: false, upcoming: true, state: "À venir",
+            role: nil, folder: nil, appPath: nil, bundleIdentifier: nil),
+        AiToolView(
+            id: "copilot-cli", name: "GitHub Copilot CLI", installed: false, upcoming: true, state: "À venir",
+            role: nil, folder: nil, appPath: nil, bundleIdentifier: nil),
+    ]
+
     static var state: SettingsPreviewState {
         SettingsPreviewState(
             keys: keys, steps: steps, replySuggestion: replySuggestion, dictation: DictationSamples.setting,
-            editors: WindowPreviews.sampleEditors, oneOff: oneOff, storage: storage)
+            editors: WindowPreviews.sampleEditors, aiTools: aiTools, oneOff: oneOff, storage: storage)
     }
 }

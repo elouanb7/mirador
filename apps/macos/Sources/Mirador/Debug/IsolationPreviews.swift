@@ -66,7 +66,7 @@ extension WindowPreviews {
                 all: data.workspaces.map { WorkspaceChoice(id: $0.id, name: $0.name, client: $0.client) },
                 selected: data.choices[0].id, isPicked: false, isSearching: false, hasQuery: true, isLaunching: false)
             pick.folder = folder
-            pick.launchPlace = isHosted ? .mirador : nil
+            pick.launchPlace = isHosted ? .mirador : .editor
             let draft = "Ajoute l’export PDF des tournées"
             let panel = ChatPanel(
                 conversations: ChatSamples.conversations(now: now), hasLoadedConversations: true,

@@ -627,13 +627,10 @@ struct CursorTab: View {
                 SettingsPanel {
                     SettingsRow {
                         SettingText(SettingsIndex.hostedSessions)
-                        SettingsSwitch(label: SettingsIndex.hostedSessions.title, isOn: settings.hostedSessions) { isOn in
-                            change(settings, onChange) { $0.hostedSessions = isOn }
-                        }
                     }
                     .settingsAnchor(.hostedSessions)
                 }
-                HelpText(tr("Le chat propose « Lancer dans Mirador » à côté de l’éditeur : Claude Code, celui installé sur ce Mac, démarre dans le projet, dans un terminal que Mirador garde pour lui ; la conversation se suit et se poursuit dans le chat. Mirador n’écrit dans ce terminal que les messages envoyés depuis le chat, et les touches des boutons cliqués. Ces sessions s’arrêtent quand Mirador quitte ; « Reprendre dans Cursor » arrête la session puis rouvre sa conversation dans l’éditeur."))
+                HelpText(tr("« Lancer » démarre Claude Code, celui installé sur ce Mac, dans le projet, dans un terminal que Mirador garde pour lui ; la conversation se suit et se poursuit dans le chat. Le menu ⌄ du bouton ouvre l’éditeur à la place, la demande pré-remplie. Mirador n’écrit dans ce terminal que les messages envoyés depuis le chat, et les touches des boutons cliqués. Ces sessions s’arrêtent quand Mirador quitte, après une question si Claude y travaille ; leur conversation se reprend ensuite dans Mirador, ou dans l’éditeur avec « Reprendre dans Cursor »."))
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
@@ -942,159 +939,19 @@ private struct SettingsDetectButton: View {
 
 // MARK: - Intégrations
 
-/// Claude Code's hooks (written only after a confirmation), and Linear's connection (its key
-/// lives in Clés API).
+/// Linear's connection (its key lives in Clés API). Claude Code and Codex are in « Outils d’IA »
+/// (SettingsAiToolsTab.swift).
 struct IntegrationsTab: View {
-    let status: IntegrationStatus?
-    /// Where the plan's usage comes from, in the core's words.
-    var usageLabel: String?
-    @Binding var removeOtherApps: Bool
-    @Binding var replaceNotifications: Bool
-    let onConnect: (SettingsConfirmation) -> Void
-    let onDisconnect: (SettingsConfirmation) -> Void
     let linear: LinearKeyStatus?
     let onOpenLinearKey: () -> Void
-    /// For « Quotas demandés à Claude Code ».
-    var settings: SettingsView?
-    var onChange: (SettingsView) -> Void = { _ in }
-    /// « Suivi des tâches dans STATUS.md » (StatusRuleViews.swift).
-    var statusRule: StatusRuleView?
-    var statusRuleError: String?
-    var showsRuleText = false
-    var onStatusRule: (SettingsConfirmation) -> Void = { _ in }
 
     var body: some View {
-        ControlSection(title: "Claude Code") {
-            VStack(alignment: .leading, spacing: Theme.Space.s3) {
-                SettingsPanel {
-                    if let status {
-                        claudeCodeRow(status)
-                            .settingsAnchor(.claudeCode)
-                        if canConnect(status), !status.otherApps.isEmpty {
-                            CheckboxRow(
-                                title: tr("Retirer les hooks de : \(status.otherApps.joined(separator: ", "))"),
-                                subtitle: tr("Ces apps reçoivent aussi les demandes de Claude Code"),
-                                isOn: $removeOtherApps
-                            )
-                        }
-                        if canConnect(status), !status.foreignNotifications.isEmpty {
-                            CheckboxRow(
-                                title: tr("Remplacer le hook de notification actuel"),
-                                subtitle: tr("Mirador prévient déjà quand Claude attend une réponse"),
-                                commands: status.foreignNotifications,
-                                isOn: $replaceNotifications
-                            )
-                        }
-                        if let settings {
-                            SettingsRow {
-                                SettingText(SettingsIndex.usageFromClaudeCode)
-                                SettingsSwitch(
-                                    label: SettingsIndex.usageFromClaudeCode.title,
-                                    isOn: settings.usageFromClaudeCode,
-                                    onChange: { isOn in change(settings, onChange) { $0.usageFromClaudeCode = isOn } })
-                            }
-                            .settingsAnchor(.usageFromClaudeCode)
-                        }
-                    } else {
-                        SettingsRow {
-                            SettingText(title: "Claude Code", subtitle: tr("Mirador ne peut pas lire les réglages de Claude Code pour l’instant"))
-                        }
-                        .settingsAnchor(.claudeCode)
-                    }
-                }
-                HelpText(tr("Mirador ne modifie les réglages de Claude Code qu’après un clic, et toujours après une copie settings.json.bak. Pour les quotas, Mirador lance Claude Code sans message, sans hook ni serveur MCP, et lit sa réponse à « get_usage » : toutes les 2 min pendant le travail, toutes les 20 min sinon. Aucun identifiant du compte n’est lu."))
-            }
-        }
-        StatusRuleSection(rule: statusRule, error: statusRuleError, showsText: showsRuleText, onAction: onStatusRule)
         ControlSection(title: "Linear") {
             SettingsPanel {
                 LinearConnectionRow(status: linear, onOpenKey: onOpenLinearKey)
                     .settingsAnchor(.linearConnection)
             }
         }
-    }
-
-    private func claudeCodeRow(_ status: IntegrationStatus) -> some View {
-        SettingsRow(alignment: .top) {
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Claude Code")
-                    .font(.system(size: 13))
-                    .foregroundStyle(Palette.ink)
-                if status.readable {
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        StateGlyph(state: connectionState(status), size: 11)
-                            .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 4 }
-                        Text(status.label)
-                            .font(.system(size: 12))
-                            .foregroundStyle(Palette.ink2)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    if let usageLabel, !usageLabel.isEmpty {
-                        Text(usageLabel)
-                            .font(.system(size: 12))
-                            .foregroundStyle(Palette.ink3)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                } else {
-                    InlineError(text: status.label)
-                }
-                Text(status.settingsPath)
-                    .font(.system(size: 11, design: .monospaced))
-                    .foregroundStyle(Palette.ink3)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(SunkenFill().clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous)))
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            HStack(spacing: Theme.Space.s2) {
-                if status.installed {
-                    Button(tr("Déconnecter")) { onDisconnect(.disconnect(settingsPath: status.settingsPath)) }
-                        .buttonStyle(.window(.secondary, size: .sm))
-                        .disabled(!status.readable)
-                }
-                if canConnect(status) {
-                    Button(status.installed ? tr("Mettre à jour") : tr("Connecter Claude Code")) {
-                        onConnect(.connect(options(status)))
-                    }
-                    .buttonStyle(.window(.ink, size: .sm))
-                    .disabled(!connectChangesSomething(status))
-                }
-            }
-            .fixedSize()
-        }
-    }
-
-    /// Connected and up to date: done; to connect or to update: waits (the user's move).
-    private func connectionState(_ status: IntegrationStatus) -> SessionState {
-        if status.installed && status.upToDate { return .review }
-        return status.installed ? .error : .idle
-    }
-
-    /// Not plugged, plugged with old hooks, or other hooks the user may want gone.
-    private func canConnect(_ status: IntegrationStatus) -> Bool {
-        status.readable
-            && (!status.installed || !status.upToDate
-                || !status.otherApps.isEmpty || !status.foreignNotifications.isEmpty)
-    }
-
-    /// Up to date already: only the checked removals would change the file.
-    private func connectChangesSomething(_ status: IntegrationStatus) -> Bool {
-        if !status.installed || !status.upToDate { return true }
-        return (removeOtherApps && !status.otherApps.isEmpty)
-            || (replaceNotifications && !status.foreignNotifications.isEmpty)
-    }
-
-    private func options(_ status: IntegrationStatus) -> SettingsConfirmation.ConnectOptions {
-        let removeOthers = removeOtherApps && !status.otherApps.isEmpty
-        return SettingsConfirmation.ConnectOptions(
-            isUpdate: status.installed,
-            settingsPath: status.settingsPath,
-            removing: removeOthers ? status.otherApps : [],
-            replaceNotifications: replaceNotifications && !status.foreignNotifications.isEmpty,
-            removeOtherApps: removeOthers
-        )
     }
 }
 

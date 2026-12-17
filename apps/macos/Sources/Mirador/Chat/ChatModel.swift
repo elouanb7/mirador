@@ -84,11 +84,9 @@ protocol ChatModel: DictationServices {
     /// (a few seconds the first time for each Claude message, then from the core's memory).
     func replySuggestion(_ sessionId: String) async -> String?
 
-    // « Sessions sans éditeur (essai) »: Claude Code in a terminal Mirador owns (core `hosted`).
+    // « Sessions sans éditeur »: Claude Code in a terminal Mirador owns (core `hosted`).
     // Every call below follows a click or ↩ of the user's.
 
-    /// Réglages › Éditeurs › « Sessions sans éditeur (essai) » is on.
-    var hostedSessionsEnabled: Bool { get }
     /// Where a session Mirador started in this run stands (running, its terminal's dialog, how
     /// it ended); nil for the others. Off the main thread.
     func hostedSession(_ sessionId: String) async -> HostedSessionView?
@@ -132,7 +130,6 @@ extension ChatModel {
     func bookmarkPlace(_ sessionId: String, uuid: String) async -> ConversationHit? { nil }
 
     // The previews' models run no session.
-    var hostedSessionsEnabled: Bool { false }
     func hostedSession(_ sessionId: String) async -> HostedSessionView? { nil }
     func launchHosted(
         _ target: ChatTarget, text: String, suggested: Int64?, choice: ChatSessionChoice
@@ -326,10 +323,6 @@ extension AppModel: ChatModel {
 
     // MARK: Sessions sans éditeur
 
-    var hostedSessionsEnabled: Bool {
-        settings?.hostedSessions ?? false
-    }
-
     func hostedSession(_ sessionId: String) async -> HostedSessionView? {
         guard let core else { return nil }
         return await Task.detached { core.hostedSession(sessionId: sessionId) }.value
@@ -418,9 +411,9 @@ enum ChatSelection: Hashable {
     }
 }
 
-/// Where a new conversation starts, while « Sessions sans éditeur (essai) » is on.
+/// Where « Lancer » starts a new conversation: Mirador by default, the editor from its menu.
 enum ChatLaunchPlace: String, Equatable {
-    /// The workspace's editor (Cursor), the request pre-filled: as without the trial.
+    /// The workspace's editor (Cursor), the request pre-filled; the user sends it there.
     case editor
     /// A terminal Mirador owns: the chat is the session's window; it stops when Mirador quits.
     case mirador

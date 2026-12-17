@@ -57,10 +57,15 @@ protocol WindowModel: AnyObject {
     func oneOffSettings() -> OneOffSettingsView?
 
     func suggestProject(for text: String) async -> ProjectSuggestion?
-    func launch(_ text: String, in workspaceId: Int64, suggested: Int64?) async
+    /// `editor`: the one picked in « Lancer »'s menu; nil, the project's editor.
+    func launch(_ text: String, in workspaceId: Int64, suggested: Int64?, editor: EditorView?) async
     /// « Sans workspace » : the request in the scratch folder (made if needed), in the editor
-    /// chosen in Réglages.
-    func launchWithoutWorkspace(_ text: String) async
+    /// chosen in Réglages (or `editor`, picked in « Lancer »'s menu).
+    func launchWithoutWorkspace(_ text: String, editor: EditorView?) async
+    /// « Lancer »'s editors for a new conversation: the project's first (the one of Réglages
+    /// without a project), then the other editors chosen in Réglages › Éditeurs that can receive
+    /// the request.
+    func launchEditors(for workspaceId: Int64?) -> [EditorView]
     func openSession(_ sessionId: String) async
 }
 
@@ -97,7 +102,8 @@ extension WindowModel {
     func setSessionOneOff(_ sessionId: String, _ oneOff: Bool) {}
     func keepFolderOneOff(forSession sessionId: String) -> String? { nil }
     func oneOffSettings() -> OneOffSettingsView? { nil }
-    func launchWithoutWorkspace(_ text: String) async {}
+    func launchWithoutWorkspace(_ text: String, editor: EditorView?) async {}
+    func launchEditors(for workspaceId: Int64?) -> [EditorView] { [] }
 }
 
 // MARK: - Registry calls of the window
@@ -189,8 +195,12 @@ extension AppModel {
 
     /// The scratch folder is made, then the editor opens (`open -a`, which waits: off the main
     /// thread).
-    func launchWithoutWorkspace(_ text: String) async {
-        await background { try $0.launchWithoutWorkspace(text: text) }
+    func launchWithoutWorkspace(_ text: String, editor: EditorView?) async {
+        await background { try $0.launchWithoutWorkspace(text: text, editorId: editor?.id) }
+    }
+
+    func launchEditors(for workspaceId: Int64?) -> [EditorView] {
+        core?.launchEditors(workspaceId: workspaceId) ?? []
     }
 }
 

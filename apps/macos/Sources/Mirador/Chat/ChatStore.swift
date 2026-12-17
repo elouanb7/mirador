@@ -167,13 +167,12 @@ final class ChatStore {
     // MARK: The user's choices, kept across launches
     // (Display preferences: UserDefaults, not the core's settings.)
 
-    /// Where « Lancer » starts a new conversation while « Sessions sans éditeur » is on.
-    var launchPlace: ChatLaunchPlace =
-        ChatLaunchPlace(rawValue: UserDefaults.standard.string(forKey: ChatStore.launchPlaceKey) ?? "") ?? .editor
-    {
-        didSet { UserDefaults.standard.set(launchPlace.rawValue, forKey: Self.launchPlaceKey) }
-    }
-    static let launchPlaceKey = "chat.launchPlace"
+    /// Where « Lancer » starts the new conversation being written: Mirador, unless its menu
+    /// picked the editor for this one. Back to Mirador once it is launched (not kept).
+    var launchPlace: ChatLaunchPlace = .mirador
+    /// The editor picked in that menu (`EditorView.id`); nil: the project's, or the one of
+    /// Réglages. Back to nil once launched.
+    var launchEditorId: String?
 
     /// « Images et liens » at the right of the thread, over the main window.
     var isLinksPanelOpen: Bool = UserDefaults.standard.object(forKey: ChatStore.linksPanelKey) as? Bool ?? true {
