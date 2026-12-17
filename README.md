@@ -40,7 +40,7 @@ Mirador watches every Claude Code session on your machine. When one needs you, t
   <img src="docs/images/overview-light.webp" alt="The Overview page: two requests waiting, then the list of sessions with their state, tokens and API cost">
 </picture>
 
-**Start work in the right project.** Press <kbd>⌘K</kbd> (or <kbd>⌃⌥Space</kbd> from any app), describe the task, and Mirador suggests the workspace. Press Enter and Claude Code starts there, inside Mirador, with your request as its first message. The Launch button's menu lets you pick an editor instead: any of the editors checked in Settings that can take the request, shown with its icon. It opens in the project with the prompt filled in. Attach files and images before you pick the project, if you like. On Windows and Linux, the project's editor is still the default.
+**Start work in the right project.** Press <kbd>⌘K</kbd> (or <kbd>⌃⌥Space</kbd> from any app), describe the task, and Mirador suggests the workspace. Press Enter and Claude Code starts there, inside Mirador, with your request as its first message. It keeps running when you quit Mirador or it updates, and comes back when Mirador opens; <kbd>⌥⌘Q</kbd> quits and stops these sessions. The Launch button's menu lets you pick an editor instead: any of the editors checked in Settings that can take the request, shown with its icon. It opens in the project with the prompt filled in. Attach files and images before you pick the project, if you like. On Windows and Linux, the project's editor is still the default.
 
 **Review what an agent did.** A finished task opens as one page: what you asked, what the agent says it did, the tests and builds it ran, then every file it changed. A check reads "Passed" only when its output or exit code proves it, never because the agent said so. Comment on a line, and Mirador gathers your comments into one message for the conversation, which you send yourself.
 
@@ -100,7 +100,7 @@ Mirador watches every Claude Code session on your machine. When one needs you, t
 - Your Linear issues inside Mirador, as a board or a list, in the colors they have in Linear: search them, choose which columns show, open one to read it in full, drag a card to change its state in Linear, start an issue with Claude in the right workspace with one click. Link a workspace to a Linear workspace, team or project; filter by team, project, label or assignee (macOS).
 - Live thumbnails of your editor windows (macOS, off by default).
 - Follow-up messages sent to an open session from Mirador, with the model, the effort and Ultracode you pick for that conversation only (macOS, off by default).
-- Sessions without an editor window on Windows and Linux too (trial, off by default).
+- Sessions without an editor window on Windows and Linux too (trial, off by default). On Linux they keep running when Mirador quits; the tray menu has **Quit and stop sessions**.
 - Your "Always allow" rules in one place: filter them, remove them, or paste several at once.
 - English and French.
 
@@ -239,6 +239,8 @@ Claude Code ──▶ mirador-hook ──▶ local socket ──▶ Mirador ─�
 ```
 
 For a permission, the hook waits for your answer and hands it back to Claude Code. If Mirador is closed or something goes wrong, the hook exits without deciding, and Claude Code behaves as if Mirador were not there. After about ten minutes without an answer, it also hands the request back to the editor.
+
+A session started inside Mirador runs in a terminal held by `mirador-hook keeper`, a small process of its own. That is why it outlives Mirador quitting or updating (macOS and Linux): when Mirador opens again, it reconnects and finds the screen as it was. The keeper only carries what Claude Code writes and what you send; it answers nothing by itself.
 
 ## Privacy and safety
 
