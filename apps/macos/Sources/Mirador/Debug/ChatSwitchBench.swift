@@ -31,6 +31,11 @@ enum ChatSwitchBench {
             SidebarCheck.run(to: directory)
             return
         }
+        // MIRADOR_CHECK_QUESTION=1: a long question with previews on the overview's card, alone.
+        if ProcessInfo.processInfo.environment["MIRADOR_CHECK_QUESTION"] == "1" {
+            QuestionCheck.run(to: directory)
+            return
+        }
         // MIRADOR_CHECK_LINEAR=1: the Linear page, its cards carried and clicked, alone.
         if ProcessInfo.processInfo.environment["MIRADOR_CHECK_LINEAR"] == "1" {
             LinearCheck.run(to: directory)
