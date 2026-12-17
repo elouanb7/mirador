@@ -251,7 +251,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let places = places(dir.path());
         std::fs::create_dir_all(dir.path().join("bin")).unwrap();
-        std::fs::write(dir.path().join("bin").join("claude"), "").unwrap();
+        // As on the machine: `claude.exe` on Windows.
+        let command = format!("claude{}", std::env::consts::EXE_SUFFIX);
+        std::fs::write(dir.path().join("bin").join(command), "").unwrap();
         let tools = all(&places);
         assert!(tool(&tools, CLAUDE_CODE).installed, "the command line");
         assert_eq!(tool(&tools, CLAUDE_CODE).state, "Installé");

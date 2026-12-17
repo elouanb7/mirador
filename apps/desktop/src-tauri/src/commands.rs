@@ -228,7 +228,10 @@ pub async fn launch_without_workspace(
     text: String,
 ) -> CommandResult<()> {
     // The editor of Réglages: this screen has no editor menu yet.
-    off_main(&mirador, move |core| core.launch_without_workspace(text, None)).await
+    off_main(&mirador, move |core| {
+        core.launch_without_workspace(text, None)
+    })
+    .await
 }
 
 /// « Épingler » / « Désépingler » : first in the sidebar (pinning also validates).
