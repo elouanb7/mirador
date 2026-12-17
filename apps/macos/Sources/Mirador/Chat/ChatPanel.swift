@@ -62,8 +62,6 @@ struct ChatActions {
     var chooseLaunchPlace: (ChatLaunchPlace) -> Void = { _ in }
     /// The list of « Lancer »: this editor, for this conversation.
     var chooseLaunchEditor: (EditorView) -> Void = { _ in }
-    /// « Mettre en file »: the new conversation's request waits on its project's page.
-    var queue: () -> Void = {}
     /// « Dans le projet » or « Dans une copie isolée » (« Lancer »'s list, the line under the field).
     var chooseFolder: (ChatFolderChoice) -> Void = { _ in }
     /// A session Mirador runs: « Interrompre », « Arrêter », « Reprendre dans Cursor », the
@@ -786,10 +784,6 @@ struct ChatPanel: View {
                     onSubmit: actions.submit,
                     onEscape: escape
                 ) {
-                    // A queued task starts in the project: not offered while a copy is picked.
-                    if pick.folder?.isIsolated != true {
-                        ChatQueueButton(isEnabled: canLaunch(pick) && !pick.isNoWorkspace, action: actions.queue)
-                    }
                     ChatLaunchButton(
                         place: pick.launchPlace,
                         editorName: launchEditor,

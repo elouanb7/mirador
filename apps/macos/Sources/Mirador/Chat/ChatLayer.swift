@@ -890,7 +890,6 @@ struct ChatHost<Model: WindowModel>: View {
                 store.composeErrors[chat.newDraftKey] = nil
                 chat.focusComposer()
             },
-            queue: queueRequest,
             chooseFolder: { choice in
                 store.folderChoices[chat.newDraftKey] = choice
                 store.composeErrors[chat.newDraftKey] = nil
@@ -1335,37 +1334,6 @@ struct ChatHost<Model: WindowModel>: View {
                 if let workspace { state.pickedWorkspace = workspace } else { state.picksNoWorkspace = true }
                 store.attachments[key] = attachments
             }
-        }
-    }
-
-    /// « Mettre en file »: the request (its files as `@path`) joins its project's queue, and
-    /// nothing starts; the composer is ready for another one in the same project.
-    private func queueRequest() {
-        let text = state.trimmedCommand
-        let key = chat.newDraftKey
-        let (mentions, files) = parts(of: key)
-        guard let queue = model as? any TaskQueueModel, let workspace = state.selectedWorkspace,
-              !text.isEmpty || !mentions.isEmpty || !files.isEmpty, !state.isLaunching, !chat.dictation.holdsField
-        else { return }
-        store.composeErrors[key] = nil
-        Task {
-            var request = text
-            if let chatModel, !mentions.isEmpty || !files.isEmpty {
-                switch await chatModel.composeMessage(
-                    .workspace(workspaceId: workspace), text: text, mentions: mentions, attachments: files)
-                {
-                case .success(let composed): request = composed
-                case .failure(let error):
-                    store.composeErrors[key] = error.message
-                    return
-                }
-            }
-            guard queue.queueTask(request, in: workspace) else { return }
-            let name = model.workspaces.first { $0.id == workspace }?.name ?? ""
-            state.forgetRequest()
-            state.pickedWorkspace = workspace
-            show(WindowToast(message: tr("Tâche mise en file dans \(name). Elle se lance depuis la page du projet.")))
-            chat.focusComposer()
         }
     }
 

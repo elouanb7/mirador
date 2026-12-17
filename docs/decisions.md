@@ -827,3 +827,8 @@ Mirador est une surcouche à Claude Code : son chat doit offrir les mêmes geste
 - **Le menu de « Lancer » est une liste dessinée par Mirador** (comme celle du projet), plus un menu natif : il montre les icônes et se dessine dans les aperçus (`window-chat-launch-menu-*`).
 - **Pièce jointe avant le choix du projet** (Elouan : « pourquoi grisée ? ») : le trombone, le glisser-déposer et le collage marchent dans une nouvelle conversation, quel que soit le projet. Les fichiers attendent avec le brouillon et partent avec la demande une fois le projet choisi et la tâche lancée. `@` sans projet propose d'abord les projets, comme avant. Seule une demande déjà lancée (rien à taper) n'en prend pas.
 - **Windows et Linux** : leur écran n'a pas encore ce menu ; ils passent `None` et gardent l'éditeur du projet.
+
+## « Mettre en file » quitte le champ ; Modèle et Effort près de leur bouton (17 décembre, pour la 0.3.1)
+
+- **« Mettre en file » n'est plus dans le champ de la nouvelle tâche** (demande d'Elouan). Le bouton prêtait à confusion avec ce que Claude Code fait déjà : un message écrit pendant qu'il travaille part à la fin de sa réponse, dans la même conversation. La file reste sur la page du projet, pour préparer d'avance des tâches qui partiront chacune dans une nouvelle conversation, proposées à la fin de la session en cours et lancées sur un clic.
+- **Les listes Modèle et Effort s'ouvrent au-dessus de leur bouton**, et non plus contre le bord droit du champ, loin du bouton. Leur bord droit est sur celui du bouton : les boutons sont calés à droite, donc ce bord ne bouge pas quand un choix change le libellé (« Effort » → « Effort élevé »), et la liste ouverte reste en place.

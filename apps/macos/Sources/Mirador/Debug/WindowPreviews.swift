@@ -1918,9 +1918,6 @@ extension WindowPreviews {
                             pick: narrowPick, onPick: { _ in }, onPickNoWorkspace: {})),
                         onSubmit: {}, onEscape: {}
                     ) {
-                        if narrowPick.folder?.isIsolated != true {
-                            ChatQueueButton(isEnabled: true, action: {})
-                        }
                         ChatLaunchButton(
                             place: narrowPick.launchPlace, editorName: narrowPick.editor?.name ?? "Cursor", help: "",
                             isEnabled: narrowPick.selected != nil, isSending: false, pick: narrowPick, action: {})

@@ -76,9 +76,10 @@ struct ChatComposerCard<Send: View>: View {
                 .zIndex(1)
             card
         }
-        // « Modèle » and « Effort »: their list right above the button clicked, its left edge on
-        // the button's (kept inside the composer), rather than above the card's right end, far
-        // from a button that the send buttons pushed to the left (17 December).
+        // « Modèle » and « Effort »: their list right above the button clicked, rather than above
+        // the card's right end, far from a button that the send buttons pushed to the left (17
+        // December). Its right edge on the button's: the buttons sit at the right, so that edge
+        // stays put while a choice changes the button's label, and the list with it.
         .overlayPreferenceValue(ToolbarMenuAnchors.self) { anchors in
             GeometryReader { proxy in
                 if let popup = tools.popup, popup.kind.opensFromItsButton,
@@ -91,7 +92,7 @@ struct ChatComposerCard<Send: View>: View {
                             ChatPopupList(popup: popup, tools: tools, actions: actions)
                                 .onOutsideClick(keepsTyping: false, perform: actions.closePopup)
                                 .alignmentGuide(.leading) { list in
-                                    -max(0, min(button.minX, width - list.width))
+                                    -max(0, min(button.maxX - list.width, width - list.width))
                                 }
                                 .padding(.bottom, 6)
                                 .transition(.asymmetric(insertion: .opacity, removal: .identity))
@@ -258,11 +259,7 @@ struct ChatComposerCard<Send: View>: View {
                 modelAndSend(effort: .title)
                 modelAndSend(effort: .level)
                 modelAndSend(effort: .bars)
-                // « Mettre en file » gives way before « Lancer dans Mirador » does.
-                modelAndSend(effort: .bars, queuesWithIcon: true)
                 modelAndSend(effort: .bars, sendsWithIcon: true)
-                // « Mettre en file » goes before the model and the effort do.
-                modelAndSend(effort: .bars, sendsWithIcon: true, offersQueue: false)
                 modelAndSend(effort: nil, sendsWithIcon: true)
             }
             .layoutPriority(1)
@@ -271,8 +268,7 @@ struct ChatComposerCard<Send: View>: View {
 
     /// The right end of the toolbar; `effort` nil: the send button alone.
     private func modelAndSend(
-        effort: ToolbarMenuButton.Style?, sendsWithIcon: Bool = false, queuesWithIcon: Bool = false,
-        offersQueue: Bool = true
+        effort: ToolbarMenuButton.Style?, sendsWithIcon: Bool = false
     ) -> some View {
         HStack(spacing: 4) {
             if let info = tools.info, let effort {
@@ -300,8 +296,6 @@ struct ChatComposerCard<Send: View>: View {
             }
             send
                 .environment(\.sendsWithIcon, sendsWithIcon)
-                .environment(\.queuesWithIcon, queuesWithIcon || sendsWithIcon)
-                .environment(\.offersQueue, offersQueue)
                 .padding(.leading, 4)
         }
     }
@@ -406,10 +400,6 @@ private enum DroppedItem: Sendable {
 extension EnvironmentValues {
     /// The send button without its title, where the composer is too narrow for it.
     @Entry var sendsWithIcon = false
-    /// False: no room for « Mettre en file » (TaskQueue.swift).
-    @Entry var offersQueue = true
-    /// « Mettre en file » as an icon, the launch keeping its title.
-    @Entry var queuesWithIcon = false
 }
 
 /// The send button (`mi-go`): 30 pt on `ink`, an arrow; or « Lancer dans Cursor » for a new

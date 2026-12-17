@@ -6,7 +6,7 @@ extension WindowPreviews {
     /// workspace's page with its queue, one task under the pointer, one being edited, then
     /// without a task; « Vue d’ensemble » with the plan's alert, a session's and the next task
     /// of the one that just finished, wide and narrow; a conversation with two alerts; the
-    /// new-task panel with « Mettre en file », wide and narrow.
+    /// new-task panel, wide and narrow (tasks join a queue from the project's page only).
     @MainActor
     static func renderTaskQueuePreviews(data: WindowSample, scheme: ColorScheme, suffix: String, to directory: URL) throws {
         let now = WindowSample.now
