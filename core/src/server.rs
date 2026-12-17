@@ -1272,11 +1272,32 @@ impl ServerHandle {
         lock(&self.shared.project_status).get(folder, now_ms(), project_status::STATUS_MAX_AGE_MS)
     }
 
-    // « Sessions sans éditeur (essai) »
+    // « Sessions sans éditeur » : « Lancer » starts Claude Code in a terminal Mirador owns.
 
     /// The Claude Code sessions Mirador runs in its own terminals.
     pub fn hosted(&self) -> &hosted::HostedSessions {
         &self.shared.hosted
+    }
+
+    /// The sessions Mirador runs whose Claude works or waits for the user (« En cours »,
+    /// « En attente ») : what quitting Mirador would cut short, so it asks first. Those resting
+    /// at their prompt are left out: stopping them loses nothing, their conversation is kept.
+    pub fn hosted_at_work(&self) -> Vec<String> {
+        let running = self.shared.hosted.running();
+        if running.is_empty() {
+            return running;
+        }
+        let Ok(snapshot) = self.snapshot() else {
+            return running;
+        };
+        running
+            .into_iter()
+            .filter(|id| {
+                snapshot.session(id).is_none_or(|session| {
+                    matches!(session.state, SessionState::Running | SessionState::Waiting)
+                })
+            })
+            .collect()
     }
 
     /// Starts Claude Code in `folder` with the user's first message, in a terminal Mirador
@@ -1289,12 +1310,6 @@ impl ServerHandle {
         prompt: &str,
         choice: &chat_tools::compose::SessionChoice,
     ) -> Result<String, String> {
-        if !self.app_settings()?.hosted_sessions {
-            return Err(tr!(
-                "Les sessions sans éditeur sont désactivées dans Réglages › Éditeurs."
-            )
-            .to_string());
-        }
         let prompt = crate::follow_up::validate_with(prompt, |text| {
             chat_tools::commands::sendable(text, Some(folder))
         })
@@ -1310,12 +1325,6 @@ impl ServerHandle {
     /// another program holding it is left alone (`hosted::takeover`). Blocks a few seconds at
     /// most: call it off the interface's thread. Errors are sentences.
     pub fn continue_in_mirador(&self, session_id: &str) -> Result<(), String> {
-        if !self.app_settings()?.hosted_sessions {
-            return Err(tr!(
-                "Les sessions sans éditeur sont désactivées dans Réglages › Éditeurs."
-            )
-            .to_string());
-        }
         if self.shared.hosted.is_running(session_id) {
             return Ok(());
         }

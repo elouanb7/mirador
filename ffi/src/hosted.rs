@@ -235,6 +235,12 @@ impl MiradorCore {
         Ok(())
     }
 
+    /// How many sessions Mirador runs work or wait for the user: Mirador asks before quitting,
+    /// or relaunching for an update, when some do (those resting at their prompt lose nothing).
+    pub fn hosted_sessions_at_work(&self) -> u32 {
+        u32::try_from(self.handle.hosted_at_work().len()).unwrap_or(u32::MAX)
+    }
+
     /// Mirador quits: every hosted session ends (the hang-up, then the hard way after a few
     /// seconds). Blocks until they are gone.
     pub fn stop_all_hosted(&self) {

@@ -87,7 +87,8 @@ struct TaskQueueActions {
     var tasks: [QueuedTaskView] = []
     var proposals: [TaskProposalView] = []
     var launching: Set<Int64> = []
-    /// « Lancer dans » Mirador is chosen in the chat (Sessions sans éditeur).
+    /// A queued task starts in Mirador, as « Lancer » does by default (the previews': in the
+    /// editor). The editor is the composer's menu's, for a task launched at once.
     var launchesInMirador = false
     var add: (Int64, String) -> Bool = { _, _ in false }
     var edit: (Int64, String) -> Bool = { _, _ in false }
@@ -107,8 +108,7 @@ extension TaskQueueActions {
         tasks = queue.taskQueue.tasks
         proposals = queue.taskQueue.proposals
         launching = queue.taskQueue.launching
-        let inMirador = (model as? any ChatModel)?.hostedSessionsEnabled == true
-            && state.chat.store.launchPlace == .mirador
+        let inMirador = model is any ChatModel
         launchesInMirador = inMirador
         add = { id, text in queue.queueTask(text, in: id) }
         edit = { id, text in queue.editQueuedTask(id, text: text) }
@@ -412,7 +412,7 @@ struct ChatQueueButton: View {
     let action: () -> Void
 
     @State private var isHovered = false
-    @Environment(\.sendsWithIcon) private var isIconOnly
+    @Environment(\.queuesWithIcon) private var isIconOnly
     @Environment(\.offersQueue) private var isOffered
 
     var body: some View {

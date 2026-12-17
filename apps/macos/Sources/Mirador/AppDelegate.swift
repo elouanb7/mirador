@@ -48,6 +48,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NotchWindowSetting.shared.onDrop = { [weak self] in self?.notchWindow?.drop() }
         model.onOpenConversation = { [weak self] sessionId in self?.showConversation(sessionId) }
         AppUpdater.shared.openUpdates = { [weak self] in self?.showUpdates() }
+        AppUpdater.shared.confirmsRelaunch = { [weak self] in self?.confirmsHostedStop(relaunch: true) ?? true }
         model.onSnapshot = { [weak self] snapshot in
             self?.applySettings()
             self?.updateMenuBar(snapshot)
@@ -114,11 +115,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// gone (at once when there are none).
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard model.core != nil, model.snapshot.sessions.contains(where: \.hosted) else { return .terminateNow }
+        // A logout or a shutdown is not held up by a question.
+        let isSystemQuit = NSAppleEventManager.shared().currentAppleEvent?
+            .attributeDescriptor(forKeyword: AEKeyword(kAEQuitReason)) != nil
+        if !isSystemQuit, !confirmsHostedStop(relaunch: false) { return .terminateCancel }
         Task {
             await model.stopHostedSessions()
             NSApp.reply(toApplicationShouldTerminate: true)
         }
         return .terminateLater
+    }
+
+    /// Sessions Mirador runs that work or wait for the user stop with it: asked once, before the
+    /// quit or the relaunch of an update. True: go on.
+    private func confirmsHostedStop(relaunch: Bool) -> Bool {
+        guard !HostedQuitQuestion.isAgreed, let core = model.core else { return true }
+        let count = Int(core.hostedSessionsAtWork())
+        guard count > 0 else { return true }
+        return HostedQuitQuestion.ask(count: count, relaunch: relaunch)
     }
 
     /// A last pass when the quit did not go through `applicationShouldTerminate` (a session

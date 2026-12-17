@@ -1447,8 +1447,8 @@ pub struct SettingsView {
     /// waiting, at work or to review; the pinned ones and the one open stay. Off by default.
     #[uniffi(default = false)]
     pub sidebar_hide_idle: bool,
-    /// « Sessions sans éditeur (essai) » : the chat can start Claude Code in a terminal Mirador
-    /// owns, without an editor window. Off by default.
+    /// « Sessions sans éditeur » while they were a trial: read by the Windows and Linux
+    /// interface only. The Mac offers them always.
     #[uniffi(default = false)]
     pub hosted_sessions: bool,
     /// « Dictée » : who turns the composer's dictation into text (Apple's on the Mac by

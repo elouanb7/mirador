@@ -6,8 +6,8 @@ import UniformTypeIdentifiers
 // MARK: - Card
 
 /// The composer (`chat_composer`): the chips of the files going with the message, the field,
-/// then the toolbar (paperclip, `@`, `/`, the microphone, the model, the effort, the send
-/// button). The lists open above it. ↩ sends, ⇧↩ adds a line, Échap closes the open list, then
+/// then the toolbar (paperclip, `@`, `/`, the microphone, `accessory` (a new conversation's
+/// project), the model, the effort, the send button). The lists open above it. ↩ sends, ⇧↩ adds a line, Échap closes the open list, then
 /// the chat; while dictating, ↩ and Échap stop the recording. Files and images dropped or
 /// pasted on it are joined.
 struct ChatComposerCard<Send: View>: View {
@@ -22,6 +22,8 @@ struct ChatComposerCard<Send: View>: View {
     let actions: ChatComposerActions
     /// « Dictée »: the microphone in the toolbar, the words heard in the field.
     var dictation: DictationController? = nil
+    /// After the microphone: the project of a new conversation (`ChatProjectChip`).
+    var accessory: AnyView? = nil
     let onSubmit: () -> Void
     let onEscape: () -> Void
     @ViewBuilder var send: Send
@@ -203,12 +205,21 @@ struct ChatComposerCard<Send: View>: View {
                 DictationButton(dictation: dictation, isEnabled: isEditable, action: actions.dictate)
                 DictationStatus(dictation: dictation)
             }
+            if let accessory {
+                // Its whole name before the spacer takes any room; the model and the effort
+                // (priority 1) still come first.
+                accessory
+                    .padding(.leading, 2)
+                    .layoutPriority(0.5)
+            }
             Spacer(minLength: 8)
             // Less text where the card is narrow (the detached conversation).
             ViewThatFits(in: .horizontal) {
                 modelAndSend(effort: .title)
                 modelAndSend(effort: .level)
                 modelAndSend(effort: .bars)
+                // « Mettre en file » gives way before « Lancer dans Mirador » does.
+                modelAndSend(effort: .bars, queuesWithIcon: true)
                 modelAndSend(effort: .bars, sendsWithIcon: true)
                 // « Mettre en file » goes before the model and the effort do.
                 modelAndSend(effort: .bars, sendsWithIcon: true, offersQueue: false)
@@ -220,7 +231,8 @@ struct ChatComposerCard<Send: View>: View {
 
     /// The right end of the toolbar; `effort` nil: the send button alone.
     private func modelAndSend(
-        effort: ToolbarMenuButton.Style?, sendsWithIcon: Bool = false, offersQueue: Bool = true
+        effort: ToolbarMenuButton.Style?, sendsWithIcon: Bool = false, queuesWithIcon: Bool = false,
+        offersQueue: Bool = true
     ) -> some View {
         HStack(spacing: 4) {
             if let info = tools.info, let effort {
@@ -246,6 +258,7 @@ struct ChatComposerCard<Send: View>: View {
             }
             send
                 .environment(\.sendsWithIcon, sendsWithIcon)
+                .environment(\.queuesWithIcon, queuesWithIcon || sendsWithIcon)
                 .environment(\.offersQueue, offersQueue)
                 .padding(.leading, 4)
         }
@@ -353,6 +366,8 @@ extension EnvironmentValues {
     @Entry var sendsWithIcon = false
     /// False: no room for « Mettre en file » (TaskQueue.swift).
     @Entry var offersQueue = true
+    /// « Mettre en file » as an icon, the launch keeping its title.
+    @Entry var queuesWithIcon = false
 }
 
 /// The send button (`mi-go`): 30 pt on `ink`, an arrow; or « Lancer dans Cursor » for a new
@@ -404,6 +419,98 @@ struct ChatSendButton: View {
         .onHover { isHovered = $0 }
         .help(help)
         .accessibilityLabel(isSending ? tr("Envoi en cours") : (title ?? tr("Envoyer")))
+    }
+}
+
+/// A new conversation's send button: « Lancer dans Mirador » (↩) by default, and at its right a
+/// ⌄ whose menu picks where this one starts, Mirador or the editor (« Lancer dans Cursor » ↗
+/// then). The menu answers while the field is still empty.
+struct ChatLaunchButton: View {
+    let place: ChatLaunchPlace
+    /// The workspace's editor (« Cursor »).
+    let editorName: String
+    let help: String
+    let isEnabled: Bool
+    let isSending: Bool
+    let onChoose: (ChatLaunchPlace) -> Void
+    let action: () -> Void
+
+    @State private var isHovered = false
+    @State private var isMenuHovered = false
+    @Environment(\.sendsWithIcon) private var isIconOnly
+
+    private var title: String {
+        place == .mirador ? tr("Lancer dans Mirador") : tr("Lancer dans \(editorName)")
+    }
+
+    private var isLit: Bool { isEnabled || isSending }
+
+    var body: some View {
+        HStack(spacing: 0) {
+            Button(action: action) {
+                HStack(spacing: 6) {
+                    if isSending {
+                        ProgressView()
+                            .controlSize(.small)
+                            .tint(Palette.paper)
+                    } else {
+                        if !isIconOnly {
+                            Text(title)
+                                .font(.system(size: 12, weight: .medium))
+                                .lineLimit(1)
+                        }
+                        Image(systemName: place == .mirador ? "arrow.up" : "arrow.up.forward")
+                            .font(.system(size: 13, weight: .semibold))
+                    }
+                }
+                .foregroundStyle(isLit ? Palette.paper : Palette.ink3)
+                .padding(.leading, isIconOnly ? 8 : 10)
+                .padding(.trailing, 8)
+                .frame(minWidth: 30, minHeight: 30, maxHeight: 30)
+                .background(Palette.paper.opacity(isHovered && isEnabled ? 0.07 : 0))
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(!isEnabled || isSending)
+            .onHover { isHovered = $0 }
+            .help(help)
+            .accessibilityLabel(isSending ? tr("Envoi en cours") : title)
+
+            Rectangle()
+                .fill(isLit ? Palette.paper.opacity(0.25) : Palette.line)
+                .frame(width: 1, height: 16)
+                .accessibilityHidden(true)
+
+            Menu {
+                Toggle(tr("Dans Mirador, sans éditeur"), isOn: binding(for: .mirador))
+                Toggle(tr("Dans \(editorName)"), isOn: binding(for: .editor))
+            } label: {
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(isLit ? Palette.paper : Palette.ink2)
+                    .frame(width: 24, height: 30)
+                    .background(Palette.paper.opacity(isMenuHovered && isLit ? 0.07 : 0))
+                    .contentShape(Rectangle())
+            }
+            .menuStyle(.button)
+            .menuIndicator(.hidden)
+            .buttonStyle(.plain)
+            .fixedSize()
+            .disabled(isSending)
+            .onHover { isMenuHovered = $0 }
+            .help(tr("Où lancer la session : Mirador, sans éditeur, ou \(editorName)"))
+            .accessibilityLabel(tr("Lieu de la session"))
+        }
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(isLit ? Palette.ink : Palette.controlFill)
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .fixedSize()
+    }
+
+    private func binding(for choice: ChatLaunchPlace) -> Binding<Bool> {
+        Binding(get: { place == choice }, set: { if $0 { onChoose(choice) } })
     }
 }
 
@@ -874,104 +981,22 @@ struct ChatProjectPick: Equatable {
     var isNoWorkspace = false
     /// That folder (`~/Mirador`), once read.
     var noWorkspaceFolder: String?
-    /// « Sessions sans éditeur (essai) » on: where the session starts, Cursor or Mirador. Nil
-    /// when the trial is off (no choice shown, Cursor as always).
-    var launchPlace: ChatLaunchPlace? = nil
-    /// « Dossier » : in the project or in an isolated copy. Nil without a project.
+    /// Where « Lancer » starts the session: Mirador, or the editor picked in its menu.
+    var launchPlace: ChatLaunchPlace = .mirador
+    /// In the project or in an isolated copy (the project's menu). Nil without a project.
     var folder: ChatFolderPick? = nil
 
     /// The session starts in Mirador rather than in the editor.
     var launchesInMirador: Bool { launchPlace == .mirador }
-}
 
-struct ChatProjectRow: View {
-    let pick: ChatProjectPick
-    let onPick: (Int64) -> Void
-    /// « Sans workspace ».
-    var onPickNoWorkspace: () -> Void = {}
-    /// The label's column, shared with « Lancer dans » when it shows (the chips line up).
-    var labelWidth: CGFloat = 0
-
-    @Environment(\.chatIsNarrow) private var isNarrow
-
-    var body: some View {
-        // Lined up by their tops, all 24 pt high, rather than by text baseline: « Autre projet »
-        // gives none, and the label and the status rose 2 pt above the chips' text.
-        HStack(alignment: .top, spacing: Theme.Space.s2) {
-            HStack(spacing: 6) {
-                Text(tr("Projet"))
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(Palette.ink2)
-                if pick.isSearching {
-                    BusyIndicator(size: 10)
-                }
-            }
-            .frame(minWidth: labelWidth, alignment: .leading)
-            .frame(height: 24)
-
-            FlowLayout(spacing: 6, lineSpacing: 6) {
-                ForEach(pick.choices, id: \.id) { choice in
-                    Button(choice.name) { onPick(choice.id) }
-                        .buttonStyle(ChipButtonStyle(isOn: choice.id == pick.selected))
-                        .help(choice.client ?? choice.name)
-                        .accessibilityHint(choice.id == pick.selected ? tr("Projet de la demande") : tr("Choisir ce projet"))
-                }
-                otherProject
-                Button(tr("Sans workspace")) { onPickNoWorkspace() }
-                    .buttonStyle(ChipButtonStyle(isOn: pick.isNoWorkspace))
-                    .help(noWorkspaceHelp)
-                    .accessibilityHint(pick.isNoWorkspace ? tr("Dossier de la demande") : tr("Lancer hors de tout workspace"))
-                // No column of its own in a narrow window: after the chips.
-                if isNarrow { statusText }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-
-            if !isNarrow { statusText }
-        }
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(tr("Projet de la demande"))
+    /// The project ↩ launches in, among those shown.
+    var current: WorkspaceChoice? {
+        guard let selected else { return nil }
+        return choices.first { $0.id == selected } ?? all.first { $0.id == selected }
     }
 
-    private var statusText: some View {
-        Text(status)
-            .font(.calloutText)
-            .foregroundStyle(statusColor)
-            .lineLimit(1)
-            .fixedSize()
-            .frame(height: 24)
-    }
-
-    /// Any shown workspace, for when the suggestion misses it.
-    @ViewBuilder
-    private var otherProject: some View {
-        let others = pick.all.filter { choice in !pick.choices.contains { $0.id == choice.id } }
-        if !others.isEmpty {
-            ChatOtherProjectButton(projects: others, onPick: onPick)
-        }
-    }
-
-    private var current: WorkspaceChoice? {
-        pick.choices.first { $0.id == pick.selected }
-    }
-
-    /// Where « Sans workspace » starts the session.
-    private var noWorkspaceHelp: String {
-        let folder = pick.noWorkspaceFolder ?? tr("le dossier de Réglages › Workspaces")
-        return tr("Une session ponctuelle, dans \(folder), hors de tout workspace")
-    }
-
-    private var status: String {
-        if pick.isNoWorkspace { return pick.noWorkspaceFolder.map { tr("dans \($0)") } ?? tr("choisi") }
-        if current != nil { return pick.isPicked ? tr("choisi") : tr("détecté") }
-        if pick.isSearching { return tr("Recherche du projet…") }
-        if !pick.hasQuery { return tr("Détecté à la saisie") }
-        if pick.choices.isEmpty { return tr("Aucun projet trouvé") }
-        return tr("Projet à choisir")
-    }
-
-    /// Orange when the user has to choose: it is their turn.
-    private var statusColor: Color {
-        current == nil && !pick.isNoWorkspace && pick.hasQuery && !pick.isSearching && !pick.choices.isEmpty
-            ? Palette.signalText : Palette.ink3
+    /// It is the user's turn: projects were found, none is chosen.
+    var needsChoice: Bool {
+        current == nil && !isNoWorkspace && hasQuery && !isSearching && !choices.isEmpty
     }
 }

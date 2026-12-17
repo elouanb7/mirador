@@ -40,7 +40,7 @@ Mirador watches every Claude Code session on your machine. When one needs you, t
   <img src="docs/images/overview-light.webp" alt="The Overview page: two requests waiting, then the list of sessions with their state, tokens and API cost">
 </picture>
 
-**Start work in the right project.** Press <kbd>⌘K</kbd> (or <kbd>⌃⌥Space</kbd> from any app), describe the task, and Mirador suggests the workspace. It opens your editor there with the prompt filled in. You press Enter.
+**Start work in the right project.** Press <kbd>⌘K</kbd> (or <kbd>⌃⌥Space</kbd> from any app), describe the task, and Mirador suggests the workspace. Press Enter and Claude Code starts there, inside Mirador, with your request as its first message. The Launch button's menu opens your editor instead, with the prompt filled in. On Windows and Linux, the editor is still the default.
 
 **Review what an agent did.** A finished task opens as one page: what you asked, what the agent says it did, the tests and builds it ran, then every file it changed. A check reads "Passed" only when its output or exit code proves it, never because the agent said so. Comment on a line, and Mirador gathers your comments into one message for the conversation, which you send yourself.
 
@@ -100,7 +100,7 @@ Mirador watches every Claude Code session on your machine. When one needs you, t
 - Your Linear issues inside Mirador, as a board or a list, in the colors they have in Linear: search them, choose which columns show, open one to read it in full, drag a card to change its state in Linear, start an issue with Claude in the right workspace with one click. Link a workspace to a Linear workspace, team or project; filter by team, project, label or assignee (macOS).
 - Live thumbnails of your editor windows (macOS, off by default).
 - Follow-up messages sent to an open session from Mirador, with the model, the effort and Ultracode you pick for that conversation only (macOS, off by default).
-- Sessions that run inside Mirador, without an editor window (trial, off by default).
+- Sessions without an editor window on Windows and Linux too (trial, off by default).
 - Your "Always allow" rules in one place: filter them, remove them, or paste several at once.
 - English and French.
 

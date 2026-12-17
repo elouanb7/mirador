@@ -1792,9 +1792,18 @@ extension WindowPreviews {
         noWorkspace.isNoWorkspace = true
         noWorkspace.noWorkspaceFolder = "~/Mirador"
 
-        // « Sessions sans éditeur (essai) » on: where the session starts, Mirador chosen.
-        var inMirador = pick
-        inMirador.launchPlace = .mirador
+        // « Lancer »'s menu: Cursor picked for this one rather than Mirador.
+        var inEditor = pick
+        inEditor.launchPlace = .editor
+        // The project's button: the user's turn (found, none chosen), then a search under way.
+        var toChoose = pick
+        toChoose.selected = nil
+        var searching = toChoose
+        searching.isSearching = true
+        // Chosen by a click, in an isolated copy.
+        var inCopy = pick
+        inCopy.isPicked = true
+        inCopy.folder = ChatFolderPick(sources: [IsolationSamples.source], choice: ChatFolderChoice(isIsolated: true))
         // The portal's session, run by Mirador: « Mirador » on its row, its terminal's state
         // under the composer.
         var hostedList = conversations
@@ -1859,14 +1868,24 @@ extension WindowPreviews {
                                usageMissing: "Quotas non relevés : « Connecter Claude Code » (Réglages › Intégrations) installe la ligne d'état qui les lit.",
                                composer: .terminal), ""),
             ("launched", panel(selection: .launched, launched: launched, composer: .launched), ""),
-            ("launch-choice", panel(selection: .new, composer: .newConversation(inMirador), draft: "Ajoute le scope studio au portail"),
+            ("launch-editor", panel(selection: .new, composer: .newConversation(inEditor), draft: "Ajoute le scope studio au portail"),
              "Ajoute le scope studio au portail"),
+            ("project-choose", panel(selection: .new, composer: .newConversation(toChoose), draft: "Ajoute le scope studio au portail"),
+             "Ajoute le scope studio au portail"),
+            ("project-searching", panel(selection: .new, composer: .newConversation(searching), draft: "Ajoute le scope studio"),
+             "Ajoute le scope studio"),
+            ("project-copy", panel(selection: .new, composer: .newConversation(inCopy), draft: "Ajoute l’export PDF des tournées"),
+             "Ajoute l’export PDF des tournées"),
             ("hosted", panel(conversations: hostedList, selection: .session(portal.sessionId), messages: messages,
                              composer: .hosted(ChatHostedState(view: hostedView)), draft: "Lance aussi les tests e2e du studio."), ""),
             ("hosted-dialog", panel(conversations: trustList, selection: .session(portal.sessionId), messages: Array(messages.prefix(1)),
                                     composer: .hosted(ChatHostedState(view: trustView))), ""),
-            ("hosted-stopped", panel(conversations: stoppedList, selection: .session(portal.sessionId), messages: messages,
-                                     composer: .hosted(ChatHostedState(view: stoppedView))), ""),
+            ("hosted-stopped", {
+                var stopped = panel(conversations: stoppedList, selection: .session(portal.sessionId), messages: messages,
+                                    composer: .hosted(ChatHostedState(view: stoppedView)))
+                stopped.canContinueInMirador = true
+                return stopped
+            }(), ""),
             ("empty", panel(conversations: [], selection: .new, usage: nil,
                             composer: .newConversation(ChatProjectPick(
                                 choices: [], all: all, selected: nil, isPicked: false,
@@ -1876,6 +1895,50 @@ extension WindowPreviews {
             try write("window-chat-\(name)-\(suffix).png", scheme: scheme, to: directory) {
                 ChatPreviewWindow(data: data, width: 1180, height: 820, draft: draft, panel: chat)
             }
+        }
+
+        // The composer of a conversation in its own narrow window: the project's name stays.
+        var longName = pick
+        longName.choices[0].name = "Internationalisation de l’application"
+        for (name, narrowPick) in [("narrow-new", pick), ("narrow-choose", toChoose), ("narrow-long", longName), ("narrow-copy", inCopy)] {
+            try write("window-chat-\(name)-\(suffix).png", scheme: scheme, to: directory) {
+                VStack(alignment: .leading, spacing: 10) {
+                    ChatComposerCard(
+                        text: .constant("Ajoute le scope studio au portail"), placeholder: "", focusRequest: 0,
+                        tools: ChatComposerTools(info: ChatToolSamples.info(newSession: true)), actions: ChatComposerActions(),
+                        accessory: AnyView(ChatProjectChip(
+                            pick: narrowPick, onPick: { _ in }, onPickNoWorkspace: {}, onChooseFolder: { _ in })),
+                        onSubmit: {}, onEscape: {}
+                    ) {
+                        if narrowPick.folder?.isIsolated != true {
+                            ChatQueueButton(isEnabled: true, action: {})
+                        }
+                        ChatLaunchButton(
+                            place: narrowPick.launchPlace, editorName: "Cursor", help: "", isEnabled: narrowPick.selected != nil,
+                            isSending: false, onChoose: { _ in }, action: {})
+                    }
+                    if let folder = narrowPick.folder, folder.isIsolated {
+                        ChatCopyLine(pick: folder, projectName: narrowPick.current?.name ?? "", onChoose: { _ in })
+                            .padding(.horizontal, 4)
+                    }
+                }
+                .padding(Theme.Space.s3)
+                .frame(width: ChatWindowSize.initial.width)
+                .background(Palette.paper)
+                .environment(\.chatIsNarrow, true)
+                .environment(\.chatStaticRendering, true)
+            }
+        }
+
+        // The list the project's button opens (a popover, drawn on its own): the projects found,
+        // the others, « Sans workspace », the copy.
+        var menuPick = inCopy
+        menuPick.noWorkspaceFolder = "~/Mirador"
+        try write("window-chat-project-menu-\(suffix).png", scheme: scheme, to: directory) {
+            ChatProjectMenu(pick: menuPick, onPick: { _ in }, onPickNoWorkspace: {}, onChooseFolder: { _ in })
+                .background(Palette.panel)
+                .padding(Theme.Space.s4)
+                .background(Palette.paper)
         }
     }
 }

@@ -10,7 +10,7 @@ struct ChatFolderChoice: Equatable {
     var base: String?
 }
 
-/// « Dossier » under a new conversation's project.
+/// Where a new conversation works, from its project's menu.
 struct ChatFolderPick: Equatable {
     /// The project's repositories; empty when it has none, nil while they are read.
     var sources: [CopySourceView]?
@@ -40,43 +40,47 @@ struct ChatFolderPick: Equatable {
     }
 }
 
-/// « Dossier : Dans le projet · Dans une copie isolée », then what the copy starts from.
-struct ChatFolderRow: View {
+/// Under the field while a copy is asked for (from the project's menu): « Copie isolée de
+/// gdcom », the repository when the project has several, the branch it starts from, and
+/// « Dans le projet » to go back; below, what the copy leaves behind (files not committed).
+struct ChatCopyLine: View {
     let pick: ChatFolderPick
+    /// « gdcom ».
+    let projectName: String
     let onChoose: (ChatFolderChoice) -> Void
-
-    @Environment(\.chatIsNarrow) private var isNarrow
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            HStack(alignment: .top, spacing: Theme.Space.s2) {
-                Text(tr("Dossier"))
-                    .font(.system(size: 12, weight: .medium))
+            HStack(spacing: 6) {
+                Image(systemName: "arrow.triangle.branch")
+                    .font(.system(size: 11))
+                    .foregroundStyle(Palette.ink3)
+                    .accessibilityHidden(true)
+                Text(tr("Copie isolée de \(projectName)"))
+                    .font(.calloutText)
                     .foregroundStyle(Palette.ink2)
-                    .frame(minWidth: ChatLaunchPlaceRow.labelWidth, alignment: .leading)
-                    .frame(height: 24)
-                FlowLayout(spacing: 6, lineSpacing: 6) {
-                    Button(tr("Dans le projet")) { change { $0.isIsolated = false } }
-                        .buttonStyle(ChipButtonStyle(isOn: !pick.isIsolated))
-                        .help(tr("La session travaille dans le dossier du projet."))
-                    Button(tr("Dans une copie isolée")) { change { $0.isIsolated = true } }
-                        .buttonStyle(ChipButtonStyle(isOn: pick.isIsolated))
-                        .disabled(pick.sources?.isEmpty == true)
-                        .opacity(pick.sources?.isEmpty == true ? 0.4 : 1)
-                        .help(copyHelp)
-                    if pick.isIsolated, let source = pick.source {
-                        startMenus(source)
-                    }
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .layoutPriority(1)
+                    .help(copyHelp)
+                if let source = pick.source {
+                    startMenus(source)
+                } else if pick.sources == nil {
+                    BusyIndicator(size: 10)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                if !isNarrow, pick.isIsolated { note }
+                Spacer(minLength: 8)
+                Button(tr("Dans le projet")) { change { $0.isIsolated = false } }
+                    .buttonStyle(.window(.quiet, size: .sm))
+                    .fixedSize()
+                    .help(tr("La session travaille dans le dossier du projet."))
             }
-            if pick.isIsolated, let leftBehind = pick.source?.leftBehind {
+            .frame(minHeight: 24)
+            if let leftBehind = pick.source?.leftBehind {
                 Text(leftBehind)
                     .font(.calloutText)
                     .foregroundStyle(Palette.ink2)
                     .fixedSize(horizontal: false, vertical: true)
-                    .padding(.leading, ChatLaunchPlaceRow.labelWidth + Theme.Space.s2)
+                    .padding(.leading, 17)
             }
         }
         .accessibilityElement(children: .contain)
@@ -87,15 +91,6 @@ struct ChatFolderRow: View {
         pick.sources?.isEmpty == true
             ? tr("Ce projet n’est pas un dépôt git : une copie isolée part d’un dépôt.")
             : tr("La session travaille dans une copie du projet, sur sa propre branche : plusieurs sessions avancent en même temps sans toucher aux mêmes fichiers. Les copies se gèrent sur la page du workspace.")
-    }
-
-    private var note: some View {
-        Text(tr("nouvelle branche"))
-            .font(.calloutText)
-            .foregroundStyle(Palette.ink3)
-            .lineLimit(1)
-            .fixedSize()
-            .frame(height: 24)
     }
 
     /// The repository when the project has several, then the branch.

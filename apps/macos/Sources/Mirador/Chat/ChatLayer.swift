@@ -296,7 +296,7 @@ struct ChatHost<Model: WindowModel>: View {
                 onRequest: perform,
                 replySuggestion: replySuggestion,
                 dictation: chatModel == nil ? nil : chat.dictation,
-                canContinueInMirador: chatModel?.hostedSessionsEnabled == true,
+                canContinueInMirador: chatModel != nil,
                 isContinuing: chat.selection.sessionId.map { store.hostedBusy.contains($0) } ?? false,
                 window: window.map(style),
                 list: listTools
@@ -448,9 +448,7 @@ struct ChatHost<Model: WindowModel>: View {
             isNoWorkspace: state.picksNoWorkspace,
             noWorkspaceFolder: noWorkspace?.scratchFolder
         )
-        if chatModel?.hostedSessionsEnabled == true {
-            pick.launchPlace = store.launchPlace
-        }
+        pick.launchPlace = launchesInMirador ? .mirador : .editor
         pick.folder = folderPick
         return pick
     }
@@ -586,8 +584,9 @@ struct ChatHost<Model: WindowModel>: View {
         }
     }
 
+    /// « Lancer » starts in Mirador unless its menu picked the editor (or no core runs them).
     private var launchesInMirador: Bool {
-        chatModel?.hostedSessionsEnabled == true && store.launchPlace == .mirador
+        chatModel != nil && store.launchPlace == .mirador
     }
 
     /// One pick in the list: what the session has already is not asked again.
@@ -1286,6 +1285,8 @@ struct ChatHost<Model: WindowModel>: View {
             }
             state.isLaunching = false
             if isLaunched {
+                // The next task starts in Mirador again.
+                store.launchPlace = .mirador
                 show(WindowToast(message: tr("Cursor s’ouvre avec la demande pré-remplie, prête à être envoyée.")))
             } else {
                 // Cursor did not open (the toast says why): the request goes back to the composer.

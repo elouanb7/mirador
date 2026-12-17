@@ -627,13 +627,10 @@ struct CursorTab: View {
                 SettingsPanel {
                     SettingsRow {
                         SettingText(SettingsIndex.hostedSessions)
-                        SettingsSwitch(label: SettingsIndex.hostedSessions.title, isOn: settings.hostedSessions) { isOn in
-                            change(settings, onChange) { $0.hostedSessions = isOn }
-                        }
                     }
                     .settingsAnchor(.hostedSessions)
                 }
-                HelpText(tr("Le chat propose « Lancer dans Mirador » à côté de l’éditeur : Claude Code, celui installé sur ce Mac, démarre dans le projet, dans un terminal que Mirador garde pour lui ; la conversation se suit et se poursuit dans le chat. Mirador n’écrit dans ce terminal que les messages envoyés depuis le chat, et les touches des boutons cliqués. Ces sessions s’arrêtent quand Mirador quitte ; « Reprendre dans Cursor » arrête la session puis rouvre sa conversation dans l’éditeur."))
+                HelpText(tr("« Lancer » démarre Claude Code, celui installé sur ce Mac, dans le projet, dans un terminal que Mirador garde pour lui ; la conversation se suit et se poursuit dans le chat. Le menu ⌄ du bouton ouvre l’éditeur à la place, la demande pré-remplie. Mirador n’écrit dans ce terminal que les messages envoyés depuis le chat, et les touches des boutons cliqués. Ces sessions s’arrêtent quand Mirador quitte, après une question si Claude y travaille ; leur conversation se reprend ensuite dans Mirador, ou dans l’éditeur avec « Reprendre dans Cursor »."))
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in

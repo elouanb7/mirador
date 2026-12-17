@@ -137,14 +137,41 @@ fn a_hosted_session_is_listed_then_closed() {
 }
 
 #[test]
-fn the_setting_is_off_by_default() {
+fn quitting_asks_only_for_the_sessions_at_work() {
     let dir = tempfile::tempdir().unwrap();
     let handle = start(&dir);
-    let error = handle
-        .start_hosted_session(dir.path(), "Bonjour", &Default::default())
-        .unwrap_err();
-    assert!(error.contains("Réglages"), "{error}");
-    assert!(handle.hosted().running().is_empty());
+    assert!(handle.hosted_at_work().is_empty(), "none runs");
+    let id = "0b1c2d3e-0000-4000-8000-000000000021";
+    handle
+        .host(stand_in(id, dir.path().to_path_buf()), "Corrige le panier")
+        .unwrap();
+    assert_eq!(handle.hosted_at_work(), vec![id.to_string()], "at work");
+
+    // Claude's turn ends (its Stop hook): it rests at its prompt, stopping it loses nothing.
+    let address = dir.path().join("m.sock").to_string_lossy().into_owned();
+    let stream = transport::connect(&address).unwrap();
+    let event = serde_json::json!({
+        "session_id": id,
+        "cwd": dir.path(),
+        "hook_event_name": "Stop",
+    });
+    write_message(
+        &stream,
+        &ClientMessage::Hook {
+            event,
+            entrypoint: Some("cli".into()),
+            host: None,
+        },
+    )
+    .unwrap();
+    assert!(
+        eventually(|| handle.hosted_at_work().is_empty()),
+        "resting at its prompt"
+    );
+    assert!(handle.hosted().is_running(id), "still running");
+
+    handle.hosted().stop(id, hosted::STOP_GRACE).unwrap();
+    assert!(handle.hosted_at_work().is_empty());
 }
 
 #[test]
@@ -325,12 +352,6 @@ fn continue_in_mirador_leaves_a_working_or_terminal_conversation_alone() {
     let dir = tempfile::tempdir().unwrap();
     let handle = start(&dir);
     let id = "0b1c2d3e-0000-4000-8000-000000000011";
-    let off = handle.continue_in_mirador(id).unwrap_err();
-    assert!(off.contains("Réglages"), "{off}");
-
-    let mut settings = handle.app_settings().unwrap();
-    settings.hosted_sessions = true;
-    handle.update_app_settings(settings).unwrap();
     let missing = handle.continue_in_mirador(id).unwrap_err();
     assert!(missing.contains("introuvable"), "{missing}");
 

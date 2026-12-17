@@ -84,6 +84,9 @@ final class AppUpdater: NSObject {
     @ObservationIgnored private var observation: NSKeyValueObservation?
     /// The setting last handed to Sparkle: written again only when it changes.
     @ObservationIgnored private var applied: Bool?
+    /// Asked before an install that relaunches Mirador: false keeps it running (the user kept
+    /// the sessions Mirador runs). Set by the app; nil: nothing to ask.
+    @ObservationIgnored var confirmsRelaunch: (() -> Bool)?
     /// Installs what is ready and relaunches: Sparkle's reply, or the background download's block.
     @ObservationIgnored private var installNow: (() -> Void)?
     /// Downloads, installs and relaunches what was found (Sparkle's reply to « update found »).
@@ -160,6 +163,7 @@ final class AppUpdater: NSObject {
     /// The button of Réglages and of the sidebar: installs and relaunches what is ready, downloads
     /// then installs what was found, otherwise looks.
     func run() {
+        if installNow != nil || installFound != nil, confirmsRelaunch?() == false { return }
         if let installNow {
             self.installNow = nil
             if let version = ready { phase = .installing(version) }
@@ -317,6 +321,7 @@ extension AppUpdater: SPUUserDriver {
         installNow = nil
         installFound = nil
         installWhenReady = false
+        HostedQuitQuestion.isAgreed = false
         phase = .failed
         failure = error.localizedDescription
         acknowledgement()

@@ -153,9 +153,9 @@ pub struct AppSettings {
     /// and Claude Haiku suggest a short reply, shown in the chat's field (`reply_suggestion`).
     /// Sends Claude's closing lines out: off by default.
     pub suggest_replies: bool,
-    /// « Sessions sans éditeur (essai) » : the chat can start Claude Code in a terminal Mirador
-    /// owns, without an editor window (`hosted`). Those sessions stop when Mirador quits: off by
-    /// default.
+    /// « Sessions sans éditeur » while they were a trial: the Windows and Linux interface still
+    /// shows « Lancer dans Mirador » only when it is on. The Mac offers them always (« Lancer »
+    /// starts in Mirador, its menu opens the editor instead) and the core no longer checks it.
     pub hosted_sessions: bool,
     /// « Dictée » : who turns the composer's dictation into text. Apple's speech recognition,
     /// on the Mac, by default (nothing leaves the machine); a cloud engine with its key.
@@ -458,7 +458,7 @@ mod tests {
         assert!(s.usage_from_claude_code, "the quotas, asked of Claude Code");
         assert!(s.show_codex_sessions, "read only: shown when found");
         assert!(!s.suggest_replies, "sends Claude's lines out: asked for");
-        assert!(!s.hosted_sessions, "a trial: asked for");
+        assert!(!s.hosted_sessions, "Windows and Linux: still a trial there");
         assert_eq!(s.dictation_engine, dictation::Engine::Apple, "on the Mac");
         assert!(s.dictation_review, "runs once an Anthropic key is saved");
         assert!(

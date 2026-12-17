@@ -58,7 +58,7 @@ struct ChatActions {
     /// « Rechercher dans la conversation ».
     var find = ChatFindActions()
     var composer = ChatComposerActions()
-    /// « Lancer dans » Cursor or Mirador (Sessions sans éditeur).
+    /// The menu of « Lancer »: Mirador (the default) or the editor, for this conversation.
     var chooseLaunchPlace: (ChatLaunchPlace) -> Void = { _ in }
     /// « Mettre en file »: the new conversation's request waits on its project's page.
     var queue: () -> Void = {}
@@ -778,6 +778,10 @@ struct ChatPanel: View {
                     tools: tools,
                     actions: actions.composer,
                     dictation: dictation,
+                    accessory: AnyView(ChatProjectChip(
+                        pick: pick, onPick: actions.pick, onPickNoWorkspace: actions.pickNoWorkspace,
+                        onChooseFolder: actions.chooseFolder
+                    )),
                     onSubmit: actions.submit,
                     onEscape: escape
                 ) {
@@ -785,36 +789,18 @@ struct ChatPanel: View {
                     if pick.folder?.isIsolated != true {
                         ChatQueueButton(isEnabled: canLaunch(pick) && !pick.isNoWorkspace, action: actions.queue)
                     }
-                    if pick.launchesInMirador {
-                        ChatSendButton(
-                            title: tr("Lancer dans Mirador"),
-                            opensElsewhere: false,
-                            help: tr("Claude Code démarre dans \(pick.isNoWorkspace ? pick.noWorkspaceFolder ?? tr("le dossier libre") : pick.folder?.isIsolated == true ? tr("une copie de ce projet") : tr("ce projet")), sans éditeur, la demande pour premier message (↩)"),
-                            isEnabled: canLaunch(pick),
-                            isSending: pick.isLaunching,
-                            action: actions.submit
-                        )
-                    } else {
-                        ChatSendButton(
-                            title: tr("Lancer dans \(launchEditor)"),
-                            help: tr("\(launchEditor) s’ouvre dans \(pick.isNoWorkspace ? pick.noWorkspaceFolder ?? tr("le dossier libre") : pick.folder?.isIsolated == true ? tr("une copie de ce projet") : tr("ce projet")), avec la demande pré-remplie (↩)"),
-                            isEnabled: canLaunch(pick),
-                            isSending: pick.isLaunching,
-                            action: actions.submit
-                        )
-                    }
+                    ChatLaunchButton(
+                        place: pick.launchPlace,
+                        editorName: launchEditor,
+                        help: launchHelp(pick),
+                        isEnabled: canLaunch(pick),
+                        isSending: pick.isLaunching,
+                        onChoose: actions.chooseLaunchPlace,
+                        action: actions.submit
+                    )
                 }
-                ChatProjectRow(
-                    pick: pick, onPick: actions.pick, onPickNoWorkspace: actions.pickNoWorkspace,
-                    labelWidth: pick.launchPlace == nil && pick.folder == nil ? 0 : ChatLaunchPlaceRow.labelWidth
-                )
-                .padding(.horizontal, 4)
-                if let folder = pick.folder {
-                    ChatFolderRow(pick: folder, onChoose: actions.chooseFolder)
-                        .padding(.horizontal, 4)
-                }
-                if let place = pick.launchPlace {
-                    ChatLaunchPlaceRow(place: place, editorName: launchEditor, onChoose: actions.chooseLaunchPlace)
+                if let folder = pick.folder, folder.isIsolated {
+                    ChatCopyLine(pick: folder, projectName: pick.current?.name ?? "", onChoose: actions.chooseFolder)
                         .padding(.horizontal, 4)
                 }
                 if let issue = dictation?.issue {
@@ -917,7 +903,11 @@ struct ChatPanel: View {
                     }
                 }
             } else if let id = selection.sessionId {
-                ChatHostedStopped(state: hosted) { actions.hosted.resume(id) }
+                ChatHostedStopped(
+                    state: hosted,
+                    onContinue: canContinueInMirador ? { actions.hosted.continueHere(id) } : nil,
+                    onResume: { actions.hosted.resume(id) }
+                )
             }
 
         case .launched:
@@ -936,6 +926,16 @@ struct ChatPanel: View {
     /// Text, or files going with the message.
     private var hasContent: Bool {
         !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !tools.attachments.isEmpty
+    }
+
+    /// What ↩ does, on « Lancer »: where Claude Code starts, and with what.
+    private func launchHelp(_ pick: ChatProjectPick) -> String {
+        let folder = pick.isNoWorkspace
+            ? pick.noWorkspaceFolder ?? tr("le dossier libre")
+            : pick.folder?.isIsolated == true ? tr("une copie de ce projet") : tr("ce projet")
+        return pick.launchesInMirador
+            ? tr("Claude Code démarre dans \(folder), sans éditeur, la demande pour premier message (↩)")
+            : tr("\(launchEditor) s’ouvre dans \(folder), avec la demande pré-remplie (↩)")
     }
 
     private func canLaunch(_ pick: ChatProjectPick) -> Bool {

@@ -262,9 +262,9 @@ enum SettingsIndex {
         subtitle: tr("Fragile : dépend de la mise en page de l’extension Claude Code"),
         keywords: [tr("message à claude, envoyer, accessibilité, fenêtres")]) }
     static var hostedSessions: SettingsEntry { SettingsEntry(
-        anchor: .hostedSessions, tab: .cursor, title: tr("Sessions sans éditeur (essai)"),
-        subtitle: tr("Le chat lance Claude Code dans Mirador, sans fenêtre d’éditeur"),
-        keywords: [tr("terminal, sans cursor, lancer dans mirador, essai, pty, claude code, reprendre")]) }
+        anchor: .hostedSessions, tab: .cursor, title: tr("Sessions sans éditeur"),
+        subtitle: tr("« Lancer » démarre Claude Code dans Mirador ; son menu ouvre l’éditeur à la place"),
+        keywords: [tr("terminal, sans cursor, lancer dans mirador, pty, claude code, reprendre, éditeur")]) }
 
     static var usageFromClaudeCode: SettingsEntry { SettingsEntry(
         anchor: .usageFromClaudeCode, tab: .aiTools, title: tr("Quotas demandés à Claude Code"),
