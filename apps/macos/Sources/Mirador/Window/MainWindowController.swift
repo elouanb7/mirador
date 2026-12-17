@@ -234,6 +234,12 @@ final class MainWindowController: NSObject, NSWindowDelegate {
         app.addItem(withTitle: tr("Tout afficher"), action: #selector(NSApplication.unhideAllApplications(_:)), keyEquivalent: "")
         app.addItem(.separator())
         app.addItem(withTitle: tr("Quitter Mirador"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        // ⌥ held: the sessions Mirador runs stop too, instead of going on (`AppDelegate`).
+        let quitStopping = app.addItem(
+            withTitle: tr("Quitter et arrêter les sessions"),
+            action: #selector(AppDelegate.quitStoppingSessions(_:)), keyEquivalent: "q")
+        quitStopping.keyEquivalentModifierMask = [.command, .option]
+        quitStopping.isAlternate = true
         main.addItem(submenu: app, title: "Mirador")
 
         let file = NSMenu(title: tr("Fichier"))

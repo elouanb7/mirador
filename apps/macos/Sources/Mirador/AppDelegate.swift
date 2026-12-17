@@ -110,35 +110,49 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             onOpenRequest: { [weak self] _ in self?.showWindow() })
     }
 
-    /// The sessions Mirador runs (Sessions sans éditeur) end with it: each gets the hang-up a
-    /// closed terminal sends, then the hard way after a few seconds. Mirador quits once they are
-    /// gone (at once when there are none).
+    /// The sessions Mirador runs (Sessions sans éditeur) go on when it quits or relaunches for
+    /// an update: a keeper holds each one's terminal, and the next start takes them up again.
+    /// Only those no keeper holds stop (the hang-up a closed terminal sends, then the hard way
+    /// after a few seconds). « Quitter et arrêter les sessions » stops them all. Mirador quits
+    /// once those are gone (at once when there are none).
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard model.core != nil, model.snapshot.sessions.contains(where: \.hosted) else { return .terminateNow }
         // A logout or a shutdown is not held up by a question.
         let isSystemQuit = NSAppleEventManager.shared().currentAppleEvent?
             .attributeDescriptor(forKeyword: AEKeyword(kAEQuitReason)) != nil
         if !isSystemQuit, !confirmsHostedStop(relaunch: false) { return .terminateCancel }
+        let stopsAll = isStoppingSessions
         Task {
-            await model.stopHostedSessions()
+            await model.endHostedSessions(stoppingAll: stopsAll)
             NSApp.reply(toApplicationShouldTerminate: true)
         }
         return .terminateLater
     }
 
-    /// Sessions Mirador runs that work or wait for the user stop with it: asked once, before the
-    /// quit or the relaunch of an update. True: go on.
+    /// Sessions that work or wait for the user and would stop: asked once, before the quit or
+    /// the relaunch of an update. With keepers, only « Quitter et arrêter les sessions » stops
+    /// any. True: go on.
     private func confirmsHostedStop(relaunch: Bool) -> Bool {
         guard !HostedQuitQuestion.isAgreed, let core = model.core else { return true }
-        let count = Int(core.hostedSessionsAtWork())
+        let count = Int(isStoppingSessions ? core.hostedSessionsAtWork() : core.hostedSessionsLostOnQuit())
         guard count > 0 else { return true }
         return HostedQuitQuestion.ask(count: count, relaunch: relaunch)
     }
 
+    /// « Quitter et arrêter les sessions » (⌥⌘Q, the alternate of « Quitter Mirador »).
+    private var isStoppingSessions = false
+
+    @objc func quitStoppingSessions(_ sender: Any?) {
+        isStoppingSessions = true
+        NSApp.terminate(sender)
+        // Still here: the question's « Annuler ». The next quit keeps them again.
+        isStoppingSessions = false
+    }
+
     /// A last pass when the quit did not go through `applicationShouldTerminate` (a session
-    /// started in the meantime): quick when none runs.
+    /// started in the meantime): the kept sessions go on, the others stop. Quick when none runs.
     func applicationWillTerminate(_ notification: Notification) {
-        model.core?.stopAllHosted()
+        model.core?.quitKeepingHosted()
         if DevBuild.isRunning { DevBuild.willTerminate() }
     }
 

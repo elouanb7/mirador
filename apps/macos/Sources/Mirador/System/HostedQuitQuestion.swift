@@ -1,7 +1,8 @@
 import AppKit
 
-/// Quitting Mirador, or relaunching it for an update, stops the sessions it runs (« Sessions
-/// sans éditeur »). When some work or wait for the user, Mirador asks once first; their
+/// « Quitter et arrêter les sessions » stops the sessions Mirador runs (« Sessions sans
+/// éditeur »), and so does a plain quit or an update's relaunch for those no keeper holds (none
+/// on macOS, normally). When some work or wait for the user, Mirador asks once first; their
 /// conversation is kept either way, to take up again here or in the editor.
 @MainActor
 enum HostedQuitQuestion {

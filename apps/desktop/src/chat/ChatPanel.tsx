@@ -78,6 +78,8 @@ export function ChatPanel(props: {
   opensIn: string;
   /** The editor a new request opens in: the chosen workspace's. */
   launchEditor: string;
+  /** A session launched in Mirador goes on when Mirador quits (`sessionsOutliveMirador`). */
+  sessionsOutlive: boolean;
   canLoadOlder: boolean;
   onLoadOlder: () => void;
   composer: ComposerMode;
@@ -367,9 +369,13 @@ function Main(props: Parameters<typeof ChatPanel>[0] & { older: number | null })
         title={t("Que doit faire Claude ?")}
         message={
           props.composer.kind === "new" && props.composer.inMirador
-            ? t(
-                "Claude Code démarre dans Mirador, dans le projet choisi, avec la demande pour premier message ; la conversation se suit ici. La session s’arrête quand Mirador quitte.",
-              )
+            ? props.sessionsOutlive
+              ? t(
+                  "Claude Code démarre dans Mirador, dans le projet choisi, avec la demande pour premier message ; la conversation se suit ici. La session continue quand Mirador quitte ou se met à jour.",
+                )
+              : t(
+                  "Claude Code démarre dans Mirador, dans le projet choisi, avec la demande pour premier message ; la conversation se suit ici. La session s’arrête quand Mirador quitte.",
+                )
             : t(
                 "La demande s’ouvre dans {0}, pré-remplie dans le projet choisi ; l’envoi se fait depuis {0}.",
                 props.launchEditor,

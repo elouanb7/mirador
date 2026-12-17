@@ -46,6 +46,7 @@ import {
   ChatTerminalDialogCard,
   HostedResumeButton,
   hostedState,
+  sessionsOutliveMirador,
   stoppedHostedState,
   storedLaunchPlace,
   storeLaunchPlace,
@@ -1028,11 +1029,17 @@ export function ChatLayer(props: {
     const editorName = session?.opensIn ?? t("l’éditeur");
     props.onConfirm({
       title: t("Continuer dans Mirador ?"),
-      message: t(
-        "Claude Code s’arrête dans l’onglet de {0} et reprend la même conversation ici, où elle se suit et se poursuit. « Reprendre dans {1} » la lui rend. Elle s’arrête quand Mirador quitte.",
-        editorName,
-        editorName,
-      ),
+      message: sessionsOutliveMirador(state.platform)
+        ? t(
+            "Claude Code s’arrête dans l’onglet de {0} et reprend la même conversation ici, où elle se suit et se poursuit. « Reprendre dans {1} » la lui rend. Elle continue quand Mirador quitte.",
+            editorName,
+            editorName,
+          )
+        : t(
+            "Claude Code s’arrête dans l’onglet de {0} et reprend la même conversation ici, où elle se suit et se poursuit. « Reprendre dans {1} » la lui rend. Elle s’arrête quand Mirador quitte.",
+            editorName,
+            editorName,
+          ),
       action: t("Continuer dans Mirador"),
       destructive: false,
       run: () => hostedAction(id, () => api.continueInMirador(id), t("La conversation continue dans Mirador.")),
@@ -1184,6 +1191,7 @@ export function ChatLayer(props: {
                 <ChatLaunchPlaceRow
                   place={launchPlace}
                   editorName={launchEditor}
+                  outlives={sessionsOutliveMirador(state.platform)}
                   onChoose={(place) => {
                     storeLaunchPlace(place);
                     setLaunchPlace(place);
@@ -1231,6 +1239,7 @@ export function ChatLayer(props: {
           tasks={tasks}
           opensIn={opensIn}
           launchEditor={launchEditor}
+          sessionsOutlive={sessionsOutliveMirador(state.platform)}
           canLoadOlder={canLoadOlder}
           onLoadOlder={() => {
             // One page at a time: the next once this one is read.

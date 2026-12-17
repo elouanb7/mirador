@@ -12,8 +12,14 @@
 //!   drawn by [`screen`], which spots the blocking screens the hooks do not cover (folder
 //!   trust, first run…). They wait in the same queue as the requests ([`waiting`]: the notch,
 //!   the window, the chat), with their buttons; the key goes only on a click.
-//! - The sessions stop when Mirador quits ([`HostedSessions::stop_all`]; and if Mirador dies,
-//!   the terminal closes with it and Claude Code gets the hang-up a closed terminal sends).
+//! - On macOS and Linux, each session's terminal is held by a keeper, a small process of its
+//!   own ([`keeper`]): the sessions go on when Mirador quits or updates
+//!   ([`HostedSessions::on_quit`]), and Mirador takes them up again at its next start
+//!   ([`HostedSessions::keep_with`]). « Quitter et arrêter les sessions » stops them
+//!   ([`HostedSessions::stop_all`]).
+//! - Without a keeper (Windows, a `mirador-hook` that cannot keep), the terminal is Mirador's
+//!   own and the session stops when Mirador quits (and if Mirador dies, the terminal closes
+//!   with it and Claude Code gets the hang-up a closed terminal sends).
 //!
 //! The pty is `portable-pty` (WezTerm's): ConPTY on Windows, so the Windows and Linux app can
 //! host sessions through the same calls.
@@ -21,6 +27,8 @@
 pub mod command;
 pub mod history;
 pub mod input;
+#[cfg(unix)]
+pub mod keeper;
 pub mod login_env;
 pub mod screen;
 pub mod takeover;
@@ -34,6 +42,7 @@ use portable_pty::{ChildKiller, CommandBuilder, MasterPty, PtySize, native_pty_s
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -142,12 +151,22 @@ impl Status {
 /// closes it in the store when no hook did).
 pub type ExitListener = Arc<dyn Fn(&str, &Exit) + Send + Sync>;
 
+/// How the sessions' terminals are kept out of Mirador's process ([`keeper`]): the program run
+/// as `<program> keeper` (the app's own `mirador-hook`) and the folder of their sockets.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Keeping {
+    pub program: PathBuf,
+    pub dir: PathBuf,
+}
+
 /// The sessions Mirador runs, by session id. Stopped ones stay until started again or
 /// forgotten, so the chat can tell how they ended.
 pub struct HostedSessions {
     sessions: Mutex<HashMap<String, Arc<Process>>>,
     on_change: Option<ChangeListener>,
     on_exit: Arc<Mutex<Option<ExitListener>>>,
+    /// `None`: the terminals are Mirador's own, and end with it.
+    keeping: Mutex<Option<Keeping>>,
 }
 
 /// One `claude` in its pty.
@@ -157,9 +176,18 @@ struct Process {
     started_at: i64,
     pid: Option<u32>,
     writer: Mutex<Box<dyn Write + Send>>,
-    killer: Mutex<Box<dyn ChildKiller + Send + Sync>>,
+    /// Mirador's own terminal only; a kept session gets its signals by its pid.
+    killer: Mutex<Option<Box<dyn ChildKiller + Send + Sync>>>,
     /// Kept open while it runs (its size, and the terminal itself on Windows).
     master: Mutex<Option<Box<dyn MasterPty + Send>>>,
+    /// Its keeper holds the terminal: it goes on when Mirador quits.
+    kept: bool,
+    /// Mirador let go of its keeper (it quits, or this registry goes): the connection's end is
+    /// not the session's.
+    detached: AtomicBool,
+    /// The connection to its keeper, closed when letting go.
+    #[cfg(unix)]
+    connection: Mutex<Option<std::os::unix::net::UnixStream>>,
     screen: Mutex<screen::Screen>,
     exit: Mutex<Option<Exit>>,
     exited: Condvar,
@@ -183,7 +211,23 @@ impl HostedSessions {
             sessions: Mutex::new(HashMap::new()),
             on_change,
             on_exit: Arc::new(Mutex::new(None)),
+            keeping: Mutex::new(None),
         }
+    }
+
+    /// From now on each session's terminal is held by a keeper (macOS and Linux; nothing
+    /// changes elsewhere), and the sessions kept while Mirador was closed are taken up again:
+    /// those still running come back with their screen, those that ended in the meantime tell
+    /// how. Call it once the exit listener is set.
+    pub fn keep_with(&self, keeping: Keeping) {
+        if cfg!(unix) {
+            *lock(&self.keeping) = Some(keeping);
+            self.reattach();
+        }
+    }
+
+    fn keeping(&self) -> Option<Keeping> {
+        lock(&self.keeping).clone()
     }
 
     /// Told the session id each time a process ends.
@@ -191,11 +235,27 @@ impl HostedSessions {
         *lock(&self.on_exit) = Some(listener);
     }
 
-    /// Starts `spawn` in a new pseudo-terminal and drains its output from now on.
+    /// Starts `spawn` in a new pseudo-terminal and drains its output from now on: held by a
+    /// keeper when there is one, else in Mirador's own process.
     pub fn start(&self, spawn: Spawn) -> Result<(), HostedError> {
         if self.is_running(&spawn.session_id) {
             return Err(HostedError::AlreadyRunning);
         }
+        #[cfg(unix)]
+        if let Some(keeping) = self.keeping() {
+            match keeper::launch(&keeping.program, &keeping.dir, &spawn) {
+                Ok(_) => return self.attach_new(&keeping.dir, &spawn.session_id),
+                Err(keeper::LaunchError::Refused(error)) => return Err(HostedError::Spawn(error)),
+                Err(keeper::LaunchError::Unusable(error)) => {
+                    eprintln!("mirador: no keeper ({error}): the session runs in Mirador");
+                }
+            }
+        }
+        self.start_here(spawn)
+    }
+
+    /// [`HostedSessions::start`] in Mirador's own process: the session ends with it.
+    fn start_here(&self, spawn: Spawn) -> Result<(), HostedError> {
         let failed = |e: &dyn std::fmt::Display| HostedError::Spawn(e.to_string());
         let pair = native_pty_system()
             .openpty(PtySize {
@@ -223,8 +283,12 @@ impl HostedSessions {
             started_at: crate::util::now_ms(),
             pid: child.process_id(),
             writer: Mutex::new(writer),
-            killer: Mutex::new(child.clone_killer()),
+            killer: Mutex::new(Some(child.clone_killer())),
             master: Mutex::new(Some(pair.master)),
+            kept: false,
+            detached: AtomicBool::new(false),
+            #[cfg(unix)]
+            connection: Mutex::new(None),
             screen: Mutex::new(screen::Screen::new()),
             exit: Mutex::new(None),
             exited: Condvar::new(),
@@ -251,27 +315,147 @@ impl HostedSessions {
                     Ok(status) if status.signal().is_none() => Some(status.exit_code()),
                     _ => None,
                 };
-                let exit = Exit {
-                    code,
-                    by_mirador: *lock(&watched.stopping),
-                    taken_elsewhere: *lock(&watched.released),
-                    at: crate::util::now_ms(),
-                };
-                *lock(&watched.exit) = Some(exit.clone());
-                watched.exited.notify_all();
-                // The terminal goes with it.
-                lock(&watched.master).take();
-                let listener = lock(&on_exit).clone();
-                if let Some(listener) = listener {
-                    listener(&watched.session_id, &exit);
-                }
-                if let Some(notify) = &on_change {
-                    notify();
-                }
+                watched.end(code, crate::util::now_ms(), &on_exit, on_change.as_ref());
             })
             .map_err(|e| failed(&e))?;
         self.notify();
         Ok(())
+    }
+
+    /// The keeper just started for `session_id`: Mirador connects to it.
+    #[cfg(unix)]
+    fn attach_new(&self, dir: &std::path::Path, session_id: &str) -> Result<(), HostedError> {
+        let manifest = keeper::read_manifest(dir, session_id).ok_or_else(|| {
+            HostedError::Spawn(tr!("le gardien de la session ne répond pas.").to_string())
+        })?;
+        let stream =
+            keeper::connect(dir, session_id).map_err(|e| HostedError::Spawn(e.to_string()))?;
+        self.attach(dir, manifest, stream)?;
+        self.notify();
+        Ok(())
+    }
+
+    /// Follows a kept session through its keeper's socket: its screen first, then its output;
+    /// its end is the connection's (how it ended is in the keeper's file).
+    #[cfg(unix)]
+    fn attach(
+        &self,
+        dir: &std::path::Path,
+        manifest: keeper::Manifest,
+        stream: std::os::unix::net::UnixStream,
+    ) -> Result<(), HostedError> {
+        let write = |e: std::io::Error| HostedError::Write(e.to_string());
+        let writer = stream.try_clone().map_err(write)?;
+        let held = stream.try_clone().map_err(write)?;
+        let process = Arc::new(Process {
+            session_id: manifest.session_id.clone(),
+            cwd: manifest.cwd.clone(),
+            started_at: manifest.started_at,
+            pid: Some(manifest.pid).filter(|pid| *pid != 0),
+            writer: Mutex::new(Box::new(writer)),
+            killer: Mutex::new(None),
+            master: Mutex::new(None),
+            kept: true,
+            detached: AtomicBool::new(false),
+            connection: Mutex::new(Some(held)),
+            screen: Mutex::new(screen::Screen::new()),
+            exit: Mutex::new(None),
+            exited: Condvar::new(),
+            stopping: Mutex::new(false),
+            released: Mutex::new(false),
+        });
+        lock(&self.sessions).insert(manifest.session_id.clone(), Arc::clone(&process));
+        let on_change = self.on_change.clone();
+        let on_exit = Arc::clone(&self.on_exit);
+        let dir = dir.to_path_buf();
+        std::thread::Builder::new()
+            .name("mirador-hosted-kept".into())
+            .spawn(move || {
+                drain(Box::new(stream), &process, on_change.as_ref());
+                if process.detached.load(Ordering::SeqCst) {
+                    return;
+                }
+                // The keeper writes how it ended before letting go; one that died says nothing
+                // (Claude Code got the hang-up with it).
+                let ended = keeper::read_manifest(&dir, &process.session_id).and_then(|m| m.ended);
+                process.end(
+                    ended.and_then(|e| e.code),
+                    ended.map_or_else(crate::util::now_ms, |e| e.at),
+                    &on_exit,
+                    on_change.as_ref(),
+                );
+                keeper::remove(&dir, &process.session_id);
+            })
+            .map_err(|e| HostedError::Spawn(e.to_string()))?;
+        Ok(())
+    }
+
+    /// The sessions kept while Mirador was closed: those still running are followed again,
+    /// those that ended in the meantime are listed as ended (the exit listener closes them).
+    /// Files of another protocol are left to the Mirador that knows it.
+    fn reattach(&self) {
+        #[cfg(unix)]
+        if let Some(keeping) = self.keeping() {
+            for manifest in keeper::list(&keeping.dir) {
+                if manifest.protocol != keeper::PROTOCOL
+                    || self.process(&manifest.session_id).is_some()
+                {
+                    continue;
+                }
+                let id = manifest.session_id.clone();
+                if manifest.ended.is_none() {
+                    if let Ok(stream) = keeper::connect(&keeping.dir, &id) {
+                        if self.attach(&keeping.dir, manifest, stream).is_ok() {
+                            continue;
+                        }
+                        // Read again below: it may have ended meanwhile.
+                    }
+                }
+                // Ended while Mirador was closed, or its keeper went with a restart of the Mac.
+                let ended = keeper::read_manifest(&keeping.dir, &id).and_then(|m| m.ended);
+                self.record_ended(
+                    &id,
+                    &keeping.dir,
+                    ended.and_then(|e| e.code),
+                    ended.map_or_else(crate::util::now_ms, |e| e.at),
+                );
+            }
+            self.notify();
+        }
+    }
+
+    /// A kept session that ended without Mirador: listed as ended, told to the exit listener,
+    /// its files removed.
+    #[cfg(unix)]
+    fn record_ended(&self, session_id: &str, dir: &std::path::Path, code: Option<u32>, at: i64) {
+        let Some(manifest) = keeper::read_manifest(dir, session_id) else {
+            return;
+        };
+        let process = Arc::new(Process {
+            session_id: session_id.to_string(),
+            cwd: manifest.cwd,
+            started_at: manifest.started_at,
+            pid: None,
+            writer: Mutex::new(Box::new(std::io::sink())),
+            killer: Mutex::new(None),
+            master: Mutex::new(None),
+            kept: true,
+            detached: AtomicBool::new(false),
+            connection: Mutex::new(None),
+            screen: Mutex::new(screen::Screen::new()),
+            exit: Mutex::new(None),
+            exited: Condvar::new(),
+            stopping: Mutex::new(false),
+            released: Mutex::new(false),
+        });
+        lock(&self.sessions).insert(session_id.to_string(), Arc::clone(&process));
+        process.end(code, at, &self.on_exit, None);
+        keeper::remove(dir, session_id);
+    }
+
+    /// Whether `session_id` goes on when Mirador quits: its keeper holds it.
+    pub fn survives(&self, session_id: &str) -> bool {
+        self.process(session_id).is_some_and(|p| p.kept)
     }
 
     /// Whether `session_id` runs in Mirador now.
@@ -451,7 +635,33 @@ impl HostedSessions {
         self.stop(session_id, grace)
     }
 
-    /// Mirador quits: every session gets the hang-up at once, then each is waited for.
+    /// Mirador quits and keeps its sessions: the kept ones go on (their keepers hold them, the
+    /// next start takes them up again); those in Mirador's own process cannot and stop, as with
+    /// [`HostedSessions::stop_all`].
+    pub fn on_quit(&self, grace: Duration) {
+        let processes: Vec<Arc<Process>> = lock(&self.sessions).values().cloned().collect();
+        let (kept, own): (Vec<_>, Vec<_>) = processes
+            .into_iter()
+            .filter(|p| lock(&p.exit).is_none())
+            .partition(|p| p.kept);
+        for process in &kept {
+            process.detach();
+        }
+        for process in &own {
+            *lock(&process.stopping) = true;
+            process.hang_up();
+        }
+        let deadline = Instant::now() + grace;
+        for process in &own {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if !process.wait(left) {
+                process.kill();
+            }
+        }
+    }
+
+    /// « Quitter et arrêter les sessions », or Mirador quits without keepers: every session gets
+    /// the hang-up at once, then each is waited for.
     pub fn stop_all(&self, grace: Duration) {
         let processes: Vec<Arc<Process>> = lock(&self.sessions).values().cloned().collect();
         let running: Vec<&Arc<Process>> = processes
@@ -502,10 +712,16 @@ impl HostedSessions {
 }
 
 impl Drop for HostedSessions {
-    /// The registry goes away (tests, a server dropped): its sessions get the hang-up.
+    /// The registry goes away (tests, a server dropped): the sessions in Mirador's own process
+    /// get the hang-up, the kept ones go on.
     fn drop(&mut self) {
         for process in lock(&self.sessions).values() {
-            if lock(&process.exit).is_none() {
+            if lock(&process.exit).is_some() {
+                continue;
+            }
+            if process.kept {
+                process.detach();
+            } else {
                 *lock(&process.stopping) = true;
                 process.hang_up();
             }
@@ -514,6 +730,42 @@ impl Drop for HostedSessions {
 }
 
 impl Process {
+    /// It ended (`code`: `None` for a signal): told to whoever waits, to the exit listener and
+    /// to the interfaces. The terminal goes with it.
+    fn end(
+        &self,
+        code: Option<u32>,
+        at: i64,
+        on_exit: &Mutex<Option<ExitListener>>,
+        on_change: Option<&ChangeListener>,
+    ) {
+        let exit = Exit {
+            code,
+            by_mirador: *lock(&self.stopping),
+            taken_elsewhere: *lock(&self.released),
+            at,
+        };
+        *lock(&self.exit) = Some(exit.clone());
+        self.exited.notify_all();
+        lock(&self.master).take();
+        let listener = lock(on_exit).clone();
+        if let Some(listener) = listener {
+            listener(&self.session_id, &exit);
+        }
+        if let Some(notify) = on_change {
+            notify();
+        }
+    }
+
+    /// Mirador lets go of a kept session: the connection closes, the session goes on.
+    fn detach(&self) {
+        self.detached.store(true, Ordering::SeqCst);
+        #[cfg(unix)]
+        if let Some(connection) = lock(&self.connection).take() {
+            let _ = connection.shutdown(std::net::Shutdown::Both);
+        }
+    }
+
     /// The hang-up, to the whole process group (Claude Code and what it started in the
     /// terminal), as a closed terminal sends it.
     fn hang_up(&self) {
@@ -522,7 +774,9 @@ impl Process {
             signal_group(pid, libc::SIGHUP);
             return;
         }
-        let _ = lock(&self.killer).kill();
+        if let Some(killer) = lock(&self.killer).as_mut() {
+            let _ = killer.kill();
+        }
     }
 
     /// The hard way.
@@ -533,7 +787,9 @@ impl Process {
             return;
         }
         // Windows: TerminateProcess.
-        let _ = lock(&self.killer).kill();
+        if let Some(killer) = lock(&self.killer).as_mut() {
+            let _ = killer.kill();
+        }
     }
 
     /// Waits up to `timeout` for the end; true once it ended.

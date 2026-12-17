@@ -102,7 +102,7 @@ async fn check(app: &AppHandle, asked: bool) {
     let closing = app.clone();
     let found = match app
         .updater_builder()
-        .on_before_exit(move || crate::hosted::stop_all(&closing))
+        .on_before_exit(move || crate::hosted::on_quit(&closing))
         .build()
     {
         Ok(updater) => updater.check().await,
@@ -205,7 +205,8 @@ pub async fn install_update(app: AppHandle) {
     .await;
     match installed {
         Ok((Ok(()), _)) => {
-            crate::hosted::stop_all(&app);
+            // As on a quit: the kept sessions go on (Linux), and come back after the restart.
+            crate::hosted::on_quit(&app);
             app.restart();
         }
         Ok((Err(error), downloaded)) => {

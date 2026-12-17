@@ -28,6 +28,7 @@ import type {
   UninstallView,
   WorkspaceView,
 } from "../types";
+import { sessionsOutliveMirador } from "../chat/ChatHosted";
 import { Button } from "../components/Button";
 import { Check } from "../components/Check";
 import { cx } from "../components/cx";
@@ -336,7 +337,12 @@ export function SettingsPage(props: {
           change={change}
           onSetup={props.onSetup}
         />
-        <HostedSessionsSection settings={settings} editorLabel={state.editorLabel} change={change} />
+        <HostedSessionsSection
+          settings={settings}
+          editorLabel={state.editorLabel}
+          outlive={sessionsOutliveMirador(state.platform)}
+          change={change}
+        />
       </>
     );
   } else if (tab === "integrations") {

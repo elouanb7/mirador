@@ -1306,6 +1306,26 @@ impl ServerHandle {
             .collect()
     }
 
+    /// The sessions at work that quitting Mirador would stop ([`ServerHandle::hosted_at_work`]
+    /// less the kept ones, which go on): with keepers, none.
+    pub fn hosted_lost_on_quit(&self) -> Vec<String> {
+        self.hosted_at_work()
+            .into_iter()
+            .filter(|id| !self.shared.hosted.survives(id))
+            .collect()
+    }
+
+    /// From now on the sessions' terminals are held by keepers (`program keeper`, the app's own
+    /// `mirador-hook`), so they go on when Mirador quits or updates; the sessions kept while
+    /// Mirador was closed are taken up again. macOS and Linux; nothing changes elsewhere.
+    pub fn keep_hosted_sessions(&self, program: PathBuf) {
+        self.shared.hosted.keep_with(hosted::Keeping {
+            program,
+            dir: crate::paths::kept_dir(),
+        });
+        self.shared.notify();
+    }
+
     /// Starts Claude Code in `folder` with the user's first message, in a terminal Mirador
     /// owns, with the model and the effort they picked; returns the session id. The session is listed at once (« En cours »), before a hook
     /// or its transcript tells of it, and remembered as Mirador's. Reads the login environment

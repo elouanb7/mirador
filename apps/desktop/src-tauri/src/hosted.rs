@@ -214,16 +214,51 @@ pub async fn continue_in_mirador(
     off_main(&mirador, move |core| core.continue_in_mirador(session_id)).await
 }
 
-/// Mirador quits: the windows go, then every session it runs ends (the hang-up a closed terminal
-/// sends, the hard way after a few seconds). Blocks until they are gone; at once when none runs.
-pub fn stop_all(app: &AppHandle) {
+/// Whether the sessions Mirador runs go on when it quits or updates: on Linux a keeper process
+/// holds each one's terminal (core `hosted::keeper`). Not on Windows yet: they stop with it.
+pub fn sessions_outlive_mirador() -> bool {
+    cfg!(target_os = "linux")
+}
+
+/// At start, on Linux: the sessions' terminals are held by keepers from now on (`mirador-hook
+/// keeper`, the install's own hook), and those kept while Mirador was closed come back. Off the
+/// main thread: it connects to them.
+pub fn keep_sessions(core: &std::sync::Arc<ffi::MiradorCore>) {
+    if !sessions_outlive_mirador() {
+        return;
+    }
+    let Some(program) = crate::hook::hook_path() else {
+        return;
+    };
+    let core = std::sync::Arc::clone(core);
+    let _ = std::thread::Builder::new()
+        .name("mirador-keep-sessions".into())
+        .spawn(move || core.keep_hosted_sessions(program.to_string_lossy().into_owned()));
+}
+
+/// Mirador quits, or closes for an update: the windows go, the kept sessions go on (Linux), the
+/// others end (the hang-up a closed terminal sends, the hard way after a few seconds). Blocks
+/// until those are gone; at once when none runs.
+pub fn on_quit(app: &AppHandle) {
     let Some(core) = app.state::<Mirador>().core.clone() else {
         return;
     };
     for window in app.webview_windows().values() {
         let _ = window.hide();
     }
-    core.stop_all_hosted();
+    core.quit_keeping_hosted();
+}
+
+/// « Quitter et arrêter les sessions » (the tray's menu, Linux): every session ends, kept or not,
+/// then Mirador quits.
+pub fn quit_stopping_sessions(app: &AppHandle) {
+    if let Some(core) = app.state::<Mirador>().core.clone() {
+        for window in app.webview_windows().values() {
+            let _ = window.hide();
+        }
+        core.stop_all_hosted();
+    }
+    app.exit(0);
 }
 
 #[cfg(test)]

@@ -55,6 +55,10 @@ final class AppModel {
             core = try MiradorCore.start(listener: listener)
             // « Réglages › Choix du projet » says whether Apple's model can run here.
             core?.setAppleModelAvailable(available: AppleModelPicker.isAvailable)
+            // The sessions Mirador runs go on when it quits; those kept meanwhile come back.
+            if let core {
+                Task.detached { core.keepHostedSessions(keeperPath: Self.ownHookPath) }
+            }
             refresh()
             return nil
         } catch {
@@ -264,11 +268,19 @@ final class AppModel {
     /// Mirador Dev names the released app's: the hooks stay as they are.
     var hookPath: String {
         if DevBuild.isRunning, let released = DevBuild.releasedHook { return released }
+        return ownHookPath
+    }
+
+    /// This very app's `mirador-hook`, Mirador Dev's included: it holds the hosted sessions'
+    /// terminals (`mirador-hook keeper`), so it must know this build's protocol.
+    nonisolated static var ownHookPath: String {
         let bundled = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/mirador-hook")
         if FileManager.default.isExecutableFile(atPath: bundled.path) { return bundled.path }
         return Bundle.main.executableURL?.deletingLastPathComponent()
             .appendingPathComponent("mirador-hook").path ?? bundled.path
     }
+
+    private var ownHookPath: String { Self.ownHookPath }
 
     func claudeIntegration() -> IntegrationStatus? {
         core?.claudeIntegration(hookPath: hookPath)

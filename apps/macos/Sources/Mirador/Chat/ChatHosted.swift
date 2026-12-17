@@ -8,7 +8,7 @@ import SwiftUI
 /// A session Mirador started, as the composer shows it.
 struct ChatHostedState: Equatable {
     var running: Bool
-    /// « Lancée dans Mirador, arrêtée quand Mirador quitte », or how it ended.
+    /// « Lancée dans Mirador, continue quand Mirador quitte », or how it ended.
     var statusLabel: String
     /// What Claude Code waits for in its terminal, if anything.
     var dialog: TerminalDialogView? = nil
@@ -31,10 +31,11 @@ struct ChatHostedState: Equatable {
         self.isBusy = isBusy
     }
 
-    /// A session Mirador ran before it last quit: stopped, its conversation kept.
+    /// A session Mirador ran before, stopped since (« Arrêter », « Quitter et arrêter les
+    /// sessions », or a version without keepers): its conversation kept.
     init(stoppedIn editorName: String, isBusy: Bool = false) {
         running = false
-        statusLabel = tr("Lancée dans Mirador, arrêtée quand Mirador a quitté.")
+        statusLabel = tr("Lancée dans Mirador, arrêtée depuis.")
         self.editorName = editorName
         self.isBusy = isBusy
     }

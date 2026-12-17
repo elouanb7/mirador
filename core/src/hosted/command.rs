@@ -7,8 +7,9 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 /// What to start in the pseudo-terminal. The integration tests start a harmless program with
-/// it instead of `claude`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// it instead of `claude`. Its keeper reads it as JSON on its stdin (`keeper`): never on a
+/// command line, where the environment would show to every process.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Spawn {
     /// The session id Claude Code is told to use: how Mirador links the process to its
     /// transcript and to the hooks' events.

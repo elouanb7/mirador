@@ -17,6 +17,14 @@
 - [x] Champ de la nouvelle tâche : projet dans la barre, « Lancer dans Mirador » par défaut (cde1dff) ; menu de « Lancer » avec le choix de l'éditeur et la copie isolée, pièce jointe avant le projet (b6b2712) ; listes Modèle et Effort au-dessus de leur bouton et fixes, « Mettre en file » retiré du champ (30a3f99) ; 812 tests Rust ; Mirador Dev réinstallée à 14:57
 - [ ] Étiquette `v0.3.1` et publication après l'accord d'Elouan
 
+## En cours : 0.3.2, des sessions qui survivent à Mirador (branche `hosted-daemon`, étape 1 de `docs/roadmap.md`)
+- [x] Un processus de garde par session (`mirador-hook keeper`, `core/src/hosted/keeper.rs`) : terminal, écran, socket et fichier de la session dans `~/.mirador/kept`
+- [x] Cœur : lancer par lui, s'y rattacher à l'ouverture, les fins survenues pendant la fermeture ; 5 tests de bout en bout (`hook/tests/keeper.rs`)
+- [ ] Mac : quitter garde les sessions, « Quitter et arrêter les sessions » à part
+- [ ] Mac : une mise à jour garde les sessions (après les commits de l'autre session sur AppUpdater)
+- [ ] Tauri (Linux) : le même comportement
+- [ ] Tests, clippy, textes et traductions, `docs/decisions.md`, README ; Mirador Dev
+- [ ] Fusion dans `version-0.3.2`
 ## Fait récemment
 - 17 décembre, pour la 0.3.1 : champ de la nouvelle tâche (projet dans la barre, « Lancer dans Mirador » par défaut, l'éditeur et la copie isolée au menu ⌄, pièce jointe avant le projet) ; Réglages › Outils d'IA et vraies icônes ; carte de question corrigée ; résumés sans Markdown.
 - 17 décembre : 0.3.0 publiée (Mac notarisé, Windows, Linux) ; pages sur toute la largeur, règle dans `CLAUDE.md`.
