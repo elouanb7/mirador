@@ -12,22 +12,17 @@
 - [x] Résumé des sessions sans Markdown (`**Fait**`, accents graves, liens), dans le cœur
 - [x] Plein écran : deux essais retirés (bouton à gauche ; liste montée, cachée en vrai sous la bande de la barre d'outils) ; retour à la 0.3.0, suite à décider avec Elouan
 - [x] Contrôles : 807 tests Rust, clippy, app Mac
-- [ ] Version 0.3.1 et notes prêtes, pull request #16 ; Mirador Dev réinstallée ; étiquette après l'accord d'Elouan
-
-## En cours : onglet « Outils d'IA » et vraies icônes
-- [x] Cœur : détection de Claude Code et de Codex (`ai_tools`), réglage « Afficher les sessions Codex » (le cœur cesse de les lire et les retire des listes), outils « À venir »
-- [x] Mac : icône réelle des apps installées (Éditeurs, Outils d'IA), initiales sinon
-- [x] Mac : onglet « Outils d'IA » (Claude Code, règles de CLAUDE.md, Codex, autres outils) ; Intégrations garde Linear
-- [x] Traductions, recherche des Réglages, aperçus clair et sombre
-- [x] Contrôles (811 tests Rust, clippy, app Mac), README
-- [ ] Mirador Dev à réinstaller
+- [x] Carte de question à aperçus : réponses qui se chevauchaient sur une fenêtre large, corrigé (commit 68de289)
+- [x] Réglages › Outils d'IA et vraies icônes (commit 6d2d90d), 811 tests Rust ; Mirador Dev réinstallée à 11:28, pull request #16 à jour
+- [ ] Étiquette `v0.3.1` et publication après l'accord d'Elouan
 
 ## Fait récemment
-- 17 décembre : brouillon de la 0.3.0 prêt (Mac, Windows, Linux ; app et image disque notarisées par Apple en quelques minutes). Pages sur toute la largeur de la fenêtre, règle ajoutée à `CLAUDE.md` (commit b53b498, pull request #15). 805 tests Rust, contrôles GitHub verts.
+- 17 décembre, pour la 0.3.1 : Réglages › Outils d'IA (Claude Code, règles de CLAUDE.md, Codex masquable, outils « À venir ») et vraies icônes des apps ; carte de question qui ne se chevauche plus ; résumés sans Markdown.
+- 17 décembre : 0.3.0 publiée (Mac notarisé, Windows, Linux) ; pages sur toute la largeur, règle dans `CLAUDE.md`.
 - 16 décembre, dans la 0.3.0 : page « Suivi » (⌘4), page « À relire » (⌘5), tâches dans une copie isolée du projet, file de tâches par projet, alertes d'agent bloqué, sessions Codex en lecture seule, app signée et notarisée par Apple, annonce de mise à jour posée sur la liste. Détail dans `docs/decisions.md`.
 - 0.2.0 et 0.2.1 le 14 décembre, 0.2.2 le 15, 0.2.3 le 16 (Linear aux couleurs de Linear, onglets et fenêtres de chat, signets, Mirador Dev, encoche détachée) ; mises à jour depuis l'app, sans fenêtre de Sparkle. Détail dans `docs/decisions.md`.
 ## À valider par Elouan
-- **0.3.1 dans Mirador Dev** (« Relancer » d'abord) : Réglages › Outils d'IA (icônes, Codex masquable, « À venir ») et vraies icônes dans Éditeurs ; barre latérale revenue au haut de la 0.3.0 ; pages sur toute la largeur ; résumés sans `**`. **0.3** : annonce « Relancer » posée sur la liste ; « À relire » (vérifications, commentaire puis « Préparer le message », « Marquer comme relu ») ; « Suivi » (cocher, « Répondre », « Non publié », repli après 2 semaines).
+- **0.3.1 dans Mirador Dev** (« Relancer » d'abord) : Réglages › Outils d'IA (icônes, Codex masquable, « À venir ») et vraies icônes dans Éditeurs ; une question à aperçus dans « En attente » ; barre latérale revenue au haut de la 0.3.0 ; pages sur toute la largeur ; résumés sans `**`. **0.3** : annonce « Relancer » posée sur la liste ; « À relire » (vérifications, commentaire puis « Préparer le message », « Marquer comme relu ») ; « Suivi » (cocher, « Répondre », « Non publié », repli après 2 semaines).
 - **Agents isolés, file et alertes** : « Dans une copie isolée » (Cursor puis Mirador), « Intégrer », « Supprimer ». À décider : recopier `.env` ; copie pour une issue Linear ou une tâche en file ; alertes sans son ni encoche ; tâche suivante même si une autre session tourne ; « Lancer dans Mirador » envoie tout de suite.
 - **Codex** : l'installer et lancer une session. À décider : ses autorisations depuis l'encoche, le lancer depuis Mirador, ses limites de forfait.
 - **Linear avec ta clé** (jamais essayé en vrai) et le chat : modèle ou effort puis un message à travers Cursor, « @ », onglets tirés et remis, signets, encoche tirée vers le bas.
