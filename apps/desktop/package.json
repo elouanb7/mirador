@@ -1,7 +1,7 @@
 {
   "name": "mirador-desktop",
   "private": true,
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Mirador for Windows and Linux: Tauri 2 shell around the Rust core.",
   "license": "MIT",
   "type": "module",
