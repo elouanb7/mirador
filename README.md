@@ -40,7 +40,7 @@ Mirador watches every Claude Code session on your machine. When one needs you, t
   <img src="docs/images/overview-light.webp" alt="The Overview page: two requests waiting, then the list of sessions with their state, tokens and API cost">
 </picture>
 
-**Start work in the right project.** Press <kbd>⌘K</kbd> (or <kbd>⌃⌥Space</kbd> from any app), describe the task, and Mirador suggests the workspace. Press Enter and Claude Code starts there, inside Mirador, with your request as its first message. The Launch button's menu opens your editor instead, with the prompt filled in. On Windows and Linux, the editor is still the default.
+**Start work in the right project.** Press <kbd>⌘K</kbd> (or <kbd>⌃⌥Space</kbd> from any app), describe the task, and Mirador suggests the workspace. Press Enter and Claude Code starts there, inside Mirador, with your request as its first message. The Launch button's menu lets you pick an editor instead: any of the editors checked in Settings that can take the request, shown with its icon. It opens in the project with the prompt filled in. Attach files and images before you pick the project, if you like. On Windows and Linux, the project's editor is still the default.
 
 **Review what an agent did.** A finished task opens as one page: what you asked, what the agent says it did, the tests and builds it ran, then every file it changed. A check reads "Passed" only when its output or exit code proves it, never because the agent said so. Comment on a line, and Mirador gathers your comments into one message for the conversation, which you send yourself.
 
@@ -49,7 +49,7 @@ Mirador watches every Claude Code session on your machine. When one needs you, t
   <img src="docs/images/review-light.webp" alt="The To review page: three finished tasks on the left, then the request, the agent's report and three checks, one of which failed">
 </picture>
 
-**Run several agents on the same project.** Start a task in an isolated copy of the project (a git worktree) with its own branch, so two agents never edit the same files. When it's done, merge it into your branch or delete it. Both take a click, and Mirador tells you first what would be lost.
+**Run several agents on the same project.** Start a task in an isolated copy of the project (a git worktree) with its own branch, so two agents never edit the same files. On the Mac, turn it on in the Launch button's menu. When it's done, merge it into your branch or delete it. Both take a click, and Mirador tells you first what would be lost.
 
 **Line up the next tasks.** Write them down per project while an agent works. When it finishes, Mirador offers the next one, and starts it when you click. It also points out an agent that looks stuck: the same command failing again and again, the same edit going back and forth, a conversation that is almost full.
 

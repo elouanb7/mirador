@@ -58,11 +58,13 @@ struct ChatActions {
     /// « Rechercher dans la conversation ».
     var find = ChatFindActions()
     var composer = ChatComposerActions()
-    /// The menu of « Lancer »: Mirador (the default) or the editor, for this conversation.
+    /// The list of « Lancer »: Mirador (the default), for this conversation.
     var chooseLaunchPlace: (ChatLaunchPlace) -> Void = { _ in }
+    /// The list of « Lancer »: this editor, for this conversation.
+    var chooseLaunchEditor: (EditorView) -> Void = { _ in }
     /// « Mettre en file »: the new conversation's request waits on its project's page.
     var queue: () -> Void = {}
-    /// « Dans le projet » or « Dans une copie isolée ».
+    /// « Dans le projet » or « Dans une copie isolée » (« Lancer »'s list, the line under the field).
     var chooseFolder: (ChatFolderChoice) -> Void = { _ in }
     /// A session Mirador runs: « Interrompre », « Arrêter », « Reprendre dans Cursor », the
     /// buttons of its terminal's dialog.
@@ -779,8 +781,7 @@ struct ChatPanel: View {
                     actions: actions.composer,
                     dictation: dictation,
                     accessory: AnyView(ChatProjectChip(
-                        pick: pick, onPick: actions.pick, onPickNoWorkspace: actions.pickNoWorkspace,
-                        onChooseFolder: actions.chooseFolder
+                        pick: pick, onPick: actions.pick, onPickNoWorkspace: actions.pickNoWorkspace
                     )),
                     onSubmit: actions.submit,
                     onEscape: escape
@@ -795,7 +796,10 @@ struct ChatPanel: View {
                         help: launchHelp(pick),
                         isEnabled: canLaunch(pick),
                         isSending: pick.isLaunching,
-                        onChoose: actions.chooseLaunchPlace,
+                        pick: pick,
+                        onChooseMirador: { actions.chooseLaunchPlace(.mirador) },
+                        onChooseEditor: actions.chooseLaunchEditor,
+                        onChooseFolder: actions.chooseFolder,
                         action: actions.submit
                     )
                 }

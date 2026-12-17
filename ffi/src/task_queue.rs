@@ -92,6 +92,7 @@ impl MiradorCore {
                     task.workspace_id,
                     task.text.clone(),
                     Some(task.workspace_id),
+                    None,
                 )
                 .map_err(|e| e.to_string())
             })

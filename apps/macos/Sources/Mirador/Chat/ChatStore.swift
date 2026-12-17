@@ -170,6 +170,9 @@ final class ChatStore {
     /// Where « Lancer » starts the new conversation being written: Mirador, unless its menu
     /// picked the editor for this one. Back to Mirador once it is launched (not kept).
     var launchPlace: ChatLaunchPlace = .mirador
+    /// The editor picked in that menu (`EditorView.id`); nil: the project's, or the one of
+    /// Réglages. Back to nil once launched.
+    var launchEditorId: String?
 
     /// « Images et liens » at the right of the thread, over the main window.
     var isLinksPanelOpen: Bool = UserDefaults.standard.object(forKey: ChatStore.linksPanelKey) as? Bool ?? true {

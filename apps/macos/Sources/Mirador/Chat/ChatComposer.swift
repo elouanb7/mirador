@@ -171,7 +171,8 @@ struct ChatComposerCard<Send: View>: View {
     private var toolbar: some View {
         HStack(spacing: 4) {
             ToolbarIconButton(
-                label: tools.canAttach ? tr("Joindre un fichier ou une image") : tr("Joindre : projet à choisir d’abord"),
+                // Only a launched request (nothing to type) takes no file: one label is enough.
+                label: tr("Joindre un fichier ou une image"),
                 isEnabled: tools.canAttach && isEditable,
                 action: pickFiles
             ) {
@@ -423,20 +424,26 @@ struct ChatSendButton: View {
 }
 
 /// A new conversation's send button: « Lancer dans Mirador » (↩) by default, and at its right a
-/// ⌄ whose menu picks where this one starts, Mirador or the editor (« Lancer dans Cursor » ↗
-/// then). The menu answers while the field is still empty.
+/// ⌄ whose list picks where this one starts, Mirador or one of the editors (« Lancer dans Kiro »
+/// ↗ then), and whether it works in an isolated copy of the project. The list answers while the
+/// field is still empty.
 struct ChatLaunchButton: View {
     let place: ChatLaunchPlace
-    /// The workspace's editor (« Cursor »).
+    /// The editor ↗ opens (« Cursor »): the one picked, else the project's.
     let editorName: String
     let help: String
     let isEnabled: Bool
     let isSending: Bool
-    let onChoose: (ChatLaunchPlace) -> Void
+    /// What the list shows: the editors, the project, its copy.
+    var pick: ChatProjectPick? = nil
+    var onChooseMirador: () -> Void = {}
+    var onChooseEditor: (EditorView) -> Void = { _ in }
+    var onChooseFolder: (ChatFolderChoice) -> Void = { _ in }
     let action: () -> Void
 
     @State private var isHovered = false
     @State private var isMenuHovered = false
+    @State private var isMenuOpen = false
     @Environment(\.sendsWithIcon) private var isIconOnly
 
     private var title: String {
@@ -481,24 +488,38 @@ struct ChatLaunchButton: View {
                 .frame(width: 1, height: 16)
                 .accessibilityHidden(true)
 
-            Menu {
-                Toggle(tr("Dans Mirador, sans éditeur"), isOn: binding(for: .mirador))
-                Toggle(tr("Dans \(editorName)"), isOn: binding(for: .editor))
-            } label: {
+            Button { isMenuOpen.toggle() } label: {
                 Image(systemName: "chevron.down")
                     .font(.system(size: 9, weight: .bold))
                     .foregroundStyle(isLit ? Palette.paper : Palette.ink2)
                     .frame(width: 24, height: 30)
-                    .background(Palette.paper.opacity(isMenuHovered && isLit ? 0.07 : 0))
+                    .background(Palette.paper.opacity((isMenuHovered || isMenuOpen) && isLit ? 0.07 : 0))
                     .contentShape(Rectangle())
             }
-            .menuStyle(.button)
-            .menuIndicator(.hidden)
             .buttonStyle(.plain)
-            .fixedSize()
             .disabled(isSending)
             .onHover { isMenuHovered = $0 }
-            .help(tr("Où lancer la session : Mirador, sans éditeur, ou \(editorName)"))
+            .popover(isPresented: $isMenuOpen, arrowEdge: .top) {
+                ChatLaunchMenu(
+                    place: place,
+                    pick: pick ?? ChatProjectPick(
+                        choices: [], all: [], selected: nil, isPicked: false,
+                        isSearching: false, hasQuery: false, isLaunching: false),
+                    onChooseMirador: {
+                        isMenuOpen = false
+                        onChooseMirador()
+                    },
+                    onChooseEditor: { editor in
+                        isMenuOpen = false
+                        onChooseEditor(editor)
+                    },
+                    onChooseFolder: { choice in
+                        isMenuOpen = false
+                        onChooseFolder(choice)
+                    }
+                )
+            }
+            .help(tr("Où lancer la session : Mirador, sans éditeur, ou un éditeur ; et dans une copie isolée"))
             .accessibilityLabel(tr("Lieu de la session"))
         }
         .background(
@@ -508,9 +529,144 @@ struct ChatLaunchButton: View {
         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         .fixedSize()
     }
+}
 
-    private func binding(for choice: ChatLaunchPlace) -> Binding<Bool> {
-        Binding(get: { place == choice }, set: { if $0 { onChoose(choice) } })
+/// The list « Lancer »'s ⌄ opens: Mirador (the default), each editor the request can open in
+/// (the project's first, each with its own icon), then « Dans une copie isolée », always there,
+/// greyed with its reason when it cannot be made.
+struct ChatLaunchMenu: View {
+    let place: ChatLaunchPlace
+    let pick: ChatProjectPick
+    let onChooseMirador: () -> Void
+    let onChooseEditor: (EditorView) -> Void
+    let onChooseFolder: (ChatFolderChoice) -> Void
+
+    private static let width: CGFloat = 300
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 0) {
+                heading(tr("Lancer dans"))
+                PopupRow(isSelected: false, isEnabled: true, action: onChooseMirador) {
+                    row(
+                        icon: AnyView(AppIconTile(name: "Mirador", bundleIdentifier: Bundle.main.bundleIdentifier, size: 20)),
+                        title: "Mirador", detail: tr("sans éditeur"), isOn: place == .mirador)
+                }
+                .help(tr("Claude Code démarre dans Mirador, dans un terminal qu’il garde pour lui ; la conversation se suit dans le chat"))
+                ForEach(Array(pick.editors.enumerated()), id: \.element.id) { index, editor in
+                    PopupRow(isSelected: false, isEnabled: true, action: { onChooseEditor(editor) }) {
+                        row(
+                            icon: AnyView(AppIconTile(name: editor.name, bundleIdentifier: editor.bundleIdentifier, size: 20)),
+                            title: editor.name, detail: index == 0 ? firstEditorDetail : nil,
+                            isOn: place == .editor && pick.editor?.id == editor.id)
+                    }
+                    .help(tr("\(editor.name) s’ouvre dans le projet, la demande pré-remplie ; l’envoi se fait depuis \(editor.name)"))
+                }
+            }
+            .padding(6)
+            Rectangle().fill(Palette.line).frame(height: 1)
+            copyRow
+                .padding(6)
+        }
+        .frame(width: Self.width)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(tr("Lieu de la session"))
+    }
+
+    /// Why the first editor comes first.
+    private var firstEditorDetail: String {
+        pick.hasProject ? tr("celui du projet") : tr("celui des Réglages")
+    }
+
+    /// « Dans une copie isolée »: ✓ when picked; greyed, with why, without a project or a git
+    /// repository.
+    @ViewBuilder
+    private var copyRow: some View {
+        let reason = copyUnavailableReason
+        let isOn = pick.folder?.isIsolated == true
+        PopupRow(isSelected: false, isEnabled: reason == nil, action: {
+            guard let folder = pick.folder else { return }
+            var choice = folder.choice
+            choice.isIsolated.toggle()
+            onChooseFolder(choice)
+        }) {
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: "arrow.triangle.branch")
+                    .font(.system(size: 13))
+                    .foregroundStyle(Palette.ink2)
+                    .frame(width: 20, height: 18)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(tr("Dans une copie isolée"))
+                        .font(.system(size: 13))
+                        .foregroundStyle(Palette.ink)
+                        .lineLimit(1)
+                    // Why it cannot be made, under it rather than cut at its right.
+                    if let reason {
+                        Text(reason)
+                            .font(.system(size: 11))
+                            .foregroundStyle(Palette.ink3)
+                            .lineLimit(1)
+                    }
+                }
+                Spacer(minLength: 8)
+                Image(systemName: "checkmark")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(Palette.ink2)
+                    .frame(height: 18)
+                    .opacity(isOn ? 1 : 0)
+                    .accessibilityHidden(!isOn)
+            }
+        }
+        .help(copyHelp)
+    }
+
+    /// Nil when a copy can be made.
+    private var copyUnavailableReason: String? {
+        guard pick.hasProject, let folder = pick.folder else { return tr("Choisis d’abord un projet") }
+        if folder.sources?.isEmpty == true { return tr("Ce projet n’a pas de dépôt git") }
+        return nil
+    }
+
+    private var copyHelp: String {
+        guard pick.hasProject, let folder = pick.folder else {
+            return tr("Une copie isolée se fait à partir du dépôt git d’un projet : choisis d’abord le projet.")
+        }
+        if folder.sources?.isEmpty == true {
+            return tr("Ce projet n’est pas un dépôt git : une copie isolée part d’un dépôt.")
+        }
+        return tr("La session travaille dans une copie du projet, sur sa propre branche : plusieurs sessions avancent en même temps sans toucher aux mêmes fichiers. Les copies se gèrent sur la page du workspace.")
+    }
+
+    private func heading(_ title: String) -> some View {
+        Text(title)
+            .font(.system(size: 11, weight: .medium))
+            .foregroundStyle(Palette.ink3)
+            .padding(.horizontal, 10)
+            .padding(.top, 4)
+            .padding(.bottom, 4)
+    }
+
+    private func row(icon: AnyView, title: String, detail: String?, isOn: Bool) -> some View {
+        HStack(spacing: 10) {
+            icon
+            Text(title)
+                .font(.system(size: 13))
+                .foregroundStyle(Palette.ink)
+                .lineLimit(1)
+            Spacer(minLength: 8)
+            if let detail {
+                Text(detail)
+                    .font(.system(size: 11))
+                    .foregroundStyle(Palette.ink3)
+                    .lineLimit(1)
+            }
+            Image(systemName: "checkmark")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(Palette.ink2)
+                .opacity(isOn ? 1 : 0)
+                .accessibilityHidden(!isOn)
+        }
     }
 }
 
@@ -983,11 +1139,23 @@ struct ChatProjectPick: Equatable {
     var noWorkspaceFolder: String?
     /// Where « Lancer » starts the session: Mirador, or the editor picked in its menu.
     var launchPlace: ChatLaunchPlace = .mirador
-    /// In the project or in an isolated copy (the project's menu). Nil without a project.
+    /// The editors « Lancer »'s menu offers: the project's first (the core's `launch_editors`).
+    var editors: [EditorView] = []
+    /// The one picked there; nil: the first.
+    var editorId: String?
+    /// In the project or in an isolated copy (« Lancer »'s menu). Nil with « Sans workspace ».
     var folder: ChatFolderPick? = nil
 
     /// The session starts in Mirador rather than in the editor.
     var launchesInMirador: Bool { launchPlace == .mirador }
+
+    /// The editor « Lancer dans … » opens: the one picked, else the project's.
+    var editor: EditorView? {
+        editors.first { $0.id == editorId } ?? editors.first
+    }
+
+    /// A project is chosen (not « Sans workspace »): a copy of it can be made.
+    var hasProject: Bool { selected != nil && !isNoWorkspace }
 
     /// The project ↩ launches in, among those shown.
     var current: WorkspaceChoice? {

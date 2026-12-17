@@ -701,7 +701,7 @@ final class BenchChatModel: WindowModel, ChatModel {
     func ignoreWorkspace(_ id: Int64) {}
     func detectWorkspaces() async {}
     func suggestProject(for text: String) async -> ProjectSuggestion? { nil }
-    func launch(_ text: String, in workspaceId: Int64, suggested: Int64?) async {}
+    func launch(_ text: String, in workspaceId: Int64, suggested: Int64?, editor: EditorView?) async {}
     func openSession(_ sessionId: String) async {}
 
     /// Off the main thread, after `delay` ms, one at a time.

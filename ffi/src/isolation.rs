@@ -118,18 +118,19 @@ impl MiradorCore {
         Ok(sources.iter().map(source_view).collect())
     }
 
-    /// « Lancer », in a copy: makes it, then opens it in the workspace's editor. The request is
-    /// filled in by [`Self::fill_copy_request`], once the copy's window is in front (the
-    /// extension's link goes to the window in front, whichever it is). A copy that could not be
-    /// opened is taken back.
+    /// « Lancer », in a copy: makes it, then opens it in the workspace's editor (or `editor_id`,
+    /// picked in « Lancer »'s menu). The request is filled in by [`Self::fill_copy_request`],
+    /// once the copy's window is in front (the extension's link goes to the window in front,
+    /// whichever it is). A copy that could not be opened is taken back.
     pub fn launch_in_copy(
         &self,
         workspace_id: i64,
         copy: CopyChoice,
         task: CopyTask,
         suggested_id: Option<i64>,
+        editor_id: Option<String>,
     ) -> Result<CopyLaunch, CoreError> {
-        let editor = self.launch_editor(workspace_id);
+        let editor = self.chosen_launch_editor(Some(workspace_id), editor_id.as_deref())?;
         if !task.text.trim().is_empty() {
             // What the editor would refuse is refused before anything is made.
             launcher::extension_link(&editor, Some(&task.text), None)
@@ -157,9 +158,15 @@ impl MiradorCore {
         })
     }
 
-    /// Fills the request in the editor's window in front, not sent: the user sends it there.
-    pub fn fill_copy_request(&self, workspace_id: i64, request: String) -> Result<(), CoreError> {
-        let editor = self.launch_editor(workspace_id);
+    /// Fills the request in the editor's window in front (the one [`Self::launch_in_copy`]
+    /// opened: same `editor_id`), not sent: the user sends it there.
+    pub fn fill_copy_request(
+        &self,
+        workspace_id: i64,
+        request: String,
+        editor_id: Option<String>,
+    ) -> Result<(), CoreError> {
+        let editor = self.chosen_launch_editor(Some(workspace_id), editor_id.as_deref())?;
         let link = launcher::extension_link(&editor, Some(&request), None)
             .map_err(|e| failed(e.to_string()))?;
         launcher::open_link(&link).map_err(|e| failed(e.to_string()))

@@ -87,11 +87,17 @@ impl MiradorCore {
     }
 
     /// « Sans workspace » : a new conversation in the scratch folder (created if needed), in
-    /// the editor chosen in Réglages, with the request filled in (not sent: the user sends it).
-    /// Its session is one-off. Waits for the editor: call it off the main thread.
-    pub fn launch_without_workspace(&self, text: String) -> Result<(), CoreError> {
+    /// the editor chosen in Réglages (or `editor_id`, picked in « Lancer »'s menu), with the
+    /// request filled in (not sent: the user sends it). Its session is one-off. Waits for the
+    /// editor: call it off the main thread.
+    pub fn launch_without_workspace(
+        &self,
+        text: String,
+        editor_id: Option<String>,
+    ) -> Result<(), CoreError> {
+        let editor = self.chosen_launch_editor(None, editor_id.as_deref())?;
         let folder = self.handle.ready_scratch_folder().map_err(failed)?;
-        self.open_prefilled(&self.editor(), &folder, &text)
+        self.open_prefilled(&editor, &folder, &text)
     }
 }
 

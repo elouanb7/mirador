@@ -664,22 +664,24 @@ impl MiradorCore {
         self.project_suggestion(&text, &workspaces, &combined)
     }
 
-    /// « Lancer » : opens the workspace in Cursor, then the extension with the request filled
-    /// in (not sent: the user sends it, the session stays interactive). When the user picked
-    /// another workspace than the suggested one, the choice is kept as an example for next time.
-    /// Waits for the editor: call it off the main thread.
+    /// « Lancer » : opens the workspace in its editor (or `editor_id`, picked in « Lancer »'s
+    /// menu), then the extension with the request filled in (not sent: the user sends it, the
+    /// session stays interactive). When the user picked another workspace than the suggested
+    /// one, the choice is kept as an example for next time. Waits for the editor: call it off
+    /// the main thread.
     pub fn launch(
         &self,
         workspace_id: i64,
         text: String,
         suggested_id: Option<i64>,
+        editor_id: Option<String>,
     ) -> Result<(), CoreError> {
         let workspaces = self.registry()?;
         let workspace = workspaces
             .iter()
             .find(|w| w.id == workspace_id)
             .ok_or_else(|| failed(tr!("Workspace n° {0} introuvable.", workspace_id)))?;
-        let editor = self.launch_editor(workspace_id);
+        let editor = self.chosen_launch_editor(Some(workspace_id), editor_id.as_deref())?;
         self.open_prefilled(&editor, &workspace.open_target(), &text)?;
         if suggested_id != Some(workspace_id) {
             self.remember_example(&text, workspace_id)?;
@@ -743,6 +745,23 @@ impl MiradorCore {
             .collect();
         list.sort_by_key(|e| (!e.installed, !e.claude_extension));
         list
+    }
+
+    /// The editors « Lancer »'s menu offers for a new conversation, after « Dans Mirador »: the
+    /// project's editor first (the one of Réglages without a project), then the other editors
+    /// chosen in Réglages › Éditeurs whose Claude Code extension can receive the request. No
+    /// scan: cheap enough for every refresh.
+    pub fn launch_editors(&self, workspace_id: Option<i64>) -> Vec<EditorView> {
+        let home = paths::home();
+        let first = match workspace_id {
+            Some(id) => self.launch_editor(id),
+            None => self.editor(),
+        };
+        self.handle
+            .launch_editors(first)
+            .iter()
+            .map(|e| editor_view(e, &home))
+            .collect()
     }
 
     /// The editors whose windows Mirador watches (thumbnails, putting a window in front): the
@@ -1083,6 +1102,32 @@ impl MiradorCore {
         } else {
             self.editor()
         }
+    }
+
+    /// Where a new conversation starts in an editor: `editor_id` when the user picked one in
+    /// « Lancer »'s menu (it must be one of [`Self::launch_editors`]), else the project's editor,
+    /// or the one of Réglages without a project.
+    pub(crate) fn chosen_launch_editor(
+        &self,
+        workspace_id: Option<i64>,
+        editor_id: Option<&str>,
+    ) -> Result<editors::Editor, CoreError> {
+        let first = match workspace_id {
+            Some(id) => self.launch_editor(id),
+            None => self.editor(),
+        };
+        let Some(id) = editor_id else {
+            return Ok(first);
+        };
+        self.handle
+            .launch_editors(first)
+            .into_iter()
+            .find(|e| e.id == id)
+            .ok_or_else(|| {
+                failed(tr!(
+                    "Cet éditeur ne peut pas recevoir la demande : choisis-en un autre dans le menu de « Lancer »."
+                ))
+            })
     }
 
     /// Each workspace's editor.

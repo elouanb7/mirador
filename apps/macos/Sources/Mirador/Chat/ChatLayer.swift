@@ -174,6 +174,8 @@ struct ChatHost<Model: WindowModel>: View {
     @State private var noWorkspace: OneOffSettingsView?
     /// The repositories of the projects picked, for « Dans une copie isolée », as last read.
     @State private var copySources: [Int64: [CopySourceView]] = [:]
+    /// « Lancer »'s editors for the project picked (the core's `launch_editors`), as last read.
+    @State private var launchEditorList: [EditorView] = []
 
     private var chat: ChatState { state.chat }
     private var store: ChatStore { state.chat.store }
@@ -341,6 +343,10 @@ struct ChatHost<Model: WindowModel>: View {
             guard let id = copySourcesKey?.workspaceId, let sources = await isolation?.copySources(id) else { return }
             copySources[id] = sources
         }
+        .task(id: launchEditorsKey) {
+            guard let key = launchEditorsKey else { return }
+            launchEditorList = model.launchEditors(for: key.noWorkspace ? nil : key.workspaceId)
+        }
         .onChange(of: model.snapshot) {
             guard !chat.isReading else { return }
             Task { await read() }
@@ -426,12 +432,30 @@ struct ChatHost<Model: WindowModel>: View {
         }
     }
 
-    /// The editor ↩ opens: the workspace's, the one of Réglages for « Sans workspace ».
+    /// The editor « Lancer dans … » opens: the one picked in its list, else the workspace's, the
+    /// one of Réglages for « Sans workspace » or before a project is chosen.
     private var launchEditor: String {
+        if let editor = chosenEditor { return editor.name }
         if state.picksNoWorkspace { return noWorkspace?.editorName ?? tr("l’éditeur") }
         return state.selectedWorkspace.flatMap { id in
             model.workspaces.first { $0.id == id }?.launchEditorName
-        } ?? tr("l’éditeur")
+        } ?? noWorkspace?.editorName ?? tr("l’éditeur")
+    }
+
+    /// The editor picked in « Lancer »'s list, else the first one there (the project's).
+    private var chosenEditor: EditorView? {
+        launchEditorList.first { $0.id == store.launchEditorId } ?? launchEditorList.first
+    }
+
+    private struct LaunchEditorsKey: Equatable {
+        let workspaceId: Int64?
+        let noWorkspace: Bool
+    }
+
+    /// Read again when the project changes: its editor comes first.
+    private var launchEditorsKey: LaunchEditorsKey? {
+        guard chat.isOpen, chat.selection == .new else { return nil }
+        return LaunchEditorsKey(workspaceId: state.selectedWorkspace, noWorkspace: state.picksNoWorkspace)
     }
 
     private var projectPick: ChatProjectPick {
@@ -449,6 +473,8 @@ struct ChatHost<Model: WindowModel>: View {
             noWorkspaceFolder: noWorkspace?.scratchFolder
         )
         pick.launchPlace = launchesInMirador ? .mirador : .editor
+        pick.editors = launchEditorList
+        pick.editorId = chosenEditor?.id
         pick.folder = folderPick
         return pick
     }
@@ -564,7 +590,9 @@ struct ChatHost<Model: WindowModel>: View {
             info: infoTarget.flatMap { chat.composerInfo[$0] },
             attachments: store.attachments[chat.draftKey] ?? [],
             popup: chat.popup,
-            canAttach: composerTarget != nil,
+            // A new conversation takes files before its project is chosen: they wait with the
+            // draft (absolute paths), and go with the request once it is launched.
+            canAttach: chat.selection == .new || composerTarget != nil,
             choice: store.choices[chat.draftKey] ?? .unchanged,
             choiceRoute: choiceRoute
         )
@@ -852,6 +880,13 @@ struct ChatHost<Model: WindowModel>: View {
             composer: composerActions,
             chooseLaunchPlace: { place in
                 store.launchPlace = place
+                if place == .mirador { store.launchEditorId = nil }
+                store.composeErrors[chat.newDraftKey] = nil
+                chat.focusComposer()
+            },
+            chooseLaunchEditor: { editor in
+                store.launchPlace = .editor
+                store.launchEditorId = editor.id
                 store.composeErrors[chat.newDraftKey] = nil
                 chat.focusComposer()
             },
@@ -1232,6 +1267,9 @@ struct ChatHost<Model: WindowModel>: View {
         let scratch = noWorkspace ? model.oneOffSettings() : nil
         guard folderPick?.isReady != false else { return }
         let copy = folderPick?.copy
+        // Picked in « Lancer »'s list; nil: the project's editor, as the core chooses it.
+        let editor = store.launchEditorId == nil ? nil : chosenEditor
+        let editorName = launchEditor
         state.isLaunching = true
         store.composeErrors[key] = nil
         Task {
@@ -1255,7 +1293,7 @@ struct ChatHost<Model: WindowModel>: View {
                 workspaceId: copy == nil ? workspace : nil,
                 workspaceName: shown?.name ?? (noWorkspace ? tr("Sans workspace") : ""),
                 folder: scratch?.scratchFolder,
-                editorName: shown?.launchEditorName ?? scratch?.editorName ?? "Cursor",
+                editorName: editorName,
                 at: Self.now(),
                 knownSessions: Set(chat.conversations.map(\.sessionId))
             )
@@ -1266,7 +1304,7 @@ struct ChatHost<Model: WindowModel>: View {
             var isLaunched: Bool
             if let workspace, let copy, let isolation {
                 let task = CopyTask(text: text, mentions: mentions, attachments: files)
-                switch await isolation.launchInCopy(task, in: workspace, copy: copy, suggested: suggested) {
+                switch await isolation.launchInCopy(task, in: workspace, copy: copy, suggested: suggested, editor: editor) {
                 case .success(let launch):
                     store.launchedCopies.insert(launch.folderLabel)
                     chat.launched?.folder = launch.folderLabel
@@ -1277,19 +1315,20 @@ struct ChatHost<Model: WindowModel>: View {
                     isLaunched = false
                 }
             } else if let workspace {
-                await model.launch(request, in: workspace, suggested: suggested)
+                await model.launch(request, in: workspace, suggested: suggested, editor: editor)
                 isLaunched = model.lastError == nil
             } else {
-                await model.launchWithoutWorkspace(request)
+                await model.launchWithoutWorkspace(request, editor: editor)
                 isLaunched = model.lastError == nil
             }
             state.isLaunching = false
             if isLaunched {
                 // The next task starts in Mirador again.
                 store.launchPlace = .mirador
-                show(WindowToast(message: tr("Cursor s’ouvre avec la demande pré-remplie, prête à être envoyée.")))
+                store.launchEditorId = nil
+                show(WindowToast(message: tr("\(editorName) s’ouvre avec la demande pré-remplie, prête à être envoyée.")))
             } else {
-                // Cursor did not open (the toast says why): the request goes back to the composer.
+                // The editor did not open (the toast says why): the request goes back to the composer.
                 chat.launched = nil
                 chat.select(.new)
                 state.commandText = text

@@ -984,7 +984,7 @@ private final class SampleModel: WindowModel {
         )
     }
 
-    func launch(_ text: String, in workspaceId: Int64, suggested: Int64?) async {}
+    func launch(_ text: String, in workspaceId: Int64, suggested: Int64?, editor: EditorView?) async {}
     func openSession(_ sessionId: String) async {}
 }
 
@@ -1716,10 +1716,13 @@ extension WindowPreviews {
         let portal = conversations[0]
         let terminal = conversations[5]
         let all = data.workspaces.map { WorkspaceChoice(id: $0.id, name: $0.name, client: $0.client) }
-        let pick = ChatProjectPick(
+        var pick = ChatProjectPick(
             choices: Array(data.choices.prefix(3)), all: all, selected: data.choices[0].id,
             isPicked: false, isSearching: false, hasQuery: true, isLaunching: false
         )
+        // « Lancer »'s editors: the project's first, then the others chosen in Réglages.
+        pick.editors = ChatLaunchSamples.editors
+        pick.folder = ChatFolderPick(sources: [IsolationSamples.source], choice: ChatFolderChoice())
         let launched = LaunchedRequest(
             text: "Afficher la version de l’app dans le pied de page", workspaceId: 8,
             workspaceName: "Mirador", at: now - WindowSample.minute, knownSessions: []
@@ -1755,7 +1758,11 @@ extension WindowPreviews {
                 modelLabel: modelLabel,
                 tokens: selection.sessionId == nil ? nil : data.snapshot.sessions.first?.tokens,
                 opensIn: "Cursor",
-                launchEditor: "Cursor",
+                // As the chat does: the editor picked in « Lancer »'s list, else the project's.
+                launchEditor: {
+                    if case .newConversation(let pick) = composer { return pick.editor?.name ?? "Cursor" }
+                    return "Cursor"
+                }(),
                 now: now,
                 composer: composer,
                 draft: .constant(draft),
@@ -1792,9 +1799,10 @@ extension WindowPreviews {
         noWorkspace.isNoWorkspace = true
         noWorkspace.noWorkspaceFolder = "~/Mirador"
 
-        // « Lancer »'s menu: Cursor picked for this one rather than Mirador.
+        // « Lancer »'s list: Kiro picked for this one rather than Mirador.
         var inEditor = pick
         inEditor.launchPlace = .editor
+        inEditor.editorId = "kiro"
         // The project's button: the user's turn (found, none chosen), then a search under way.
         var toChoose = pick
         toChoose.selected = nil
@@ -1907,15 +1915,15 @@ extension WindowPreviews {
                         text: .constant("Ajoute le scope studio au portail"), placeholder: "", focusRequest: 0,
                         tools: ChatComposerTools(info: ChatToolSamples.info(newSession: true)), actions: ChatComposerActions(),
                         accessory: AnyView(ChatProjectChip(
-                            pick: narrowPick, onPick: { _ in }, onPickNoWorkspace: {}, onChooseFolder: { _ in })),
+                            pick: narrowPick, onPick: { _ in }, onPickNoWorkspace: {})),
                         onSubmit: {}, onEscape: {}
                     ) {
                         if narrowPick.folder?.isIsolated != true {
                             ChatQueueButton(isEnabled: true, action: {})
                         }
                         ChatLaunchButton(
-                            place: narrowPick.launchPlace, editorName: "Cursor", help: "", isEnabled: narrowPick.selected != nil,
-                            isSending: false, onChoose: { _ in }, action: {})
+                            place: narrowPick.launchPlace, editorName: narrowPick.editor?.name ?? "Cursor", help: "",
+                            isEnabled: narrowPick.selected != nil, isSending: false, pick: narrowPick, action: {})
                     }
                     if let folder = narrowPick.folder, folder.isIsolated {
                         ChatCopyLine(pick: folder, projectName: narrowPick.current?.name ?? "", onChoose: { _ in })
@@ -1931,16 +1939,55 @@ extension WindowPreviews {
         }
 
         // The list the project's button opens (a popover, drawn on its own): the projects found,
-        // the others, « Sans workspace », the copy.
+        // the others, « Sans workspace ».
         var menuPick = inCopy
         menuPick.noWorkspaceFolder = "~/Mirador"
         try write("window-chat-project-menu-\(suffix).png", scheme: scheme, to: directory) {
-            ChatProjectMenu(pick: menuPick, onPick: { _ in }, onPickNoWorkspace: {}, onChooseFolder: { _ in })
+            ChatProjectMenu(pick: menuPick, onPick: { _ in }, onPickNoWorkspace: {})
                 .background(Palette.panel)
                 .padding(Theme.Space.s4)
                 .background(Palette.paper)
         }
+
+        // The list « Lancer »'s ⌄ opens (a popover, drawn on its own): Mirador by default; Kiro
+        // picked, in a copy; no project yet (the editor of Réglages first, no copy); a project
+        // without git.
+        var kiroInCopy = inCopy
+        kiroInCopy.launchPlace = .editor
+        kiroInCopy.editorId = "kiro"
+        var withoutGit = pick
+        withoutGit.folder = ChatFolderPick(sources: [], choice: ChatFolderChoice())
+        let launchMenus: [(ChatLaunchPlace, ChatProjectPick)] = [
+            (.mirador, pick), (.editor, kiroInCopy), (.mirador, toChoose), (.mirador, withoutGit),
+        ]
+        try write("window-chat-launch-menu-\(suffix).png", scheme: scheme, to: directory) {
+            HStack(alignment: .top, spacing: Theme.Space.s4) {
+                ForEach(Array(launchMenus.enumerated()), id: \.offset) { _, menu in
+                    ChatLaunchMenu(
+                        place: menu.0, pick: menu.1, onChooseMirador: {}, onChooseEditor: { _ in }, onChooseFolder: { _ in })
+                        .background(Palette.panel)
+                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                }
+            }
+            .padding(Theme.Space.s4)
+            .background(Palette.paper)
+        }
     }
+}
+
+/// « Lancer »'s editors in the previews: their icons come from the apps installed on this Mac.
+enum ChatLaunchSamples {
+    static let editors: [EditorView] = [
+        EditorView(
+            id: "cursor", name: "Cursor", family: .vsCode, installed: true, claudeExtension: true, canLaunch: true,
+            bundleIdentifier: "com.todesktop.230313mzl4w4u92"),
+        EditorView(
+            id: "kiro", name: "Kiro", family: .vsCode, installed: true, claudeExtension: true, canLaunch: true,
+            bundleIdentifier: "dev.kiro.desktop"),
+        EditorView(
+            id: "antigravity", name: "Antigravity", family: .vsCode, installed: true, claudeExtension: true,
+            canLaunch: true, bundleIdentifier: "com.google.antigravity"),
+    ]
 }
 
 // MARK: - Réglages

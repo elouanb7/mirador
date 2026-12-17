@@ -405,6 +405,22 @@ pub fn by_id_or_default(editors: &[Editor], id: &str) -> Editor {
         .unwrap_or_else(|| from_known(&KNOWN[0]))
 }
 
+/// The editors a new conversation can start in, as « Lancer »'s menu lists them: `first` (the
+/// project's editor, or the one of Réglages without a project), then the other `chosen` ones
+/// (Réglages › Éditeurs) that are installed and whose Claude Code extension can receive the
+/// request.
+pub fn launch_choices(first: Editor, chosen: Vec<Editor>, home: &Path) -> Vec<Editor> {
+    let mut list = vec![first];
+    for editor in chosen {
+        let fits =
+            editor.can_launch() && editor.is_installed() && editor.has_claude_extension(home);
+        if fits && !list.iter().any(|e| e.id == editor.id) {
+            list.push(editor);
+        }
+    }
+    list
+}
+
 /// What the hook hands over of its environment to tell the host app. Nothing secret.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -533,6 +549,34 @@ mod tests {
         let mut all: Vec<Editor> = KNOWN.iter().map(from_known).collect();
         all[0].app_path = Some("/Applications/Cursor.app".into());
         all
+    }
+
+    #[test]
+    fn launch_choices_keep_the_first_then_the_editors_that_can_take_the_request() {
+        let home = tempfile::tempdir().unwrap();
+        let with_extension = |id: &str| {
+            let mut editor = known(id).unwrap();
+            editor.app_path = Some(format!("/Applications/{id}.app").into());
+            let dir = home
+                .path()
+                .join(editor.extensions_dir.clone().unwrap())
+                .join("extensions/anthropic.claude-code-2.1.0");
+            std::fs::create_dir_all(dir).unwrap();
+            editor
+        };
+        let cursor = with_extension("cursor");
+        let kiro = with_extension("kiro");
+        let mut windsurf = known("windsurf").unwrap();
+        windsurf.app_path = Some("/Applications/Windsurf.app".into());
+        let vscode = known("vscode").unwrap();
+        let chosen = vec![cursor.clone(), windsurf, kiro, vscode];
+
+        let ids: Vec<String> = launch_choices(cursor, chosen, home.path())
+            .into_iter()
+            .map(|e| e.id)
+            .collect();
+        // Cursor once, Kiro after it; Windsurf has no extension, VS Code is not installed.
+        assert_eq!(ids, ["cursor", "kiro"]);
     }
 
     #[test]

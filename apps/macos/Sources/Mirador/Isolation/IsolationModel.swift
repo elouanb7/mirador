@@ -8,9 +8,10 @@ import SwiftUI
 protocol IsolationModel: AnyObject {
     /// The project's repositories where a copy can be made; none when it has no git repository.
     func copySources(_ workspaceId: Int64) async -> [CopySourceView]
-    /// « Lancer », in a copy: the editor opens it with the request filled in (the user sends it).
+    /// « Lancer », in a copy: the editor (the project's, or `editor` picked in « Lancer »'s menu)
+    /// opens it with the request filled in (the user sends it).
     func launchInCopy(
-        _ task: CopyTask, in workspaceId: Int64, copy: CopyChoice, suggested: Int64?
+        _ task: CopyTask, in workspaceId: Int64, copy: CopyChoice, suggested: Int64?, editor: EditorView?
     ) async -> Result<CopyLaunch, ChatComposeError>
     /// « Lancer dans Mirador », in a copy: the new session's id.
     func launchHostedInCopy(
@@ -36,10 +37,11 @@ extension AppModel: IsolationModel {
     }
 
     func launchInCopy(
-        _ task: CopyTask, in workspaceId: Int64, copy: CopyChoice, suggested: Int64?
+        _ task: CopyTask, in workspaceId: Int64, copy: CopyChoice, suggested: Int64?, editor: EditorView?
     ) async -> Result<CopyLaunch, ChatComposeError> {
         let launched = await ask {
-            try $0.launchInCopy(workspaceId: workspaceId, copy: copy, task: task, suggestedId: suggested)
+            try $0.launchInCopy(
+                workspaceId: workspaceId, copy: copy, task: task, suggestedId: suggested, editorId: editor?.id)
         }
         guard case .success(let launch) = launched else { return launched }
         // The request goes to the editor's window in front: never to another project's.
@@ -47,7 +49,9 @@ extension AppModel: IsolationModel {
             return .failure(ChatComposeError(message: tr(
                 "La copie est prête, sur la page du workspace, mais sa fenêtre \(launch.editorName) ne s’est pas ouverte : la demande n’y est pas remplie.")))
         }
-        let filled = await ask { try $0.fillCopyRequest(workspaceId: workspaceId, request: launch.request) }
+        let filled = await ask {
+            try $0.fillCopyRequest(workspaceId: workspaceId, request: launch.request, editorId: editor?.id)
+        }
         return filled.map { launch }
     }
 

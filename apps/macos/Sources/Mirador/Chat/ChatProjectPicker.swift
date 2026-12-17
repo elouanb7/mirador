@@ -4,13 +4,11 @@ import SwiftUI
 /// The project of a new conversation, in the composer's toolbar after the microphone: its name,
 /// « Sans workspace », or « Projet à choisir » in orange when it is the user's turn (the
 /// projects were found, none is chosen). A click opens the list: the projects found for the
-/// request, every other one, « Sans workspace », and « Dans une copie isolée » when there is a
-/// project.
+/// request, every other one, and « Sans workspace ». The isolated copy is in « Lancer »'s list.
 struct ChatProjectChip: View {
     let pick: ChatProjectPick
     let onPick: (Int64) -> Void
     let onPickNoWorkspace: () -> Void
-    let onChooseFolder: (ChatFolderChoice) -> Void
 
     @State private var isOpen = false
     @State private var isHovered = false
@@ -35,17 +33,13 @@ struct ChatProjectChip: View {
                     onPickNoWorkspace: {
                         isOpen = false
                         onPickNoWorkspace()
-                    },
-                    onChooseFolder: { choice in
-                        isOpen = false
-                        onChooseFolder(choice)
                     }
                 )
             }
             .help(help)
             .accessibilityLabel(tr("Projet de la demande"))
             .accessibilityValue(title)
-            .accessibilityHint(tr("Choisir le projet, ou une copie isolée"))
+            .accessibilityHint(tr("Choisir le projet"))
     }
 
     private var label: some View {
@@ -120,12 +114,11 @@ struct ChatProjectChip: View {
 }
 
 /// The list the project's button opens: a filter, the projects found for the request, the
-/// others, then « Sans workspace » and « Dans une copie isolée ».
+/// others, then « Sans workspace ».
 struct ChatProjectMenu: View {
     let pick: ChatProjectPick
     let onPick: (Int64) -> Void
     let onPickNoWorkspace: () -> Void
-    let onChooseFolder: (ChatFolderChoice) -> Void
 
     var body: some View {
         let others = pick.all.filter { choice in !pick.choices.contains { $0.id == choice.id } }
@@ -158,32 +151,6 @@ struct ChatProjectMenu: View {
                 }
             }
             .help(tr("Une session ponctuelle, hors de tout workspace"))
-            if let folder = pick.folder, pick.selected != nil, !pick.isNoWorkspace {
-                let isRepository = folder.sources?.isEmpty != true
-                PopupRow(isSelected: false, isEnabled: isRepository, action: {
-                    var choice = folder.choice
-                    choice.isIsolated.toggle()
-                    onChooseFolder(choice)
-                }) {
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text(tr("Dans une copie isolée"))
-                            .font(.system(size: 13))
-                            .foregroundStyle(Palette.ink)
-                            .lineLimit(1)
-                        Spacer(minLength: 8)
-                        if !isRepository {
-                            Text(tr("pas un dépôt git"))
-                                .font(.system(size: 11))
-                                .foregroundStyle(Palette.ink3)
-                                .lineLimit(1)
-                        }
-                        ProjectCheck(isOn: folder.isIsolated)
-                    }
-                }
-                .help(isRepository
-                    ? tr("La session travaille dans une copie du projet, sur sa propre branche : plusieurs sessions avancent en même temps sans toucher aux mêmes fichiers. Les copies se gèrent sur la page du workspace.")
-                    : tr("Ce projet n’est pas un dépôt git : une copie isolée part d’un dépôt."))
-            }
         }
         .padding(6)
     }
@@ -210,7 +177,7 @@ struct ChatProjectList: View {
     var suggested: [WorkspaceChoice] = []
     /// The project chosen: ✓.
     var checked: Int64? = nil
-    /// Under the list: « Sans workspace », « Dans une copie isolée ».
+    /// Under the list: « Sans workspace ».
     var footer: AnyView? = nil
     let onChoose: (Int64) -> Void
 

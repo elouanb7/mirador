@@ -501,6 +501,12 @@ impl ServerHandle {
         list
     }
 
+    /// « Lancer »'s editors: `first` (the project's, or the one of Réglages), then the other
+    /// editors chosen in Réglages › Éditeurs that can receive a request.
+    pub fn launch_editors(&self, first: editors::Editor) -> Vec<editors::Editor> {
+        editors::launch_choices(first, self.chosen_editors(), &self.shared.detect.home)
+    }
+
     /// Each session's app (`editors::Editor::id`), by session id.
     pub fn session_hosts(&self) -> std::collections::HashMap<String, String> {
         self.shared
