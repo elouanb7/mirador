@@ -153,7 +153,7 @@ Keep the app in Applications **before** connecting Claude Code: the hooks point 
 
 From version 0.3.0 on, Mirador is signed with an Apple Developer ID and notarized. If you come from an older version, macOS asks once more for Mirador's permissions and for access to its API keys in your keychain, because the signature changed. Later updates keep them.
 
-**Updates.** From version 0.2.0 on, Mirador updates itself. At launch and then once a day, it looks for a new version on GitHub and downloads it in the background. Then **Install and relaunch** shows in the sidebar, the menu bar item and **Settings › General › Updates**. If you don't click it, the update installs when you quit Mirador. Before installing, Mirador checks each update against its own signing key. You can turn this off with **Automatic updates** in Settings. **Check for updates…** stays in the Mirador menu and in Settings. Version 0.1.0 can't update itself: install the latest version by hand once.
+**Updates.** From version 0.2.0 on, Mirador updates itself. At launch and then every hour, it looks for a new version on GitHub and downloads it in the background. Then **Install and relaunch** shows in the sidebar, the menu bar item and **Settings › General › Updates**. If you don't click it, the update installs when you quit Mirador. Before installing, Mirador checks each update against its own signing key. You can turn this off with **Automatic updates** in Settings. **Check for updates…** stays in the Mirador menu and in Settings. Version 0.1.0 can't update itself: install the latest version by hand once.
 
 #### Build from source
 
@@ -200,7 +200,7 @@ Download the package for your system from the [latest release](https://github.co
 - **Windows**: the `-setup.exe` installer, or the `.msi`. It is not signed yet: when Windows says it protected your PC, click **More info**, then **Run anyway**.
 - **Linux**: the `.AppImage` (make it executable, then run it), or the `.deb` for Debian and Ubuntu.
 
-Mirador looks for updates the same way at launch and once a day, and downloads them in the background. It installs one only when you click **Install and relaunch**. With the `.deb`, Linux then asks for your password.
+Mirador looks for updates the same way at launch and every hour, and downloads them in the background. It installs one only when you click **Install and relaunch**. With the `.deb`, Linux then asks for your password.
 
 Windows and Linux are experimental. If you try Mirador there, please [open an issue](https://github.com/elouanb7/mirador/issues) and say how it went.
 
@@ -255,7 +255,7 @@ Two features use Claude Code in the background, on your plan. You can turn both 
 
 If costs show in another currency than the US dollar, Mirador also downloads the European Central Bank's public exchange rates, when it starts and every few hours. The request says nothing about you. With US dollars chosen in Settings, it is never made.
 
-To find updates, Mirador reads a small file on GitHub at launch and once a day: `appcast.xml` on the Mac, `latest.json` on Windows and Linux. GitHub sees your IP address, as with any download, and Mirador sends no system profile. To stop these checks, turn off **Automatic updates** in Settings.
+To find updates, Mirador reads a small file on GitHub at launch and every hour: `appcast.xml` on the Mac, `latest.json` on Windows and Linux. GitHub sees your IP address, as with any download, and Mirador sends no system profile. To stop these checks, turn off **Automatic updates** in Settings.
 
 Everything below is optional, and only runs once you save a key:
 

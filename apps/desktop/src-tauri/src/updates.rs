@@ -1,7 +1,7 @@
 //! Mirador's updates on Windows and Linux. Tauri's updater reads `latest.json` on the latest
 //! GitHub release (`plugins.updater.endpoints`) and checks the installer against Mirador's key
 //! (`plugins.updater.pubkey`) before running it. With Réglages › « Mises à jour automatiques »,
-//! it looks at launch then once a day; a newer version downloads in the background, then the
+//! it looks at launch then every hour; a newer version downloads in the background, then the
 //! sidebar, the tray and Réglages offer « Installer et relancer ». It installs on that click only.
 //! The Mac has Sparkle (apps/macos). Platform code by nature: each system's installer.
 
@@ -9,7 +9,7 @@ use crate::desktop::{self, Mirador};
 use mirador_core::tr;
 use serde::Serialize;
 use std::sync::{Mutex, MutexGuard};
-use std::time::{Duration, Instant};
+use std::time::{Duration, SystemTime};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_updater::{Update, UpdaterExt};
 
@@ -18,11 +18,12 @@ pub const UPDATE_EVENT: &str = "update-status";
 /// The tray's update item: Réglages › Général, at « Mises à jour ».
 pub const OPEN_UPDATES_EVENT: &str = "open-updates";
 
-/// The launch check waits for the app to settle; then once a day.
+/// The launch check waits for the app to settle; then every hour.
 const FIRST_CHECK: Duration = Duration::from_secs(15);
-const CHECK_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
-/// How often the daily check looks at the clock and the setting.
-const WAKE_EVERY: Duration = Duration::from_secs(60 * 60);
+const CHECK_EVERY: Duration = Duration::from_secs(mirador_core::UPDATE_CHECK_INTERVAL_SECS);
+/// How often the loop looks at the clock and the setting: a check missed while the computer
+/// slept runs a few minutes after it wakes.
+const WAKE_EVERY: Duration = Duration::from_secs(5 * 60);
 
 /// What Réglages › « Mises à jour », the sidebar and the tray show.
 #[derive(Debug, Clone, Default, Serialize)]
@@ -83,7 +84,7 @@ fn change(app: &AppHandle, edit: impl FnOnce(&mut UpdateStatus)) {
 }
 
 /// Reads `latest.json`, then downloads what it found. `asked`: a click, which says « à jour »
-/// and the errors too (the daily check stays quiet when the network is down).
+/// and the errors too (the hourly check stays quiet when the network is down).
 async fn check(app: &AppHandle, asked: bool) {
     let status = app.state::<Updates>().status();
     if status.checking || status.downloading.is_some() || status.installing {
@@ -146,16 +147,17 @@ async fn check(app: &AppHandle, asked: bool) {
     }
 }
 
-/// The launch check, then the daily one, while the setting is on.
-pub fn spawn_daily_check(app: AppHandle) {
+/// The launch check, then the hourly one, while the setting is on. The clock's time, not
+/// `Instant`: Linux's monotonic clock stops while the computer sleeps.
+pub fn spawn_hourly_check(app: AppHandle) {
     std::thread::spawn(move || {
         std::thread::sleep(FIRST_CHECK);
-        let mut last: Option<Instant> = None;
+        let mut last: Option<SystemTime> = None;
         loop {
-            let due = last.is_none_or(|at| at.elapsed() >= CHECK_EVERY);
+            let due = last.is_none_or(|at| at.elapsed().map_or(true, |since| since >= CHECK_EVERY));
             if due && automatic(&app) {
                 tauri::async_runtime::block_on(check(&app, false));
-                last = Some(Instant::now());
+                last = Some(SystemTime::now());
             }
             std::thread::sleep(WAKE_EVERY);
         }

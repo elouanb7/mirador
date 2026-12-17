@@ -42,11 +42,17 @@ enum WindowPreviews {
                 }
             }
 
-            // A version on its way, downloading then downloaded: the notice above « Forfait Claude ».
-            for (name, phase) in [
-                ("downloading", AppUpdater.Phase.downloading("0.3.0", progress: 0.42)), ("ready", .ready("0.3.0")),
+            // A version on its way, found, downloading then downloaded: the notice above « Forfait
+            // Claude », Mirador's icon as the bundle carries it. « Plus tard »: only the dot on
+            // « Réglages » stays.
+            Self.useRepositoryIcon()
+            for (name, phase, postponed) in [
+                ("available", AppUpdater.Phase.available("0.3.2"), false),
+                ("downloading", .downloading("0.3.2", progress: 0.42), false), ("ready", .ready("0.3.2"), false),
+                ("postponed", .ready("0.3.2"), true),
             ] {
                 AppUpdater.shared.showForPreview(phase)
+                if postponed { AppUpdater.shared.postpone() }
                 try write("window-update-\(name)-\(suffix).png", scheme: scheme, to: directory) {
                     WindowReplica(data: data, selection: .overview, title: "Vue d’ensemble") {
                         OverviewView(
@@ -591,6 +597,21 @@ enum WindowPreviews {
         return settings
     }
 
+    /// The previews run from `.build`, outside a bundle: Mirador's icon from the repository.
+    @MainActor
+    static func useRepositoryIcon() {
+        var folder = Bundle.main.executableURL?.resolvingSymlinksInPath().deletingLastPathComponent()
+        for _ in 0..<5 {
+            guard let current = folder else { return }
+            let icon = current.appendingPathComponent("Resources/AppIcon.icns")
+            if let image = NSImage(contentsOf: icon) {
+                NSApplication.shared.applicationIconImage = image
+                return
+            }
+            folder = current.deletingLastPathComponent()
+        }
+    }
+
     @MainActor
     static func write<Content: View>(
         _ name: String,
@@ -757,7 +778,7 @@ struct WindowReplica<Page: View>: View {
 
             Spacer(minLength: 0)
 
-            if AppUpdater.shared.incoming != nil {
+            if AppUpdater.shared.showsNotice {
                 UpdateNotice(updater: .shared)
                     .padding(.horizontal, 10)
                     .padding(.bottom, Theme.Space.s2)

@@ -6,9 +6,10 @@ import Sparkle
 
 /// Mirador's updates, with Sparkle. It reads the appcast of the latest GitHub release (Info.plist
 /// `SUFeedURL`) and checks each archive with Mirador's EdDSA key (`SUPublicEDKey`). With
-/// Réglages › « Mises à jour automatiques » (in the core), it looks at launch then once a day,
-/// downloads a new version in the background and offers « Installer et relancer » (the sidebar,
-/// the menus, Réglages); without a click, the version installs when Mirador quits.
+/// Réglages › « Mises à jour automatiques » (in the core), it looks at launch then every hour
+/// (the core's `updateCheckIntervalSeconds`; Sparkle's timer counts the Mac's sleep), downloads
+/// a new version in the background and offers « Installer et relancer » (the sidebar, the menus,
+/// Réglages); without a click, the version installs when Mirador quits.
 ///
 /// Mirador is Sparkle's user driver: no Sparkle window ever opens. A check, a download and an
 /// install show in Réglages › Mises à jour (`phase`), and nothing waits for a confirmation but
@@ -76,6 +77,26 @@ final class AppUpdater: NSObject {
         }
     }
 
+    /// The version « Plus tard » hid from the sidebar, until a newer one comes or Mirador
+    /// relaunches (it installs on the way). The dot on « Réglages » stays.
+    private(set) var postponed: String?
+
+    /// The sidebar's notice: a version on its way, not put off.
+    var showsNotice: Bool {
+        guard let incoming else { return false }
+        return incoming != postponed
+    }
+
+    /// « Plus tard » on the sidebar's notice.
+    func postpone() {
+        postponed = incoming
+    }
+
+    /// Mirador Dev: when the build offered was made (« 17:52 »).
+    var offeredBuildTime: String? {
+        offeredBuild?.formatted(date: .omitted, time: .shortened)
+    }
+
     /// Opens Réglages › Général on « Mises à jour » (set by `AppDelegate`): the menus' item shows
     /// the check where it runs.
     @ObservationIgnored var openUpdates: (() -> Void)?
@@ -140,6 +161,8 @@ final class AppUpdater: NSObject {
             observation = updater.observe(\.canCheckForUpdates, options: [.initial, .new]) { [weak self] updater, _ in
                 MainActor.assumeIsolated { self?.canCheck = updater.canCheckForUpdates }
             }
+            // Written each launch: Sparkle keeps it in the defaults, an older version's day included.
+            updater.updateCheckInterval = TimeInterval(updateCheckIntervalSeconds())
             self.updater = updater
         }
         guard let updater, applied != automatic else { return }
@@ -147,7 +170,7 @@ final class AppUpdater: NSObject {
         applied = automatic
         updater.automaticallyChecksForUpdates = automatic
         updater.automaticallyDownloadsUpdates = automatic
-        // At launch, a check now rather than up to a day later; then Sparkle's daily one.
+        // At launch, a check now rather than up to an hour later; then Sparkle's hourly one.
         if launching, automatic {
             updater.checkForUpdatesInBackground()
         }
@@ -209,6 +232,7 @@ final class AppUpdater: NSObject {
     /// The previews (Debug/WindowPreviews.swift): a state, without Sparkle.
     func showForPreview(_ phase: Phase, failure: String? = nil, install: (() -> Void)? = nil) {
         self.phase = phase
+        postponed = nil
         self.failure = failure
         installNow = install
     }

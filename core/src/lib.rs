@@ -118,3 +118,8 @@ pub mod util;
 pub mod wrap_up;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// How often the apps look for a new version while « Mises à jour automatiques » is on, the
+/// computer's sleep counted: Sparkle on the Mac, Tauri's updater on Windows and Linux. An hour,
+/// the shortest Sparkle accepts.
+pub const UPDATE_CHECK_INTERVAL_SECS: u64 = 60 * 60;

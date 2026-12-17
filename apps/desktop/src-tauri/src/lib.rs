@@ -58,7 +58,7 @@ pub fn run() {
             let handle = app.handle().clone();
             desktop::build_tray(&handle)?;
             desktop::spawn_refresher(handle.clone(), changes);
-            updates::spawn_daily_check(handle.clone());
+            updates::spawn_hourly_check(handle.clone());
             // « Couleur d'accent du système »: read now, then as it changes.
             system_accent::refresh(&handle);
             system_accent::watch(&handle);

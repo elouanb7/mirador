@@ -667,7 +667,7 @@ function UpdatesSection(props: { settings: SettingsView; change: (edit: Partial<
           <RowText
             title={t("Mises à jour automatiques")}
             subtitle={t(
-              "À l’ouverture puis chaque jour, Mirador cherche une nouvelle version sur GitHub et la télécharge. Elle s’installe sur un clic",
+              "À l’ouverture puis toutes les heures, Mirador cherche une nouvelle version sur GitHub et la télécharge. Elle s’installe sur un clic",
             )}
           />
           <Toggle

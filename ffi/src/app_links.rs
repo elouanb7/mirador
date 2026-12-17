@@ -1,4 +1,5 @@
-//! The repository's pages the app opens: « Signaler un problème… », « Notes de version ».
+//! The repository's pages the app opens: « Signaler un problème… », « Notes de version »,
+//! « Nouveautés ».
 
 use mirador_core::bug_report;
 
@@ -13,6 +14,12 @@ pub fn bug_report_url(version: String, build: String, system: String) -> String 
 #[uniffi::export]
 pub fn releases_url() -> String {
     bug_report::releases_url()
+}
+
+/// One version's release notes: the update notice's « Nouveautés ».
+#[uniffi::export]
+pub fn release_notes_url(version: String) -> String {
+    bug_report::release_notes_url(&version)
 }
 
 /// Mirador's repository.

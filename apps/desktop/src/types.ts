@@ -353,7 +353,7 @@ export interface SettingsView {
   dictationEngine: DictationEngine;
   /** « Relecture par Haiku » : Claude Haiku corrects the dictated text (with an Anthropic key). */
   dictationReview: boolean;
-  /** « Mises à jour automatiques » : at launch then daily, a new version is downloaded, installed on a click. */
+  /** « Mises à jour automatiques » : at launch then hourly, a new version is downloaded, installed on a click. */
   checkForUpdates: boolean;
 }
 

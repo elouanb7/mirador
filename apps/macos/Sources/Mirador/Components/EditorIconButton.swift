@@ -108,6 +108,17 @@ enum EditorIcons {
         return image
     }
 
+    private static var ownIcon: (points: CGFloat, image: NSImage?)?
+
+    /// The running app's icon (`NSApp.applicationIconImage`), drawn like a tile's: the update
+    /// notice. Drawn once per size.
+    static func standardIcon(_ image: NSImage?, points: CGFloat) -> NSImage? {
+        if let ownIcon, ownIcon.points == points { return ownIcon.image }
+        let drawn = image.flatMap { standard($0, points: points) }
+        ownIcon = (points, drawn)
+        return drawn
+    }
+
     private static func standard(_ image: NSImage, points: CGFloat) -> NSImage? {
         let pixels = Int(points * 2)
         guard let space = CGColorSpace(name: CGColorSpace.sRGB),
