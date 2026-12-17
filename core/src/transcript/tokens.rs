@@ -11,6 +11,8 @@
 //! - The answers' times are kept minute by minute ([`ActivityMinute`]): when Claude worked, when
 //!   a turn ended, and the tokens of each minute, for the day's timeline (`crate::timeline`).
 
+use crate::codex::rollout::is_rollout;
+use crate::codex::tokens::Meter;
 use crate::currency;
 use crate::pricing::{self, AnswerUsage, Cost};
 use serde::Deserialize;
@@ -178,8 +180,17 @@ impl SessionTokens {
         self.context.map(short_count)
     }
 
-    /// « ≈ 31,20 $ », « ≈ 31,20 $ + ? » when a model's prices are unknown.
+    /// Mirador knows the prices of none of the models: a figure would read as « nothing ».
+    fn unpriced(&self) -> bool {
+        !self.by_model.is_empty() && self.by_model.iter().all(|m| m.cost.is_none())
+    }
+
+    /// « ≈ 31,20 $ », « ≈ 31,20 $ + ? » when a model's prices are unknown, « — » when they all
+    /// are.
     pub fn cost_short(&self) -> String {
+        if self.unpriced() {
+            return "—".to_string();
+        }
         let total = currency::words(self.cost().total());
         if self.by_model.iter().any(|m| m.cost.is_none()) {
             format!("≈ {total} + ?")
@@ -197,6 +208,9 @@ impl SessionTokens {
 
     /// « ≈ 412,30 $ au tarif de l'API ».
     pub fn cost_label(&self) -> String {
+        if self.unpriced() {
+            return tr!("tarif inconnu").to_string();
+        }
         let unknown = self.by_model.iter().any(|m| m.cost.is_none());
         let total = currency::words(self.cost().total());
         if unknown {
@@ -290,6 +304,19 @@ impl SessionTokens {
             trn!(u.answers, "{0} réponse", "{0} réponses"),
         ]
         .join(" · ")
+    }
+}
+
+impl SessionTokens {
+    /// What the cost shown means.
+    pub fn cost_note(&self) -> String {
+        if self.unpriced() {
+            return tr!(
+                "Mirador ne connaît pas les tarifs de ce modèle : il compte ses tokens sans en estimer le coût."
+            )
+            .to_string();
+        }
+        cost_note()
     }
 }
 
@@ -502,9 +529,18 @@ struct FileState {
     context: Option<u64>,
     /// Minute by minute, the answers committed (the latest one is added when asked).
     minutes: BTreeMap<i64, ActivityMinute>,
+    /// A Codex session's file counts its own way.
+    codex: Option<Meter>,
 }
 
 impl FileState {
+    fn of(path: &Path) -> Self {
+        Self {
+            codex: is_rollout(path).then(Meter::default),
+            ..Self::default()
+        }
+    }
+
     /// By model, the latest answer included.
     fn totals(&self) -> HashMap<String, ModelTotal> {
         let mut totals = self.committed.clone();
@@ -517,16 +553,47 @@ impl FileState {
         totals
     }
 
+    /// A line written at `at`, in its minute.
+    fn line(&mut self, at: Option<i64>, main: bool, finished: Option<bool>) {
+        if let Some(at) = at {
+            self.minutes
+                .entry(minute_of(at))
+                .or_insert_with(|| ActivityMinute::empty(minute_of(at)))
+                .line(at, main, finished);
+        }
+    }
+
+    /// What one line adds. True when it adds something.
+    fn take_line(&mut self, line: &[u8]) -> bool {
+        let Some(meter) = &mut self.codex else {
+            let answer = answer_of(line);
+            let read = answer.is_some();
+            answer.into_iter().for_each(|answer| self.take(answer));
+            return read;
+        };
+        let Some(step) = meter.step(line) else {
+            return false;
+        };
+        match step.used {
+            Some(count) => self.take(Answer {
+                id: None,
+                model: step.model,
+                count,
+                cost: None,
+                main: true,
+                at: step.at,
+                finished: Some(step.finished),
+            }),
+            None => self.line(step.at, true, Some(step.finished)),
+        }
+        true
+    }
+
     fn take(&mut self, answer: Answer) {
         if answer.main {
             self.context = Some(answer.count.context());
         }
-        if let Some(at) = answer.at {
-            self.minutes
-                .entry(minute_of(at))
-                .or_insert_with(|| ActivityMinute::empty(minute_of(at)))
-                .line(at, answer.main, answer.finished);
-        }
+        self.line(answer.at, answer.main, answer.finished);
         match &mut self.pending {
             // Another line of the same answer: the latest wins.
             Some(pending) if answer.id.is_some() && pending.id == answer.id => *pending = answer,
@@ -569,7 +636,7 @@ impl FileState {
         };
         if size < self.offset {
             // Rewritten from the start: read again.
-            *self = FileState::default();
+            *self = FileState::of(path);
         }
         if size == self.offset {
             return false;
@@ -591,10 +658,7 @@ impl FileState {
                 Ok(_) if line.last() != Some(&b'\n') => break,
                 Ok(read) => {
                     self.offset += read as u64;
-                    if let Some(answer) = answer_of(&line) {
-                        self.take(answer);
-                        changed = true;
-                    }
+                    changed |= self.take_line(&line);
                 }
             }
         }
@@ -615,7 +679,7 @@ impl TokenMeter {
         let mut changed = self
             .files
             .entry(transcript.to_path_buf())
-            .or_default()
+            .or_insert_with(|| FileState::of(transcript))
             .read(transcript);
         for path in subagent_files(transcript) {
             changed |= self.files.entry(path.clone()).or_default().read(&path);
@@ -922,10 +986,21 @@ mod tests {
                 tokens.detail(),
                 "1.1M read from cache · 60k written to cache · 45k output · 2k input · 120 answers"
             );
+            // No price known at all: no « $0.00 », which would read as free.
+            assert_eq!(tokens.cost_label(), "unknown price");
+            assert_eq!(tokens.cost_short(), "—");
+            let mut mixed = tokens.clone();
+            mixed.by_model.push(ModelTokens {
+                model: "claude-haiku-4-5".into(),
+                used,
+                cost: Some(Cost::default()),
+            });
             assert_eq!(
-                tokens.cost_label(),
+                mixed.cost_label(),
                 "≈ $0.00 at API prices (excluding models with unknown prices)"
             );
+            assert_eq!(mixed.cost_short(), "≈ $0.00 + ?");
+            assert_eq!(mixed.cost_note(), cost_note());
             assert!(cost_note().contains("public prices of December 7, 2026."));
         });
     }

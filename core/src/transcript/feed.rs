@@ -4,15 +4,19 @@
 
 use super::scan::Update;
 use crate::detect::attach;
-use crate::model::{Session, SessionSource, Workspace};
+use crate::model::{AgentKind, Session, SessionSource, Workspace};
 use crate::store::{Store, StoreError};
 
-/// Saves one update, and the names Claude Code gives the session (`session_names`). Returns
+/// Saves one update, and the names its tool gives the session (`session_names`). Returns
 /// whether something the apps show changed.
 pub fn apply(store: &Store, workspaces: &[Workspace], update: &Update) -> Result<bool, StoreError> {
     let changed = apply_session(store, workspaces, update)?;
     let t = &update.transcript;
-    let named = crate::session_names::save(store, &t.session_id, &t.names)?;
+    let keep = match t.agent {
+        AgentKind::ClaudeCode => crate::session_names::save,
+        AgentKind::Codex => crate::session_names::replace,
+    };
+    let named = keep(store, &t.session_id, &t.names)?;
     Ok(changed || named)
 }
 
@@ -44,6 +48,7 @@ fn apply_session(
                 summary: update.summary.clone(),
                 ended_at: None,
                 last_prompt_at: t.last_prompt_at,
+                agent: t.agent,
             };
             store.insert_transcript_session(&session)
         }

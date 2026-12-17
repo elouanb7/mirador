@@ -862,6 +862,7 @@ mod tests {
             summary: None,
             ended_at: ended.then_some(last_activity_at),
             last_prompt_at: None,
+            agent: Default::default(),
         }
     }
 

@@ -305,6 +305,8 @@ struct ControlTable<Row: Identifiable, Cells: View, RowMenu: View>: View {
     let rows: [Row]
     var rowHeight: CGFloat = 44
     var onSelect: ((Row) -> Void)?
+    /// What goes with a row, under it, before the rule of the next one.
+    var note: ((Row) -> AnyView)?
     @ViewBuilder var cells: (Row) -> Cells
     @ViewBuilder var menu: (Row) -> RowMenu
 
@@ -319,6 +321,7 @@ struct ControlTable<Row: Identifiable, Cells: View, RowMenu: View>: View {
                 } else {
                     tableRow(row).contextMenu { menu(row) }
                 }
+                note?(row)
             }
         }
         .controlPanel()

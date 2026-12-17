@@ -73,6 +73,8 @@ pub struct Transcript {
     pub last_prompt_at: Option<i64>,
     /// The names Claude Code wrote for the session (`session_names`).
     pub names: crate::session_names::Names,
+    /// The tool that wrote it.
+    pub agent: crate::model::AgentKind,
 }
 
 impl Transcript {
@@ -333,6 +335,21 @@ struct Handed {
     names: crate::session_names::Names,
 }
 
+/// The folders, and their real paths: `/tmp` is `/private/tmp` on macOS, and transcripts hold
+/// the real one.
+pub(crate) fn with_real_paths(folders: &[PathBuf]) -> Vec<PathBuf> {
+    let mut all: Vec<PathBuf> = Vec::new();
+    for folder in folders {
+        all.push(folder.clone());
+        if let Ok(real) = folder.canonicalize() {
+            if &real != folder {
+                all.push(real);
+            }
+        }
+    }
+    all
+}
+
 pub struct Scanner {
     projects: PathBuf,
     /// Sessions in these folders are left out (temporary folders, as for detection).
@@ -344,19 +361,9 @@ pub struct Scanner {
 impl Scanner {
     /// `projects`: Claude Code's `projects` folder.
     pub fn new(projects: PathBuf, ignored: &[PathBuf]) -> Self {
-        let mut all: Vec<PathBuf> = Vec::new();
-        for folder in ignored {
-            all.push(folder.clone());
-            // `/tmp` is `/private/tmp` on macOS, and transcripts hold the real path.
-            if let Ok(real) = folder.canonicalize() {
-                if &real != folder {
-                    all.push(real);
-                }
-            }
-        }
         Self {
             projects,
-            ignored: all,
+            ignored: with_real_paths(ignored),
             transcripts: HashMap::new(),
             handed: HashMap::new(),
         }

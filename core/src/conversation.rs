@@ -2,11 +2,12 @@
 //! transcript. The words are the core's, in French, so every interface shows the same.
 //!
 //! Messages are read from the end of the file, as far back as needed for the number asked,
-//! and kept per file: the next read only decodes what Claude Code appended since.
+//! and kept per file: the next read only decodes what was appended since.
 
 use crate::chat_tools::images::{self, ChatImage};
-use crate::model::{SessionState, Snapshot};
+use crate::model::{AgentKind, SessionState, Snapshot};
 use crate::present;
+use crate::transcript::format::Format;
 use crate::transcript::scan::preview_line;
 use crate::transcript::{
     Entry, Hunk, IMAGE_ONLY_PROMPT, Line, SessionSetting, ToolCall, ToolOutput, lines_backward,
@@ -71,6 +72,8 @@ pub struct Conversation {
     pub pinned: bool,
     /// An answer of it is bookmarked, in Mirador or in Claude Code (`bookmarks`).
     pub bookmarked: bool,
+    /// The tool it is held with.
+    pub agent: AgentKind,
 }
 
 /// « Opus 5.5 » for `claude-opus-5-5`, « Haiku 4.5 » for `claude-haiku-4-5-20251001`,
@@ -81,7 +84,11 @@ pub fn model_label(id: &str) -> String {
         Some(base) => (base, " (1M)"),
         None => (id, ""),
     };
-    let mut parts = base.strip_prefix("claude-").unwrap_or(base).split('-');
+    // Another maker's (`gpt-5.5-codex`) is named as it is everywhere else.
+    let Some(name) = base.strip_prefix("claude-") else {
+        return id.to_string();
+    };
+    let mut parts = name.split('-');
     let family = parts.next().unwrap_or_default();
     let version: Vec<&str> = parts
         .take_while(|p| !p.is_empty() && p.len() <= 2 && p.chars().all(|c| c.is_ascii_digit()))
@@ -165,6 +172,7 @@ pub fn list(snapshot: &Snapshot, preview: impl Fn(&str) -> Option<String>) -> Ve
                 },
                 pinned: snapshot.is_pinned(&session.session_id),
                 bookmarked: snapshot.is_bookmarked(&session.session_id),
+                agent: session.agent,
             }
         })
         .collect()
@@ -340,7 +348,7 @@ pub fn diff_numbers(lines: &[String]) -> Vec<Option<u64>> {
 }
 
 /// `@@ -12,4 +12,5 @@` → (12, 12).
-fn hunk_starts(header: &str) -> Option<(u64, u64)> {
+pub(crate) fn hunk_starts(header: &str) -> Option<(u64, u64)> {
     let mut parts = header.trim_start_matches('@').split_whitespace();
     let old = parts.next()?.strip_prefix('-')?;
     let new = parts.next()?.strip_prefix('+')?;
@@ -349,7 +357,7 @@ fn hunk_starts(header: &str) -> Option<(u64, u64)> {
 }
 
 /// A patch's lines, each hunk under its `@@ -a,b +c,d @@` header.
-fn patch_lines(hunks: &[Hunk]) -> Vec<String> {
+pub(crate) fn patch_lines(hunks: &[Hunk]) -> Vec<String> {
     let mut lines = Vec::new();
     for hunk in hunks {
         lines.push(format!(
@@ -636,6 +644,7 @@ pub struct MessageReader {
 
 struct CachedFile {
     path: PathBuf,
+    format: Format,
     modified_at: i64,
     /// Decoded from `start` (a line start) to `end` (just after a complete line).
     start: u64,
@@ -694,6 +703,7 @@ impl MessageReader {
                 let end = complete_end(&mut file, size);
                 CachedFile {
                     path: path.to_path_buf(),
+                    format: Format::of(path),
                     modified_at,
                     start: end,
                     end,
@@ -754,7 +764,7 @@ impl MessageReader {
 }
 
 impl CachedFile {
-    /// Decodes the lines Claude Code appended since the last read.
+    /// Decodes the lines appended since the last read.
     fn read_appended(
         &mut self,
         file: &mut File,
@@ -773,7 +783,7 @@ impl CachedFile {
         // Only complete lines: the last one may still be being written.
         while let Some(newline) = rest.iter().position(|b| *b == b'\n') {
             let line = &rest[..newline];
-            if let Some(parsed) = Line::parse(line) {
+            for parsed in self.format.lines(line, offset) {
                 // Newer than anything read before.
                 if let Some(model) = parsed.model() {
                     self.model = Some(model.to_string());
@@ -819,8 +829,10 @@ impl CachedFile {
         // Older than what is known: only where nothing newer told.
         let (mut model, mut effort, mut ultracode) = (None, None, None);
         let mut outputs: Vec<ToolOutput> = Vec::new();
+        let format = self.format;
         self.start = lines_backward(file, self.start, READ_BUDGET, |offset, bytes| {
-            if let Some(line) = Line::parse(bytes) {
+            // Several lines of one record: the last first, as the records.
+            for line in format.lines(bytes, offset).into_iter().rev() {
                 outputs.extend(line.tool_outputs());
                 if model.is_none() {
                     model = line.model().map(str::to_string);
@@ -1260,6 +1272,7 @@ mod tests {
         assert_eq!(model_label("claude-sonnet-5-5[1m]"), "Sonnet 5.5 (1M)");
         assert_eq!(model_label("claude-fable-5-2"), "Fable 5.2");
         assert_eq!(model_label("gpt-oss"), "gpt-oss");
+        assert_eq!(model_label("gpt-5-codex"), "gpt-5-codex");
         assert_eq!(
             model_line(Some("claude-opus-5-5"), Some("xhigh")).as_deref(),
             Some("Opus 5.5 · effort très élevé")
@@ -1376,6 +1389,7 @@ mod tests {
             ended_at: None,
             // The user's last message: the order of the list.
             last_prompt_at: Some(at),
+            agent: Default::default(),
         };
         let snapshot = Snapshot {
             workspaces: vec![Workspace {

@@ -7,6 +7,8 @@ use std::path::PathBuf;
 pub const ENV_DATA_DIR: &str = "MIRADOR_DATA_DIR";
 /// Overrides the socket: a file path on macOS and Linux, a pipe name on Windows.
 pub const ENV_SOCKET: &str = "MIRADOR_SOCKET";
+/// Overrides the folder of the isolated copies (tests).
+pub const ENV_COPIES_DIR: &str = "MIRADOR_COPIES_DIR";
 
 /// `~/Library/Application Support/Mirador` on macOS, `%APPDATA%\Mirador` on Windows,
 /// `~/.local/share/mirador` on Linux.
@@ -20,6 +22,14 @@ pub fn data_dir() -> PathBuf {
     } else {
         base.join("Mirador")
     }
+}
+
+/// Where the isolated copies go (`isolation`): `~/.mirador/copies`, the same for every Mirador
+/// on the machine. Not in the data folder, whose path has a space on macOS (`Application
+/// Support`): many build tools stumble on it.
+pub fn copies_dir() -> PathBuf {
+    std::env::var_os(ENV_COPIES_DIR)
+        .map_or_else(|| home().join(".mirador").join("copies"), PathBuf::from)
 }
 
 pub fn db_path() -> PathBuf {

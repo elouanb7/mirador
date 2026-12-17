@@ -56,11 +56,9 @@ extension View {
 
 // MARK: - Page
 
-/// A scrolling page of the window (`.mi-page`): title, sections 22 pt apart.
+/// A scrolling page of the window (`.mi-page`): title, sections 22 pt apart. It takes all the width
+/// of the window, as every page does: no limit of its own (CLAUDE.md).
 struct WindowPage<Header: View, Content: View>: View {
-    /// 1600 pt for the overview, the workspaces and Linear: on a large screen the tables take
-    /// the room, without lines too long to follow.
-    var maxWidth: CGFloat = 1600
     @ViewBuilder var header: Header
     @ViewBuilder var content: Content
 
@@ -78,11 +76,10 @@ struct WindowPage<Header: View, Content: View>: View {
             header
             content
         }
-        .frame(maxWidth: maxWidth, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.top, Theme.Space.s2)
         .padding(.horizontal, Theme.Space.s6)
         .padding(.bottom, 28)
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

@@ -10,8 +10,12 @@ struct SidebarView: View {
     @Binding var selection: WindowDestination?
     let workspaces: [WorkspaceView]
     let pendingCount: Int
+    /// The finished tasks not reviewed yet, shown next to « À relire ».
+    var reviewCount = 0
     /// Linear issues to launch (Linear/), shown next to « Linear ».
     var linearCount = 0
+    /// The « À valider » items not ticked yet, shown next to « Suivi ».
+    var validationCount = 0
     var actions = WorkspaceActions()
     /// « Forfait Claude » at the foot; nil when the core has no reading.
     var usage: UsageView?
@@ -28,6 +32,8 @@ struct SidebarView: View {
 
     /// Shared with the overview's filter.
     @AppStorage(WorkspaceTagFilter.key) private var tagFilter = ""
+    /// The update notice over the foot of the list.
+    @State private var noticeHeight: CGFloat = 0
 
     /// The workspaces of the chosen tag, and every one that waits for an answer; without the
     /// ones at rest when Réglages says so (except pinned and open).
@@ -55,6 +61,10 @@ struct SidebarView: View {
                     SidebarOverviewRow()
                         .tag(WindowDestination.overview)
                     SidebarAnchorRows(pendingCount: pendingCount, sessionCount: sessionCount, onJump: onJump)
+                    SidebarReviewRow(count: reviewCount)
+                        .tag(WindowDestination.review)
+                    SidebarWrapUpRow(count: validationCount)
+                        .tag(WindowDestination.wrapUp)
                     SidebarActivityRow()
                         .tag(WindowDestination.activity)
                     SidebarLinearRow(count: linearCount)
@@ -79,13 +89,25 @@ struct SidebarView: View {
                 } header: {
                     workspacesHeader
                 }
+                if updater.incoming != nil {
+                    // Room under the last row: it can be scrolled above the notice.
+                    Color.clear
+                        .frame(height: noticeHeight)
+                        .listRowSeparator(.hidden)
+                        .selectionDisabled()
+                        .accessibilityHidden(true)
+                }
             }
             .listStyle(.sidebar)
-
-            if updater.incoming != nil {
-                UpdateNotice(updater: updater)
-                    .padding(.horizontal, 10)
-                    .padding(.bottom, Theme.Space.s2)
+            // Over the list, never under it in the stack: a row more there, and the list takes the
+            // height of all its rows, its top out of the window and out of reach.
+            .overlay(alignment: .bottom) {
+                if updater.incoming != nil {
+                    UpdateNotice(updater: updater)
+                        .padding(.horizontal, 10)
+                        .padding(.bottom, Theme.Space.s2)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { noticeHeight = $0 }
+                }
             }
 
             if let usage, !usage.windows.isEmpty {
@@ -409,7 +431,7 @@ struct SidebarSettingsButton: View {
     }
 }
 
-/// A new version at the foot of the sidebar, where it is seen: « Installer et relancer » once
+/// A new version over the foot of the sidebar's list, where it is seen: « Installer et relancer » once
 /// found or downloaded (Sparkle installs a downloaded one anyway when Mirador quits), then the
 /// download and the install in the button.
 struct UpdateNotice: View {
@@ -437,14 +459,8 @@ struct UpdateNotice: View {
         }
         .padding(Theme.Space.s3)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous)
-                .fill(Palette.card)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous)
-                .strokeBorder(Palette.panelEdge)
-        )
+        .windowOverlay(radius: Theme.Radius.md)
+        .background { ScrollsListBehind().accessibilityHidden(true) }
         .accessibilityElement(children: .contain)
     }
 
@@ -454,6 +470,57 @@ struct UpdateNotice: View {
             tr("Mirador \(version) est prêt")
         default:
             tr("Mirador \(updater.incoming ?? updater.version) est disponible")
+        }
+    }
+}
+
+/// Behind what floats on a list: the wheel and the trackpad over it scroll the list. It only
+/// listens: a view laid over the notice to catch them would take its button's clicks.
+private struct ScrollsListBehind: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView { Listener() }
+    func updateNSView(_ view: NSView, context: Context) {}
+
+    private final class Listener: NSView {
+        private var monitor: Any?
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func viewWillMove(toWindow newWindow: NSWindow?) {
+            super.viewWillMove(toWindow: newWindow)
+            if let monitor { NSEvent.removeMonitor(monitor) }
+            monitor = newWindow == nil ? nil : NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
+                MainActor.assumeIsolated { self?.handOn(event) ?? false } ? nil : event
+            }
+        }
+
+        /// Whether the event was over the notice, and went to the list.
+        private func handOn(_ event: NSEvent) -> Bool {
+            guard let window, event.window === window,
+                  bounds.contains(convert(event.locationInWindow, from: nil)),
+                  let list = listBehind(event.locationInWindow)
+            else { return false }
+            list.scrollWheel(with: event)
+            return true
+        }
+
+        /// The nearest table of the window under this point.
+        private func listBehind(_ point: NSPoint) -> NSScrollView? {
+            var ancestor = superview
+            while let view = ancestor {
+                if let list = Self.list(in: view, at: point) { return list }
+                ancestor = view.superview
+            }
+            return nil
+        }
+
+        private static func list(in view: NSView, at point: NSPoint) -> NSScrollView? {
+            if let scroll = view as? NSScrollView, scroll.documentView is NSTableView {
+                return scroll.bounds.contains(scroll.convert(point, from: nil)) ? scroll : nil
+            }
+            for child in view.subviews {
+                if let found = list(in: child, at: point) { return found }
+            }
+            return nil
         }
     }
 }

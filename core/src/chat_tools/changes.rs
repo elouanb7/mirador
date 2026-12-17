@@ -104,7 +104,7 @@ fn label(created: bool, edits: u32) -> String {
 }
 
 /// A file of the system's temporary folder: Claude's scratch work, not the project's.
-fn is_temporary(path: &str) -> bool {
+pub(crate) fn is_temporary(path: &str) -> bool {
     let path = Path::new(path);
     path.starts_with(std::env::temp_dir())
         || [

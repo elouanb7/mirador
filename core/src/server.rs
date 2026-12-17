@@ -9,19 +9,23 @@
 //! The app embeds the server and uses a [`ServerHandle`] directly; other clients (the CLI) go
 //! through the socket. Both end up in the same functions.
 
+use crate::alerts::{self, Alert};
 use crate::answer::Answer;
 use crate::chat_tools::{files::FileIndex, links::LinkReader};
 use crate::detect::{self, DetectConfig};
 use crate::engine::Engine;
 use crate::hook_event::HookEvent;
 use crate::launcher;
-use crate::model::{Channel, RequestKind, SessionState, Snapshot, Workspace, WorkspaceStatus};
+use crate::model::{
+    AgentKind, Channel, RequestKind, SessionState, Snapshot, Workspace, WorkspaceStatus,
+};
 use crate::project_status;
 use crate::protocol::{ClientMessage, ServerMessage, read_message, write_message};
 use crate::settings::{self, AppSettings};
 use crate::store::{Store, StoreError};
+use crate::task_queue::{self, Proposal, QueueError, QueuedTask};
 use crate::transcript::tokens::{ActivityMinute, SessionTokens, TokenMeter};
-use crate::transcript::{feed, scan::Scanner};
+use crate::transcript::{feed, scan::Scanner, work::WorkReader};
 use crate::transport::{self, ListenError, LocalStream};
 use crate::util::now_ms;
 use crate::{
@@ -129,10 +133,14 @@ struct Shared {
     on_change: Option<ChangeListener>,
     /// The recent transcripts. Never held while waiting for `state`.
     transcripts: Mutex<Scanner>,
+    /// Codex's recent sessions (`codex`). Never held while waiting for `state`.
+    codex: Mutex<crate::codex::scan::Scanner>,
     /// The chat's messages, kept per transcript.
     messages: Mutex<conversation::MessageReader>,
     /// The chat's « Liens et fichiers », kept per transcript.
     links: Mutex<LinkReader>,
+    /// « À relire » : the work of the conversations to review, kept per transcript.
+    work: Mutex<WorkReader>,
     /// The workspaces' files for `@` in the chat, kept a little.
     files: Mutex<FileIndex>,
     /// The app's project picker, for `mirador pick`; none in `mirador serve`.
@@ -155,6 +163,12 @@ struct Shared {
     /// Each session's minutes of work of the last two days, by session id, as last read (the
     /// day's timeline).
     activity: Mutex<HashMap<String, Vec<ActivityMinute>>>,
+    /// What stands out in the recent sessions (`alerts`): the reader, kept by the tokens' thread
+    /// only, then the alerts as last read.
+    alert_reader: Mutex<alerts::claude_code::AlertReader>,
+    alerts: Mutex<Vec<Alert>>,
+    /// The queued tasks whose launch is under way, by id: a second click starts nothing.
+    launching_tasks: Mutex<BTreeSet<i64>>,
     /// « Sessions sans éditeur (essai) » : the Claude Code sessions Mirador runs itself.
     hosted: hosted::HostedSessions,
     /// Claude Code's bookmarks files, kept by the transcripts' thread (`bookmarks`).
@@ -246,10 +260,15 @@ impl Server {
                 config.detect.claude_home.join("projects"),
                 &config.detect.ignored,
             )),
+            codex: Mutex::new(crate::codex::scan::Scanner::new(
+                &config.detect.codex_home,
+                &config.detect.ignored,
+            )),
             messages: Mutex::new(conversation::MessageReader::with_images_dir(
                 crate::chat_tools::images::cache_dir(),
             )),
             links: Mutex::new(LinkReader::default()),
+            work: Mutex::new(WorkReader::default()),
             files: Mutex::new(FileIndex::default()),
             picker: Mutex::new(None),
             probe_usage: config.probe_usage,
@@ -261,6 +280,9 @@ impl Server {
             older_token_meter: Mutex::new(TokenMeter::default()),
             tokens: Mutex::new(HashMap::new()),
             activity: Mutex::new(HashMap::new()),
+            alert_reader: Mutex::new(Default::default()),
+            alerts: Mutex::new(Vec::new()),
+            launching_tasks: Mutex::new(BTreeSet::new()),
             hosted: hosted::HostedSessions::new(config.on_change.clone()),
             bookmark_reader: Mutex::new(crate::bookmarks::BookmarkReader::default()),
             bookmarks: Mutex::new(crate::bookmarks::Bookmarks::new()),
@@ -587,6 +609,126 @@ impl ServerHandle {
         Ok(())
     }
 
+    // Queued tasks (`task_queue`) and alerts (`alerts`)
+
+    /// Every workspace's queued tasks, each workspace's in order.
+    pub fn queued_tasks(&self) -> Result<Vec<QueuedTask>, String> {
+        let state = self.shared.lock();
+        task_queue::all(state.engine.store()).map_err(internal)
+    }
+
+    /// « Mettre en file » : after the workspace's other tasks. Errors are sentences.
+    pub fn queue_task(&self, workspace_id: i64, text: &str) -> Result<QueuedTask, String> {
+        self.change_queue(|store| task_queue::add(store, workspace_id, text, now_ms()))
+    }
+
+    pub fn edit_queued_task(&self, id: i64, text: &str) -> Result<(), String> {
+        self.change_queue(|store| task_queue::edit(store, id, text))
+    }
+
+    /// Moves a task to `index` in its workspace's queue.
+    pub fn move_queued_task(&self, id: i64, index: usize) -> Result<(), String> {
+        self.change_queue(|store| task_queue::move_to(store, id, index))
+    }
+
+    pub fn remove_queued_task(&self, id: i64) -> Result<(), String> {
+        self.change_queue(|store| task_queue::remove(store, id).map(|_| ()))
+    }
+
+    fn change_queue<T>(
+        &self,
+        change: impl FnOnce(&Store) -> Result<T, QueueError>,
+    ) -> Result<T, String> {
+        let changed = {
+            let state = self.shared.lock();
+            change(state.engine.store()).map_err(|e| e.to_string())?
+        };
+        self.shared.notify();
+        Ok(changed)
+    }
+
+    /// To call before the joined files of `folder` are cleaned up, and when a task starts
+    /// there (`task_queue::keep_joined_files`).
+    pub fn keep_queued_files(&self, folder: &Path) {
+        match self.queued_tasks() {
+            Ok(tasks) => task_queue::keep_joined_files(folder, &tasks),
+            Err(error) => eprintln!("mirador: cannot read the queued tasks: {error}"),
+        }
+    }
+
+    /// The next task of each workspace whose session just finished, to propose beside it.
+    pub fn proposed_tasks(&self) -> Result<Vec<Proposal>, String> {
+        let tasks = self.queued_tasks()?;
+        if tasks.is_empty() {
+            return Ok(Vec::new());
+        }
+        Ok(task_queue::proposals(&self.snapshot()?, &tasks))
+    }
+
+    /// « Lancer » on a queued task, on the user's click only: `launch` starts it the way any
+    /// request starts (the editor, or a session Mirador runs); the task leaves the queue once
+    /// that went through, and stays in it otherwise. Waits for the launch: call it off the
+    /// interface's thread.
+    pub fn launch_queued_task<T>(
+        &self,
+        id: i64,
+        launch: impl FnOnce(&QueuedTask) -> Result<T, String>,
+    ) -> Result<T, String> {
+        if !lock(&self.shared.launching_tasks).insert(id) {
+            return Err(QueueError::Launching.to_string());
+        }
+        let launched = self.queued_task(id).and_then(|task| launch(&task));
+        if launched.is_ok() {
+            // Started: a queue that cannot be written only shows the task once more.
+            if let Err(error) = self.remove_queued_task(id) {
+                eprintln!("mirador: cannot take the task out of the queue: {error}");
+            }
+        }
+        lock(&self.shared.launching_tasks).remove(&id);
+        launched
+    }
+
+    fn queued_task(&self, id: i64) -> Result<QueuedTask, String> {
+        let state = self.shared.lock();
+        task_queue::task(state.engine.store(), id)
+            .and_then(|task| task.ok_or(QueueError::Gone))
+            .map_err(|e| e.to_string())
+    }
+
+    /// What stands out now, without what the user dismissed: in the sessions of the last day,
+    /// as last read from their transcripts (every 3 s), then in the plan's use.
+    pub fn alerts(&self) -> Result<Vec<Alert>, String> {
+        let read = lock(&self.shared.alerts).clone();
+        let now = now_ms();
+        let state = self.shared.lock();
+        let store = state.engine.store();
+        let open: BTreeSet<String> = store
+            .sessions(now - alerts::SHOWN_MS)
+            .map_err(internal)?
+            .into_iter()
+            .filter(|s| s.ended_at.is_none())
+            .map(|s| s.session_id)
+            .collect();
+        let mut shown: Vec<Alert> = read
+            .into_iter()
+            .filter(|a| a.session_id.as_ref().is_some_and(|id| open.contains(id)))
+            .collect();
+        if let Some(reading) = usage::load(store).map_err(internal)? {
+            shown.extend(alerts::plan_alerts(&reading, now));
+        }
+        alerts::not_dismissed(store, shown).map_err(internal)
+    }
+
+    /// « Ignorer » on an alert.
+    pub fn dismiss_alert(&self, dismissal: &alerts::Dismissal) -> Result<(), String> {
+        {
+            let state = self.shared.lock();
+            alerts::dismiss(state.engine.store(), dismissal, now_ms()).map_err(internal)?;
+        }
+        self.shared.notify();
+        Ok(())
+    }
+
     // Names, pins and bookmarks (`session_names`, `pins`, `bookmarks`)
 
     /// « Renommer » : the name is appended to the session's transcript as Claude Code's
@@ -603,6 +745,7 @@ impl ServerHandle {
             .session(session_id)
             .map_err(internal)?
             .ok_or_else(|| NameError::UnknownSession.to_string())?;
+        refuse_read_only(session.agent)?;
         let path = match session.transcript_path.filter(|p| p.is_file()) {
             Some(path) => path,
             None => lock(&self.shared.transcripts)
@@ -997,6 +1140,125 @@ impl ServerHandle {
         self.shared.notify();
     }
 
+    /// « À valider » of every project not hidden, with the ticks, the file last written first.
+    /// Forgets the ticks whose item left its file; a missing file keeps its own (another branch
+    /// may be checked out).
+    pub fn validations(&self) -> Result<Vec<crate::wrap_up::FolderValidation>, String> {
+        use crate::wrap_up;
+        let snapshot = self.snapshot()?;
+        let folders = wrap_up::shown_folders(&snapshot.workspaces);
+        let ticked = self
+            .shared
+            .lock()
+            .engine
+            .store()
+            .ticked_items()
+            .map_err(internal)?;
+        let mut stale: Vec<(PathBuf, Vec<String>)> = Vec::new();
+        let mut validations = Vec::new();
+        for (workspace_id, folder) in folders {
+            let Some(status) = self.project_status(&folder) else {
+                continue;
+            };
+            let ticks = ticked.get(&folder);
+            if let Some(ticks) = ticks {
+                stale.push((folder.clone(), wrap_up::stale_ticks(&status, ticks)));
+            }
+            let items = wrap_up::validation_items(&status, ticks);
+            if !items.is_empty() {
+                validations.push(wrap_up::FolderValidation {
+                    reply_session: wrap_up::last_session_in(&snapshot.sessions, &folder)
+                        .map(|session| session.session_id.clone()),
+                    workspace_id,
+                    folder,
+                    updated_at: status.updated_at,
+                    items,
+                });
+            }
+        }
+        let state = self.shared.lock();
+        for (folder, key) in stale
+            .iter()
+            .flat_map(|(folder, keys)| keys.iter().map(move |key| (folder, key)))
+        {
+            state
+                .engine
+                .store()
+                .untick_item(folder, key)
+                .map_err(internal)?;
+        }
+        drop(state);
+        validations.sort_by_key(|v| std::cmp::Reverse(v.updated_at));
+        Ok(validations)
+    }
+
+    /// Ticks (`true`) or unticks an item of a folder's « À valider »: kept in Mirador's base,
+    /// the `STATUS.md` is not written. The apps are told.
+    pub fn set_validated(&self, folder: &Path, item: &str, validated: bool) -> Result<(), String> {
+        let key = crate::wrap_up::item_key(item);
+        let changed = {
+            let state = self.shared.lock();
+            let store = state.engine.store();
+            if validated {
+                store.tick_item(folder, &key, now_ms())
+            } else {
+                store.untick_item(folder, &key)
+            }
+            .map_err(internal)?
+        };
+        if changed {
+            self.shared.notify();
+        }
+        Ok(())
+    }
+
+    /// « Non publié » : the work git still holds in the projects not hidden, the repository
+    /// last touched first. Runs git in each: call it off the main thread.
+    pub fn work_left(&self) -> Result<Vec<crate::wrap_up::RepositoryWork>, String> {
+        if !crate::git_state::is_available() {
+            return Err(tr!("Git n’est pas installé.").to_string());
+        }
+        let (ids, folders): (Vec<i64>, Vec<PathBuf>) =
+            crate::wrap_up::shown_folders(&self.snapshot()?.workspaces)
+                .into_iter()
+                .unzip();
+        let states = crate::git_state::read_all(&folders);
+        Ok(crate::wrap_up::repositories_left(
+            ids.into_iter().zip(states),
+        ))
+    }
+
+    /// The user's open pull requests on GitHub in the projects not hidden, each with its
+    /// workspace, the last updated first; `None` when GitHub cannot be asked (no `gh`, signed
+    /// out, offline). Asks GitHub: call it off the main thread.
+    pub fn pull_requests(&self) -> Result<Option<Vec<crate::wrap_up::ProjectPullRequest>>, String> {
+        let folders = crate::wrap_up::shown_folders(&self.snapshot()?.workspaces);
+        if !crate::git_state::is_available() {
+            return Ok(None);
+        }
+        let Some(open) = crate::pull_requests::read() else {
+            return Ok(None);
+        };
+        let mut projects: HashMap<String, (i64, PathBuf)> = HashMap::new();
+        for (workspace_id, folder) in folders {
+            if let Some(repository) = crate::git_state::github_repository(&folder) {
+                projects.entry(repository).or_insert((workspace_id, folder));
+            }
+        }
+        Ok(Some(
+            open.into_iter()
+                .filter_map(|pull_request| {
+                    let (id, folder) = projects.get(&pull_request.repository)?;
+                    Some(crate::wrap_up::ProjectPullRequest {
+                        workspace_id: *id,
+                        folder: folder.clone(),
+                        pull_request,
+                    })
+                })
+                .collect(),
+        ))
+    }
+
     /// `<folder>/STATUS.md`, as last read when that is recent (`project_status::StatusCache`):
     /// the files of the workspaces at work are watched, the others looked at every 10 s at most.
     pub fn project_status(&self, folder: &Path) -> Option<project_status::ProjectStatus> {
@@ -1058,6 +1320,7 @@ impl ServerHandle {
             .session(session_id)
             .map_err(internal)?
             .ok_or_else(|| tr!("Session introuvable.").to_string())?;
+        refuse_read_only(session.agent)?;
         let held = self.shared.holders_elsewhere(session_id);
         let leaving = hosted::takeover::to_release(&held).map_err(|e| e.to_string())?;
         // Everything that can fail is checked before the editor's tab is asked to leave.
@@ -1174,7 +1437,7 @@ impl ServerHandle {
     /// The chat's list: the sessions of the last 7 days, most recent first.
     pub fn conversations(&self) -> Result<Vec<conversation::Conversation>, String> {
         let snapshot = self.shared.snapshot()?;
-        let previews = lock(&self.shared.transcripts).previews();
+        let previews = self.shared.previews();
         Ok(conversation::list(&snapshot, |id| {
             previews.get(id).cloned()
         }))
@@ -1190,11 +1453,9 @@ impl ServerHandle {
             state.engine.snapshot_since(0, now_ms()).map_err(internal)?
         };
         snapshot.bookmarked = self.shared.snapshot()?.bookmarked;
-        let (previews, listed) = {
-            let scanner = lock(&self.shared.transcripts);
-            (scanner.previews(), scanner.files())
-        };
-        let mut transcripts: HashMap<String, PathBuf> = listed.into_iter().collect();
+        let previews = self.shared.previews();
+        let mut transcripts: HashMap<String, PathBuf> =
+            self.shared.recent_files().into_iter().collect();
         for session in &snapshot.sessions {
             if let Some(path) = session.transcript_path.as_ref().filter(|p| p.is_file()) {
                 transcripts.insert(session.session_id.clone(), path.clone());
@@ -1302,6 +1563,19 @@ impl ServerHandle {
             .map_err(|e| tr!("Conversation illisible : {0}", e))
     }
 
+    /// « À relire » : the review of a session's work (request, report, checks, files), from its
+    /// transcript. Reads files: call it off the main thread.
+    pub fn review_sheet(
+        &self,
+        session_id: &str,
+        scope: crate::review_sheet::ReviewScope,
+    ) -> Result<crate::review_sheet::ReviewSheet, String> {
+        let (path, cwd) = self.transcript_of(session_id)?;
+        lock(&self.shared.work)
+            .sheet(&path, cwd.as_deref(), scope)
+            .map_err(|e| tr!("Conversation illisible : {0}", e))
+    }
+
     /// « Rechercher dans la conversation » : the messages of a session holding `query`, over
     /// its whole transcript. Reads files: call it off the main thread.
     pub fn search_conversation(
@@ -1353,10 +1627,15 @@ impl ServerHandle {
             .store()
             .session(session_id)
             .map_err(internal)?;
+        let agent = session.as_ref().map(|s| s.agent).unwrap_or_default();
         let from_store = session
             .as_ref()
             .and_then(|s| s.transcript_path.clone())
-            .filter(|p| p.is_file());
+            .and_then(|path| match agent {
+                _ if path.is_file() => Some(path),
+                AgentKind::ClaudeCode => None,
+                AgentKind::Codex => crate::codex::archived(&path),
+            });
         let (path, cwd) = match from_store {
             Some(path) => (Some(path), session.map(|s| s.cwd)),
             None => {
@@ -1367,8 +1646,14 @@ impl ServerHandle {
                 }
             }
         };
-        let path = path.ok_or_else(|| {
-            tr!("Conversation introuvable : Claude Code n'en a pas gardé le fil.").to_string()
+        let path = path.ok_or_else(|| match agent {
+            AgentKind::ClaudeCode => {
+                tr!("Conversation introuvable : Claude Code n'en a pas gardé le fil.").to_string()
+            }
+            other => tr!(
+                "Conversation introuvable : {0} n'en a pas gardé le fil.",
+                other.name()
+            ),
         })?;
         Ok((path, cwd))
     }
@@ -1466,7 +1751,8 @@ impl Shared {
             .name("mirador-tokens".into())
             .spawn(move || {
                 while let Some(shared) = shared.upgrade() {
-                    if shared.read_tokens() {
+                    let changed = shared.read_tokens();
+                    if shared.read_alerts() || changed {
                         shared.notify();
                     }
                     drop(shared);
@@ -1595,9 +1881,23 @@ impl Shared {
         changed
     }
 
+    /// The recent sessions and their files, every tool's.
+    fn recent_files(&self) -> Vec<(String, PathBuf)> {
+        let mut files = lock(&self.transcripts).files();
+        files.extend(lock(&self.codex).files());
+        files
+    }
+
+    /// The last message of each recent session, every tool's.
+    fn previews(&self) -> HashMap<String, String> {
+        let mut previews = lock(&self.transcripts).previews();
+        previews.extend(lock(&self.codex).previews());
+        previews
+    }
+
     /// True when a session's tokens changed.
     fn read_tokens(&self) -> bool {
-        let files = lock(&self.transcripts).files();
+        let files = self.recent_files();
         let since = now_ms() - crate::timeline::KEPT_MS;
         let mut read = HashMap::with_capacity(files.len());
         let mut activity = HashMap::with_capacity(files.len());
@@ -1620,6 +1920,38 @@ impl Shared {
         let mut tokens = lock(&self.tokens);
         changed |= tokens.len() != read.len();
         *tokens = read;
+        changed
+    }
+
+    /// Reads what stands out in the sessions at work in the last day (`alerts`). True when it
+    /// changed.
+    fn read_alerts(&self) -> bool {
+        let recent = |path: &Path| {
+            let modified = std::fs::metadata(path).and_then(|m| m.modified()).ok();
+            modified.is_some_and(|at| {
+                at.elapsed()
+                    .is_ok_and(|age| age.as_millis() < alerts::SHOWN_MS as u128)
+            })
+        };
+        let files: Vec<(String, PathBuf)> = lock(&self.transcripts)
+            .files()
+            .into_iter()
+            .filter(|(_, path)| recent(path))
+            .collect();
+        let mut read = Vec::new();
+        {
+            let mut reader = lock(&self.alert_reader);
+            for (session_id, path) in &files {
+                read.extend(reader.update(session_id, path));
+            }
+            let kept: Vec<&Path> = files.iter().map(|(_, path)| path.as_path()).collect();
+            reader.retain(&kept);
+        }
+        // The scanner's order is not the same from one round to the next.
+        read.sort_by(|a, b| (&a.session_id, a.since).cmp(&(&b.session_id, b.since)));
+        let mut alerts = lock(&self.alerts);
+        let changed = *alerts != read;
+        *alerts = read;
         changed
     }
 
@@ -1651,10 +1983,13 @@ impl Shared {
             let enabled = settings::load(store).is_ok_and(|s| s.usage_from_claude_code);
             let reading_at = usage::load(store).ok().flatten().map(|r| r.received_at);
             let active = state.engine.snapshot(now).is_ok_and(|snapshot| {
-                snapshot.sessions.iter().any(|session| {
-                    matches!(session.state, SessionState::Running | SessionState::Waiting)
-                        || now - session.last_activity_at < USAGE_ACTIVE_WINDOW_MS
-                })
+                let sessions = snapshot.sessions.iter();
+                sessions
+                    .filter(|s| s.agent == AgentKind::ClaudeCode)
+                    .any(|session| {
+                        matches!(session.state, SessionState::Running | SessionState::Waiting)
+                            || now - session.last_activity_at < USAGE_ACTIVE_WINDOW_MS
+                    })
             });
             (enabled, reading_at, active)
         };
@@ -1775,11 +2110,16 @@ impl Shared {
     /// for the sessions. Returns whether a session shown changed.
     fn scan_transcripts(&self) -> bool {
         let now = now_ms();
-        let updates = {
+        let mut updates = {
             let mut scanner = lock(&self.transcripts);
             scanner.scan(now);
             scanner.take_updates(now)
         };
+        updates.extend({
+            let mut scanner = lock(&self.codex);
+            scanner.scan(now);
+            scanner.take_updates(now)
+        });
         if updates.is_empty() {
             return false;
         }
@@ -1798,9 +2138,10 @@ impl Shared {
             }
         }
         if !failed.is_empty() {
-            let mut scanner = lock(&self.transcripts);
+            let (mut claude, mut codex) = (lock(&self.transcripts), lock(&self.codex));
             for session_id in &failed {
-                scanner.forget(session_id);
+                claude.forget(session_id);
+                codex.forget(session_id);
             }
         }
         changed
@@ -1843,6 +2184,7 @@ impl Shared {
             summary: None,
             ended_at: None,
             last_prompt_at: Some(now),
+            agent: Default::default(),
         };
         let store = state.engine.store();
         if let Err(error) = store.insert_transcript_session(&session) {
@@ -2459,6 +2801,17 @@ fn hook_waits(store: &Store, session_id: &str) -> bool {
     store
         .pending_for_session(session_id)
         .is_ok_and(|pending| pending.iter().any(|r| r.kind != RequestKind::Notice))
+}
+
+/// Renaming a session or going on with it writes to its tool's files or resumes it there.
+fn refuse_read_only(agent: AgentKind) -> Result<(), String> {
+    if agent.is_read_only() {
+        return Err(tr!(
+            "Mirador affiche les sessions de {0} en lecture seule.",
+            agent.name()
+        ));
+    }
+    Ok(())
 }
 
 fn internal(error: impl std::fmt::Display) -> String {

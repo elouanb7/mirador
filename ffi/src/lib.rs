@@ -5,6 +5,7 @@
 
 uniffi::setup_scaffolding!();
 
+mod alerts;
 mod app_links;
 mod chat_tools;
 mod conversation;
@@ -13,6 +14,7 @@ mod dictation;
 mod editor_windows;
 mod hosted;
 mod i18n;
+mod isolation;
 mod keys;
 mod linear;
 mod one_off;
@@ -22,14 +24,17 @@ mod recap;
 mod reply_suggestion;
 mod request_context;
 mod review;
+mod review_sheet;
 mod session_names;
 mod status_rule;
 mod storage;
 mod system_accent;
 mod tags;
 mod task_progress;
+mod task_queue;
 mod timeline;
 mod uninstall;
+mod wrap_up;
 
 // The Tauri shell (apps/desktop) takes this crate as a Rust library: what it builds or matches.
 pub use chat_tools::{
@@ -67,7 +72,7 @@ pub use task_progress::{FolderStatusView, TaskProgressView, TaskStepView, tasks_
 pub use uninstall::UninstallView;
 
 use mirador_core::answer::{self, Answer};
-use mirador_core::model::{self, Channel, Request, Session, Snapshot, Workspace};
+use mirador_core::model::{self, AgentKind, Channel, Request, Session, Snapshot, Workspace};
 use mirador_core::present;
 use mirador_core::project_status::ProjectStatus;
 use mirador_core::server::{ChangeListener, Server, ServerConfig, ServerError, ServerHandle};
@@ -243,6 +248,13 @@ pub struct SessionView {
     /// An answer of it is bookmarked, in Mirador or in Claude Code.
     #[uniffi(default = false)]
     pub bookmarked: bool,
+    /// The tool it is held with, for the small label naming it: « Codex »; `None` for Claude
+    /// Code.
+    #[uniffi(default = None)]
+    pub agent_label: Option<String>,
+    /// Mirador only shows it: no message, no name goes back to its tool.
+    #[uniffi(default = false)]
+    pub read_only: bool,
 }
 
 /// An editor or app Mirador knows (Réglages › Éditeurs, first setup).
@@ -684,13 +696,11 @@ impl MiradorCore {
         let session = snapshot
             .session(&session_id)
             .ok_or_else(|| failed(tr!("Session introuvable.")))?;
-        let target = snapshot
-            .workspace(session.workspace_id)
-            .map(Workspace::open_target)
-            .unwrap_or_else(|| session.cwd.clone());
+        let target = self.session_target(&snapshot, session);
         let editor = self.handle.editor_for_session(&session_id);
-        if !editor.can_launch() {
-            // A JetBrains IDE opens the folder; a terminal comes back to the front.
+        if !editor.can_launch() || session.agent.is_read_only() {
+            // A JetBrains IDE opens the folder; a terminal comes back to the front. Another
+            // tool's session has no link of its own: its project opens.
             return launcher::open_workspace(&editor, &target).map_err(|e| failed(e.to_string()));
         }
         let link = launcher::extension_link(&editor, None, Some(&session_id))
@@ -714,10 +724,7 @@ impl MiradorCore {
         let session = snapshot
             .session(&session_id)
             .ok_or_else(|| failed(tr!("Session introuvable.")))?;
-        let target = snapshot
-            .workspace(session.workspace_id)
-            .map(Workspace::open_target)
-            .unwrap_or_else(|| session.cwd.clone());
+        let target = self.session_target(&snapshot, session);
         let editor = self.handle.editor_for_session(&session_id);
         launcher::open_workspace(&editor, &target).map_err(|e| failed(e.to_string()))
     }
@@ -1824,7 +1831,7 @@ pub(crate) fn tokens_view(
                 cost: l.cost,
             })
             .collect(),
-        cost_note: mirador_core::transcript::tokens::cost_note(),
+        cost_note: tokens.cost_note(),
         total_short: tokens.total_short(),
         context_short: tokens.context_short(),
         cost_short: tokens.cost_short(),
@@ -1859,7 +1866,14 @@ fn session_view(snapshot: &Snapshot, session: &Session) -> SessionView {
         title: session_names::shown_title(session),
         pinned: snapshot.is_pinned(&session.session_id),
         bookmarked: snapshot.is_bookmarked(&session.session_id),
+        agent_label: agent_label(session.agent),
+        read_only: session.agent.is_read_only(),
     }
+}
+
+/// The label of a session of another tool than Claude Code.
+pub(crate) fn agent_label(agent: AgentKind) -> Option<String> {
+    (agent != AgentKind::ClaudeCode).then(|| agent.name().to_string())
 }
 
 /// The callsign of a session's workspace (« COO·TOURNÉES »); for a session no workspace covers,
@@ -2195,6 +2209,7 @@ mod tests {
             summary: None,
             ended_at: None,
             last_prompt_at: Some(at),
+            agent: Default::default(),
         }
     }
 

@@ -198,6 +198,7 @@ impl Engine {
                     summary: None,
                     ended_at: None,
                     last_prompt_at: None,
+                    agent: Default::default(),
                 }
             }
         };

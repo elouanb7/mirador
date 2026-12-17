@@ -751,6 +751,7 @@ private struct AssistantText: View {
     var isHighlighted = false
     var foot = Foot.none
 
+    @Environment(\.chatSpeaker) private var speaker
     @State private var isHovered = false
 
     var body: some View {
@@ -759,7 +760,7 @@ private struct AssistantText: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(HighlightBackground(isOn: isHighlighted))
                 .accessibilityElement(children: .combine)
-                .accessibilityLabel(tr("Claude : \(message.text)"))
+                .accessibilityLabel(tr("\(speaker) : \(message.text)"))
             if foot != .none {
                 // Its room is kept: showing it moves nothing.
                 let isShown = foot == .shown || isHovered
@@ -1138,7 +1139,7 @@ private struct ToolHeader: View {
 }
 
 /// « +42 −9 »: the lines an edit adds and removes.
-private struct DiffCounts: View {
+struct DiffCounts: View {
     let added: UInt32
     let removed: UInt32
 
@@ -1220,38 +1221,50 @@ private struct OutputBlock: View {
     }
 }
 
+/// What « À relire » adds to a diff: the comments under their line, and the button that starts
+/// one on the line under the pointer.
+struct DiffComments {
+    let under: (DiffLineView) -> AnyView?
+    let onComment: (DiffLineView) -> Void
+}
+
 /// An edit: each line with its number, removed in red, added in green, the lines around in
 /// grey, each hunk under its `@@` header. Its first lines, the rest at the foot.
-private struct DiffBlock: View {
+struct DiffBlock: View {
     let lines: [DiffLineView]
+    /// nil in the thread.
+    var comments: DiffComments?
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var showsAll = false
-    private static let shownLines = 40
+    @State private var shownLines = Self.firstLines
+    private static let firstLines = 40
+    /// Added at each click: an edit of the thread is never longer, a whole file can be.
+    private static let moreLines = 400
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 0) {
-                ForEach(Array(shown.enumerated()), id: \.offset) { _, line in
-                    row(line)
+                ForEach(Array(lines.prefix(shownLines).enumerated()), id: \.offset) { _, line in
+                    if let comments, line.kind != .hunk {
+                        CommentableLine(onComment: { comments.onComment(line) }) { row(line) }
+                        comments.under(line)
+                    } else {
+                        row(line)
+                    }
                 }
             }
             .font(.code)
             .textSelection(.enabled)
             .padding(.vertical, 8)
             .frame(maxWidth: .infinity, alignment: .leading)
-            if !showsAll, lines.count > Self.shownLines {
-                let more = lines.count - Self.shownLines
+            if lines.count > shownLines {
+                let more = lines.count - shownLines
                 CardFooter(text: tr(more, one: "\(more) ligne de plus dans la modification", other: "\(more) lignes de plus dans la modification")) {
-                    withAnimation(ToolMotion.unfold(reduceMotion: reduceMotion)) { showsAll = true }
+                    withAnimation(ToolMotion.unfold(reduceMotion: reduceMotion)) { shownLines += Self.moreLines }
                 }
                 .transition(.opacity)
             }
         }
-    }
-
-    private var shown: [DiffLineView] {
-        showsAll ? lines : Array(lines.prefix(Self.shownLines))
     }
 
     @ViewBuilder
@@ -1279,6 +1292,35 @@ private struct DiffBlock: View {
         .padding(.vertical, 2)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(fill)
+    }
+}
+
+/// A line of a diff with its « Commenter » button, at the right while the pointer is on it.
+private struct CommentableLine<Row: View>: View {
+    let onComment: () -> Void
+    @ViewBuilder let row: Row
+
+    @State private var isHovered = false
+
+    var body: some View {
+        row
+            .overlay(alignment: .trailing) {
+                if isHovered {
+                    Button(action: onComment) {
+                        Image(systemName: "text.bubble")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(Palette.ink)
+                            .frame(width: 24, height: 20)
+                            .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(Palette.overlay))
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help(tr("Commenter la ligne"))
+                    .padding(.trailing, 6)
+                }
+            }
+            .onHover { isHovered = $0 }
+            .accessibilityAction(named: tr("Commenter la ligne"), onComment)
     }
 }
 

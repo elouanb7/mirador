@@ -195,7 +195,7 @@ enum LinearCheck {
 }
 
 /// Says it is the key window, and stays far from the screens.
-private final class CheckWindow: NSWindow {
+final class CheckWindow: NSWindow {
     override var isKeyWindow: Bool { true }
     override var isMainWindow: Bool { true }
     override var canBecomeKey: Bool { true }

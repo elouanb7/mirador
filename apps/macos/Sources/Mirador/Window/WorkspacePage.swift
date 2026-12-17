@@ -37,6 +37,9 @@ struct WorkspacePage: View {
     @State private var renaming = SessionRenaming()
     /// The previews' session in « Renommer… ».
     var previewRenaming: String? = nil
+    /// The previews' queued task being edited, and the one under the pointer.
+    var previewQueueEditing: Int64? = nil
+    var previewQueueHovered: Int64? = nil
     /// The tag picker, under « Ajouter un tag » (or « + ») in the fiche; « ··· » opens it too.
     @State private var isPickingTags = false
 
@@ -158,7 +161,18 @@ struct WorkspacePage: View {
                 WorkspaceDaySection(day: day, onSelect: onOpenConversation)
             }
 
-            sessionsSection
+            VStack(alignment: .leading, spacing: 0) {
+                sessionsSection
+
+                // The copies its tasks were launched in (Isolation/CopiesSection.swift); it
+                // brings its own spacing, none without a copy.
+                CopiesSection(
+                    workspaceId: workspace.id, now: now, sessions: sessions, onOpenSession: onOpenConversation,
+                    spacing: 40)
+            }
+
+            // The tasks written ahead for it (TaskQueue.swift).
+            TaskQueueSection(workspace: workspace, previewEditing: previewQueueEditing, previewHovered: previewQueueHovered)
 
             // Each folder's STATUS.md, its « En cours » sections first, each with its session
             // (ProjectStatusSection.swift).
@@ -350,12 +364,12 @@ struct WorkspacePage: View {
             } else {
                 ControlTable(rows: page.items, rowHeight: 52, onSelect: { session in
                     if !isRenaming(session) { onOpenConversation(session.sessionId) }
-                }) { session in
+                }, note: { AnyView(SessionRowNotes(sessionId: $0.sessionId, leading: 124)) }) { session in
                     sessionCells(session)
                 } menu: { session in
                     SessionNamingMenu(
                         isPinned: session.pinned,
-                        onRename: { renaming.sessionId = session.sessionId },
+                        onRename: session.readOnly ? nil : { renaming.sessionId = session.sessionId },
                         onSetPinned: { naming.setPinned(session.sessionId, $0) }
                     )
                 }
@@ -389,6 +403,7 @@ struct WorkspacePage: View {
                     .font(.system(size: 13))
                     .foregroundStyle(Palette.ink)
                     .lineLimit(1)
+                if let agent = session.agentLabel { AgentMark(name: agent) }
                 SessionMarks(pinned: session.pinned, bookmarked: session.bookmarked)
             }
         }

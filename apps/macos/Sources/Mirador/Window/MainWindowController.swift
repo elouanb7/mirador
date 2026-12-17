@@ -256,6 +256,8 @@ final class MainWindowController: NSObject, NSWindowDelegate {
         item(view, tr("Vue d’ensemble"), #selector(MenuActions.overview(_:)), "1")
         item(view, tr("Activité"), #selector(MenuActions.activity(_:)), "2")
         item(view, "Linear", #selector(MenuActions.linear(_:)), "3")
+        item(view, tr("Suivi"), #selector(MenuActions.wrapUp(_:)), "4")
+        item(view, tr("À relire"), #selector(MenuActions.review(_:)), "5")
         view.addItem(.separator())
         let sidebar = view.addItem(withTitle: tr("Afficher ou masquer la barre latérale"), action: #selector(NSSplitViewController.toggleSidebar(_:)), keyEquivalent: "s")
         sidebar.keyEquivalentModifierMask = [.command, .control]

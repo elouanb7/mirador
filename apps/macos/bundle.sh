@@ -1,7 +1,9 @@
 #!/bin/sh
 # Builds Mirador.app: the Rust core, the app, mirador-hook in Contents/Helpers and Sparkle (the
 # updates) in Contents/Frameworks.
-# Signed ad hoc (no Apple Developer account in V1): fine on this Mac.
+# Signed with the « Apple Development » certificate of this Mac, or with the one named by
+# MIRADOR_SIGN_IDENTITY: « Developer ID Application » for a package to distribute, which
+# scripts/release/notarize.sh then has Apple check. Ad hoc without a certificate.
 # With MIRADOR_DEV=1, builds « Mirador Dev.app » instead, to run in place of the released app
 # (dev.sh installs it): another name, identifier and icon, and no update feed.
 set -eu
@@ -71,9 +73,10 @@ else
 fi
 rm -rf "$ICON_WORK"
 # Signing identity: MIRADOR_SIGN_IDENTITY, else the first « Apple Development » certificate
-# (free with an Apple ID in Xcode › Settings › Accounts), else ad hoc.
+# (free with an Apple ID in Xcode › Settings › Accounts), else ad hoc. By its fingerprint: two
+# certificates may have the same name, which codesign refuses as ambiguous.
 IDENTITY="${MIRADOR_SIGN_IDENTITY:-$(security find-identity -v -p codesigning 2>/dev/null \
-    | sed -n 's/.*"\(Apple Development: [^"]*\)".*/\1/p' | head -n 1)}"
+    | sed -n 's/.*) \([0-9A-F]\{40\}\) "Apple Development: .*/\1/p' | head -n 1)}"
 BUNDLE_ID=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$BUNDLE/Contents/Info.plist")
 # Sparkle comes signed by its authors: signed again with the app's identity, from the inside out
 # (no --deep), each helper keeping its entitlements.
@@ -81,16 +84,25 @@ sign_sparkle() {
     SPARKLE="$BUNDLE/Contents/Frameworks/Sparkle.framework"
     for part in XPCServices/Installer.xpc XPCServices/Downloader.xpc Autoupdate Updater.app; do
         if [ -e "$SPARKLE/Versions/B/$part" ]; then
-            codesign --force --sign "$1" --preserve-metadata=entitlements "$SPARKLE/Versions/B/$part"
+            codesign --force --sign "$@" --preserve-metadata=entitlements "$SPARKLE/Versions/B/$part"
         fi
     done
-    codesign --force --sign "$1" "$SPARKLE"
+    codesign --force --sign "$@" "$SPARKLE"
 }
 if [ -n "$IDENTITY" ]; then
     # A certificate gives a team: the keychain and the permissions recognise every build.
-    sign_sparkle "$IDENTITY"
-    codesign --force --sign "$IDENTITY" "$BUNDLE/Contents/Helpers/mirador-hook"
-    codesign --force --sign "$IDENTITY" "$BUNDLE"
+    # The hardened runtime, which notarization requires: on this Mac's builds too, so that what it
+    # refuses shows before a release. Apple's timestamp (network) for a Developer ID only.
+    TIMESTAMP=--timestamp=none
+    if security find-identity -v -p codesigning | grep -F -- "$IDENTITY" \
+        | grep -q '"Developer ID Application: '; then
+        TIMESTAMP=--timestamp
+    fi
+    sign_sparkle "$IDENTITY" --options runtime "$TIMESTAMP"
+    codesign --force --sign "$IDENTITY" --options runtime "$TIMESTAMP" \
+        "$BUNDLE/Contents/Helpers/mirador-hook"
+    codesign --force --sign "$IDENTITY" --options runtime "$TIMESTAMP" \
+        --entitlements "$APP_DIR/Mirador.entitlements" "$BUNDLE"
 else
     # Ad hoc, the keychain knows the app by this build's hash only: macOS asks again for the
     # keys after every build. The permissions (screen recording, Accessibility) are kept by

@@ -49,11 +49,10 @@ struct LinearList<Head: View>: View {
                 }
             }
         }
-        .frame(maxWidth: 1600, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .padding(.horizontal, Theme.Space.s6)
         .padding(.bottom, 28)
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

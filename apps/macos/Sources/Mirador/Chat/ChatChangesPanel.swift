@@ -11,6 +11,7 @@ struct ChatChangesPanel: View {
     let onClose: () -> Void
 
     @Environment(\.chatStaticRendering) private var isStatic
+    @Environment(\.chatSpeaker) private var speaker
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -29,7 +30,7 @@ struct ChatChangesPanel: View {
                     ChangeCounts(added: changes.addedLabel, removed: changes.removedLabel)
                 }
                 .font(.system(size: 12))
-                .help(tr("Lignes ajoutées et supprimées par les modifications de Claude dans cette conversation, sans celles de ses commandes"))
+                .help(tr("Lignes ajoutées et supprimées par les modifications de \(speaker) dans cette conversation, sans celles de ses commandes"))
             }
             .padding(.horizontal, 16)
             .padding(.top, 14)

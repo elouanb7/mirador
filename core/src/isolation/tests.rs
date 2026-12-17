@@ -1,0 +1,642 @@
+//! On real repositories, in temporary folders.
+
+use super::*;
+use crate::detect;
+use crate::model::{Workspace, WorkspaceStatus};
+use std::fs;
+
+const NOW: i64 = 1_796_745_600_000;
+
+struct Fixture {
+    _dir: tempfile::TempDir,
+    /// Where the copies go.
+    root: PathBuf,
+    /// `<temp>/code/atelier`, on `main`, with `README.md` and `src/app.txt` committed.
+    project: PathBuf,
+}
+
+fn git(folder: &Path, args: &[&str]) -> String {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(folder)
+        .args(args)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8_lossy(&output.stdout).trim().to_string()
+}
+
+fn new_repository(folder: &Path) {
+    fs::create_dir_all(folder).unwrap();
+    git(folder, &["init", "--initial-branch=main"]);
+    // The module runs the user's git: their own configuration must not change the tests.
+    for (key, value) in [
+        ("user.name", "Test"),
+        ("user.email", "test@example.com"),
+        ("commit.gpgsign", "false"),
+        ("merge.ff", "true"),
+        ("core.hooksPath", ".git/hooks"),
+        ("core.excludesFile", "/dev/null"),
+    ] {
+        git(folder, &["config", key, value]);
+    }
+}
+
+fn commit(folder: &Path, file: &str, text: &str, message: &str) {
+    let path = folder.join(file);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, text).unwrap();
+    git(folder, &["add", "--all"]);
+    git(folder, &["commit", "--message", message]);
+}
+
+fn fixture() -> Fixture {
+    let dir = tempfile::tempdir().unwrap();
+    let home = fs::canonicalize(dir.path()).unwrap();
+    let project = home.join("code/atelier");
+    new_repository(&project);
+    commit(&project, "README.md", "Atelier\n", "Premier commit");
+    commit(&project, "src/app.txt", "un\n", "Ajoute l'app");
+    Fixture {
+        root: home.join("copies"),
+        project,
+        _dir: dir,
+    }
+}
+
+impl Fixture {
+    fn source(&self) -> Source {
+        sources(std::slice::from_ref(&self.project)).remove(0)
+    }
+
+    fn copy(&self, task: &str) -> IsolatedCopy {
+        create(&self.root, &self.source(), None, task, NOW).unwrap()
+    }
+
+    /// What must not move in the project when nothing is integrated.
+    fn picture(&self) -> (String, String, String) {
+        (
+            git(&self.project, &["rev-parse", "HEAD"]),
+            git(&self.project, &["status", "--porcelain"]),
+            fs::read_to_string(self.project.join("src/app.txt")).unwrap(),
+        )
+    }
+}
+
+fn has_branch(folder: &Path, branch: &str) -> bool {
+    branch_commit(folder, branch).is_some()
+}
+
+fn session(id: &str, cwd: &Path, state: SessionState) -> Session {
+    Session {
+        session_id: id.into(),
+        workspace_id: None,
+        title: None,
+        state,
+        cwd: cwd.to_path_buf(),
+        transcript_path: None,
+        entrypoint: None,
+        started_at: NOW,
+        last_activity_at: NOW,
+        summary: None,
+        ended_at: None,
+        last_prompt_at: None,
+        agent: Default::default(),
+    }
+}
+
+#[test]
+fn a_task_gets_a_copy_of_its_own() {
+    let f = fixture();
+    let before = f.picture();
+    let copy = f.copy("Corrige l’export PDF des tournées, puis relance les tests de bout en bout");
+
+    assert_eq!(
+        copy.branch,
+        "mirador/corrige-l-export-pdf-des-tournees-puis"
+    );
+    assert_eq!(copy.base, "main");
+    assert_eq!(
+        copy.folder,
+        f.root
+            .join("atelier/corrige-l-export-pdf-des-tournees-puis")
+    );
+    assert_eq!(copy.working_folder(), copy.folder);
+    assert!(copy.title.starts_with("Corrige l’export PDF des tournées"));
+    assert_eq!(
+        fs::read_to_string(copy.folder.join("src/app.txt")).unwrap(),
+        "un\n"
+    );
+    assert_eq!(
+        state(&copy).unwrap(),
+        CopyState {
+            folder_exists: true,
+            branch: Some(copy.branch.clone()),
+            base_exists: true,
+            ..CopyState::default()
+        }
+    );
+    assert!(loss(&copy).unwrap().is_empty());
+    // The project does not see it.
+    assert_eq!(f.picture(), before);
+    assert_eq!(list(&f.root), [copy]);
+}
+
+#[test]
+fn names_never_collide() {
+    let f = fixture();
+    let first = f.copy("Export PDF");
+    let second = f.copy("Export PDF");
+    assert_eq!(first.branch, "mirador/export-pdf");
+    assert_eq!(second.branch, "mirador/export-pdf-2");
+    assert_ne!(first.folder, second.folder);
+    assert_eq!(f.copy("🎉").branch, "mirador/tache");
+
+    // Another repository of the same name has its own folder.
+    let twin = f.project.parent().unwrap().join("autre/atelier");
+    new_repository(&twin);
+    commit(&twin, "a.txt", "a\n", "Un");
+    // A branch `mirador` leaves no room for `mirador/…`.
+    git(&twin, &["branch", "mirador"]);
+    let source = sources(&[twin]).remove(0);
+    let copy = create(&f.root, &source, None, "Export PDF", NOW).unwrap();
+    assert_eq!(copy.folder, f.root.join("atelier-2/export-pdf"));
+    assert_eq!(copy.branch, "mirador-export-pdf");
+}
+
+#[test]
+fn slugs_are_short_and_plain() {
+    assert_eq!(slug("  Où est l'œuvre ? "), "ou-est-l-oeuvre");
+    assert_eq!(slug("../../etc -rf"), "etc-rf");
+    assert_eq!(slug("日本語"), "");
+    assert_eq!(slug(&"a".repeat(90)).len(), MAX_SLUG_CHARS);
+    assert!(slug(&"mot ".repeat(40)).len() <= MAX_SLUG_CHARS);
+}
+
+#[test]
+fn the_repositories_of_a_project_are_offered() {
+    let f = fixture();
+    git(&f.project, &["branch", "ancienne"]);
+    git(&f.project, &["switch", "--create", "travail"]);
+    fs::write(f.project.join("src/app.txt"), "deux\n").unwrap();
+    fs::write(f.project.join("note.txt"), "x\n").unwrap();
+    let plain = f.project.parent().unwrap().join("notes");
+    fs::create_dir_all(&plain).unwrap();
+    let empty = f.project.parent().unwrap().join("vide");
+    new_repository(&empty);
+
+    let found = sources(&[plain, empty, f.project.join("src")]);
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].repository, f.project);
+    assert_eq!(found[0].start_in, PathBuf::from("src"));
+    assert_eq!(found[0].branch.as_deref(), Some("travail"));
+    assert_eq!(found[0].branches[0], "travail");
+    assert_eq!(found[0].branches.len(), 3);
+    assert_eq!(found[0].uncommitted, 2);
+
+    // A project that is a folder of its repository starts there.
+    let copy = create(&f.root, &found[0], None, "Tâche", NOW).unwrap();
+    assert_eq!(copy.working_folder(), copy.folder.join("src"));
+    // What was not committed is not in it.
+    assert_eq!(
+        fs::read_to_string(copy.folder.join("src/app.txt")).unwrap(),
+        "un\n"
+    );
+    // Two folders of one repository: the whole of it.
+    let both = sources(&[f.project.join("src"), f.project.clone()]);
+    assert_eq!(both.len(), 1);
+    assert_eq!(both[0].start_in, PathBuf::new());
+}
+
+#[test]
+fn a_copy_starts_from_the_branch_picked() {
+    let f = fixture();
+    git(&f.project, &["switch", "--create", "v2"]);
+    commit(&f.project, "v2.txt", "2\n", "Deux");
+    git(&f.project, &["switch", "main"]);
+    let source = f.source();
+    let copy = create(&f.root, &source, Some("v2"), "Suite", NOW).unwrap();
+    assert_eq!(copy.base, "v2");
+    assert!(copy.folder.join("v2.txt").exists());
+
+    assert_eq!(
+        create(&f.root, &source, Some("--force"), "Suite", NOW),
+        Err(IsolationError::UnknownBranch("--force".into()))
+    );
+    git(&f.project, &["switch", "--detach"]);
+    assert_eq!(
+        create(&f.root, &f.source(), None, "Suite", NOW),
+        Err(IsolationError::NoCurrentBranch("atelier".into()))
+    );
+    assert!(create(&f.root, &f.source(), Some("main"), "Suite", NOW).is_ok());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_hook_that_fails_does_not_lose_the_copy() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = fixture();
+    let hook = f.project.join(".git/hooks/post-checkout");
+    fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    fs::write(&hook, "#!/bin/sh\nexit 3\n").unwrap();
+    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+    let copy = f.copy("Avec un hook");
+    assert!(copy.folder.join("README.md").exists());
+}
+
+#[test]
+fn a_copy_that_cannot_be_made_leaves_nothing() {
+    let f = fixture();
+    // The copies' folder is a file.
+    fs::write(&f.root, "x").unwrap();
+    let error = create(&f.root, &f.source(), None, "Tâche", NOW).unwrap_err();
+    assert!(matches!(error, IsolationError::Folder(_)));
+    assert!(!has_branch(&f.project, "mirador/tache"));
+    assert_eq!(worktrees(&f.project).unwrap().len(), 1);
+}
+
+#[test]
+fn the_work_goes_back_into_its_branch() {
+    let f = fixture();
+    let copy = f.copy("Deuxième écran");
+    assert_eq!(
+        integrate(&copy),
+        Err(IsolationError::NothingToIntegrate("main".into()))
+    );
+    commit(&copy.folder, "src/ecran.txt", "écran\n", "Ajoute l'écran");
+    fs::write(copy.folder.join("src/brouillon.txt"), "…\n").unwrap();
+    assert_eq!(integrate(&copy), Err(IsolationError::CopyNotCommitted(1)));
+    git(&copy.folder, &["add", "--all"]);
+    git(&copy.folder, &["commit", "--message", "Brouillon"]);
+    // The project moved on meanwhile: a real merge.
+    commit(&f.project, "README.md", "Atelier, suite\n", "Suite");
+    assert_eq!(state(&copy).unwrap().ahead, 2);
+    assert_eq!(state(&copy).unwrap().behind, 1);
+
+    assert_eq!(
+        integrate(&copy),
+        Ok(Integrated {
+            commits: 2,
+            base: "main".into()
+        })
+    );
+    assert!(f.project.join("src/ecran.txt").exists());
+    assert_eq!(
+        fs::read_to_string(f.project.join("README.md")).unwrap(),
+        "Atelier, suite\n"
+    );
+    assert_eq!(git(&f.project, &["status", "--porcelain"]), "");
+    assert!(loss(&copy).unwrap().is_empty());
+    // Integrated, it goes without a question, its branch too.
+    assert_eq!(remove(&copy, None), Ok(Removed::default()));
+    assert!(!copy.folder.exists());
+    assert!(!has_branch(&f.project, &copy.branch));
+    assert!(list(&f.root).is_empty());
+}
+
+#[test]
+fn a_project_with_work_of_its_own_is_left_alone() {
+    let f = fixture();
+    let copy = f.copy("Tâche");
+    commit(&copy.folder, "nouveau.txt", "copie\n", "Nouveau");
+    fs::write(f.project.join("src/app.txt"), "en cours\n").unwrap();
+    let before = f.picture();
+    assert_eq!(
+        integrate(&copy),
+        Err(IsolationError::ProjectNotCommitted {
+            files: 1,
+            project: "atelier".into()
+        })
+    );
+    assert_eq!(f.picture(), before);
+
+    // A new file of the project's that the copy would write over: git refuses by itself.
+    git(&f.project, &["checkout", "--", "src/app.txt"]);
+    fs::write(f.project.join("nouveau.txt"), "projet\n").unwrap();
+    let before = f.picture();
+    assert!(matches!(integrate(&copy), Err(IsolationError::Git(_))));
+    assert_eq!(f.picture(), before);
+    assert_eq!(
+        fs::read_to_string(f.project.join("nouveau.txt")).unwrap(),
+        "projet\n"
+    );
+}
+
+/// The copy and the project changed the same line.
+fn with_a_conflict(f: &Fixture) -> IsolatedCopy {
+    let copy = f.copy("Conflit");
+    commit(&copy.folder, "src/app.txt", "copie\n", "Côté copie");
+    commit(&f.project, "src/app.txt", "projet\n", "Côté projet");
+    copy
+}
+
+#[test]
+fn a_conflict_changes_nothing_and_is_said() {
+    let f = fixture();
+    let copy = with_a_conflict(&f);
+    let before = f.picture();
+    let conflict = IsolationError::Conflict {
+        base: "main".into(),
+        files: vec!["src/app.txt".into()],
+    };
+    assert_eq!(integrate(&copy), Err(conflict.clone()));
+    assert_eq!(f.picture(), before);
+    assert_eq!(
+        conflict.to_string(),
+        "Conflit avec main dans src/app.txt. Rien n’a été intégré. Fusionner main dans la copie pour le résoudre, puis intégrer à nouveau."
+    );
+    // A git that cannot tell beforehand: the merge is started, then undone.
+    assert_eq!(merge(&f.project, "main", &copy.branch), Err(conflict));
+    assert_eq!(f.picture(), before);
+    assert!(!is_merging(&f.project));
+    // The copy kept its work.
+    assert_eq!(state(&copy).unwrap().ahead, 1);
+}
+
+#[test]
+fn a_merge_of_the_users_is_never_undone() {
+    let f = fixture();
+    let copy = f.copy("Tâche");
+    commit(&copy.folder, "nouveau.txt", "x\n", "Nouveau");
+    git(&f.project, &["switch", "--create", "autre"]);
+    commit(&f.project, "autre.txt", "x\n", "Autre");
+    git(&f.project, &["switch", "main"]);
+    // Going on, with nothing left to resolve.
+    git(
+        &f.project,
+        &[
+            "merge",
+            "--no-ff",
+            "--no-commit",
+            "--strategy=ours",
+            "autre",
+        ],
+    );
+    assert_eq!(
+        integrate(&copy),
+        Err(IsolationError::AlreadyMerging("atelier".into()))
+    );
+    assert!(is_merging(&f.project));
+}
+
+#[test]
+fn the_base_branch_must_be_open_somewhere() {
+    let f = fixture();
+    let copy = f.copy("Tâche");
+    commit(&copy.folder, "nouveau.txt", "x\n", "Nouveau");
+    git(&f.project, &["switch", "--create", "autre"]);
+    let before = f.picture();
+    assert_eq!(
+        integrate(&copy),
+        Err(IsolationError::BaseNotCheckedOut("main".into()))
+    );
+    assert_eq!(f.picture(), before);
+    // In another worktree of the user's: there.
+    let elsewhere = f.project.parent().unwrap().join("atelier-main");
+    git(
+        &f.project,
+        &["worktree", "add", elsewhere.to_str().unwrap(), "main"],
+    );
+    assert!(integrate(&copy).is_ok());
+    assert!(elsewhere.join("nouveau.txt").exists());
+    assert_eq!(f.picture(), before);
+}
+
+#[test]
+fn work_is_never_lost_without_a_yes() {
+    let f = fixture();
+    let copy = f.copy("Essai");
+    commit(&copy.folder, "a.txt", "a\n", "Un");
+    commit(&copy.folder, "b.txt", "b\n", "Deux");
+    fs::write(copy.folder.join("a.txt"), "modifié\n").unwrap();
+    fs::create_dir(copy.folder.join("neuf")).unwrap();
+    fs::write(copy.folder.join("neuf/c.txt"), "c\n").unwrap();
+    fs::write(copy.folder.join("neuf/d.txt"), "d\n").unwrap();
+
+    let seen = loss(&copy).unwrap();
+    assert_eq!(
+        seen,
+        Loss {
+            uncommitted: 3,
+            unmerged: 2
+        }
+    );
+    let refusal = remove(&copy, None).unwrap_err();
+    assert_eq!(
+        refusal.to_string(),
+        "3 fichiers non commités et 2 commits absents de main seront perdus."
+    );
+    // Work came in after the user read it: asked again.
+    fs::write(copy.folder.join("e.txt"), "e\n").unwrap();
+    assert!(matches!(
+        remove(&copy, Some(seen)),
+        Err(IsolationError::WouldLose(Loss { uncommitted: 4, .. }, _))
+    ));
+    assert!(copy.folder.join("neuf/c.txt").exists());
+
+    let tip = branch_commit(&f.project, &copy.branch).unwrap();
+    let removed = remove(&copy, Some(loss(&copy).unwrap())).unwrap();
+    assert_eq!(removed.last_commit.as_deref(), Some(&tip[..10]));
+    assert_eq!(removed.branch_kept, None);
+    assert!(!copy.folder.exists());
+    assert!(!has_branch(&f.project, &copy.branch));
+    assert!(list(&f.root).is_empty());
+}
+
+#[test]
+fn each_loss_has_its_sentence() {
+    let sentence = |uncommitted, unmerged| {
+        Loss {
+            uncommitted,
+            unmerged,
+        }
+        .sentence("main")
+    };
+    assert_eq!(sentence(1, 0), "1 fichier non commité sera perdu.");
+    assert_eq!(sentence(0, 1), "1 commit absent de main sera perdu.");
+    assert_eq!(sentence(0, 4), "4 commits absents de main seront perdus.");
+    assert_eq!(
+        sentence(1, 1),
+        "1 fichier non commité et 1 commit absent de main seront perdus."
+    );
+}
+
+#[test]
+fn a_branch_of_the_agents_own_is_kept() {
+    let f = fixture();
+    let copy = f.copy("Essai");
+    git(&copy.folder, &["switch", "--create", "refonte"]);
+    commit(&copy.folder, "a.txt", "a\n", "Un");
+    let now = state(&copy).unwrap();
+    assert_eq!(now.branch.as_deref(), Some("refonte"));
+    assert_eq!(now.ahead, 1);
+    // Its commits stay on `refonte`: nothing is lost.
+    assert!(loss(&copy).unwrap().is_empty());
+    assert_eq!(integrate(&copy).unwrap().commits, 1);
+    assert!(remove(&copy, None).is_ok());
+    assert!(has_branch(&f.project, "refonte"));
+
+    // Without a branch, they would be lost, and cannot be integrated.
+    let copy = f.copy("Essai");
+    git(&copy.folder, &["switch", "--detach"]);
+    commit(&copy.folder, "b.txt", "b\n", "Deux");
+    assert_eq!(loss(&copy).unwrap().unmerged, 1);
+    assert_eq!(integrate(&copy), Err(IsolationError::CopyDetached));
+}
+
+#[test]
+fn a_base_branch_gone_is_said() {
+    let f = fixture();
+    git(&f.project, &["branch", "livraison"]);
+    let copy = create(&f.root, &f.source(), Some("livraison"), "Tâche", NOW).unwrap();
+    commit(&copy.folder, "a.txt", "a\n", "Un");
+    git(&f.project, &["branch", "--delete", "livraison"]);
+    assert!(!state(&copy).unwrap().base_exists);
+    assert_eq!(
+        integrate(&copy),
+        Err(IsolationError::UnknownBranch("livraison".into()))
+    );
+    assert_eq!(loss(&copy).unwrap().unmerged, 1);
+}
+
+#[test]
+fn a_folder_deleted_by_hand_can_be_taken_off_the_list() {
+    let f = fixture();
+    let copy = f.copy("Tâche");
+    commit(&copy.folder, "a.txt", "a\n", "Un");
+    fs::remove_dir_all(&copy.folder).unwrap();
+    let now = state(&copy).unwrap();
+    assert!(!now.folder_exists);
+    assert_eq!(now.ahead, 1);
+    assert_eq!(integrate(&copy), Err(IsolationError::FolderMissing));
+    // Its commits are still on its branch.
+    let left = loss(&copy).unwrap();
+    assert_eq!(left.unmerged, 1);
+    assert!(remove(&copy, None).is_err());
+    assert!(remove(&copy, Some(left)).is_ok());
+    assert!(!has_branch(&f.project, &copy.branch));
+    assert_eq!(worktrees(&f.project).unwrap().len(), 1);
+    assert!(list(&f.root).is_empty());
+}
+
+#[test]
+fn only_the_copies_mirador_made_are_listed() {
+    let f = fixture();
+    let copy = f.copy("Tâche");
+    let theirs = copy.folder.parent().unwrap().join("a-la-main");
+    git(
+        &f.project,
+        &["worktree", "add", "-b", "perso", theirs.to_str().unwrap()],
+    );
+    fs::write(theirs.with_extension("json"), "pas du JSON").unwrap();
+    assert_eq!(list(&f.root), [copy]);
+    assert!(list(&f.root.join("absent")).is_empty());
+}
+
+#[test]
+fn the_files_of_a_task_are_its_copys_own() {
+    let f = fixture();
+    fs::write(f.project.join("local.txt"), "pas commité\n").unwrap();
+    let outside = f.project.parent().unwrap().join("maquette.png");
+    fs::write(&outside, "png").unwrap();
+    let copy = f.copy("Tâche");
+    let (mentions, joined) = files_in_copy(
+        &copy,
+        &copy.folder,
+        &f.project,
+        &[
+            "src/app.txt".into(),
+            "@src".into(),
+            "local.txt".into(),
+            "absent".into(),
+        ],
+        &[f.project.join("README.md"), outside.clone()],
+    );
+    assert_eq!(mentions, ["src/app.txt", "src", "absent"]);
+    assert_eq!(
+        joined,
+        [
+            f.project.join("local.txt"),
+            copy.folder.join("README.md"),
+            outside
+        ]
+    );
+    // From a folder of the repository, what is outside it is joined.
+    let (mentions_in_src, joined_in_src) = files_in_copy(
+        &copy,
+        &copy.folder.join("src"),
+        &f.project,
+        &["src/app.txt".into(), "README.md".into()],
+        &[],
+    );
+    assert_eq!(mentions_in_src, ["app.txt"]);
+    assert_eq!(joined_in_src, [copy.folder.join("README.md")]);
+    // What is copied next to the work does not count as work.
+    crate::chat_tools::compose::compose(&copy.working_folder(), "Va", &mentions, &joined).unwrap();
+    assert!(copy.folder.join(".mirador/attachments").is_dir());
+    assert!(loss(&copy).unwrap().is_empty());
+    assert!(remove(&copy, None).is_ok());
+}
+
+#[test]
+fn the_sessions_of_a_copy_stay_with_their_workspace() {
+    let f = fixture();
+    let workspace = Workspace {
+        id: 7,
+        key: f.project.to_string_lossy().into_owned(),
+        name: "Atelier".into(),
+        client: None,
+        folders: vec![f.project.clone()],
+        code_workspace: None,
+        keywords: vec![],
+        description: None,
+        linear_team: None,
+        linear_label: None,
+        last_opened_at: None,
+        status: WorkspaceStatus::Validated,
+        sources: vec![],
+        pinned: false,
+        tags: vec![],
+    };
+    let workspaces = [workspace];
+    let copy = f.copy("Tâche");
+    let inside = copy.folder.join("src");
+    assert_eq!(detect::attach(&workspaces, &inside), Some(7));
+    assert_eq!(detect::project_folder(&inside), f.project);
+    assert_eq!(
+        detect::repository_of_worktree(&inside),
+        f.project.join("src")
+    );
+    remove(&copy, None).unwrap();
+    assert!(!inside.exists());
+    assert_eq!(detect::attach(&workspaces, &inside), Some(7));
+    // The folder that holds the copies is no copy.
+    let holder = copy.folder.parent().unwrap();
+    assert_eq!(detect::repository_of_worktree(holder), holder);
+}
+
+#[test]
+fn a_session_at_work_holds_its_copy() {
+    let f = fixture();
+    let copy = f.copy("Tâche");
+    commit(&copy.folder, "a.txt", "a\n", "Un");
+    let inside = copy.folder.join("src");
+    let elsewhere = session("autre", &f.project, SessionState::Running);
+    let mut mine = session("s1", &inside, SessionState::Running);
+    let shown = listed(copy.clone(), &[elsewhere.clone(), mine.clone()]);
+    assert_eq!(shown.session.unwrap().session_id, "s1");
+    assert_eq!(
+        shown.cannot_integrate.as_deref(),
+        Some("Une session travaille dans cette copie : attendre la fin de son tour.")
+    );
+    mine.state = SessionState::Idle;
+    let shown = listed(copy, &[elsewhere, mine]);
+    assert_eq!(shown.cannot_integrate, None);
+    assert_eq!(shown.state.unwrap().0.ahead, 1);
+}

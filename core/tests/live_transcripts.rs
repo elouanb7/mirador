@@ -77,3 +77,55 @@ fn live_scan_of_this_machine() {
         );
     }
 }
+
+/// The alerts every transcript of this machine would have raised, replayed as it was written
+/// (line by line), and the time a first reading takes: to set `alerts`' thresholds. Prints
+/// counts only.
+#[test]
+#[ignore]
+fn live_alerts_of_this_machine() {
+    use mirador_core::alerts::claude_code::AlertReader;
+    use std::collections::{BTreeMap, BTreeSet};
+    use std::io::{BufRead, BufReader, Write};
+
+    let projects = paths::claude_home().join("projects");
+    let dir = tempfile::tempdir().unwrap();
+    let mut raised: BTreeMap<&str, usize> = BTreeMap::new();
+    let (mut transcripts, mut bytes, mut now_shown) = (0, 0, 0);
+    let mut first_reading = std::time::Duration::ZERO;
+    for folder in std::fs::read_dir(projects).unwrap().flatten() {
+        let Ok(files) = std::fs::read_dir(folder.path()) else {
+            continue;
+        };
+        for path in files.flatten().map(|f| f.path()) {
+            if path.extension().is_none_or(|e| e != "jsonl") {
+                continue;
+            }
+            transcripts += 1;
+            let started = Instant::now();
+            now_shown += AlertReader::default().update("s", &path).len();
+            first_reading += started.elapsed();
+
+            let copy = dir.path().join("copy.jsonl");
+            let mut written = std::fs::File::create(&copy).unwrap();
+            let mut source = BufReader::new(std::fs::File::open(&path).unwrap());
+            let mut reader = AlertReader::default();
+            let mut seen = BTreeSet::new();
+            let mut line = Vec::new();
+            while let Ok(read @ 1..) = source.read_until(b'\n', &mut line) {
+                bytes += read;
+                written.write_all(&line).unwrap();
+                line.clear();
+                for alert in reader.update("s", &copy) {
+                    if seen.insert((alert.kind.as_str(), alert.since)) {
+                        *raised.entry(alert.kind.as_str()).or_insert(0) += 1;
+                    }
+                }
+            }
+        }
+    }
+    println!(
+        "{transcripts} transcripts, {} MB; raised over their whole life: {raised:?}; at their end: {now_shown}; first reading of all: {first_reading:?}",
+        bytes / 1_000_000
+    );
+}

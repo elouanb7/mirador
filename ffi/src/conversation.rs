@@ -49,6 +49,13 @@ pub struct ConversationView {
     /// An answer of it is bookmarked, in Mirador or in Claude Code.
     #[uniffi(default = false)]
     pub bookmarked: bool,
+    /// The tool it is held with, for the small label naming it: « Codex »; `None` for Claude
+    /// Code.
+    #[uniffi(default = None)]
+    pub agent_label: Option<String>,
+    /// Mirador only shows it: no message, no name goes back to its tool.
+    #[uniffi(default = false)]
+    pub read_only: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
@@ -341,6 +348,8 @@ fn conversation_view(c: conversation::Conversation) -> ConversationView {
         launched_in_mirador: false,
         pinned: c.pinned,
         bookmarked: c.bookmarked,
+        agent_label: super::agent_label(c.agent),
+        read_only: c.agent.is_read_only(),
     }
 }
 
@@ -381,7 +390,7 @@ fn chat_message_view(m: conversation::ChatMessage) -> ChatMessageView {
     }
 }
 
-fn diff_line_view(line: &str, number: Option<u64>) -> DiffLineView {
+pub(super) fn diff_line_view(line: &str, number: Option<u64>) -> DiffLineView {
     let (kind, text) = match line.chars().next() {
         Some('+') => (DiffKind::Added, &line[1..]),
         Some('-') => (DiffKind::Removed, &line[1..]),

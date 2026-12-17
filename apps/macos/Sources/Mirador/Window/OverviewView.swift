@@ -101,6 +101,7 @@ struct OverviewView: View {
     @ViewBuilder
     private var content: some View {
         VStack(alignment: .leading, spacing: 40) {
+            PlanAlertNote()
             if !pending.isEmpty {
                 pendingSection
                     .id(OverviewAnchor.pending)
@@ -154,12 +155,14 @@ struct OverviewView: View {
             // session without a workspace: « Ponctuelle », a workspace for its folder.
             ControlTable(rows: page.items, onSelect: { session in
                 if !isRenaming(session) { onOpenConversation(session.sessionId) }
+            }, note: {
+                AnyView(SessionRowNotes(sessionId: $0.sessionId, leading: StripTab.width, proposesNextTask: true))
             }) { session in
                 sessionCells(session)
             } menu: { session in
                 SessionNamingMenu(
                     isPinned: session.pinned,
-                    onRename: { renaming.sessionId = session.sessionId },
+                    onRename: session.readOnly ? nil : { renaming.sessionId = session.sessionId },
                     onSetPinned: { naming.setPinned(session.sessionId, $0) }
                 )
                 if session.workspaceId == nil {
@@ -219,21 +222,21 @@ struct OverviewView: View {
         } else {
             callsign
         }
-        // « Ponctuelle » goes before the summary, whose end may be cut, not after the title;
-        // after the title when there is no summary column.
+        // « Ponctuelle » and the tool's name go before the summary, whose end may be cut, not
+        // after the title; after the title when there is no summary column.
         HStack(spacing: Theme.Space.s2) {
             titleLine(session)
-            if session.oneOff && !showsWideColumns {
-                OneOffMark()
+            if !showsWideColumns {
+                if let agent = session.agentLabel { AgentMark(name: agent) }
+                if session.oneOff { OneOffMark() }
             }
         }
         .padding(.horizontal, Theme.Space.s4)
         .frame(maxWidth: .infinity, alignment: .leading)
         if showsWideColumns {
             HStack(spacing: Theme.Space.s2) {
-                if session.oneOff {
-                    OneOffMark()
-                }
+                if let agent = session.agentLabel { AgentMark(name: agent) }
+                if session.oneOff { OneOffMark() }
                 Text(session.summary ?? "")
                     .font(.system(size: 12))
                     .foregroundStyle(Palette.ink2)
@@ -654,10 +657,13 @@ struct OverviewView: View {
         ) {
             HStack(spacing: Theme.Space.s4) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(sessionTitle(session))
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(Palette.ink)
-                        .lineLimit(1)
+                    HStack(spacing: Theme.Space.s2) {
+                        Text(sessionTitle(session))
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(Palette.ink)
+                            .lineLimit(1)
+                        if let agent = session.agentLabel { AgentMark(name: agent) }
+                    }
                     Text(unsortedLine(session))
                         .font(.system(size: 12))
                         .foregroundStyle(Palette.ink3)

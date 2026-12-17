@@ -313,8 +313,11 @@ final class ChatState {
         let found = list.first { conversation in
             !launched.knownSessions.contains(conversation.sessionId)
                 && !store.adoptedSessions.contains(conversation.sessionId)
+                // Mirador launches Claude Code: another tool's session is not the launched one.
+                && conversation.agentLabel == nil
                 && conversation.lastActivityAt >= launched.at - 5_000
-                && ((launched.workspaceId != nil && conversation.workspaceId == launched.workspaceId)
+                && ((launched.workspaceId != nil && conversation.workspaceId == launched.workspaceId
+                        && !store.launchedCopies.contains(conversation.folder))
                     || (launched.folder != nil && conversation.folder == launched.folder)
                     || conversation.title.lowercased().hasPrefix(prefix))
         }

@@ -2,8 +2,8 @@
 
 use crate::detect::Candidate;
 use crate::model::{
-    Channel, Request, RequestKind, RequestStatus, Session, SessionState, Snapshot, Workspace,
-    WorkspaceStatus,
+    AgentKind, Channel, Request, RequestKind, RequestStatus, Session, SessionState, Snapshot,
+    Workspace, WorkspaceStatus,
 };
 use crate::recap::history::{DayMinutes, DayUsage, HourTokens, SessionRead, Signature};
 use crate::recap::quota::QuotaReading;
@@ -210,6 +210,37 @@ CREATE TABLE message_bookmarks (
     PRIMARY KEY (session_id, uuid)
 );
 "#,
+    // 17: the « À valider » items ticked in Mirador (`wrap_up`), by folder and words.
+    r#"
+CREATE TABLE validated_items (
+    folder TEXT NOT NULL,
+    item TEXT NOT NULL,
+    validated_at INTEGER NOT NULL,
+    PRIMARY KEY (folder, item)
+);
+"#,
+    // 18: the AI tool a session belongs to (`model::AgentKind`). Those known so far are Claude
+    // Code's.
+    "ALTER TABLE sessions ADD COLUMN agent TEXT NOT NULL DEFAULT 'claude_code';",
+    // 19: the tasks written ahead for a workspace (`task_queue`), and the alerts the user
+    // dismissed (`alerts`), by session ('' for the plan's), kind and the moment they tell of.
+    r#"
+CREATE TABLE queued_tasks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    workspace_id INTEGER NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    position INTEGER NOT NULL,
+    text TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+);
+CREATE INDEX queued_tasks_by_workspace ON queued_tasks(workspace_id, position);
+CREATE TABLE dismissed_alerts (
+    session_id TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    since INTEGER NOT NULL,
+    dismissed_at INTEGER NOT NULL,
+    PRIMARY KEY (session_id, kind, since)
+);
+"#,
 ];
 
 pub struct Store {
@@ -238,6 +269,11 @@ impl Store {
         let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
         conn.busy_timeout(Duration::from_secs(2))?;
         Ok(Self { conn })
+    }
+
+    /// For the modules that keep their own queries (`task_queue`, `alerts`).
+    pub(crate) fn connection(&self) -> &Connection {
+        &self.conn
     }
 
     fn setup(conn: Connection) -> Result<Self> {
@@ -581,11 +617,13 @@ impl Store {
     pub fn save_session(&self, s: &Session) -> Result<()> {
         self.conn.execute(
             "INSERT INTO sessions (session_id, workspace_id, title, state, cwd, transcript_path,
-                entrypoint, started_at, last_activity_at, summary, ended_at, last_prompt_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+                entrypoint, started_at, last_activity_at, summary, ended_at, last_prompt_at,
+                agent)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
              ON CONFLICT(session_id) DO UPDATE SET workspace_id = ?2, title = ?3, state = ?4,
                 cwd = ?5, transcript_path = ?6, entrypoint = ?7, started_at = ?8,
-                last_activity_at = ?9, summary = ?10, ended_at = ?11, last_prompt_at = ?12",
+                last_activity_at = ?9, summary = ?10, ended_at = ?11, last_prompt_at = ?12,
+                agent = ?13",
             params![
                 s.session_id,
                 s.workspace_id,
@@ -600,7 +638,8 @@ impl Store {
                 s.last_activity_at,
                 s.summary,
                 s.ended_at,
-                s.last_prompt_at
+                s.last_prompt_at,
+                s.agent.as_str()
             ],
         )?;
         Ok(())
@@ -787,6 +826,46 @@ impl Store {
             ))
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    // Ticked « À valider » items (`wrap_up`)
+
+    /// Ticks an item of a folder's « À valider » (`key`: `wrap_up::item_key`); one already
+    /// ticked keeps its date.
+    pub fn tick_item(&self, folder: &Path, key: &str, at: i64) -> Result<bool> {
+        let changed = self.conn.execute(
+            "INSERT OR IGNORE INTO validated_items (folder, item, validated_at)
+             VALUES (?1, ?2, ?3)",
+            params![folder.to_string_lossy(), key, at],
+        )?;
+        Ok(changed > 0)
+    }
+
+    pub fn untick_item(&self, folder: &Path, key: &str) -> Result<bool> {
+        let changed = self.conn.execute(
+            "DELETE FROM validated_items WHERE folder = ?1 AND item = ?2",
+            params![folder.to_string_lossy(), key],
+        )?;
+        Ok(changed > 0)
+    }
+
+    /// Every ticked item, by folder.
+    pub fn ticked_items(
+        &self,
+    ) -> Result<std::collections::HashMap<PathBuf, crate::wrap_up::Ticks>> {
+        let mut statement = self
+            .conn
+            .prepare("SELECT folder, item, validated_at FROM validated_items")?;
+        let mut rows = statement.query([])?;
+        let mut ticked: std::collections::HashMap<PathBuf, crate::wrap_up::Ticks> =
+            std::collections::HashMap::new();
+        while let Some(row) = rows.next()? {
+            ticked
+                .entry(PathBuf::from(row.get::<_, String>(0)?))
+                .or_default()
+                .insert(row.get(1)?, row.get(2)?);
+        }
+        Ok(ticked)
     }
 
     // « En cours » sections (`task_owners`)
@@ -1217,7 +1296,8 @@ fn workspace_from_row(row: &Row) -> rusqlite::Result<Workspace> {
 }
 
 const SESSION_SELECT: &str = "SELECT session_id, workspace_id, title, state, cwd, transcript_path,
-    entrypoint, started_at, last_activity_at, summary, ended_at, last_prompt_at FROM sessions";
+    entrypoint, started_at, last_activity_at, summary, ended_at, last_prompt_at, agent
+    FROM sessions";
 
 fn session_from_row(row: &Row) -> rusqlite::Result<Session> {
     Ok(Session {
@@ -1233,6 +1313,7 @@ fn session_from_row(row: &Row) -> rusqlite::Result<Session> {
         summary: row.get(9)?,
         ended_at: row.get(10)?,
         last_prompt_at: row.get(11)?,
+        agent: AgentKind::parse(&row.get::<_, String>(12)?).unwrap_or_default(),
     })
 }
 
@@ -1436,11 +1517,12 @@ impl Store {
             .conn
             .query_row(
                 "SELECT session_id, workspace_id, title, state, cwd, transcript_path, entrypoint,
-                    started_at, last_activity_at, summary, ended_at, last_prompt_at, source
+                    started_at, last_activity_at, summary, ended_at, last_prompt_at, agent,
+                    source
                  FROM sessions WHERE session_id = ?1",
                 [session_id],
                 |row| {
-                    let source: String = row.get(12)?;
+                    let source: String = row.get(13)?;
                     Ok((
                         session_from_row(row)?,
                         crate::model::SessionSource::parse(&source)
@@ -1464,8 +1546,9 @@ impl Store {
     pub fn insert_transcript_session(&self, s: &Session) -> Result<bool> {
         let added = self.conn.execute(
             "INSERT INTO sessions (session_id, workspace_id, title, state, cwd, transcript_path,
-                entrypoint, started_at, last_activity_at, summary, ended_at, last_prompt_at, source)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, 'transcript')
+                entrypoint, started_at, last_activity_at, summary, ended_at, last_prompt_at,
+                agent, source)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, 'transcript')
              ON CONFLICT(session_id) DO NOTHING",
             params![
                 s.session_id,
@@ -1481,7 +1564,8 @@ impl Store {
                 s.last_activity_at,
                 s.summary,
                 s.ended_at,
-                s.last_prompt_at
+                s.last_prompt_at,
+                s.agent.as_str()
             ],
         )?;
         Ok(added > 0)
@@ -1648,6 +1732,37 @@ mod tests {
         let store = Store::open(&path).unwrap();
         assert_eq!(store.session_days("gone").unwrap()[0].hours, Some(hours));
         assert_eq!(store.usage_signatures().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn the_sessions_kept_before_other_tools_are_claude_codes() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("mirador.db");
+        // The migration that adds the tool is the one naming this column.
+        let before = MIGRATIONS
+            .iter()
+            .position(|sql| sql.contains("ADD COLUMN agent TEXT"))
+            .unwrap();
+        let old = base_at_version(&path, before);
+        old.execute(
+            "INSERT INTO sessions (session_id, state, cwd, started_at, last_activity_at)
+             VALUES ('old', 'idle', '/w/a', 1, 2)",
+            [],
+        )
+        .unwrap();
+        drop(old);
+        let store = Store::open(&path).unwrap();
+        let mut session = store.session("old").unwrap().unwrap();
+        assert_eq!(session.agent, AgentKind::ClaudeCode);
+        assert_eq!(session.cwd, PathBuf::from("/w/a"));
+
+        session.session_id = "codex".into();
+        session.agent = AgentKind::Codex;
+        assert!(store.insert_transcript_session(&session).unwrap());
+        assert_eq!(store.session("codex").unwrap(), Some(session.clone()));
+        session.title = Some("Export".into());
+        store.save_session(&session).unwrap();
+        assert_eq!(store.session("codex").unwrap(), Some(session));
     }
 
     #[test]
@@ -1903,6 +2018,7 @@ mod tests {
             summary: None,
             ended_at: None,
             last_prompt_at: None,
+            agent: Default::default(),
         };
         store.save_session(&session).unwrap();
 
@@ -1945,6 +2061,7 @@ mod tests {
             summary: None,
             ended_at: None,
             last_prompt_at: None,
+            agent: Default::default(),
         };
         store.save_session(&session).unwrap();
         let request = Request {
@@ -2038,6 +2155,21 @@ mod tests {
         assert!(store.remove_bookmark("s1", "").unwrap());
         assert!(!store.remove_bookmark("s1", "").unwrap());
         assert_eq!(store.bookmarks().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn an_item_is_ticked_once_per_folder() {
+        let store = Store::open_in_memory().unwrap();
+        let (app, site) = (Path::new("/w/app"), Path::new("/w/site"));
+        assert!(store.tick_item(app, "Le menu", 5).unwrap());
+        assert!(!store.tick_item(app, "Le menu", 9).unwrap());
+        assert!(store.tick_item(site, "Le menu", 6).unwrap());
+        let ticked = store.ticked_items().unwrap();
+        assert_eq!(ticked[app].get("Le menu"), Some(&5));
+        assert!(store.untick_item(app, "Le menu").unwrap());
+        assert!(!store.untick_item(app, "Le menu").unwrap());
+        let ticked = store.ticked_items().unwrap();
+        assert!(!ticked.contains_key(app) && ticked[site].len() == 1);
     }
 
     #[test]

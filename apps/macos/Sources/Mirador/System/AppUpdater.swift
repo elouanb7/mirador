@@ -203,9 +203,10 @@ final class AppUpdater: NSObject {
     }
 
     /// The previews (Debug/WindowPreviews.swift): a state, without Sparkle.
-    func showForPreview(_ phase: Phase, failure: String? = nil) {
+    func showForPreview(_ phase: Phase, failure: String? = nil, install: (() -> Void)? = nil) {
         self.phase = phase
         self.failure = failure
+        installNow = install
     }
 
     /// « À jour », or the newer version this macOS cannot run; a version on its way stays shown.

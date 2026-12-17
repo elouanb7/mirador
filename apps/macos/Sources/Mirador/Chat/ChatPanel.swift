@@ -11,6 +11,8 @@ enum ChatComposerMode: Equatable {
     case followUpOff
     /// A session run in a terminal: read only.
     case terminal
+    /// A session of another tool (« Codex »): Mirador shows it, nothing goes back to it.
+    case readOnly(agent: String)
     /// A launched request waits in Cursor: nothing to type here.
     case launched
     /// A session Mirador runs (« Sessions sans éditeur »): the composer writes into its
@@ -58,6 +60,10 @@ struct ChatActions {
     var composer = ChatComposerActions()
     /// « Lancer dans » Cursor or Mirador (Sessions sans éditeur).
     var chooseLaunchPlace: (ChatLaunchPlace) -> Void = { _ in }
+    /// « Mettre en file »: the new conversation's request waits on its project's page.
+    var queue: () -> Void = {}
+    /// « Dans le projet » or « Dans une copie isolée ».
+    var chooseFolder: (ChatFolderChoice) -> Void = { _ in }
     /// A session Mirador runs: « Interrompre », « Arrêter », « Reprendre dans Cursor », the
     /// buttons of its terminal's dialog.
     var hosted = ChatHostedActions()
@@ -216,6 +222,7 @@ struct ChatPanel: View {
             if let window { ownWindow(window) } else { overMainWindow }
         }
         .environment(\.chatGutter, gutter)
+        .environment(\.chatSpeaker, speaker)
     }
 
     /// `isMenu`: under the title of a narrow window.
@@ -304,7 +311,7 @@ struct ChatPanel: View {
             }
         }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel(tr("Conversation avec Claude"))
+        .accessibilityLabel(tr("Conversation avec \(speaker)"))
     }
 
     private var windowTitle: String {
@@ -386,6 +393,7 @@ struct ChatPanel: View {
     private func conversation(sidePanelBeside: Bool) -> some View {
         HStack(spacing: 0) {
             VStack(spacing: 0) {
+                ConversationAlerts(sessionId: selection.sessionId, gutter: gutter)
                 // The conversation before and the new one overlap while they cross-fade.
                 ZStack { main }
                     .environment(\.chatFocusView, isFocusView)
@@ -716,7 +724,7 @@ struct ChatPanel: View {
                     sessionId: shown, messages: messages,
                     canLoadOlder: canLoadOlder, isLoadingOlder: isLoadingOlder, onLoadOlder: onLoadOlder,
                     olderCount: olderCount,
-                    runningLine: shown == id && selected?.state == .running ? tr("Claude travaille…") : nil,
+                    runningLine: shown == id && selected?.state == .running ? tr("\(speaker) travaille…") : nil,
                     scrollRequest: scrollRequest, promptStep: promptStep, isFinding: find != nil, now: now
                 )
                 // One thread per conversation: each opens at its bottom, without scrolling there
@@ -735,12 +743,15 @@ struct ChatPanel: View {
             } else {
                 ChatEmptyState(
                     title: tr("Aucun message pour l’instant"),
-                    message: tr("Les messages s’affichent ici dès que Claude Code les écrit."),
+                    message: tr("Les messages s’affichent ici dès que \(selected?.agentLabel ?? "Claude Code") les écrit."),
                     showsMark: false
                 )
             }
         }
     }
+
+    /// Who answers in the conversation selected.
+    private var speaker: String { selected?.agentLabel ?? "Claude" }
 
     /// Messages above those read, from the count « Images et liens » keeps.
     private var olderCount: Int? {
@@ -770,11 +781,15 @@ struct ChatPanel: View {
                     onSubmit: actions.submit,
                     onEscape: escape
                 ) {
+                    // A queued task starts in the project: not offered while a copy is picked.
+                    if pick.folder?.isIsolated != true {
+                        ChatQueueButton(isEnabled: canLaunch(pick) && !pick.isNoWorkspace, action: actions.queue)
+                    }
                     if pick.launchesInMirador {
                         ChatSendButton(
                             title: tr("Lancer dans Mirador"),
                             opensElsewhere: false,
-                            help: tr("Claude Code démarre dans \(pick.isNoWorkspace ? pick.noWorkspaceFolder ?? tr("le dossier libre") : tr("ce projet")), sans éditeur, la demande pour premier message (↩)"),
+                            help: tr("Claude Code démarre dans \(pick.isNoWorkspace ? pick.noWorkspaceFolder ?? tr("le dossier libre") : pick.folder?.isIsolated == true ? tr("une copie de ce projet") : tr("ce projet")), sans éditeur, la demande pour premier message (↩)"),
                             isEnabled: canLaunch(pick),
                             isSending: pick.isLaunching,
                             action: actions.submit
@@ -782,7 +797,7 @@ struct ChatPanel: View {
                     } else {
                         ChatSendButton(
                             title: tr("Lancer dans \(launchEditor)"),
-                            help: tr("\(launchEditor) s’ouvre dans \(pick.isNoWorkspace ? pick.noWorkspaceFolder ?? tr("le dossier libre") : tr("ce projet")), avec la demande pré-remplie (↩)"),
+                            help: tr("\(launchEditor) s’ouvre dans \(pick.isNoWorkspace ? pick.noWorkspaceFolder ?? tr("le dossier libre") : pick.folder?.isIsolated == true ? tr("une copie de ce projet") : tr("ce projet")), avec la demande pré-remplie (↩)"),
                             isEnabled: canLaunch(pick),
                             isSending: pick.isLaunching,
                             action: actions.submit
@@ -791,9 +806,13 @@ struct ChatPanel: View {
                 }
                 ChatProjectRow(
                     pick: pick, onPick: actions.pick, onPickNoWorkspace: actions.pickNoWorkspace,
-                    labelWidth: pick.launchPlace == nil ? 0 : ChatLaunchPlaceRow.labelWidth
+                    labelWidth: pick.launchPlace == nil && pick.folder == nil ? 0 : ChatLaunchPlaceRow.labelWidth
                 )
                 .padding(.horizontal, 4)
+                if let folder = pick.folder {
+                    ChatFolderRow(pick: folder, onChoose: actions.chooseFolder)
+                        .padding(.horizontal, 4)
+                }
                 if let place = pick.launchPlace {
                     ChatLaunchPlaceRow(place: place, editorName: launchEditor, onChoose: actions.chooseLaunchPlace)
                         .padding(.horizontal, 4)
@@ -862,6 +881,9 @@ struct ChatPanel: View {
                 text: tr("Session lancée dans un terminal : lecture seule depuis Mirador.")
             )
 
+        case .readOnly(let agent):
+            ChatInfoLine(systemImage: "eye", text: tr("Session \(agent) : lecture seule depuis Mirador."))
+
         case .hosted(let hosted):
             if let id = selection.sessionId, hosted.running {
                 VStack(alignment: .leading, spacing: 8) {
@@ -918,6 +940,7 @@ struct ChatPanel: View {
 
     private func canLaunch(_ pick: ChatProjectPick) -> Bool {
         (pick.selected != nil || pick.isNoWorkspace) && !pick.isLaunching && hasContent
+            && pick.folder?.isReady != false
     }
 }
 
@@ -927,7 +950,7 @@ extension ChatComposerMode {
         switch self {
         case .newConversation, .followUp: true
         case .hosted(let state): state.running
-        case .followUpOff, .terminal, .launched: false
+        case .followUpOff, .terminal, .readOnly, .launched: false
         }
     }
 }
@@ -983,6 +1006,7 @@ private struct ChangesToggle: View {
     let isOn: Bool
     let action: () -> Void
 
+    @Environment(\.chatSpeaker) private var speaker
     @State private var isHovered = false
 
     var body: some View {
@@ -1007,7 +1031,7 @@ private struct ChangesToggle: View {
         }
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }
-        .help(isOn ? tr("Fermer les modifications") : tr("Fichiers modifiés par Claude dans cette conversation"))
+        .help(isOn ? tr("Fermer les modifications") : tr("Fichiers modifiés par \(speaker) dans cette conversation"))
         .accessibilityLabel(tr("Modifications"))
         .accessibilityValue("\(files), \(changes.addedLabel) \(changes.removedLabel)")
         .accessibilityAddTraits(isOn ? .isSelected : [])
@@ -1027,6 +1051,7 @@ private struct LinksToggle: View {
     var isCompact = false
     let action: () -> Void
 
+    @Environment(\.chatSpeaker) private var speaker
     @State private var isHovered = false
 
     var body: some View {
@@ -1056,7 +1081,7 @@ private struct LinksToggle: View {
         }
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }
-        .help(isOn ? tr("Replier « Images et liens »") : tr("Afficher les images et les liens que Claude a montrés"))
+        .help(isOn ? tr("Replier « Images et liens »") : tr("Afficher les images et les liens que \(speaker) a montrés"))
         .accessibilityLabel(tr("Images et liens"))
         .accessibilityValue(count.map { "\($0)" } ?? "")
         .accessibilityAddTraits(isOn ? .isSelected : [])
@@ -1389,6 +1414,12 @@ private struct ConversationRow: View {
                         Text(conversation.callsign.isEmpty ? conversation.workspaceName : conversation.callsign)
                             .font(.system(size: 11, design: .monospaced))
                             .lineLimit(1)
+                        if let agent = conversation.agentLabel {
+                            Text(agent)
+                                .font(.system(size: 11))
+                                .lineLimit(1)
+                                .fixedSize()
+                        }
                         if conversation.hosted {
                             // Runs in Mirador (Sessions sans éditeur): the chat is its window.
                             Text("Mirador")
@@ -1447,6 +1478,7 @@ private struct ConversationRow: View {
         var parts = [title, conversation.workspaceName]
         if conversation.pinned { parts.append(tr("épinglée")) }
         if conversation.hosted { parts.append(tr("dans Mirador")) }
+        if let agent = conversation.agentLabel { parts.append(tr("Session \(agent)")) }
         parts += [conversation.stateLabel, timeLabel]
         return parts.joined(separator: ", ")
     }
@@ -1465,7 +1497,10 @@ private struct ConversationRow: View {
     @ViewBuilder
     private var namingMenu: some View {
         if let naming {
-            SessionNamingMenu(isPinned: conversation.pinned, onRename: naming.begin, onSetPinned: naming.setPinned)
+            SessionNamingMenu(
+                isPinned: conversation.pinned, onRename: conversation.readOnly ? nil : naming.begin,
+                onSetPinned: naming.setPinned
+            )
         }
     }
 }

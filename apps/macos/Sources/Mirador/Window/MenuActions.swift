@@ -25,7 +25,9 @@ final class MenuActions: NSObject {
     @objc func settings(_ sender: Any?) { go?(.settings) }
     @objc func overview(_ sender: Any?) { go?(.overview) }
     @objc func activity(_ sender: Any?) { go?(.activity) }
+    @objc func review(_ sender: Any?) { go?(.review) }
     @objc func linear(_ sender: Any?) { go?(.linear) }
+    @objc func wrapUp(_ sender: Any?) { go?(.wrapUp) }
     @objc func newConversation(_ sender: Any?) { newConversation?() }
     @objc func chat(_ sender: Any?) { toggleChat?() }
     @objc func detachNotch(_ sender: Any?) { NotchWindowSetting.shared.isOpen.toggle() }
