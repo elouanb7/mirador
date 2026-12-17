@@ -261,11 +261,6 @@ final class WindowState: Identifiable {
     var toast: WindowToast?
     /// « Détecter les workspaces » is reading the editors' recent folders.
     var isDetecting = false
-    /// The window is in full screen: the sidebar's list goes up to the top of the screen
-    /// (`MainWindowView`).
-    var isFullScreen = false
-    /// The sidebar folded away, by its button, ⌃⌘S or Présentation.
-    var isSidebarHidden = false
 
     // MARK: Command bar
 
