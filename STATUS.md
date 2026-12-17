@@ -14,7 +14,7 @@
 - [x] Contrôles : 807 tests Rust, clippy, app Mac
 - [x] Carte de question à aperçus : réponses qui se chevauchaient sur une fenêtre large, corrigé (commit 68de289)
 - [x] Réglages › Outils d'IA et vraies icônes (commit 6d2d90d) ; 12 outils « À venir », liste d'Elouan (27b519b)
-- [x] Champ de la nouvelle tâche : projet dans la barre, « Lancer dans Mirador » par défaut (cde1dff) ; menu de « Lancer » avec le choix de l'éditeur et la copie isolée, pièce jointe avant le projet (b6b2712) ; listes Modèle et Effort au-dessus de leur bouton (237defa) ; 812 tests Rust ; Mirador Dev réinstallée à 14:10
+- [x] Champ de la nouvelle tâche : projet dans la barre, « Lancer dans Mirador » par défaut (cde1dff) ; menu de « Lancer » avec le choix de l'éditeur et la copie isolée, pièce jointe avant le projet (b6b2712) ; listes Modèle et Effort au-dessus de leur bouton et fixes, « Mettre en file » retiré du champ (30a3f99) ; 812 tests Rust ; Mirador Dev réinstallée à 14:57
 - [ ] Étiquette `v0.3.1` et publication après l'accord d'Elouan
 
 ## Fait récemment
