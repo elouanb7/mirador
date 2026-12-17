@@ -592,7 +592,8 @@ struct ToolbarMenuButton: View {
         }
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }
-        .help(style == .title ? help : "\(title)\n\(help)")
+        // Not over its own list once open.
+        .help(isOn ? "" : style == .title ? help : "\(title)\n\(help)")
         .accessibilityLabel(title)
         .accessibilityHint(help)
     }

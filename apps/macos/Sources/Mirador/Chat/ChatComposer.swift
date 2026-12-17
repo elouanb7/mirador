@@ -5,6 +5,27 @@ import UniformTypeIdentifiers
 
 // MARK: - Card
 
+/// Where « Modèle » and « Effort » sit in the composer, for their lists to open above them.
+private struct ToolbarMenuAnchors: PreferenceKey {
+    struct Value {
+        var model: Anchor<CGRect>?
+        var effort: Anchor<CGRect>?
+    }
+
+    static var defaultValue: Value { Value() }
+
+    static func reduce(value: inout Value, nextValue: () -> Value) {
+        let next = nextValue()
+        value.model = next.model ?? value.model
+        value.effort = next.effort ?? value.effort
+    }
+}
+
+private extension ChatPopupKind {
+    /// Opened by a click on its button, rather than by a sign typed in the field.
+    var opensFromItsButton: Bool { self == .model || self == .effort }
+}
+
 /// The composer (`chat_composer`): the chips of the files going with the message, the field,
 /// then the toolbar (paperclip, `@`, `/`, the microphone, `accessory` (a new conversation's
 /// project), the model, the effort, the send button). The lists open above it. ↩ sends, ⇧↩ adds a line, Échap closes the open list, then
@@ -39,13 +60,13 @@ struct ChatComposerCard<Send: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             // The list's anchor: its bottom 8 pt above the card, growing upwards over the thread.
+            // The model's and the effort's lists open from their buttons instead (below).
             Color.clear
                 .frame(height: 0)
-                .overlay(alignment: popupAlignment) {
-                    if let popup = tools.popup {
+                .overlay(alignment: .bottomLeading) {
+                    if let popup = tools.popup, !popup.kind.opensFromItsButton {
                         ChatPopupList(popup: popup, tools: tools, actions: actions)
                             .onOutsideClick(keepsTyping: popup.token != nil, perform: actions.closePopup)
-                            .padding(.trailing, popup.kind == .model || popup.kind == .effort ? 40 : 0)
                             .padding(.bottom, 8)
                             // Comes in softly; goes at once (no row clicked while it fades).
                             .transition(.asymmetric(insertion: .opacity, removal: .identity))
@@ -54,6 +75,31 @@ struct ChatComposerCard<Send: View>: View {
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: tools.popup != nil)
                 .zIndex(1)
             card
+        }
+        // « Modèle » and « Effort »: their list right above the button clicked, its left edge on
+        // the button's (kept inside the composer), rather than above the card's right end, far
+        // from a button that the send buttons pushed to the left (17 December).
+        .overlayPreferenceValue(ToolbarMenuAnchors.self) { anchors in
+            GeometryReader { proxy in
+                if let popup = tools.popup, popup.kind.opensFromItsButton,
+                   let anchor = popup.kind == .model ? anchors.model : anchors.effort {
+                    let button = proxy[anchor]
+                    let width = proxy.size.width
+                    Color.clear
+                        .frame(width: width, height: 0)
+                        .overlay(alignment: .bottomLeading) {
+                            ChatPopupList(popup: popup, tools: tools, actions: actions)
+                                .onOutsideClick(keepsTyping: false, perform: actions.closePopup)
+                                .alignmentGuide(.leading) { list in
+                                    -max(0, min(button.minX, width - list.width))
+                                }
+                                .padding(.bottom, 6)
+                                .transition(.asymmetric(insertion: .opacity, removal: .identity))
+                        }
+                        .offset(y: button.minY)
+                }
+            }
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: tools.popup != nil)
         }
     }
 
@@ -91,13 +137,6 @@ struct ChatComposerCard<Send: View>: View {
             }
         }
         .modifier(DropFiles(isEnabled: tools.canAttach && !isStatic, isTargeted: $isDropTargeted, receive: receive))
-    }
-
-    private var popupAlignment: Alignment {
-        switch tools.popup?.kind {
-        case .model, .effort: .bottomTrailing
-        default: .bottomLeading
-        }
     }
 
     /// The field holds the words being dictated: no placeholder over them.
@@ -245,6 +284,7 @@ struct ChatComposerCard<Send: View>: View {
                     action: { toggle(.model) }
                 )
                 .opensPopups()
+                .anchorPreference(key: ToolbarMenuAnchors.self, value: .bounds) { ToolbarMenuAnchors.Value(model: $0) }
                 ToolbarMenuButton(
                     title: tools.effortTitle,
                     style: effort,
@@ -256,6 +296,7 @@ struct ChatComposerCard<Send: View>: View {
                     action: { toggle(.effort) }
                 )
                 .opensPopups()
+                .anchorPreference(key: ToolbarMenuAnchors.self, value: .bounds) { ToolbarMenuAnchors.Value(effort: $0) }
             }
             send
                 .environment(\.sendsWithIcon, sendsWithIcon)
