@@ -153,6 +153,11 @@ final class MainWindowController: NSObject, NSWindowDelegate {
 
     // MARK: NSWindowDelegate
 
+    // Told before the animation, so the sidebar does not jump at its end.
+    func windowWillEnterFullScreen(_ notification: Notification) { state.isFullScreen = true }
+    func windowDidFailToEnterFullScreen(_ window: NSWindow) { state.isFullScreen = false }
+    func windowWillExitFullScreen(_ notification: Notification) { state.isFullScreen = false }
+
     func windowWillClose(_ notification: Notification) {
         // Linear is read every 5 min again.
         model.setLinearWindowOpen(false)

@@ -14,7 +14,7 @@ struct MainWindowView<Model: WindowModel>: View {
     @State private var usage: UsageView?
 
     var body: some View {
-        NavigationSplitView {
+        NavigationSplitView(columnVisibility: sidebarVisibility) {
             SidebarView(
                 selection: $state.destination,
                 workspaces: model.workspaces,
@@ -36,6 +36,14 @@ struct MainWindowView<Model: WindowModel>: View {
             // The sidebar and the page live in their own AppKit views: the chat's veil does not
             // stop their hover effects, so they stop taking the pointer while the chat is open.
             .allowsHitTesting(!state.chat.isOverWindow)
+            // Full screen: the window's three buttons are gone, and macOS left its own alone at
+            // the right of an empty band. The list goes up into the band, the button beside the
+            // page's title, where macOS puts it once the sidebar is folded (Elouan, 17 December).
+            // Its first row level with the page's title, in the middle of the toolbar's 52 pt.
+            .safeAreaPadding(.top, listFillsTop ? 10 : 0)
+            .ignoresSafeArea(.container, edges: listFillsTop ? .top : [])
+            .toolbar(removing: listFillsTop ? .sidebarToggle : nil)
+            // Last: a modifier after it hides it, and the sidebar falls to 144 pt.
             .navigationSplitViewColumnWidth(min: 200, ideal: Theme.Size.sidebarWidth, max: 300)
         } detail: {
             detail
@@ -320,8 +328,30 @@ struct MainWindowView<Model: WindowModel>: View {
 
     // MARK: Toolbar
 
+    /// The sidebar shown or folded, for the split view.
+    private var sidebarVisibility: Binding<NavigationSplitViewVisibility> {
+        Binding(
+            get: { state.isSidebarHidden ? .detailOnly : .all },
+            set: { state.isSidebarHidden = $0 == .detailOnly }
+        )
+    }
+
+    /// Full screen, the sidebar shown: its list from the top of the screen, its button beside the
+    /// page's title.
+    private var listFillsTop: Bool { state.isFullScreen && !state.isSidebarHidden }
+
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
+        if listFillsTop {
+            ToolbarItem(placement: .navigation) {
+                Button {
+                    withAnimation { state.isSidebarHidden = true }
+                } label: {
+                    Label(tr("Masquer la barre latérale"), systemImage: "sidebar.left")
+                }
+                .help(tr("Masquer la barre latérale"))
+            }
+        }
         ToolbarItem(placement: .navigation) {
             ToolbarTitle(title: title, subtitle: subtitle)
                 // macOS 27 sets the first item 4 pt from the sidebar: the title lines up with the
