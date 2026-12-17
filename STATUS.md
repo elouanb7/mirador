@@ -23,8 +23,8 @@
 - [x] Mac : une mise à jour garde les sessions (la relance passe par la sortie normale : AppUpdater inchangé)
 - [x] Tauri (Linux) : le même comportement, « Quitter et arrêter les sessions » dans le menu de l'icône ; Windows inchangé
 - [x] Tests (726 du cœur + 5 nouveaux), clippy, typage et format Tauri, textes et traductions, `docs/decisions.md`, README ; commit 1fc7c6e, `version-0.3.2` fusionnée dedans
-- [ ] Mirador Dev
-- [ ] Fusion dans `version-0.3.2`
+- [x] Mirador Dev installée à 16:30 (avec `version-0.3.2` jusqu'à 992f0f5) ; son hook répond à `keeper`
+- [ ] Fusion dans `version-0.3.2` (par l'autre session, dans sa copie)
 ## Fait récemment
 - 17 décembre : **0.3.1 publiée** (pull request #16, image disque et app notarisées, signature de mise à jour vérifiée) : champ de la nouvelle tâche (projet dans la barre, « Lancer dans Mirador » par défaut, l'éditeur et la copie isolée au menu ⌄, pièce jointe avant le projet) ; Réglages › Outils d'IA et vraies icônes ; carte de question corrigée ; résumés sans Markdown.
 - 17 décembre : 0.3.0 publiée (Mac notarisé, Windows, Linux) ; pages sur toute la largeur, règle dans `CLAUDE.md`.
