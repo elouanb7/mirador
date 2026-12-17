@@ -182,24 +182,10 @@ pub fn parse_cli_output(stdout: &str, ids: &[String]) -> Result<String, StepErro
     last_known_id(result, ids).ok_or(StepError::Unreadable)
 }
 
-/// Where `claude` may be: a Mac app started from the Dock does not get the shell's `PATH`, so
-/// the usual install folders come after it.
+/// Where `claude` may be: the `PATH`, then the usual install folders
+/// ([`crate::ai_tools::cli_candidates`]).
 pub fn claude_candidates(home: &Path, path_var: Option<&OsStr>) -> Vec<PathBuf> {
-    let name = format!("claude{}", std::env::consts::EXE_SUFFIX);
-    let mut candidates: Vec<PathBuf> = path_var
-        .map(|path| {
-            std::env::split_paths(path)
-                .map(|dir| dir.join(&name))
-                .collect()
-        })
-        .unwrap_or_default();
-    for dir in [".local/bin", ".claude/local", ".npm-global/bin", ".bun/bin"] {
-        candidates.push(home.join(dir).join(&name));
-    }
-    for dir in ["/opt/homebrew/bin", "/usr/local/bin"] {
-        candidates.push(Path::new(dir).join(&name));
-    }
-    candidates
+    crate::ai_tools::cli_candidates("claude", home, path_var)
 }
 
 /// The `claude` found on this machine, if any (a few `stat` calls).

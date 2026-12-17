@@ -1890,8 +1890,8 @@ extension WindowPreviews {
         data: WindowSample, scheme: ColorScheme, suffix: String, to directory: URL
     ) throws {
         let heights: [SettingsTab: CGFloat] = [
-            .general: 1400, .notch: 1240, .workspaces: 1320, .cursor: 1120,
-            .integrations: 1240, .apiKeys: 1100, .picker: 760, .dictation: 820, .storage: 760, .rules: 640,
+            .general: 1400, .notch: 1240, .workspaces: 1320, .cursor: 1120, .aiTools: 1680,
+            .integrations: 760, .apiKeys: 1100, .picker: 760, .dictation: 820, .storage: 760, .rules: 640,
         ]
         for tab in SettingsTab.allCases {
             var state = SettingsSamples.state
@@ -1932,7 +1932,7 @@ extension WindowPreviews {
                 storage: SettingsSamples.storage.items,
                 workspaces: data.workspaces, rules: SampleSettingsModel.plain.rules,
                 oneOffFolders: SettingsSamples.oneOff.folders)
-            for query in ["claude.md", "status", "jauge", "désinstaller", "fait", "raccourci", "clé", "dock", "son", "haiku", "jev", "linear", "apple", "règle", "ecran", "imprimante", "bornes", "atelier", "pnpm", "ponctuel", "sans workspace", "sauvegarde", "dictée", "micro", "wispr", "superwhisper", "espace", "disque", "cache", "vider", "historique", "cleanupperioddays"] {
+            for query in ["claude.md", "status", "jauge", "codex", "gemini", "openai", "désinstaller", "fait", "raccourci", "clé", "dock", "son", "haiku", "jev", "linear", "apple", "règle", "ecran", "imprimante", "bornes", "atelier", "pnpm", "ponctuel", "sans workspace", "sauvegarde", "dictée", "micro", "wispr", "superwhisper", "espace", "disque", "cache", "vider", "historique", "cleanupperioddays"] {
                 let titles = SettingsIndex.search(query, in: entries).map { "\($0.tab.title) › \($0.title)" }
                 print("Search « \(query) » → \(titles.isEmpty ? "nothing" : titles.joined(separator: ", "))")
             }
@@ -1950,7 +1950,7 @@ extension WindowPreviews {
 
         // « Suivi des tâches dans STATUS.md » : its text unfolded; a rule of the user's own.
         var rule = SettingsSamples.state
-        rule.tab = .integrations
+        rule.tab = .aiTools
         rule.showsRuleText = true
         rule.highlight = .statusRule
         try writeSettings("window-settings-status-rule-\(suffix).png", state: rule, height: 1500, data: data, scheme: scheme, to: directory)
@@ -2182,9 +2182,35 @@ enum SettingsSamples {
         return report
     }
 
+    /// « Outils d’IA » as `ffi/src/ai_tools.rs` sends it: Claude Code and Codex installed (their
+    /// apps found by the core where this Mac has them), then the tools to come.
+    static let aiTools: [AiToolView] = [
+        AiToolView(
+            id: "claude-code", name: "Claude Code", installed: true, upcoming: false, state: "Installé",
+            role: "Ses demandes et ses questions arrivent dans l’encoche ; ses sessions se rangent par workspace et se suivent dans le chat.",
+            folder: "~/.claude", appPath: "/Applications/Claude.app",
+            bundleIdentifier: "com.anthropic.claudefordesktop"),
+        AiToolView(
+            id: "codex", name: "Codex", installed: false, upcoming: false, state: "Non installé",
+            role: "Ses sessions s’affichent à côté de celles de Claude Code, en lecture seule : rien ne lui est envoyé.",
+            folder: "~/.codex", appPath: nil, bundleIdentifier: "com.openai.codex"),
+        AiToolView(
+            id: "gemini-cli", name: "Gemini CLI", installed: false, upcoming: true, state: "À venir",
+            role: nil, folder: nil, appPath: nil, bundleIdentifier: nil),
+        AiToolView(
+            id: "copilot-cli", name: "GitHub Copilot CLI", installed: false, upcoming: true, state: "À venir",
+            role: nil, folder: nil, appPath: nil, bundleIdentifier: nil),
+        AiToolView(
+            id: "cursor-cli", name: "Cursor CLI", installed: false, upcoming: true, state: "À venir",
+            role: nil, folder: nil, appPath: nil, bundleIdentifier: nil),
+        AiToolView(
+            id: "opencode", name: "OpenCode", installed: false, upcoming: true, state: "À venir",
+            role: nil, folder: nil, appPath: nil, bundleIdentifier: nil),
+    ]
+
     static var state: SettingsPreviewState {
         SettingsPreviewState(
             keys: keys, steps: steps, replySuggestion: replySuggestion, dictation: DictationSamples.setting,
-            editors: WindowPreviews.sampleEditors, oneOff: oneOff, storage: storage)
+            editors: WindowPreviews.sampleEditors, aiTools: aiTools, oneOff: oneOff, storage: storage)
     }
 }

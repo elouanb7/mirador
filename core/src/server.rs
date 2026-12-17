@@ -135,6 +135,9 @@ struct Shared {
     transcripts: Mutex<Scanner>,
     /// Codex's recent sessions (`codex`). Never held while waiting for `state`.
     codex: Mutex<crate::codex::scan::Scanner>,
+    /// « Afficher les sessions Codex » : off, Codex's folder is not read and its sessions are
+    /// left out of what the core lists. Follows the settings.
+    show_codex: AtomicBool,
     /// The chat's messages, kept per transcript.
     messages: Mutex<conversation::MessageReader>,
     /// The chat's « Liens et fichiers », kept per transcript.
@@ -264,6 +267,7 @@ impl Server {
                 &config.detect.codex_home,
                 &config.detect.ignored,
             )),
+            show_codex: AtomicBool::new(stored.show_codex_sessions),
             messages: Mutex::new(conversation::MessageReader::with_images_dir(
                 crate::chat_tools::images::cache_dir(),
             )),
@@ -1130,6 +1134,9 @@ impl ServerHandle {
             // Switched on: ask at the next round rather than after the full delay.
             lock(&self.shared.usage_probe).asked_at = None;
         }
+        self.shared
+            .show_codex
+            .store(new.show_codex_sessions, Ordering::Relaxed);
         self.shared.notify();
         Ok(new)
     }
@@ -1452,6 +1459,7 @@ impl ServerHandle {
             let state = self.shared.lock();
             state.engine.snapshot_since(0, now_ms()).map_err(internal)?
         };
+        self.shared.hide_codex(&mut snapshot);
         snapshot.bookmarked = self.shared.snapshot()?.bookmarked;
         let previews = self.shared.previews();
         let mut transcripts: HashMap<String, PathBuf> =
@@ -1881,17 +1889,35 @@ impl Shared {
         changed
     }
 
-    /// The recent sessions and their files, every tool's.
+    /// « Afficher les sessions Codex ».
+    fn codex_shown(&self) -> bool {
+        self.show_codex.load(Ordering::Relaxed)
+    }
+
+    /// Codex's sessions out of a list, when « Afficher les sessions Codex » is off.
+    fn hide_codex(&self, snapshot: &mut Snapshot) {
+        if !self.codex_shown() {
+            snapshot
+                .sessions
+                .retain(|session| session.agent != AgentKind::Codex);
+        }
+    }
+
+    /// The recent sessions and their files, every tool's shown.
     fn recent_files(&self) -> Vec<(String, PathBuf)> {
         let mut files = lock(&self.transcripts).files();
-        files.extend(lock(&self.codex).files());
+        if self.codex_shown() {
+            files.extend(lock(&self.codex).files());
+        }
         files
     }
 
-    /// The last message of each recent session, every tool's.
+    /// The last message of each recent session, every tool's shown.
     fn previews(&self) -> HashMap<String, String> {
         let mut previews = lock(&self.transcripts).previews();
-        previews.extend(lock(&self.codex).previews());
+        if self.codex_shown() {
+            previews.extend(lock(&self.codex).previews());
+        }
         previews
     }
 
@@ -2115,11 +2141,13 @@ impl Shared {
             scanner.scan(now);
             scanner.take_updates(now)
         };
-        updates.extend({
-            let mut scanner = lock(&self.codex);
-            scanner.scan(now);
-            scanner.take_updates(now)
-        });
+        if self.codex_shown() {
+            updates.extend({
+                let mut scanner = lock(&self.codex);
+                scanner.scan(now);
+                scanner.take_updates(now)
+            });
+        }
         if updates.is_empty() {
             return false;
         }
@@ -2519,6 +2547,7 @@ impl Shared {
             .extend(bookmarks.into_iter().map(|(session, _, _)| session));
         // What a session Mirador runs waits for in its terminal, in the same queue.
         hosted::waiting::apply(&mut snapshot, dialogs);
+        self.hide_codex(&mut snapshot);
         Ok(snapshot)
     }
 

@@ -229,7 +229,7 @@ struct StatusRuleSetupStep: View {
                     Text(tr("Aussi les lignes de fin des réponses"))
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(Palette.ink)
-                    Text(tr("Claude finit ses réponses par « Fait — À valider — Suite » : le résumé sous la session et « Réponse proposée » en viennent. Retirables dans Réglages › Intégrations."))
+                    Text(tr("Claude finit ses réponses par « Fait — À valider — Suite » : le résumé sous la session et « Réponse proposée » en viennent. Retirables dans Réglages › Outils d’IA."))
                         .font(.system(size: 12))
                         .foregroundStyle(Palette.ink2)
                         .fixedSize(horizontal: false, vertical: true)

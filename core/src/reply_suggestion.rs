@@ -636,9 +636,17 @@ pub fn setting_detail(typesafe: KeyState, anthropic: KeyState) -> String {
         STYLE_PROMPTS,
         MAX_PROMPT_CHARS
     );
-    let gist = tr!(
-        "À la fin d'un tour de Claude, une réponse courte en italique dans le champ ; Tab l'écrit, rien ne part sans ↩. Il faut que Claude finisse par « Fait — À valider — Suite » : « Lignes de fin des réponses » dans Réglages › Intégrations."
-    );
+    // The Mac has « Outils d'IA »; Windows and Linux keep the rules in Intégrations until their
+    // interface gets the tab.
+    let gist = if cfg!(target_os = "macos") {
+        tr!(
+            "À la fin d'un tour de Claude, une réponse courte en italique dans le champ ; Tab l'écrit, rien ne part sans ↩. Il faut que Claude finisse par « Fait — À valider — Suite » : « Lignes de fin des réponses » dans Réglages › Outils d’IA."
+        )
+    } else {
+        tr!(
+            "À la fin d'un tour de Claude, une réponse courte en italique dans le champ ; Tab l'écrit, rien ne part sans ↩. Il faut que Claude finisse par « Fait — À valider — Suite » : « Lignes de fin des réponses » dans Réglages › Intégrations."
+        )
+    };
     let sent = match (typesafe, anthropic) {
         (KeyState::Present, KeyState::Present) => tr!(
             "Partent : {0} chez TypeSafe (Jev, qui juge si une réponse est attendue), puis ces lignes et {1} chez Anthropic (Claude Haiku, qui l'écrit).",

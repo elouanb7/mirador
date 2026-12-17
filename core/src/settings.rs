@@ -145,6 +145,10 @@ pub struct AppSettings {
     /// then to read the plan's usage limits (`usage_probe`), which the editor's sessions never
     /// hand over. No message to Claude, no token spent.
     pub usage_from_claude_code: bool,
+    /// « Afficher les sessions Codex » (Réglages › Outils d'IA) : Codex's sessions are read
+    /// from its folder and listed beside Claude Code's, read only. Off: the core stops reading
+    /// them and leaves them out of what it lists. On by default.
+    pub show_codex_sessions: bool,
     /// « Réponse proposée » : when Claude ends its turn with « Fait / À valider / Suite », Jev
     /// and Claude Haiku suggest a short reply, shown in the chat's field (`reply_suggestion`).
     /// Sends Claude's closing lines out: off by default.
@@ -205,6 +209,7 @@ impl Default for AppSettings {
             live_thumbnails: false,
             follow_up_messages: false,
             usage_from_claude_code: true,
+            show_codex_sessions: true,
             suggest_replies: false,
             hosted_sessions: false,
             dictation_engine: dictation::Engine::Apple,
@@ -451,6 +456,7 @@ mod tests {
         assert!(!s.live_thumbnails, "V2: off until the user turns it on");
         assert!(!s.follow_up_messages, "V2: fragile, off by default");
         assert!(s.usage_from_claude_code, "the quotas, asked of Claude Code");
+        assert!(s.show_codex_sessions, "read only: shown when found");
         assert!(!s.suggest_replies, "sends Claude's lines out: asked for");
         assert!(!s.hosted_sessions, "a trial: asked for");
         assert_eq!(s.dictation_engine, dictation::Engine::Apple, "on the Mac");

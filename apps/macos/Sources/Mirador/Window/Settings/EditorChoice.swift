@@ -81,8 +81,9 @@ struct EditorChecklist: View {
     }
 }
 
-/// The rows themselves: box, initials in a sunken tile, name, and whether the Claude Code
-/// extension is there (in `signal-text` when it is missing: Mirador will not see its sessions).
+/// The rows themselves: box, the app's icon (its initials when it is not installed), name, and
+/// whether the Claude Code extension is there (in `signal-text` when it is missing: Mirador
+/// will not see its sessions).
 private struct EditorChecklistRows: View {
     let editors: [EditorView]?
     let chosen: [String]
@@ -106,12 +107,8 @@ private struct EditorChecklistRows: View {
         } label: {
             HStack(spacing: Theme.Space.s3) {
                 CheckboxMark(isOn: isOn)
-                Text(Self.initials(of: editor.name))
-                    .font(.system(size: 12, design: .monospaced))
-                    .foregroundStyle(Palette.ink2)
-                    .frame(width: 28, height: 28)
-                    .background(SunkenFill().clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous)))
-                    .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(Palette.line, lineWidth: 1))
+                // The app's own icon when it is installed, its initials otherwise.
+                AppIconTile(name: editor.name, bundleIdentifier: editor.installed ? editor.bundleIdentifier : nil)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(editor.name)
                         .font(.system(size: 13))
@@ -133,17 +130,6 @@ private struct EditorChecklistRows: View {
         .accessibilityLabel("\(editor.name), \(EditorChoice.state(of: editor))")
         .accessibilityValue(isOn ? tr("Coché") : tr("Non coché"))
         .accessibilityAddTraits(.isToggle)
-    }
-
-    /// « Cursor » → « C », « VS Code » and « Visual Studio Code » → « VS ».
-    static func initials(of name: String) -> String {
-        let words = name.split(separator: " ").map(String.init)
-        guard let first = words.first else { return "" }
-        if first.count <= 3, first == first.uppercased() { return first }
-        if words.count >= 3, let second = words.dropFirst().first, second.first?.isUppercase == true {
-            return String(first.prefix(1) + second.prefix(1)).uppercased()
-        }
-        return String(first.prefix(1)).uppercased()
     }
 }
 
@@ -349,7 +335,7 @@ struct SetupSheet: View {
                 // The paths in `code`: Markdown keeps the sentence whole for its translation.
                 bullet(Text(LocalizedStringKey(tr("Copie de `~/.claude/settings.json` en `settings.json.bak`"))))
                 bullet(Text(tr("Ajout des hooks qui envoient à Mirador les autorisations et les questions, et de la ligne d’état qui relève l’usage du forfait")))
-                bullet(Text(tr("Rien d’autre ne change ; Réglages › Intégrations les retire")))
+                bullet(Text(tr("Rien d’autre ne change ; Réglages › Outils d’IA les retire")))
             }
         }
         .font(.system(size: 12))

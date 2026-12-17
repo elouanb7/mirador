@@ -26,6 +26,12 @@ extension AppModel {
         return await Task.detached { core.editors() }.value
     }
 
+    /// Réglages › Outils d’IA: a few `stat` calls in the core (the `PATH`, the apps folders).
+    func loadAiTools() async -> [AiToolView] {
+        guard let core else { return [] }
+        return await Task.detached { core.aiTools() }.value
+    }
+
     func apiKeys() async -> [ApiKeyView] {
         guard let core else { return [] }
         return await Task.detached { core.apiKeys() }.value

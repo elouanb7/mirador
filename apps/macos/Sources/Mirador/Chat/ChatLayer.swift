@@ -829,8 +829,8 @@ struct ChatHost<Model: WindowModel>: View {
                 goToSettings()
             },
             openIntegrations: {
-                // Réglages › Intégrations, the Claude Code row lit up.
-                SettingsNavigation.prepare(.integrations, highlight: .claudeCode)
+                // Réglages › Outils d’IA, Claude Code's hooks lit up.
+                SettingsNavigation.prepare(.aiTools, highlight: .claudeCode)
                 goToSettings()
             },
             close: { chat.close() },

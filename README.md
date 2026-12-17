@@ -136,7 +136,9 @@ Mirador works with the Claude Code you already use, on your existing Claude plan
 
 ### Codex
 
-Mirador also shows your Codex sessions next to the Claude Code ones, marked "Codex": conversation, changed files and tokens. It only reads them for now: approvals and messages stay in Codex. This was built from Codex's source code and has not been tried on a real session yet. If you use Codex, please [say how it went](https://github.com/elouanb7/mirador/issues).
+Mirador also shows your Codex sessions next to the Claude Code ones, marked "Codex": conversation, changed files and tokens. It only reads them for now: approvals and messages stay in Codex. To hide them, turn off **Show Codex sessions** in **Settings › AI tools**. This was built from Codex's source code and has not been tried on a real session yet. If you use Codex, please [say how it went](https://github.com/elouanb7/mirador/issues).
+
+**Settings › AI tools** lists the tools Mirador works with, and whether each one is on your Mac. Gemini CLI, GitHub Copilot CLI, Cursor CLI and OpenCode are listed as coming soon.
 
 ## Install
 
@@ -278,7 +280,7 @@ No. Your sessions run in Claude Code, on your plan. The amounts in Mirador only 
 Claude Code only asks when it needs to. Commands that your rules or auto mode already allow never reach Mirador.
 
 **Requests no longer reach the notch.**
-The app was probably moved or rebuilt elsewhere. Open **Settings › Integrations** and reconnect Claude Code.
+The app was probably moved or rebuilt elsewhere. Open **Settings › AI tools** (**Settings › Integrations** on Windows and Linux) and reconnect Claude Code.
 
 **Accessibility is on, but Mirador says it isn't.**
 macOS ties the permission to the app's signature. Remove Mirador from the list with **−**, then add it again with **+**. Switching it off and on is not enough.

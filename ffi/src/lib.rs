@@ -5,6 +5,7 @@
 
 uniffi::setup_scaffolding!();
 
+mod ai_tools;
 mod alerts;
 mod app_links;
 mod chat_tools;
@@ -1434,6 +1435,10 @@ pub struct SettingsView {
     /// read the plan's usage limits. On by default.
     #[uniffi(default = true)]
     pub usage_from_claude_code: bool,
+    /// « Afficher les sessions Codex » (Réglages › Outils d'IA) : Codex's sessions listed
+    /// beside Claude Code's, read only. On by default.
+    #[uniffi(default = true)]
+    pub show_codex_sessions: bool,
     /// « Réponse proposée » : a short reply in the chat's field when Claude ends with « Fait / À
     /// valider / Suite » (Jev, then Claude Haiku; `reply_suggestion`). Off by default.
     #[uniffi(default = false)]
@@ -1655,6 +1660,7 @@ fn settings_view(s: AppSettings) -> SettingsView {
         picker_haiku: s.picker_haiku,
         picker_ollama: s.picker_ollama,
         usage_from_claude_code: s.usage_from_claude_code,
+        show_codex_sessions: s.show_codex_sessions,
         suggest_replies: s.suggest_replies,
         sidebar_hide_idle: s.sidebar_hide_idle,
         hosted_sessions: s.hosted_sessions,
@@ -1714,6 +1720,7 @@ fn app_settings(v: SettingsView) -> AppSettings {
         picker_haiku: v.picker_haiku,
         picker_ollama: v.picker_ollama,
         usage_from_claude_code: v.usage_from_claude_code,
+        show_codex_sessions: v.show_codex_sessions,
         suggest_replies: v.suggest_replies,
         sidebar_hide_idle: v.sidebar_hide_idle,
         hosted_sessions: v.hosted_sessions,

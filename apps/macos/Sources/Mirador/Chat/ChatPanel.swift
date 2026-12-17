@@ -1621,7 +1621,7 @@ private struct ChatUsageMissing: View {
                 .fixedSize(horizontal: false, vertical: true)
             // A link, aligned with the text above it.
             Button(action: onOpenIntegrations) {
-                Text(tr("Réglages › Intégrations"))
+                Text(tr("Réglages › Outils d’IA"))
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(Palette.run)
                     .contentShape(Rectangle())

@@ -69,10 +69,11 @@ struct EditorIcon: View {
     }
 }
 
-/// The editors' icons, read once from Launch Services.
+/// The apps' icons (editors, AI tools), read once from Launch Services or the app's bundle.
 @MainActor
 enum EditorIcons {
     private static var cache: [String: NSImage?] = [:]
+    private static var pathCache: [String: NSImage?] = [:]
 
     static func icon(for bundleIdentifier: String?) -> NSImage? {
         guard let id = bundleIdentifier, !id.isEmpty else { return nil }
@@ -83,5 +84,42 @@ enum EditorIcons {
             .map { NSWorkspace.shared.icon(forFile: $0.path) }
         cache[id] = image
         return image
+    }
+
+    /// The icon of the app at `path` (`/Applications/Codex.app`), nil when it is not there.
+    static func icon(atPath path: String?) -> NSImage? {
+        guard let path, !path.isEmpty else { return nil }
+        if let cached = pathCache[path] { return cached }
+        let image = FileManager.default.fileExists(atPath: path) ? NSWorkspace.shared.icon(forFile: path) : nil
+        pathCache[path] = image
+        return image
+    }
+
+    private static var tileCache: [String: NSImage?] = [:]
+
+    /// An app's icon for a settings tile (`AppIconTile`): the app at `path`, else by its bundle
+    /// identifier, drawn once in 8-bit sRGB at `points` × 2. macOS 26's icons may carry HDR,
+    /// which would light the tile up beside its text (and turn a preview's picture grey).
+    static func tileIcon(bundleIdentifier: String?, path: String?, points: CGFloat) -> NSImage? {
+        let key = "\(path ?? "")|\(bundleIdentifier ?? "")|\(points)"
+        if let cached = tileCache[key] { return cached }
+        let image = (icon(atPath: path) ?? icon(for: bundleIdentifier)).flatMap { standard($0, points: points) }
+        tileCache[key] = image
+        return image
+    }
+
+    private static func standard(_ image: NSImage, points: CGFloat) -> NSImage? {
+        let pixels = Int(points * 2)
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let context = CGContext(
+                data: nil, width: pixels, height: pixels, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { return nil }
+        var rect = CGRect(x: 0, y: 0, width: pixels, height: pixels)
+        guard let source = image.cgImage(forProposedRect: &rect, context: nil, hints: nil) else { return nil }
+        context.interpolationQuality = .high
+        context.draw(source, in: CGRect(x: 0, y: 0, width: pixels, height: pixels))
+        guard let drawn = context.makeImage() else { return nil }
+        return NSImage(cgImage: drawn, size: NSSize(width: points, height: points))
     }
 }
