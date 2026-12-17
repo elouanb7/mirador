@@ -2258,16 +2258,40 @@ enum SettingsSamples {
             role: "Ses sessions s’affichent à côté de celles de Claude Code, en lecture seule : rien ne lui est envoyé.",
             folder: "~/.codex", appPath: nil, bundleIdentifier: "com.openai.codex"),
         AiToolView(
+            id: "opencode", name: "OpenCode", installed: false, upcoming: true, state: "À venir",
+            role: nil, folder: nil, appPath: nil, bundleIdentifier: nil),
+        AiToolView(
             id: "gemini-cli", name: "Gemini CLI", installed: false, upcoming: true, state: "À venir",
             role: nil, folder: nil, appPath: nil, bundleIdentifier: nil),
         AiToolView(
+            id: "cursor-agent", name: "Cursor Agent", installed: false, upcoming: true, state: "À venir",
+            role: nil, folder: nil, appPath: nil, bundleIdentifier: nil),
+        AiToolView(
+            id: "mistral-vibe", name: "Mistral Vibe", installed: false, upcoming: true, state: "À venir",
+            role: nil, folder: nil, appPath: nil, bundleIdentifier: nil),
+        AiToolView(
+            id: "kimi-code", name: "Kimi Code", installed: false, upcoming: true, state: "À venir",
+            role: nil, folder: nil, appPath: nil, bundleIdentifier: nil),
+        AiToolView(
+            id: "grok-cli", name: "Grok CLI", installed: false, upcoming: true, state: "À venir",
+            role: nil, folder: nil, appPath: nil, bundleIdentifier: nil),
+        AiToolView(
+            id: "hermes", name: "Hermes", installed: false, upcoming: true, state: "À venir",
+            role: nil, folder: nil, appPath: nil, bundleIdentifier: nil),
+        AiToolView(
+            id: "muse-code", name: "Muse Code", installed: false, upcoming: true, state: "À venir",
+            role: nil, folder: nil, appPath: nil, bundleIdentifier: nil),
+        AiToolView(
+            id: "devin", name: "Devin", installed: false, upcoming: true, state: "À venir",
+            role: nil, folder: nil, appPath: nil, bundleIdentifier: nil),
+        AiToolView(
+            id: "fx", name: "fx", installed: false, upcoming: true, state: "À venir",
+            role: nil, folder: nil, appPath: nil, bundleIdentifier: nil),
+        AiToolView(
+            id: "antigravity", name: "Antigravity", installed: false, upcoming: true, state: "À venir",
+            role: nil, folder: nil, appPath: nil, bundleIdentifier: nil),
+        AiToolView(
             id: "copilot-cli", name: "GitHub Copilot CLI", installed: false, upcoming: true, state: "À venir",
-            role: nil, folder: nil, appPath: nil, bundleIdentifier: nil),
-        AiToolView(
-            id: "cursor-cli", name: "Cursor CLI", installed: false, upcoming: true, state: "À venir",
-            role: nil, folder: nil, appPath: nil, bundleIdentifier: nil),
-        AiToolView(
-            id: "opencode", name: "OpenCode", installed: false, upcoming: true, state: "À venir",
             role: nil, folder: nil, appPath: nil, bundleIdentifier: nil),
     ]
 

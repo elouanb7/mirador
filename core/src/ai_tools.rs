@@ -42,11 +42,19 @@ const CLAUDE_APP: (&str, &str) = ("Claude", "com.anthropic.claudefordesktop");
 const CODEX_APP: (&str, &str) = ("Codex", "com.openai.codex");
 
 /// The tools to come, in this order: (id, name).
-const UPCOMING: [(&str, &str); 4] = [
-    ("gemini-cli", "Gemini CLI"),
-    ("copilot-cli", "GitHub Copilot CLI"),
-    ("cursor-cli", "Cursor CLI"),
+const UPCOMING: [(&str, &str); 12] = [
     ("opencode", "OpenCode"),
+    ("gemini-cli", "Gemini CLI"),
+    ("cursor-agent", "Cursor Agent"),
+    ("mistral-vibe", "Mistral Vibe"),
+    ("kimi-code", "Kimi Code"),
+    ("grok-cli", "Grok CLI"),
+    ("hermes", "Hermes"),
+    ("muse-code", "Muse Code"),
+    ("devin", "Devin"),
+    ("fx", "fx"),
+    ("antigravity", "Antigravity"),
+    ("copilot-cli", "GitHub Copilot CLI"),
 ];
 
 /// Where Mirador looks, so the tests can point elsewhere.
@@ -212,10 +220,18 @@ mod tests {
             [
                 "claude-code",
                 "codex",
+                "opencode",
                 "gemini-cli",
-                "copilot-cli",
-                "cursor-cli",
-                "opencode"
+                "cursor-agent",
+                "mistral-vibe",
+                "kimi-code",
+                "grok-cli",
+                "hermes",
+                "muse-code",
+                "devin",
+                "fx",
+                "antigravity",
+                "copilot-cli"
             ]
         );
         for followed in &tools[..2] {

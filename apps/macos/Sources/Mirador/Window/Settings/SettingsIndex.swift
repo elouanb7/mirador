@@ -293,8 +293,9 @@ enum SettingsIndex {
         keywords: ["codex", "openai", tr("masquer, cacher, lecture seule, sessions")]) }
     static var upcomingTools: SettingsEntry { SettingsEntry(
         anchor: .upcomingTools, tab: .aiTools, title: tr("Autres outils"),
-        subtitle: tr("Gemini CLI, GitHub Copilot CLI, Cursor CLI, OpenCode : à venir"),
-        keywords: ["gemini", "copilot", "github", "cursor cli", "opencode", tr("à venir, prochainement, outil, agent, ia")]) }
+        subtitle: tr("OpenCode, Gemini CLI, Cursor Agent, Mistral Vibe et d’autres : à venir"),
+        keywords: ["opencode", "gemini", "cursor agent", "mistral", "vibe", "kimi", "grok", "hermes", "muse", "devin", "fx",
+                   "antigravity", "copilot", "github", tr("à venir, prochainement, outil, agent, ia")]) }
 
     static var linearConnection: SettingsEntry { SettingsEntry(
         anchor: .linearConnection, tab: .integrations, title: "Linear",
