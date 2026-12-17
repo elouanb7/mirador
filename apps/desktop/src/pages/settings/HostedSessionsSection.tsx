@@ -11,6 +11,8 @@ export function HostedSessionsSection(props: {
   settings: SettingsView;
   /** The default editor's name (« Cursor »), the one « Reprendre dans … » opens. */
   editorLabel: string;
+  /** The sessions go on when Mirador quits (Linux; `sessionsOutliveMirador`). */
+  outlive: boolean;
   change: (edit: Partial<SettingsView>) => void;
 }) {
   return (
@@ -26,10 +28,15 @@ export function HostedSessionsSection(props: {
         </Row>
       </Group>
       <Help>
-        {t(
-          "Le chat propose « Lancer dans Mirador » à côté de l’éditeur : Claude Code, celui installé sur cet ordinateur, démarre dans le projet, dans un terminal que Mirador garde pour lui ; la conversation se suit et se poursuit dans le chat. Mirador n’écrit dans ce terminal que les messages envoyés depuis le chat, et les touches des boutons cliqués. Ces sessions s’arrêtent quand Mirador quitte ; « Reprendre dans {0} » arrête la session puis rouvre sa conversation dans l’éditeur.",
-          props.editorLabel,
-        )}
+        {props.outlive
+          ? t(
+              "Le chat propose « Lancer dans Mirador » à côté de l’éditeur : Claude Code, celui installé sur cet ordinateur, démarre dans le projet, dans un terminal que Mirador garde pour lui ; la conversation se suit et se poursuit dans le chat. Mirador n’écrit dans ce terminal que les messages envoyés depuis le chat, et les touches des boutons cliqués. Ces sessions continuent quand Mirador quitte ou se met à jour, et reviennent à son ouverture ; « Quitter et arrêter les sessions », dans le menu de l’icône, les arrête. « Reprendre dans {0} » arrête la session puis rouvre sa conversation dans l’éditeur.",
+              props.editorLabel,
+            )
+          : t(
+              "Le chat propose « Lancer dans Mirador » à côté de l’éditeur : Claude Code, celui installé sur cet ordinateur, démarre dans le projet, dans un terminal que Mirador garde pour lui ; la conversation se suit et se poursuit dans le chat. Mirador n’écrit dans ce terminal que les messages envoyés depuis le chat, et les touches des boutons cliqués. Ces sessions s’arrêtent quand Mirador quitte ; « Reprendre dans {0} » arrête la session puis rouvre sa conversation dans l’éditeur.",
+              props.editorLabel,
+            )}
       </Help>
     </Section>
   );

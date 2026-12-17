@@ -704,7 +704,7 @@ struct ChatPanel: View {
             ChatEmptyState(
                 title: tr("Que doit faire Claude ?"),
                 message: launchesInMirador
-                    ? tr("Claude Code démarre dans Mirador, dans le projet choisi, avec la demande pour premier message ; la conversation se suit ici. La session s’arrête quand Mirador quitte.")
+                    ? tr("Claude Code démarre dans Mirador, dans le projet choisi, avec la demande pour premier message ; la conversation se suit ici. La session continue quand Mirador quitte ou se met à jour.")
                     : tr("La demande s’ouvre dans \(launchEditor), pré-remplie dans le projet choisi ; l’envoi se fait depuis \(launchEditor)."),
                 showsMark: true
             )
@@ -1111,7 +1111,7 @@ private struct ConfirmationAlerts: ViewModifier {
                 .keyboardShortcut(.defaultAction)
                 Button(tr("Annuler"), role: .cancel) { confirmsContinue = nil }
             } message: {
-                Text(tr("Claude Code s’arrête dans l’onglet de \(opensIn) et reprend la même conversation ici, où elle se suit et se poursuit. « Reprendre dans \(opensIn) » la lui rend. Elle s’arrête quand Mirador quitte."))
+                Text(tr("Claude Code s’arrête dans l’onglet de \(opensIn) et reprend la même conversation ici, où elle se suit et se poursuit. « Reprendre dans \(opensIn) » la lui rend. Elle continue quand Mirador quitte."))
             }
             .alert(
                 tr("Reprendre dans \(resumeEditor) maintenant ?"),

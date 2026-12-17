@@ -3,7 +3,7 @@
 // src-tauri/src/hosted.rs); these views show where it stands and offer the user's buttons. Nothing
 // is written into the terminal without a click or ↩, and no screen of Claude Code is answered
 // without a click.
-import type { HostedSessionView, TerminalDialogView } from "../types";
+import type { HostedSessionView, Platform, TerminalDialogView } from "../types";
 import { Button } from "../components/Button";
 import { cx } from "../components/cx";
 import { Busy } from "../components/Layout";
@@ -86,16 +86,26 @@ export function storeLaunchPlace(place: LaunchPlace): void {
 }
 
 /**
+ * Whether the sessions Mirador runs go on when it quits: on Linux (and macOS) a keeper process
+ * holds each one's terminal (`hosted::keeper` in the core); not on Windows yet.
+ */
+export function sessionsOutliveMirador(platform: Platform): boolean {
+  return platform !== "windows";
+}
+
+/**
  * « Lancer dans » the editor or Mirador, under the project row while the trial is on. Says, next to
- * the choice, that a session in Mirador stops when Mirador quits.
+ * the choice, whether a session in Mirador goes on or stops when Mirador quits.
  */
 export function ChatLaunchPlaceRow(props: {
   place: LaunchPlace;
   /** The workspace's editor (« Cursor »). */
   editorName: string;
+  /** The session goes on when Mirador quits (`sessionsOutliveMirador`). */
+  outlives: boolean;
   onChoose: (place: LaunchPlace) => void;
 }) {
-  const { place, editorName } = props;
+  const { place, editorName, outlives } = props;
   return (
     <div className="mi-chat-project mi-chat-place" role="group" aria-label={t("Lieu de la session")}>
       <span className="mi-chat-project-label">{t("Lancer dans")}</span>
@@ -114,10 +124,17 @@ export function ChatLaunchPlaceRow(props: {
           type="button"
           className={cx("mi-chat-project-chip", place === "mirador" && "is-on")}
           aria-pressed={place === "mirador"}
-          title={t(
-            "Claude Code tourne dans Mirador, sans fenêtre d’éditeur : la conversation se suit et se poursuit ici. La session s’arrête quand Mirador quitte ; « Reprendre dans {0} » la continue dans l’éditeur.",
-            editorName,
-          )}
+          title={
+            outlives
+              ? t(
+                  "Claude Code tourne dans Mirador, sans fenêtre d’éditeur : la conversation se suit et se poursuit ici. La session continue quand Mirador quitte ; « Reprendre dans {0} » la continue dans l’éditeur.",
+                  editorName,
+                )
+              : t(
+                  "Claude Code tourne dans Mirador, sans fenêtre d’éditeur : la conversation se suit et se poursuit ici. La session s’arrête quand Mirador quitte ; « Reprendre dans {0} » la continue dans l’éditeur.",
+                  editorName,
+                )
+          }
           onMouseDown={(event) => event.preventDefault()}
           onClick={() => props.onChoose("mirador")}
         >
@@ -125,7 +142,11 @@ export function ChatLaunchPlaceRow(props: {
         </button>
       </span>
       <span className={cx("mi-chat-project-status", place === "mirador" && "is-strong")}>
-        {place === "mirador" ? t("s’arrête quand Mirador quitte") : t("envoi depuis {0}", editorName)}
+        {place !== "mirador"
+          ? t("envoi depuis {0}", editorName)
+          : outlives
+            ? t("continue quand Mirador quitte")
+            : t("s’arrête quand Mirador quitte")}
       </span>
     </div>
   );

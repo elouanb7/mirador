@@ -92,7 +92,12 @@ impl Mirador {
         let (sender, receiver) = mpsc::channel();
         let listener = Arc::new(Listener(Mutex::new(sender.clone())));
         let (core, start_error) = match ffi::MiradorCore::start(listener) {
-            Ok(core) => (Some(core), None),
+            Ok(core) => {
+                // The sessions Mirador runs go on when it quits (Linux); those kept meanwhile
+                // come back.
+                crate::hosted::keep_sessions(&core);
+                (Some(core), None)
+            }
             Err(error) => (None, Some(error.to_string())),
         };
         let mirador = Self {
@@ -523,25 +528,31 @@ const MENU_OPEN: &str = "open";
 const MENU_PENDING: &str = "pending";
 const MENU_UPDATE: &str = "update";
 const MENU_QUIT: &str = "quit";
+const MENU_QUIT_STOPPING: &str = "quit-stopping";
 
 /// The icon in the notification area: the mark, a signal dot while something waits, the count
-/// in its tooltip. Its menu: open the window, the pending requests, the updates, quit.
+/// in its tooltip. Its menu: open the window, the pending requests, the updates, quit (and, where
+/// the sessions outlive Mirador, quit and stop them).
 pub fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     let pending_label = views::empty_snapshot().pending_label;
     let open = MenuItem::with_id(app, MENU_OPEN, tr!("Ouvrir Mirador"), true, None::<&str>)?;
     let pending = MenuItem::with_id(app, MENU_PENDING, &pending_label, false, None::<&str>)?;
     let update = MenuItem::with_id(app, MENU_UPDATE, update_text(None), true, None::<&str>)?;
     let quit = MenuItem::with_id(app, MENU_QUIT, tr!("Quitter Mirador"), true, None::<&str>)?;
-    let menu = Menu::with_items(
+    let quit_stopping = MenuItem::with_id(
         app,
-        &[
-            &open,
-            &pending,
-            &PredefinedMenuItem::separator(app)?,
-            &update,
-            &quit,
-        ],
+        MENU_QUIT_STOPPING,
+        tr!("Quitter et arrêter les sessions"),
+        true,
+        None::<&str>,
     )?;
+    let separator = PredefinedMenuItem::separator(app)?;
+    let mut items: Vec<&dyn tauri::menu::IsMenuItem<tauri::Wry>> =
+        vec![&open, &pending, &separator, &update, &quit];
+    if crate::hosted::sessions_outlive_mirador() {
+        items.push(&quit_stopping);
+    }
+    let menu = Menu::with_items(app, &items)?;
     let icon = TrayIconBuilder::with_id("mirador")
         // A template image on a Mac (development only); the drawn icon as is elsewhere.
         .icon_templated(tray_image(Look::Rest))
@@ -553,6 +564,7 @@ pub fn build_tray(app: &AppHandle) -> tauri::Result<()> {
             MENU_PENDING => show_float(app),
             MENU_UPDATE => on_update_item(app),
             MENU_QUIT => app.exit(0),
+            MENU_QUIT_STOPPING => crate::hosted::quit_stopping_sessions(app),
             _ => {}
         })
         .on_tray_icon_event(|tray, event| {

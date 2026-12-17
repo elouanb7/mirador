@@ -370,10 +370,14 @@ extension AppModel: ChatModel {
         await hostedCall { try $0.continueInMirador(sessionId: sessionId) }
     }
 
-    /// Mirador quits: every session it runs ends (core `stop_all_hosted`, a few seconds at most).
-    func stopHostedSessions() async {
+    /// Mirador quits: the sessions it runs go on in their keepers, those in its own process
+    /// stop (core `quit_keeping_hosted`); « Quitter et arrêter les sessions » stops them all
+    /// (core `stop_all_hosted`). A few seconds at most.
+    func endHostedSessions(stoppingAll: Bool) async {
         guard let core else { return }
-        await Task.detached { core.stopAllHosted() }.value
+        await Task.detached {
+            if stoppingAll { core.stopAllHosted() } else { core.quitKeepingHosted() }
+        }.value
     }
 
     /// A call that writes into a terminal or waits for a process: off the main thread, then the

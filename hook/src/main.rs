@@ -11,6 +11,10 @@
 //!
 //! `mirador-hook statusline [--previous <hex>]` is Claude Code's status line command instead:
 //! see [`status_line`].
+//!
+//! `mirador-hook keeper --dir <dir>` is not called by Claude Code: Mirador starts it to hold a
+//! hosted session's terminal, so the session goes on when Mirador quits or updates (see
+//! `mirador_core::hosted::keeper`). It lives as long as that session.
 
 use mirador_core::hook_event::is_blocking_event;
 use mirador_core::protocol::{ClientMessage, ServerMessage, read_message, write_message};
@@ -61,6 +65,14 @@ fn parse_args() -> Args {
 }
 
 fn main() {
+    #[cfg(unix)]
+    if std::env::args().nth(1).as_deref() == Some(mirador_core::hosted::keeper::SUBCOMMAND) {
+        let dir = std::env::args()
+            .skip_while(|arg| arg != "--dir")
+            .nth(1)
+            .map_or_else(paths::kept_dir, std::path::PathBuf::from);
+        std::process::exit(mirador_core::hosted::keeper::run(&dir));
+    }
     let args = parse_args();
     let default_wait = if args.status_line {
         status_line::MAX_SECS

@@ -200,9 +200,10 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("Mirador could not run")
         .run(|app, event| {
-            // The sessions Mirador runs (Sessions sans éditeur) end with it.
+            // The sessions Mirador runs (Sessions sans éditeur): the kept ones go on (Linux),
+            // the others end with it.
             if let RunEvent::Exit = event {
-                hosted::stop_all(app);
+                hosted::on_quit(app);
             }
         });
 }

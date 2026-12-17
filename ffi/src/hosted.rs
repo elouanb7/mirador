@@ -8,6 +8,7 @@ use super::{CoreError, MiradorCore, RequestKind, RequestView, failed, open_then_
 use mirador_core::hosted::{self, DialogKind, ShownDialog};
 use mirador_core::model::{Snapshot, TerminalDialog};
 use mirador_core::{editors, follow_up, launcher, present, tr};
+use std::path::PathBuf;
 
 /// Where a hosted session runs, as the lists name it.
 pub const HOST_NAME: &str = "Mirador";
@@ -56,7 +57,8 @@ pub struct TerminalDialogView {
 pub struct HostedSessionView {
     pub session_id: String,
     pub running: bool,
-    /// « Lancée dans Mirador, arrêtée quand Mirador quitte », or how it ended.
+    /// « Lancée dans Mirador, continue quand Mirador quitte » (its keeper holds it; « arrêtée
+    /// quand Mirador quitte » without one), or how it ended.
     pub status_label: String,
     /// What Claude Code waits for in its terminal; `None` most of the time.
     pub dialog: Option<TerminalDialogView>,
@@ -122,6 +124,9 @@ impl MiradorCore {
         Some(HostedSessionView {
             running: status.is_running(),
             status_label: match &status.exit {
+                None if self.handle.hosted().survives(&session_id) => {
+                    tr!("Lancée dans Mirador, continue quand Mirador quitte").to_string()
+                }
                 None => tr!("Lancée dans Mirador, arrêtée quand Mirador quitte").to_string(),
                 Some(exit) => exit.label(),
             },
@@ -235,14 +240,34 @@ impl MiradorCore {
         Ok(())
     }
 
-    /// How many sessions Mirador runs work or wait for the user: Mirador asks before quitting,
-    /// or relaunching for an update, when some do (those resting at their prompt lose nothing).
+    /// How many sessions Mirador runs work or wait for the user: « Quitter et arrêter les
+    /// sessions » asks first when some do (those resting at their prompt lose nothing).
     pub fn hosted_sessions_at_work(&self) -> u32 {
         u32::try_from(self.handle.hosted_at_work().len()).unwrap_or(u32::MAX)
     }
 
-    /// Mirador quits: every hosted session ends (the hang-up, then the hard way after a few
-    /// seconds). Blocks until they are gone.
+    /// How many sessions at work a plain quit, or the relaunch of an update, would stop: those
+    /// no keeper holds (none on macOS and Linux once `keep_hosted_sessions` was called).
+    pub fn hosted_sessions_lost_on_quit(&self) -> u32 {
+        u32::try_from(self.handle.hosted_lost_on_quit().len()).unwrap_or(u32::MAX)
+    }
+
+    /// At start, with the app's own `mirador-hook`: the sessions' terminals are held by keepers
+    /// from now on, so they go on when Mirador quits or updates, and those kept while Mirador
+    /// was closed come back. Off the main thread (it connects to them). Nothing on Windows.
+    pub fn keep_hosted_sessions(&self, keeper_path: String) {
+        self.handle.keep_hosted_sessions(PathBuf::from(keeper_path));
+    }
+
+    /// Mirador quits and keeps its sessions: the kept ones go on, those in Mirador's own
+    /// process stop (the hang-up, then the hard way after a few seconds). Blocks until those
+    /// are gone; at once when none.
+    pub fn quit_keeping_hosted(&self) {
+        self.handle.hosted().on_quit(hosted::STOP_GRACE);
+    }
+
+    /// « Quitter et arrêter les sessions » : every hosted session ends (the hang-up, then the
+    /// hard way after a few seconds), kept or not. Blocks until they are gone.
     pub fn stop_all_hosted(&self) {
         self.handle.hosted().stop_all(hosted::STOP_GRACE);
     }

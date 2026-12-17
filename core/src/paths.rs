@@ -9,6 +9,8 @@ pub const ENV_DATA_DIR: &str = "MIRADOR_DATA_DIR";
 pub const ENV_SOCKET: &str = "MIRADOR_SOCKET";
 /// Overrides the folder of the isolated copies (tests).
 pub const ENV_COPIES_DIR: &str = "MIRADOR_COPIES_DIR";
+/// Overrides the folder of the hosted sessions' keepers (tests).
+pub const ENV_KEPT_DIR: &str = "MIRADOR_KEPT_DIR";
 
 /// `~/Library/Application Support/Mirador` on macOS, `%APPDATA%\Mirador` on Windows,
 /// `~/.local/share/mirador` on Linux.
@@ -30,6 +32,15 @@ pub fn data_dir() -> PathBuf {
 pub fn copies_dir() -> PathBuf {
     std::env::var_os(ENV_COPIES_DIR)
         .map_or_else(|| home().join(".mirador").join("copies"), PathBuf::from)
+}
+
+/// Where each hosted session's keeper (`hosted::keeper`) leaves its socket and its file:
+/// `~/.mirador/kept`, the same for every Mirador on the machine (Mirador Dev takes up the
+/// released app's sessions, and the other way round). Short on purpose: a socket's path must
+/// fit in 104 bytes on macOS, which the data folder (`Application Support`) would come close to.
+pub fn kept_dir() -> PathBuf {
+    std::env::var_os(ENV_KEPT_DIR)
+        .map_or_else(|| home().join(".mirador").join("kept"), PathBuf::from)
 }
 
 pub fn db_path() -> PathBuf {
