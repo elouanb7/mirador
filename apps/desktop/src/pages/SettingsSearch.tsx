@@ -203,7 +203,7 @@ const SETTINGS: SettingsEntry[] = [
     tab: "general",
     title: tk("Mises à jour automatiques"),
     subtitle: tk(
-      "À l’ouverture puis chaque jour, Mirador cherche une nouvelle version sur GitHub et la télécharge. Elle s’installe sur un clic",
+      "À l’ouverture puis toutes les heures, Mirador cherche une nouvelle version sur GitHub et la télécharge. Elle s’installe sur un clic",
     ),
     keywords: [tk("version"), tk("automatique"), tk("télécharger"), "github"],
     anchor: { row: tk("Mises à jour automatiques") },

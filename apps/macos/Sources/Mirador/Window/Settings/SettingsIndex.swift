@@ -164,8 +164,8 @@ enum SettingsIndex {
         keywords: [tr("version, nouvelle, installer, télécharger, à propos, github")]) }
     static var checkForUpdates: SettingsEntry { SettingsEntry(
         anchor: .checkForUpdates, tab: .general, title: tr("Mises à jour automatiques"),
-        subtitle: tr("À l’ouverture puis chaque jour, Mirador cherche une nouvelle version sur GitHub et la télécharge. Elle s’installe sur un clic, ou en quittant Mirador"),
-        keywords: [tr("version, automatique, chaque jour, télécharger, réseau, github")]) }
+        subtitle: tr("À l’ouverture puis toutes les heures, Mirador cherche une nouvelle version sur GitHub et la télécharge. Elle s’installe sur un clic, ou en quittant Mirador"),
+        keywords: [tr("version, automatique, toutes les heures, télécharger, réseau, github")]) }
     static var uninstall: SettingsEntry { SettingsEntry(
         anchor: .uninstall, tab: .general, title: tr("Désinstaller Mirador"),
         subtitle: tr("Retire de Claude Code ce que Mirador y a ajouté (hooks, ligne d’état, règles de CLAUDE.md) et l’ouverture à la connexion, chaque fichier copié d’abord, puis quitte"),

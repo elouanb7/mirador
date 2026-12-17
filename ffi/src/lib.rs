@@ -1357,6 +1357,12 @@ pub fn app_version() -> String {
     mirador_core::VERSION.to_string()
 }
 
+/// How often Sparkle looks for a new version, in seconds (`mirador_core::UPDATE_CHECK_INTERVAL_SECS`).
+#[uniffi::export]
+pub fn update_check_interval_seconds() -> u64 {
+    mirador_core::UPDATE_CHECK_INTERVAL_SECS
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum Appearance {
     /// Follows the Mac.

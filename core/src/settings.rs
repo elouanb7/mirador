@@ -164,7 +164,8 @@ pub struct AppSettings {
     /// over. On by default: it only runs once an Anthropic key is saved, and the text it
     /// proposes is never sent without the user's ↩.
     pub dictation_review: bool,
-    /// « Mises à jour automatiques » : at launch then once a day, the app reads the latest
+    /// « Mises à jour automatiques » : at launch then every hour (`UPDATE_CHECK_INTERVAL_SECS`,
+    /// the computer's sleep counted), the app reads the latest
     /// version's notice on GitHub (Sparkle's appcast on the Mac, Tauri's `latest.json`
     /// elsewhere), downloads a newer one in the background and offers « Installer et relancer ».
     /// Without that click, the Mac installs it when Mirador quits (Sparkle's way); Windows and

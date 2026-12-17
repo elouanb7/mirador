@@ -89,7 +89,7 @@ struct SidebarView: View {
                 } header: {
                     workspacesHeader
                 }
-                if updater.incoming != nil {
+                if updater.showsNotice {
                     // Room under the last row: it can be scrolled above the notice.
                     Color.clear
                         .frame(height: noticeHeight)
@@ -102,7 +102,7 @@ struct SidebarView: View {
             // Over the list, never under it in the stack: a row more there, and the list takes the
             // height of all its rows, its top out of the window and out of reach.
             .overlay(alignment: .bottom) {
-                if updater.incoming != nil {
+                if updater.showsNotice {
                     UpdateNotice(updater: updater)
                         .padding(.horizontal, 10)
                         .padding(.bottom, Theme.Space.s2)
@@ -401,13 +401,17 @@ private struct DetachedNotchButton: View {
     }
 }
 
+/// « Réglages », with a dot on its gear while a new version waits there (found, downloading or
+/// downloaded), « Plus tard » or not.
 struct SidebarSettingsButton: View {
     let isSelected: Bool
     let action: () -> Void
+    var updater: AppUpdater = .shared
 
     @State private var isHovered = false
 
     var body: some View {
+        let waits = updater.incoming != nil
         Button(action: action) {
             Label {
                 Text(tr("Réglages"))
@@ -416,6 +420,9 @@ struct SidebarSettingsButton: View {
             } icon: {
                 Image(systemName: "gearshape")
                     .foregroundStyle(Palette.ink2)
+                    .overlay(alignment: .topTrailing) {
+                        if waits { UpdateDot().offset(x: 3, y: -2) }
+                    }
             }
             .padding(.horizontal, 8)
             .frame(maxWidth: .infinity, minHeight: Theme.Size.controlMd, alignment: .leading)
@@ -427,50 +434,218 @@ struct SidebarSettingsButton: View {
         }
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }
+        .help(waits ? tr("Une mise à jour de Mirador attend dans Réglages") : "")
+        .accessibilityValue(waits ? tr("Une mise à jour attend") : "")
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
 
-/// A new version over the foot of the sidebar's list, where it is seen: « Installer et relancer » once
-/// found or downloaded (Sparkle installs a downloaded one anyway when Mirador quits), then the
-/// download and the install in the button.
+/// The dot of a waiting update (« Réglages », its « Général » tab), in the « en cours » color:
+/// the system's work, not a request (only those are orange).
+struct UpdateDot: View {
+    var body: some View {
+        Circle()
+            .fill(Palette.run)
+            .frame(width: 7, height: 7)
+            .accessibilityHidden(true)
+    }
+}
+
+/// A new version over the foot of the sidebar's list, where it is seen: Mirador's icon, the
+/// version and « Nouveautés » (its notes on GitHub), then « Installer et relancer » once found or
+/// downloaded. Sparkle installs a downloaded one anyway when Mirador quits: the button's help
+/// says so. While it downloads, a thin bar fills instead of the button. « Plus tard » (×) hides
+/// the notice until a newer version; the dot on « Réglages » stays.
 struct UpdateNotice: View {
     let updater: AppUpdater
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Theme.Space.s2) {
-            HStack(alignment: .firstTextBaseline, spacing: Theme.Space.s2) {
-                Image(systemName: "arrow.down.circle.fill")
-                    .foregroundStyle(Palette.run)
-                Text(title)
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(Palette.ink)
-                    .fixedSize(horizontal: false, vertical: true)
+        VStack(alignment: .leading, spacing: Theme.Space.s3) {
+            HStack(alignment: .top, spacing: 10) {
+                UpdateAppIcon(size: 32)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(Palette.ink)
+                        .lineLimit(1)
+                    detail
+                }
+                .padding(.top, 1)
+                Spacer(minLength: 0)
+                UpdateNoticeClose { updater.postpone() }
             }
-            if updater.ready != nil {
-                Text(DevBuild.isRunning
-                    ? tr("Construit pendant que celle-ci tourne.")
-                    : tr("Téléchargé : il s’installera en quittant Mirador."))
-                    .font(.system(size: 11))
-                    .foregroundStyle(Palette.ink3)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            UpdateButton(updater: updater)
+            action
         }
         .padding(Theme.Space.s3)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .windowOverlay(radius: Theme.Radius.md)
+        .windowOverlay(radius: Theme.Radius.lg)
         .background { ScrollsListBehind().accessibilityHidden(true) }
         .accessibilityElement(children: .contain)
+        .accessibilityLabel(tr("Mise à jour de Mirador"))
     }
 
+    /// « Mirador 0.3.1 »; Mirador Dev: « Mirador Dev ».
     private var title: String {
-        switch updater.phase {
-        case .ready(let version), .installing(let version):
-            tr("Mirador \(version) est prêt")
-        default:
-            tr("Mirador \(updater.incoming ?? updater.version) est disponible")
+        if DevBuild.isRunning { return "Mirador Dev" }
+        return tr("Mirador \(updater.incoming ?? updater.version)")
+    }
+
+    /// Under the title: where the download stands, else « Nouveautés » (the version's notes);
+    /// Mirador Dev: when the new build was made.
+    @ViewBuilder private var detail: some View {
+        if let state = stateText {
+            Text(state)
+                .font(.system(size: 11))
+                .foregroundStyle(Palette.ink3)
+                .monospacedDigit()
+                .lineLimit(1)
+        } else if DevBuild.isRunning {
+            Text(tr("Construite à \(updater.offeredBuildTime ?? "")"))
+                .font(.system(size: 11))
+                .foregroundStyle(Palette.ink3)
+                .lineLimit(1)
+        } else if let version = updater.incoming, let url = URL(string: releaseNotesUrl(version: version)) {
+            Link(destination: url) {
+                HStack(spacing: 3) {
+                    Text(tr("Nouveautés"))
+                    Image(systemName: "arrow.up.right")
+                        .font(.system(size: 8, weight: .semibold))
+                        .accessibilityHidden(true)
+                }
+                .font(.system(size: 11))
+            }
+            .buttonStyle(UpdateNoticeLinkStyle())
+            .help(tr("Les notes de la version \(version), sur GitHub"))
         }
+    }
+
+    private var stateText: String? {
+        switch updater.phase {
+        case .downloading:
+            tr("Téléchargement…")
+        case .installing:
+            tr("Installation…")
+        default:
+            nil
+        }
+    }
+
+    /// The button, or the download's bar; nothing while it installs.
+    @ViewBuilder private var action: some View {
+        switch updater.phase {
+        case .downloading(_, let progress):
+            HStack(spacing: Theme.Space.s2) {
+                UpdateBar(progress: progress)
+                if let progress {
+                    Text("\(Int((progress * 100).rounded())) %")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Palette.ink3)
+                        .monospacedDigit()
+                        .accessibilityHidden(true)
+                }
+            }
+        case .installing:
+            EmptyView()
+        default:
+            Button { updater.run() } label: {
+                Text(DevBuild.isRunning ? tr("Relancer") : tr("Installer et relancer"))
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.window(.accent, size: .sm))
+            .help(helpText)
+        }
+    }
+
+    private var helpText: String {
+        if DevBuild.isRunning { return tr("Relance Mirador Dev sur la construction la plus récente") }
+        if updater.ready != nil { return tr("Sans ce clic, elle s’installe en quittant Mirador") }
+        return tr("La télécharge, l’installe et relance Mirador")
+    }
+}
+
+/// Mirador's own icon, the running app's (Mirador Dev's for Mirador Dev), drawn once in sRGB.
+struct UpdateAppIcon: View {
+    let size: CGFloat
+
+    var body: some View {
+        Group {
+            if let image = EditorIcons.standardIcon(NSApp.applicationIconImage, points: size + 6) {
+                // An app icon keeps a transparent margin around its shape: a little larger, it
+                // weighs as much as the text beside it.
+                Image(nsImage: image)
+                    .resizable()
+                    .interpolation(.high)
+                    .frame(width: size + 6, height: size + 6)
+            } else {
+                Mark(size: size, tone: .brand)
+            }
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
+    }
+}
+
+/// « Plus tard » : a small × at the notice's corner.
+private struct UpdateNoticeClose: View {
+    let action: () -> Void
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "xmark")
+                .font(.system(size: 9, weight: .semibold))
+                .foregroundStyle(isHovered ? Palette.ink2 : Palette.ink3)
+                .frame(width: 18, height: 18)
+                .background(Circle().fill(isHovered ? Palette.hover : .clear))
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+        .help(tr("Plus tard : la mise à jour reste dans Réglages"))
+        .accessibilityLabel(tr("Plus tard"))
+    }
+}
+
+/// « Nouveautés » : quiet, the ink on hover, like the window's links.
+private struct UpdateNoticeLinkStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        Hovering { isHovered in
+            configuration.label
+                .foregroundStyle(isHovered ? Palette.ink : Palette.ink2)
+                .contentShape(Rectangle())
+        }
+    }
+
+    private struct Hovering<Content: View>: View {
+        @ViewBuilder let content: (Bool) -> Content
+        @State private var isHovered = false
+
+        var body: some View {
+            content(isHovered).onHover { isHovered = $0 }
+        }
+    }
+}
+
+/// The download's share, a thin bar in the « en cours » color; a quarter of it while the size is
+/// unknown (no endless animation in the window: see the charte).
+private struct UpdateBar: View {
+    let progress: Double?
+
+    var body: some View {
+        GeometryReader { proxy in
+            ZStack(alignment: .leading) {
+                Capsule().fill(Palette.ink3.opacity(0.25))
+                Capsule()
+                    .fill(Palette.run)
+                    .frame(width: max(4, proxy.size.width * (progress ?? 0.25)))
+                    .animation(.easeOut(duration: 0.2), value: progress)
+            }
+        }
+        .frame(height: 4)
+        .padding(.vertical, 2)
+        .accessibilityElement()
+        .accessibilityLabel(tr("Téléchargement"))
+        .accessibilityValue(progress.map { "\(Int(($0 * 100).rounded())) %" } ?? "")
     }
 }
 

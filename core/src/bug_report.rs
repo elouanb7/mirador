@@ -12,6 +12,11 @@ pub fn releases_url() -> String {
     format!("{REPOSITORY}/releases")
 }
 
+/// One version's release notes (« 0.3.1 »): the update notice's « Nouveautés ».
+pub fn release_notes_url(version: &str) -> String {
+    format!("{REPOSITORY}/releases/tag/v{version}")
+}
+
 /// The new-issue page, its text in the interface's language. `build` is the app's build (commit
 /// and day, « — » when unknown); `system`, as the app reads it (« macOS 26.2 »).
 pub fn bug_report_url(version: &str, build: &str, system: &str) -> String {
@@ -54,6 +59,14 @@ mod tests {
         assert_eq!(
             releases_url(),
             "https://github.com/elouanb7/mirador/releases"
+        );
+    }
+
+    #[test]
+    fn a_version_s_notes_are_its_tag_s() {
+        assert_eq!(
+            release_notes_url("0.3.1"),
+            "https://github.com/elouanb7/mirador/releases/tag/v0.3.1"
         );
     }
 }
