@@ -63,7 +63,7 @@ struct WrapUpPage: View {
     var pageBody: some View { page.pageBody }
 
     private var page: WindowPage<EmptyView, some View> {
-        WindowPage(maxWidth: 1100) {
+        WindowPage {
             EmptyView()
         } content: {
             VStack(alignment: .leading, spacing: Theme.Space.s8) {

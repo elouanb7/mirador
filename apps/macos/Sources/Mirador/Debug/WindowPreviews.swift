@@ -641,7 +641,8 @@ struct WindowReplica<Page: View>: View {
     var workspaces: [WorkspaceView]?
     let selection: WindowDestination
     let title: String
-    var width: CGFloat = 1180
+    /// `MIRADOR_PREVIEWS_WIDTH=2200`: the pages as on a large screen, which they must fill.
+    var width: CGFloat = ProcessInfo.processInfo.environment["MIRADOR_PREVIEWS_WIDTH"].flatMap(Double.init).map { CGFloat($0) } ?? 1180
     var height: CGFloat = 900
     /// The toolbar field: the chat's draft, and its ring while the chat is open.
     var commandText = ""

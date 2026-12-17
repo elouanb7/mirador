@@ -132,11 +132,10 @@ struct LinearPage<Web: View>: View {
     /// The header where `WindowPage` puts it, above what scrolls.
     private var headerBar: some View {
         header
-            .frame(maxWidth: Self.maxWidth, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.top, Theme.Space.s2)
             .padding(.horizontal, Theme.Space.s6)
             .padding(.bottom, Theme.Space.s3)
-            .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     /// The filters, then the columns over the rest of the page: they scroll sideways, each one
@@ -146,11 +145,10 @@ struct LinearPage<Web: View>: View {
         if let board, board.connected {
             VStack(alignment: .leading, spacing: 0) {
                 controls(board)
-                    .frame(maxWidth: Self.maxWidth, alignment: .leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.top, 22 - Theme.Space.s3)
                     .padding(.horizontal, Theme.Space.s6)
                     .padding(.bottom, Theme.Space.s4)
-                    .frame(maxWidth: .infinity, alignment: .leading)
                 if board.columns.isEmpty, !board.columnOptions.isEmpty {
                     noColumn
                 } else {
@@ -205,9 +203,6 @@ struct LinearPage<Web: View>: View {
         }
         .frame(maxWidth: .infinity, minHeight: 240)
     }
-
-    /// As `WindowPage`.
-    private static var maxWidth: CGFloat { 1600 }
 
     private var isConnected: Bool { board?.connected ?? false }
 

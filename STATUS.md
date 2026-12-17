@@ -1,11 +1,13 @@
-# État du projet — 16 décembre : 0.2.3 publiée, 0.3.0 en cours de publication
+# État du projet — 17 décembre : 0.2.3 publiée, 0.3.0 prête à publier
 ## En cours : publier la 0.3.0
 - [x] Suivi, À relire, agents isolés, file de tâches et alertes, Codex en lecture seule ; contrôles passés, Mirador Dev installée
 - [x] Certificat Apple et clé de notarisation ; premier essai accepté par Apple
-- [ ] Secrets GitHub (`sh ~/mirador-secrets.sh`, lancé par Elouan), puis supprimer ce script et `mirador.p12` du Bureau
-- [ ] Pull request, contrôles GitHub, étiquette `v0.3.0` : GitHub fabrique, signe et prépare le brouillon de la version
+- [x] Secrets GitHub enregistrés par Elouan ; GitHub reconnaît le certificat
+- [x] Pull request #15 et étiquette `v0.3.0` : brouillon prêt, les trois paquets, app et image disque acceptées par Apple (exécution 49926686944)
 - [ ] Vérifier le brouillon (image disque reconnue par macOS), fusionner, publier
 - [ ] Mise à jour de la 0.2.3 à la 0.3.0 depuis l'app
+- [x] Toutes les pages sur toute la largeur, sans plafond, même marge des deux côtés (règle dans `CLAUDE.md`) ; vérifié à 2200 pt, pas dans le brouillon de la 0.3.0
+- [ ] Trier les branches et les worktrees du dépôt
 
 ## Fait récemment
 - 16 décembre, dans la 0.3.0 : page « Suivi » (⌘4), page « À relire » (⌘5), tâches dans une copie isolée du projet, file de tâches par projet, alertes d'agent bloqué, sessions Codex en lecture seule, app signée et notarisée par Apple, annonce de mise à jour posée sur la liste. 805 tests Rust et 41 Tauri ; contrôlé avec des données d'exemple. Détail dans `docs/decisions.md`.
@@ -25,6 +27,6 @@
 - **Mirador Dev** (dans Applications) : l'ouvrir ferme Mirador, la quitter le rouvre ; macOS redemande les autorisations et le trousseau une fois. Essayer dans une vraie conversation : modèle ou effort puis un message (jamais essayé à travers Cursor), « @ », onglets tirés dehors et remis, signet, recherche (⇧⌘F), encoche tirée vers le bas. Puis ⌘F, ⌃⌥F, « Modifications » et « Ouvrir Mirador à la connexion ».
 - Montants en euros, menu « Monnaie » ; encoche (logo qui pulse, ombre sur fond blanc, fermeture 1 s après la dernière réponse) ; Réglages › Règles › « Ajouter » ; « Activité » (chiffres plausibles, temps actif) ; Réglages (Workspaces par pages, tags, clés, Stockage) ; Vue d'ensemble (jauge, filtres) ; « Continuer dans Mirador » (sessions sans éditeur, essai) ; langue : Français, English, Système sans quitter la page, ton de l'anglais ; un message de suivi envoyé depuis Mirador vers une session en nouvelle interface (jamais essayé en vrai).
 ## Prochaine étape
-- Corriger ce qu'Elouan trouve dans la 0.3.0. Trier les branches et les worktrees du dépôt (demandé le 16 décembre). À décider : écrire aussi les signets de Mirador dans Claude Code (format non documenté ; aujourd'hui, lecture seule). Plus tard : onglets, modèle, recherche et signets sous Windows et Linux, paquet Mac pour Intel, `CLAUDE.md` à corriger (le cahier des charges est dans un doc Claude), copie des clés de mise à jour hors du trousseau.
+- Corriger ce qu'Elouan trouve dans la 0.3.0. À décider : écrire aussi les signets de Mirador dans Claude Code (format non documenté ; aujourd'hui, lecture seule). Plus tard : onglets, modèle, recherche et signets sous Windows et Linux, paquet Mac pour Intel, `CLAUDE.md` à corriger (le cahier des charges est dans un doc Claude), copie des clés de mise à jour hors du trousseau.
 ## Bloquants
 - Pas de machine Windows ni Linux : leur mise à jour n'est vérifiée que sur les fichiers et les signatures, pas en vrai.

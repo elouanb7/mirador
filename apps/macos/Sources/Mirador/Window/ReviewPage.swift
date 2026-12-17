@@ -98,7 +98,7 @@ struct ReviewPage: View {
 
     var body: some View {
         if sessions.isEmpty {
-            WindowPage(maxWidth: 1100) { EmptyView() } content: { emptyPanel }
+            WindowPage { EmptyView() } content: { emptyPanel }
         } else {
             // One layout or the other around the same views: a comment being written stays when the
             // window changes size.
@@ -136,7 +136,7 @@ struct ReviewPage: View {
     @ViewBuilder
     var pageBody: some View {
         if sessions.isEmpty {
-            WindowPage(maxWidth: 1100) { EmptyView() } content: { emptyPanel }.pageBody
+            WindowPage { EmptyView() } content: { emptyPanel }.pageBody
         } else {
             columns {
                 if isNarrow {
@@ -229,11 +229,10 @@ struct ReviewPage: View {
                         .foregroundStyle(Palette.ink3)
                 }
             }
-            .frame(maxWidth: 1100, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.top, Theme.Space.s2)
             .padding(.horizontal, Theme.Space.s6)
             .padding(.bottom, 28)
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
