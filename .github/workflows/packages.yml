@@ -261,18 +261,14 @@ jobs:
           NOTARY_ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
         run: scripts/release/notarize.sh apps/macos/Mirador.app
 
-      # The window people see when they open it: the app and a link to Applications.
+      # The window people see when they open it: Mirador, an arrow, Applications
+      # (scripts/release/disk-image.sh, laid out by dmgbuild).
       - name: Disk image
         run: |
           version=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" \
             apps/macos/Mirador.app/Contents/Info.plist)
-          stage=$(mktemp -d)
-          cp -R apps/macos/Mirador.app "$stage/"
-          ln -s /Applications "$stage/Applications"
           mkdir -p dist
-          hdiutil create -volname Mirador -srcfolder "$stage" -format UDZO \
-            "dist/Mirador_${version}_aarch64.dmg"
-          hdiutil verify "dist/Mirador_${version}_aarch64.dmg"
+          scripts/release/disk-image.sh apps/macos/Mirador.app "dist/Mirador_${version}_aarch64.dmg"
           ls -l dist
 
       # Before the update signature below: notarizing changes the file.
@@ -361,10 +357,17 @@ jobs:
           python3 scripts/release/update_manifests.py dist "${GITHUB_REF_NAME#v}" "$GITHUB_REF_NAME" \
             "$GITHUB_REPOSITORY" "$RUNNER_TEMP/notes.md"
 
+      # The release page: which file to take for each system first, then the notes.
+      - name: Download links
+        run: |
+          python3 scripts/release/download_links.py dist "$GITHUB_REF_NAME" "$GITHUB_REPOSITORY" \
+            "$RUNNER_TEMP/notes.md" "$RUNNER_TEMP/release.md"
+          cat "$RUNNER_TEMP/release.md"
+
       - uses: softprops/action-gh-release@v2
         with:
           draft: true
-          body_path: ${{ runner.temp }}/notes.md
+          body_path: ${{ runner.temp }}/release.md
           files: |
             dist/*.dmg
             dist/*.exe
