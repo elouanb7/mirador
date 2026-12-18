@@ -1,13 +1,16 @@
-//! « Copies isolées » as the apps see them: a task launched in a copy of its project, and the
-//! copies a workspace's page lists, opens, integrates and removes. The work is in
-//! `mirador_core::isolation`; this file words it. Every write follows the user's click, and
-//! every call here runs git or waits for the editor: off the main thread.
+//! « Copies isolées » as the apps see them: a task launched in a copy of its project, once the
+//! copy is prepared, and the copies a workspace's page lists, opens, integrates and removes.
+//! The work is in `mirador_core::isolation`; this file words it. Every write follows the user's
+//! click, and every call here runs git, waits for a preparation or for the editor: off the main
+//! thread.
 
 use super::chat_tools::{ChatSessionChoice, ChatTarget};
 use super::editor_windows::EditorWindowInfo;
 use super::{CoreError, MiradorCore, SessionState, failed, session_names, state};
 use mirador_core::chat_tools::compose;
 use mirador_core::editor_windows::{WindowTarget, macos_bundle_id};
+use mirador_core::isolation::config::{ByDefault, CopySettings, PROJECT_FILE};
+use mirador_core::isolation::prepare::{self, Status};
 use mirador_core::isolation::{
     self, CopyState, IsolatedCopy, ListedCopy, Loss, Removed, Source, uncommitted_files,
 };
@@ -68,6 +71,66 @@ pub struct CopyLaunch {
     pub editor_bundle_identifier: String,
 }
 
+/// Where a task launched in a copy goes: a session of Mirador's, or the editor.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum CopyPlace {
+    Mirador,
+    /// `None`: the workspace's editor.
+    Editor {
+        editor_id: Option<String>,
+    },
+}
+
+/// A copy made for a task, being prepared: [`MiradorCore::launch_hosted_in_copy`] or
+/// [`MiradorCore::launch_in_copy`] then takes `request` there once it is ready.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct CopyForTask {
+    /// What the calls below take.
+    pub folder: String,
+    /// `~/…`, as the conversations name theirs.
+    pub folder_label: String,
+    /// The request, its files named as the copy has them.
+    pub request: String,
+    /// The project's commands run before the request goes: worth showing while they do.
+    pub runs_commands: bool,
+}
+
+/// Where a copy's preparation stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum CopyPreparationState {
+    Ready,
+    Running,
+    /// The other Mirador (the released one, the development one) prepares it.
+    RunningElsewhere,
+    Failed,
+    Stopped,
+}
+
+/// A copy's preparation, as the chat and the workspace's page show it.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct CopyPreparationView {
+    pub state: CopyPreparationState,
+    /// « Préparation : pnpm install », « La préparation a échoué : … »; empty when ready.
+    pub sentence: String,
+    /// What the command running said last.
+    pub last_line: String,
+    /// Its log, when there is one: what the commands said.
+    pub log: Option<String>,
+}
+
+/// What the project's settings ask of its copies, as the copy's line under the field says it.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct CopySettingsView {
+    /// « Préparée par pnpm install », « Sans commande de préparation ».
+    pub summary: String,
+    /// Everything, one item a line: the files, the commands, the ports, the files read.
+    pub detail: String,
+    /// The settings cannot be read: why.
+    pub error: Option<String>,
+    pub has_project_file: bool,
+    pub has_personal_file: bool,
+}
+
 /// What removing a copy would destroy. Handed back as it is to confirm.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct CopyLossView {
@@ -108,6 +171,12 @@ pub struct CopyView {
     pub session: Option<CopySessionView>,
     /// Milliseconds.
     pub created_at: i64,
+    /// « Ports 41020 à 41029 »; `None` when it has none.
+    pub ports_label: Option<String>,
+    pub preparation: CopyPreparationView,
+    /// Why its cleanup failed the last time « Supprimer » was clicked: « Supprimer sans le
+    /// script de fin » is then offered.
+    pub teardown_failed: Option<String>,
 }
 
 #[uniffi::export]
@@ -118,37 +187,64 @@ impl MiradorCore {
         Ok(sources.iter().map(source_view).collect())
     }
 
-    /// « Lancer », in a copy: makes it, then opens it in the workspace's editor (or `editor_id`,
-    /// picked in « Lancer »'s menu). The request is filled in by [`Self::fill_copy_request`],
-    /// once the copy's window is in front (the extension's link goes to the window in front,
-    /// whichever it is). A copy that could not be opened is taken back.
-    pub fn launch_in_copy(
+    /// « Lancer » in a copy, first half: makes the copy and starts its preparation (the files
+    /// it takes from the project, then the project's commands); the request is put together
+    /// with the copy's files. What `place` would refuse is refused before anything is made. A
+    /// copy whose request cannot be put together is taken back.
+    pub fn make_copy_for_task(
         &self,
         workspace_id: i64,
         copy: CopyChoice,
         task: CopyTask,
         suggested_id: Option<i64>,
+        place: CopyPlace,
+    ) -> Result<CopyForTask, CoreError> {
+        if let CopyPlace::Editor { editor_id } = &place {
+            let editor = self.chosen_launch_editor(Some(workspace_id), editor_id.as_deref())?;
+            if !task.text.trim().is_empty() {
+                launcher::extension_link(&editor, Some(&task.text), None)
+                    .map_err(|e| failed(e.to_string()))?;
+            }
+        }
+        let settings = self
+            .handle
+            .copy_settings(Path::new(&copy.repository))
+            .map_err(|e| failed(e.to_string()))?;
+        let made = self.make_copy(workspace_id, &copy, &task)?;
+        let start = match place {
+            CopyPlace::Mirador => made.working_folder(),
+            CopyPlace::Editor { .. } => made.folder.clone(),
+        };
+        let request = self.request_in_copy(workspace_id, &made, &start, &task);
+        let request = self.or_take_back(&made, request)?;
+        self.learn(&task, workspace_id, suggested_id);
+        let folder = made.folder.to_string_lossy().into_owned();
+        Ok(CopyForTask {
+            folder_label: present::tilde(&folder),
+            folder,
+            request,
+            runs_commands: !settings.setup.is_empty(),
+        })
+    }
+
+    /// « Lancer » in a copy, second half, in the editor: once the copy is ready (unless
+    /// `wait` is false: « Lancer quand même » after its preparation failed), opens it in the
+    /// workspace's editor (or `editor_id`). The request is filled in by
+    /// [`Self::fill_copy_request`], once the copy's window is in front (the extension's link
+    /// goes to the window in front, whichever it is). The copy stays when this fails.
+    pub fn launch_in_copy(
+        &self,
+        workspace_id: i64,
+        folder: String,
+        request: String,
         editor_id: Option<String>,
+        wait: bool,
     ) -> Result<CopyLaunch, CoreError> {
         let editor = self.chosen_launch_editor(Some(workspace_id), editor_id.as_deref())?;
-        if !task.text.trim().is_empty() {
-            // What the editor would refuse is refused before anything is made.
-            launcher::extension_link(&editor, Some(&task.text), None)
-                .map_err(|e| failed(e.to_string()))?;
-        }
-        let copy = self.make_copy(workspace_id, &copy, &task)?;
-        let opened = self
-            .request_in_copy(workspace_id, &copy, &copy.folder, &task)
-            .and_then(|request| {
-                launcher::extension_link(&editor, Some(&request), None)
-                    .map_err(|e| failed(e.to_string()))?;
-                launcher::open_workspace(&editor, &copy.folder)
-                    .map_err(|e| failed(e.to_string()))?;
-                Ok(request)
-            });
-        let request = self.or_take_back(&copy, opened)?;
-        self.learn(&task, workspace_id, suggested_id);
-        let folder = copy.folder.to_string_lossy().into_owned();
+        let copy = self.ready_copy(&folder, wait)?;
+        launcher::extension_link(&editor, Some(&request), None)
+            .map_err(|e| failed(e.to_string()))?;
+        launcher::open_workspace(&editor, &copy.folder).map_err(|e| failed(e.to_string()))?;
         Ok(CopyLaunch {
             folder_label: present::tilde(&folder),
             folder,
@@ -172,28 +268,138 @@ impl MiradorCore {
         launcher::open_link(&link).map_err(|e| failed(e.to_string()))
     }
 
-    /// « Lancer dans Mirador », in a copy: makes it, then starts the session there. Returns the
-    /// session's id. A copy whose session did not start is taken back.
+    /// « Lancer dans Mirador » in a copy, second half: once the copy is ready (unless `wait`
+    /// is false: « Lancer quand même »), starts the session there with the request; it gets
+    /// the copy's ports. Returns the session's id. The copy stays when this fails.
     pub fn launch_hosted_in_copy(
         &self,
-        workspace_id: i64,
-        copy: CopyChoice,
-        task: CopyTask,
-        suggested_id: Option<i64>,
+        folder: String,
+        request: String,
         choice: ChatSessionChoice,
+        wait: bool,
     ) -> Result<String, CoreError> {
-        let copy = self.make_copy(workspace_id, &copy, &task)?;
-        let start = copy.working_folder();
-        let started = self
-            .request_in_copy(workspace_id, &copy, &start, &task)
-            .and_then(|request| {
-                self.handle
-                    .start_hosted_session(&start, &request, &choice.into())
-                    .map_err(failed)
-            });
-        let session_id = self.or_take_back(&copy, started)?;
-        self.learn(&task, workspace_id, suggested_id);
-        Ok(session_id)
+        let copy = self.ready_copy(&folder, wait)?;
+        self.handle
+            .start_hosted_session(&copy.working_folder(), &request, &choice.into())
+            .map_err(failed)
+    }
+
+    /// Where the copy's preparation stands.
+    pub fn copy_preparation(&self, folder: String) -> CopyPreparationView {
+        match self.handle.copy_preparation(Path::new(&folder)) {
+            Ok(status) => {
+                let log = self
+                    .handle
+                    .copy_holding(Path::new(&folder))
+                    .map(|copy| prepare::log_path(&copy))
+                    .filter(|log| log.is_file());
+                preparation_view(status, log)
+            }
+            Err(sentence) => CopyPreparationView {
+                state: CopyPreparationState::Failed,
+                sentence,
+                last_line: String::new(),
+                log: None,
+            },
+        }
+    }
+
+    /// « Annuler » while the copy is prepared: the command under way stops; the launch waiting
+    /// for it says so.
+    pub fn cancel_copy_preparation(&self, folder: String) {
+        self.handle.cancel_copy_preparation(Path::new(&folder));
+    }
+
+    /// « Préparer à nouveau » : the files, then the project's commands, as they are now.
+    pub fn prepare_copy_again(&self, folder: String) -> Result<(), CoreError> {
+        self.handle
+            .prepare_copy_again(Path::new(&folder))
+            .map_err(failed)
+    }
+
+    /// A copy made for a task that did not go: taken back with its preparation, unless work
+    /// would be lost (it then stays on the workspace's page).
+    pub fn discard_copy(&self, folder: String) {
+        let _ = self.handle.remove_copy(Path::new(&folder), None, false);
+    }
+
+    /// What the settings of `repository` (one of [`Self::copy_sources`]) ask of its copies.
+    pub fn copy_settings(&self, repository: String) -> CopySettingsView {
+        let repository = Path::new(&repository);
+        match self.handle.copy_settings(repository) {
+            Ok(settings) => CopySettingsView {
+                summary: settings_summary(&settings),
+                detail: settings_detail(&settings),
+                error: None,
+                has_project_file: settings
+                    .read_from
+                    .iter()
+                    .any(|file| file.ends_with(PROJECT_FILE)),
+                has_personal_file: settings
+                    .read_from
+                    .iter()
+                    .any(|file| !file.starts_with(repository)),
+            },
+            Err(error) => CopySettingsView {
+                summary: tr!("Réglage des copies illisible").to_string(),
+                detail: String::new(),
+                error: Some(error.to_string()),
+                has_project_file: repository.join(PROJECT_FILE).is_file(),
+                has_personal_file: false,
+            },
+        }
+    }
+
+    /// « Réglage du projet » or « Réglage personnel » : the file, made from the template when it
+    /// is not there yet, opens in the workspace's editor.
+    pub fn open_copy_settings(
+        &self,
+        workspace_id: i64,
+        repository: String,
+        personal: bool,
+    ) -> Result<(), CoreError> {
+        let file = self
+            .handle
+            .copy_settings_file(Path::new(&repository), personal)
+            .map_err(failed)?;
+        let editor = self.handle.editor_for_workspace(workspace_id);
+        launcher::open_workspace(&editor, &file).map_err(|e| failed(e.to_string()))
+    }
+
+    /// « Journal » : what the copy's commands said, in the workspace's editor.
+    pub fn open_copy_log(&self, workspace_id: i64, folder: String) -> Result<(), CoreError> {
+        let copy = self
+            .handle
+            .copy_holding(Path::new(&folder))
+            .ok_or_else(|| failed(tr!("Le dossier de la copie est introuvable.")))?;
+        let log = prepare::log_path(&copy);
+        if !log.is_file() {
+            return Err(failed(tr!("Cette copie n'a pas encore de journal.")));
+        }
+        let editor = self.handle.editor_for_workspace(workspace_id);
+        launcher::open_workspace(&editor, &log).map_err(|e| failed(e.to_string()))
+    }
+
+    /// Why a new task in this workspace starts in a copy unless the user says otherwise (another
+    /// session works or waits in the project, or its settings ask it always), in a sentence;
+    /// `None`: it starts in the project.
+    pub fn copy_by_default(&self, workspace_id: i64) -> Option<String> {
+        self.handle
+            .copy_by_default(workspace_id)
+            .map(|reason| match reason {
+                ByDefault::Always => {
+                    tr!("Le réglage du projet lance chaque tâche dans une copie.").to_string()
+                }
+                ByDefault::Busy | ByDefault::Never => tr!(
+                    "Une autre session travaille dans ce projet : la tâche part dans une copie."
+                )
+                .to_string(),
+            })
+    }
+
+    /// Mirador quits: the copies' preparations under way stop (their copies say so).
+    pub fn stop_copy_preparations(&self) {
+        self.handle.stop_copy_preparations();
     }
 
     /// The copies of a workspace's repositories, the newest first.
@@ -228,13 +434,15 @@ impl MiradorCore {
         ))
     }
 
-    /// « Supprimer » on a copy: its folder and its branch. Refused, with what would be lost,
-    /// unless `accepted` is the loss the user read and confirmed ([`CopyView::loss`]). Returns
-    /// what was done, in a sentence.
+    /// « Supprimer » on a copy: its cleanup (the project's `teardown`, unless `skip_teardown`:
+    /// « Supprimer sans le script de fin »), then its folder and its branch. Refused, with what
+    /// would be lost, unless `accepted` is the loss the user read and confirmed
+    /// ([`CopyView::loss`]). Returns what was done, in a sentence.
     pub fn remove_copy(
         &self,
         folder: String,
         accepted: Option<CopyLossView>,
+        skip_teardown: bool,
     ) -> Result<String, CoreError> {
         let accepted = accepted.map(|loss| Loss {
             uncommitted: loss.files as usize,
@@ -242,7 +450,7 @@ impl MiradorCore {
         });
         let removed = self
             .handle
-            .remove_copy(Path::new(&folder), accepted)
+            .remove_copy(Path::new(&folder), accepted, skip_teardown)
             .map_err(failed)?;
         Ok(removed_sentence(&removed))
     }
@@ -274,6 +482,17 @@ impl MiradorCore {
             .map_err(failed)
     }
 
+    /// The copy in `folder`, once ready: its preparation waited for when `wait`.
+    fn ready_copy(&self, folder: &str, wait: bool) -> Result<IsolatedCopy, CoreError> {
+        let folder = Path::new(folder);
+        if wait {
+            return self.handle.wait_for_copy(folder).map_err(failed);
+        }
+        self.handle
+            .copy_holding(folder)
+            .ok_or_else(|| failed(tr!("Le dossier de la copie est introuvable.")))
+    }
+
     /// The request for the session that starts in `start`: the files it names are the copy's.
     fn request_in_copy(
         &self,
@@ -298,7 +517,7 @@ impl MiradorCore {
         launched: Result<T, CoreError>,
     ) -> Result<T, CoreError> {
         launched.inspect_err(|_| {
-            let _ = self.handle.remove_copy(&copy.folder, None);
+            let _ = self.handle.remove_copy(&copy.folder, None, false);
         })
     }
 
@@ -381,7 +600,13 @@ fn copy_view(listed: ListedCopy) -> CopyView {
         Err(sentence) => (sentence, None, None),
     };
     let folder = copy.folder.to_string_lossy().into_owned();
+    let log = Some(prepare::log_path(&copy)).filter(|log| log.is_file());
     CopyView {
+        ports_label: copy
+            .ports
+            .map(|ports| tr!("Ports {0}", ports.label()).to_string()),
+        preparation: preparation_view(prepare::status(&copy), log),
+        teardown_failed: copy.teardown_failed.clone(),
         folder_label: present::tilde(&folder),
         folder,
         title: copy.title,
@@ -398,6 +623,84 @@ fn copy_view(listed: ListedCopy) -> CopyView {
         }),
         created_at: copy.created_at,
     }
+}
+
+fn preparation_view(status: Status, log: Option<PathBuf>) -> CopyPreparationView {
+    let (state, sentence, last_line) = match status {
+        Status::Ready => (CopyPreparationState::Ready, String::new(), String::new()),
+        Status::Running { step, last_line } => (
+            CopyPreparationState::Running,
+            tr!("Préparation : {0}", step).to_string(),
+            last_line,
+        ),
+        Status::RunningElsewhere => (
+            CopyPreparationState::RunningElsewhere,
+            tr!("Préparation en cours dans l'autre Mirador").to_string(),
+            String::new(),
+        ),
+        Status::Failed(reason) => (
+            CopyPreparationState::Failed,
+            tr!("La préparation a échoué : {0}", reason).to_string(),
+            String::new(),
+        ),
+        Status::Stopped => (
+            CopyPreparationState::Stopped,
+            tr!("Préparation arrêtée avant la fin").to_string(),
+            String::new(),
+        ),
+    };
+    CopyPreparationView {
+        state,
+        sentence,
+        last_line,
+        log: log.map(|log| log.to_string_lossy().into_owned()),
+    }
+}
+
+/// « Préparée par pnpm install puis pnpm db:migrate », « Sans commande de préparation ».
+fn settings_summary(settings: &CopySettings) -> String {
+    if settings.setup.is_empty() {
+        tr!("Sans commande de préparation").to_string()
+    } else {
+        tr!("Préparée par {0}", settings.setup.join(" · "))
+    }
+}
+
+/// One item a line, for the help of the copy's line.
+fn settings_detail(settings: &CopySettings) -> String {
+    let mut lines = vec![tr!(
+        "Fichiers ignorés recopiés : {0}",
+        settings.files.join(", ")
+    )];
+    if !settings.setup.is_empty() {
+        lines.push(tr!("Préparation : {0}", settings.setup.join(" · ")));
+    }
+    if !settings.teardown.is_empty() {
+        lines.push(tr!("Nettoyage : {0}", settings.teardown.join(" · ")));
+    }
+    lines.push(if settings.ports == 0 {
+        tr!("Aucun port réservé").to_string()
+    } else {
+        trn!(
+            settings.ports,
+            "{0} port réservé, dans PORT",
+            "{0} ports réservés, le premier dans PORT"
+        )
+    });
+    lines.push(if settings.read_from.is_empty() {
+        tr!("Réglage : celui de Mirador, aucun fichier du projet").to_string()
+    } else {
+        tr!(
+            "Réglage lu dans : {0}",
+            settings
+                .read_from
+                .iter()
+                .map(|file| present::tilde(&file.to_string_lossy()))
+                .collect::<Vec<_>>()
+                .join(", ")
+        )
+    });
+    lines.join("\n")
 }
 
 fn loss_view(loss: Loss, base: &str) -> CopyLossView {
@@ -468,6 +771,10 @@ mod tests {
             start_in: PathBuf::new(),
             title: "Export PDF".into(),
             created_at: 1,
+            ports: None,
+            preparation: None,
+            torn_down: false,
+            teardown_failed: None,
         }
     }
 

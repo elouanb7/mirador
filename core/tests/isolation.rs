@@ -4,6 +4,7 @@
 #![cfg(not(windows))]
 
 use mirador_core::detect::{Candidate, DetectConfig};
+use mirador_core::isolation::config::ByDefault;
 use mirador_core::model::SessionState;
 use mirador_core::protocol::{ClientMessage, write_message};
 use mirador_core::server::{Server, ServerConfig};
@@ -93,8 +94,10 @@ fn a_task_lives_and_goes_in_its_copy() {
         .create_copy(id, &sources[0].repository, None, "Export PDF")
         .unwrap();
     assert_eq!(
-        handle.copy_holding(&copy.folder.join("src")),
-        Some(copy.clone())
+        handle
+            .copy_holding(&copy.folder.join("src"))
+            .map(|held| held.folder),
+        Some(copy.folder.clone())
     );
     assert_eq!(handle.copy_holding(&project), None);
 
@@ -129,7 +132,7 @@ fn a_task_lives_and_goes_in_its_copy() {
     git(&copy.folder, &["commit", "--message", "Deux"]);
     for refused in [
         handle.integrate_copy(&copy.folder).map(drop),
-        handle.remove_copy(&copy.folder, None).map(drop),
+        handle.remove_copy(&copy.folder, None, false).map(drop),
     ] {
         assert!(refused.unwrap_err().contains("Une session travaille"));
     }
@@ -149,15 +152,76 @@ fn a_task_lives_and_goes_in_its_copy() {
     }
     assert_eq!(handle.integrate_copy(&copy.folder).unwrap().commits, 1);
     assert!(project.join("b.txt").exists());
-    handle.remove_copy(&copy.folder, None).unwrap();
+    handle.remove_copy(&copy.folder, None, false).unwrap();
     assert!(!copy.folder.exists());
     assert!(handle.workspace_copies(id).unwrap().is_empty());
     // A folder Mirador did not make is never touched.
-    assert!(handle.remove_copy(&project, None).is_err());
+    assert!(handle.remove_copy(&project, None, false).is_err());
     assert!(project.join("a.txt").exists());
 
     // Its conversation stays with the project.
     handle.detect().unwrap();
     let session = handle.snapshot().unwrap().session("s1").cloned().unwrap();
     assert_eq!(session.workspace_id, Some(id));
+
+    // A session works in the project itself: the next task starts in a copy.
+    assert_eq!(handle.copy_by_default(id), None);
+    send(
+        json!({"session_id": "s2", "cwd": project, "hook_event_name": "UserPromptSubmit",
+                "prompt": "Ailleurs"}),
+    );
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while handle.copy_by_default(id) != Some(ByDefault::Busy) {
+        assert!(Instant::now() < deadline, "never busy");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    // The project's settings: made on the click, then read for the next copy.
+    let file = handle.copy_settings_file(&project, false).unwrap();
+    assert_eq!(file, project.join(".mirador/config.toml"));
+    std::fs::write(
+        &file,
+        "[copies]\nsetup = \"echo $PORT > port.txt\"\nteardown = \"test ! -e garde.txt\"\nports = 2\nby_default = \"never\"\n",
+    )
+    .unwrap();
+    assert_eq!(handle.copy_by_default(id), None, "never, whoever works");
+    let personal = handle.copy_settings_file(&project, true).unwrap();
+    assert!(personal.starts_with(home.join("copies")), "{personal:?}");
+    assert!(
+        std::fs::read_to_string(&personal)
+            .unwrap()
+            .contains("[copies]")
+    );
+    let copy = handle
+        .create_copy(id, &sources[0].repository, None, "Serveur")
+        .unwrap();
+    let ready = handle.wait_for_copy(&copy.folder).unwrap();
+    let ports = ready.ports.unwrap();
+    assert_eq!(ports.count, 2);
+    assert_eq!(
+        std::fs::read_to_string(copy.folder.join("port.txt")).unwrap(),
+        format!("{}\n", ports.first)
+    );
+    assert!(
+        handle
+            .copy_environment(&copy.folder)
+            .contains(&("PORT".into(), ports.first.to_string()))
+    );
+    assert!(handle.copy_environment(&project).is_empty());
+
+    // A teardown that fails keeps the copy, says why, and can be passed over.
+    std::fs::write(copy.folder.join("garde.txt"), "").unwrap();
+    let lost = handle.workspace_copies(id).unwrap()[0]
+        .state
+        .clone()
+        .unwrap()
+        .1;
+    let refused = handle
+        .remove_copy(&copy.folder, Some(lost), false)
+        .unwrap_err();
+    assert!(refused.contains("script de fin"), "{refused}");
+    assert!(copy.folder.exists());
+    assert!(handle.isolated_copies()[0].teardown_failed.is_some());
+    handle.remove_copy(&copy.folder, Some(lost), true).unwrap();
+    assert!(!copy.folder.exists());
 }

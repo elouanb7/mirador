@@ -640,3 +640,194 @@ fn a_session_at_work_holds_its_copy() {
     assert_eq!(shown.cannot_integrate, None);
     assert_eq!(shown.state.unwrap().0.ahead, 1);
 }
+
+// Preparation
+
+/// The project ignores `.env` and `CLAUDE.local.md`, has them, commits `.env.example`, and
+/// leaves `.env.local` neither committed nor ignored.
+fn with_local_files(f: &Fixture) {
+    commit(
+        &f.project,
+        ".gitignore",
+        ".env\nCLAUDE.local.md\n",
+        "Ignore",
+    );
+    commit(&f.project, ".env.example", "KEY=\n", "Exemple");
+    fs::write(f.project.join(".env"), "KEY=secret\n").unwrap();
+    fs::write(f.project.join(".env.local"), "KEY=local\n").unwrap();
+    fs::write(f.project.join("CLAUDE.local.md"), "Mes notes\n").unwrap();
+}
+
+fn prepared(
+    copy: &IsolatedCopy,
+    settings: config::CopySettings,
+) -> std::result::Result<(), String> {
+    prepare::start(copy, settings, NOW, Box::new(|| {}));
+    prepare::wait(copy)
+}
+
+fn fresh(copy: &IsolatedCopy) -> IsolatedCopy {
+    read_record(&record_path(&copy.folder)).unwrap()
+}
+
+#[test]
+fn a_copy_takes_the_ignored_files_then_runs_the_project_s_commands() {
+    let f = fixture();
+    with_local_files(&f);
+    let copy = create_with_ports(&f.root, &f.source(), None, "Tâche", NOW, 3).unwrap();
+    let ports = copy.ports.unwrap();
+    assert_eq!(ports.count, 3);
+    let settings = config::CopySettings {
+        setup: vec![
+            "echo \"$PORT $MIRADOR_PORT_COUNT $MIRADOR_BASE_BRANCH\" > port.txt".into(),
+            "printf 'étape\\r100%%\\n' && echo fini >&2".into(),
+        ],
+        ..config::CopySettings::default()
+    };
+    prepared(&copy, settings).unwrap();
+
+    let read = |file: &str| fs::read_to_string(copy.folder.join(file)).ok();
+    assert_eq!(read(".env").as_deref(), Some("KEY=secret\n"));
+    assert_eq!(read("CLAUDE.local.md").as_deref(), Some("Mes notes\n"));
+    // Committed: the copy's own; not ignored: left out, never committed by mistake there.
+    assert_eq!(read(".env.example").as_deref(), Some("KEY=\n"));
+    assert_eq!(read(".env.local"), None);
+    assert_eq!(
+        read("port.txt").as_deref(),
+        Some(format!("{} 3 main\n", ports.first).as_str())
+    );
+    let log = fs::read_to_string(prepare::log_path(&copy)).unwrap();
+    assert!(log.contains("Recopié : .env\n"), "{log}");
+    assert!(log.contains(".env.local n'est pas ignoré par git"), "{log}");
+    assert!(log.contains("100%\nfini\n"), "{log}");
+    assert!(matches!(
+        fresh(&copy).preparation,
+        Some(Preparation::Ready { .. })
+    ));
+    assert_eq!(prepare::status(&fresh(&copy)), prepare::Status::Ready);
+    // The next copy gets the next range.
+    let next = create_with_ports(&f.root, &f.source(), None, "Autre", NOW, 3).unwrap();
+    assert!(next.ports.unwrap().first > ports.last());
+    // Removed: its log goes with it.
+    remove(&copy, Some(loss(&copy).unwrap())).unwrap();
+    assert!(!prepare::log_path(&copy).exists());
+}
+
+#[test]
+fn a_command_that_fails_stops_the_preparation_and_says_so() {
+    let f = fixture();
+    let copy = f.copy("Tâche");
+    let settings = config::CopySettings {
+        setup: vec!["exit 3".into(), "touch jamais.txt".into()],
+        ..config::CopySettings::default()
+    };
+    let error = prepared(&copy, settings).unwrap_err();
+    assert_eq!(
+        error,
+        "La préparation de la copie a échoué : « exit 3 » a échoué (code 3)."
+    );
+    assert!(!copy.folder.join("jamais.txt").exists());
+    let failed = prepare::Status::Failed("« exit 3 » a échoué (code 3).".into());
+    assert_eq!(prepare::status(&fresh(&copy)), failed);
+    assert_eq!(prepare::wait(&fresh(&copy)).unwrap_err(), error);
+    assert!(copy.folder.is_dir(), "kept, to see what happened");
+}
+
+#[test]
+fn a_preparation_stops_on_the_user_s_word() {
+    let f = fixture();
+    let copy = f.copy("Tâche");
+    let settings = config::CopySettings {
+        setup: vec!["echo commence; sleep 30".into()],
+        ..config::CopySettings::default()
+    };
+    prepare::start(&copy, settings, NOW, Box::new(|| {}));
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        match prepare::status(&copy) {
+            prepare::Status::Running { step, last_line } if last_line == "commence" => {
+                assert_eq!(step, "echo commence; sleep 30");
+                break;
+            }
+            _ => assert!(Instant::now() < deadline, "never started"),
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let asked = Instant::now();
+    assert!(prepare::cancel(&copy.folder));
+    assert_eq!(
+        prepare::wait(&copy).unwrap_err(),
+        "La préparation de la copie a été arrêtée."
+    );
+    assert!(asked.elapsed() < Duration::from_secs(5));
+    assert_eq!(prepare::status(&fresh(&copy)), prepare::Status::Stopped);
+}
+
+#[test]
+fn a_preparation_whose_mirador_quit_is_stopped() {
+    let f = fixture();
+    let mut copy = f.copy("Tâche");
+    // Not this process, and gone.
+    copy.preparation = Some(Preparation::Running {
+        started_at: NOW,
+        owner: u32::MAX - 1,
+    });
+    assert_eq!(prepare::status(&copy), prepare::Status::Stopped);
+    assert!(prepare::wait(&copy).is_err());
+    copy.preparation = None;
+    assert_eq!(prepare::status(&copy), prepare::Status::Ready);
+}
+
+#[test]
+fn the_teardown_runs_in_the_copy_and_says_when_it_fails() {
+    let f = fixture();
+    let copy = f.copy("Tâche");
+    let done = f.project.parent().unwrap().join("nettoyée.txt");
+    let settings = config::CopySettings {
+        teardown: vec![format!("pwd > '{}'", done.display())],
+        ..config::CopySettings::default()
+    };
+    prepare::teardown(&copy, &settings).unwrap();
+    assert_eq!(
+        fs::read_to_string(&done).unwrap().trim(),
+        copy.folder.to_string_lossy()
+    );
+    let failing = config::CopySettings {
+        teardown: vec!["false".into()],
+        ..config::CopySettings::default()
+    };
+    assert_eq!(
+        prepare::teardown(&copy, &failing).unwrap_err(),
+        "« false » a échoué (code 1)."
+    );
+}
+
+#[test]
+fn a_project_folder_takes_its_own_ignored_files_too() {
+    let f = fixture();
+    commit(&f.project, ".gitignore", ".env\n", "Ignore");
+    fs::write(f.project.join("src/.env"), "KEY=src\n").unwrap();
+    let source = sources(&[f.project.join("src")]).remove(0);
+    let copy = create(&f.root, &source, None, "Tâche", NOW).unwrap();
+    prepared(&copy, config::CopySettings::default()).unwrap();
+    assert_eq!(
+        fs::read_to_string(copy.folder.join("src/.env")).unwrap(),
+        "KEY=src\n"
+    );
+}
+
+#[test]
+fn a_session_in_a_copy_gets_its_ports() {
+    let f = fixture();
+    let root = f.root.clone();
+    let copy = create_with_ports(&root, &f.source(), None, "Tâche", NOW, 10).unwrap();
+    let env = prepare::environment(&copy);
+    let port = copy.ports.unwrap().first.to_string();
+    assert!(env.contains(&("PORT".into(), port.clone())));
+    assert!(env.contains(&("MIRADOR_PORT".into(), port)));
+    assert!(env.contains(&(
+        "MIRADOR_PROJECT_PATH".into(),
+        f.project.to_string_lossy().into_owned()
+    )));
+    assert!(env.contains(&("MIRADOR_TASK".into(), "tache".into())));
+}

@@ -152,6 +152,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// A last pass when the quit did not go through `applicationShouldTerminate` (a session
     /// started in the meantime): the kept sessions go on, the others stop. Quick when none runs.
     func applicationWillTerminate(_ notification: Notification) {
+        // A copy being prepared says so: « Préparer à nouveau » at the next start.
+        model.core?.stopCopyPreparations()
         model.core?.quitKeepingHosted()
         if DevBuild.isRunning { DevBuild.willTerminate() }
     }

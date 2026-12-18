@@ -15,6 +15,16 @@ struct ChatFolderPick: Equatable {
     /// The project's repositories; empty when it has none, nil while they are read.
     var sources: [CopySourceView]?
     var choice = ChatFolderChoice()
+    /// What each repository's settings ask of its copies, once read.
+    var settings: [String: CopySettingsView] = [:]
+    /// Why the copy is there without the user asking (another session works in the project);
+    /// nil once the user chose.
+    var defaultReason: String?
+
+    /// What the settings of the repository copied ask.
+    var currentSettings: CopySettingsView? {
+        source.flatMap { settings[$0.repository] }
+    }
 
     /// The repository a copy would be made from.
     var source: CopySourceView? {
@@ -40,14 +50,18 @@ struct ChatFolderPick: Equatable {
     }
 }
 
-/// Under the field while a copy is asked for (from the project's menu): « Copie isolée de
-/// gdcom », the repository when the project has several, the branch it starts from, and
-/// « Dans le projet » to go back; below, what the copy leaves behind (files not committed).
+/// Under the field while a copy is asked for (from the project's menu, or by default when
+/// another session works in the project): « Copie isolée de gdcom », the repository when the
+/// project has several, the branch it starts from, and « Dans le projet » to go back; below, why
+/// it is there, what its preparation does (« Réglage » opens the settings), and what the copy
+/// leaves behind (files not committed).
 struct ChatCopyLine: View {
     let pick: ChatFolderPick
     /// « gdcom ».
     let projectName: String
     let onChoose: (ChatFolderChoice) -> Void
+    /// A repository's settings, the project's (false) or the user's own (true).
+    var onOpenSettings: (String, Bool) -> Void = { _, _ in }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -75,6 +89,16 @@ struct ChatCopyLine: View {
                     .help(tr("La session travaille dans le dossier du projet."))
             }
             .frame(minHeight: 24)
+            if let reason = pick.defaultReason {
+                Text(reason)
+                    .font(.calloutText)
+                    .foregroundStyle(Palette.ink3)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.leading, 17)
+            }
+            if let source = pick.source, let settings = pick.currentSettings {
+                preparation(settings, repository: source.repository)
+            }
             if let leftBehind = pick.source?.leftBehind {
                 Text(leftBehind)
                     .font(.calloutText)
@@ -85,6 +109,34 @@ struct ChatCopyLine: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(tr("Dossier de la session"))
+    }
+
+    /// « Préparée par pnpm install », its detail on hover, and « Réglage ⌄ ».
+    private func preparation(_ settings: CopySettingsView, repository: String) -> some View {
+        HStack(spacing: 6) {
+            Text(settings.error ?? settings.summary)
+                .font(.calloutText)
+                .foregroundStyle(settings.error == nil ? Palette.ink2 : Palette.danger)
+                .lineLimit(settings.error == nil ? 1 : nil)
+                .truncationMode(.tail)
+                .fixedSize(horizontal: false, vertical: settings.error != nil)
+                .help(settings.detail)
+            menu(tr("Réglage"), help: tr("Préparation des copies de ce dépôt : fichiers recopiés, commandes, ports")) {
+                Button(settings.hasProjectFile
+                    ? tr("Ouvrir le réglage du projet")
+                    : tr("Créer le réglage du projet (.mirador/config.toml)"))
+                {
+                    onOpenSettings(repository, false)
+                }
+                Button(settings.hasPersonalFile
+                    ? tr("Ouvrir le réglage personnel")
+                    : tr("Créer un réglage personnel, hors du dépôt"))
+                {
+                    onOpenSettings(repository, true)
+                }
+            }
+        }
+        .padding(.leading, 17)
     }
 
     private var copyHelp: String {

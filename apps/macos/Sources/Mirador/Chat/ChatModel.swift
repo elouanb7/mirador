@@ -438,6 +438,8 @@ struct LaunchedRequest: Equatable {
     var at: Int64
     /// The conversations known at launch: the request's session is a new one.
     var knownSessions: Set<String>
+    /// The copy the request waits for while its project's commands run; nil once it went.
+    var copy: LaunchedCopy? = nil
 
     /// After this long, the request is considered left unsent in Cursor.
     static let expiry: Int64 = 30 * 60_000

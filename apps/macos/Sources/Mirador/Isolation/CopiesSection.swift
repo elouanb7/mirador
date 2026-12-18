@@ -1,8 +1,9 @@
 import MiradorCore
 import SwiftUI
 
-/// « Copies isolées » on a workspace's page: each copy a task was launched in, what it holds and
-/// the session there; « Ouvrir », « Intégrer », « Supprimer ». Nothing when there is none.
+/// « Copies isolées » on a workspace's page: each copy a task was launched in, what it holds, its
+/// preparation and the session there; « Ouvrir », « Intégrer », « Supprimer ». Nothing when
+/// there is none.
 struct CopiesSection: View {
     let workspaceId: Int64
     /// Milliseconds since 1970, for « il y a 5 min ».
@@ -19,6 +20,8 @@ struct CopiesSection: View {
 
     /// Between two reads while the page shows: an agent commits without telling.
     private static let readInterval: Duration = .seconds(15)
+    /// While a copy is prepared: its command and what it says.
+    private static let preparingInterval: Duration = .seconds(1)
 
     var body: some View {
         // Always there, for its task, even with nothing to show.
@@ -32,7 +35,12 @@ struct CopiesSection: View {
                         askToRemove: askToRemove,
                         confirm: { copy in run(copy) { await remove(copy, accepted: copy.loss) } },
                         cancel: { state.confirming = nil },
-                        openSession: onOpenSession
+                        openSession: onOpenSession,
+                        prepareAgain: { copy in run(copy) { await prepareAgain(copy) } },
+                        openLog: { copy in run(copy) { await openLog(copy) } },
+                        removeWithoutTeardown: { copy in
+                            run(copy) { await remove(copy, accepted: copy.loss, skipTeardown: true) }
+                        }
                     )
                 )
                 .padding(.top, spacing)
@@ -43,7 +51,8 @@ struct CopiesSection: View {
         .task(id: ReadKey(workspaceId: workspaceId, states: sessions.map(\.state))) {
             while !Task.isCancelled {
                 await read()
-                try? await Task.sleep(for: Self.readInterval)
+                let preparing = copies.contains { $0.preparation.state == .running }
+                try? await Task.sleep(for: preparing ? Self.preparingInterval : Self.readInterval)
             }
         }
         .onChange(of: workspaceId) {
@@ -96,8 +105,16 @@ struct CopiesSection: View {
         }
     }
 
-    private func remove(_ copy: CopyView, accepted: CopyLossView?) async {
-        receive(await model?.removeCopy(copy, accepted: accepted), of: copy)
+    private func prepareAgain(_ copy: CopyView) async {
+        state.errors[copy.folder] = await model?.prepareCopyAgain(copy.folder)
+    }
+
+    private func openLog(_ copy: CopyView) async {
+        state.errors[copy.folder] = await model?.openCopyLog(copy.folder, in: workspaceId)
+    }
+
+    private func remove(_ copy: CopyView, accepted: CopyLossView?, skipTeardown: Bool = false) async {
+        receive(await model?.removeCopy(copy, accepted: accepted, skipTeardown: skipTeardown), of: copy)
         // Work came in meanwhile: the question is asked again, with what would be lost now.
         if state.errors[copy.folder] == nil { state.confirming = nil }
     }
@@ -129,6 +146,12 @@ struct CopyActions {
     var confirm: (CopyView) -> Void = { _ in }
     var cancel: () -> Void = {}
     var openSession: (String) -> Void = { _ in }
+    /// « Préparer à nouveau » after a preparation that failed or stopped.
+    var prepareAgain: (CopyView) -> Void = { _ in }
+    /// « Journal » : what the copy's commands said, in the editor.
+    var openLog: (CopyView) -> Void = { _ in }
+    /// « Supprimer sans le script de fin », after it failed.
+    var removeWithoutTeardown: (CopyView) -> Void = { _ in }
 }
 
 /// The section from plain values (the previews draw it too).
@@ -197,6 +220,12 @@ private struct CopyRow: View {
                     }
                 }
             }
+            if copy.preparation.state != .ready {
+                preparation
+            }
+            if let failed = copy.teardownFailed {
+                teardownFailed(failed)
+            }
             if isConfirming, let loss = copy.loss {
                 confirmation(loss)
             }
@@ -225,7 +254,7 @@ private struct CopyRow: View {
                     .foregroundStyle(Palette.ink2)
                     .lineLimit(1)
                     .truncationMode(.middle)
-                Text(tr("depuis \(copy.base) · \(timeAgo(nowMs: now, atMs: copy.createdAt))"))
+                Text(started)
                     .font(.system(size: 12))
                     .foregroundStyle(Palette.ink3)
                     .lineLimit(1)
@@ -257,6 +286,65 @@ private struct CopyRow: View {
                     .foregroundStyle(Palette.ink2)
                     .fixedSize(horizontal: false, vertical: true)
             }
+        }
+    }
+
+    /// « depuis main · il y a 5 min · Ports 41000 à 41009 ».
+    private var started: String {
+        let since = tr("depuis \(copy.base) · \(timeAgo(nowMs: now, atMs: copy.createdAt))")
+        guard let ports = copy.portsLabel else { return since }
+        return "\(since) · \(ports)"
+    }
+
+    /// The command running and what it said last; or why it failed, « Préparer à nouveau ».
+    private var preparation: some View {
+        let isRunning = copy.preparation.state == .running || copy.preparation.state == .runningElsewhere
+        return VStack(alignment: .leading, spacing: Theme.Space.s1) {
+            HStack(alignment: .center, spacing: Theme.Space.s2) {
+                if isRunning { BusyIndicator(size: 10) }
+                Text(copy.preparation.sentence)
+                    .font(.system(size: 12))
+                    .foregroundStyle(copy.preparation.state == .failed ? Palette.danger : Palette.ink2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+                Spacer(minLength: Theme.Space.s2)
+                if copy.preparation.log != nil {
+                    Button(tr("Journal")) { actions.openLog(copy) }
+                        .buttonStyle(.window(.quiet, size: .sm))
+                        .help(tr("Ce que les commandes de préparation ont écrit"))
+                }
+                if !isRunning {
+                    Button(tr("Préparer à nouveau")) { actions.prepareAgain(copy) }
+                        .buttonStyle(.window(.secondary, size: .sm))
+                        .help(tr("Recopier les fichiers ignorés et relancer les commandes de préparation"))
+                }
+            }
+            if isRunning, !copy.preparation.lastLine.isEmpty {
+                Text(copy.preparation.lastLine)
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundStyle(Palette.ink3)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+        }
+        .disabled(isBusy)
+    }
+
+    private func teardownFailed(_ reason: String) -> some View {
+        HStack(spacing: Theme.Space.s3) {
+            Text(reason)
+                .font(.system(size: 12))
+                .foregroundStyle(Palette.danger)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .textSelection(.enabled)
+            Button(tr("Supprimer sans le script de fin")) { actions.removeWithoutTeardown(copy) }
+                .buttonStyle(.window(.deny, size: .sm))
+                .fixedSize()
+                .disabled(isBusy || (copy.loss != nil && !isConfirming))
+                .help(copy.loss == nil
+                    ? tr("Supprimer la copie sans relancer son script de fin")
+                    : tr("Cliquer d’abord sur « Supprimer » : ce qui serait perdu est demandé avant"))
         }
     }
 
