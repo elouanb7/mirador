@@ -154,6 +154,17 @@ impl MiradorCore {
     }
 }
 
+impl From<ReviewCommentView> for review_sheet::ReviewComment {
+    fn from(comment: ReviewCommentView) -> Self {
+        Self {
+            file: comment.file,
+            line: comment.line,
+            code: comment.code,
+            text: comment.text,
+        }
+    }
+}
+
 /// The comments as one message, for the user to read again and send. `request`: what the work
 /// was about, when the message goes to a new conversation.
 #[uniffi::export]
@@ -161,15 +172,7 @@ pub fn review_comments_message(
     comments: Vec<ReviewCommentView>,
     request: Option<String>,
 ) -> String {
-    let comments: Vec<review_sheet::ReviewComment> = comments
-        .into_iter()
-        .map(|c| review_sheet::ReviewComment {
-            file: c.file,
-            line: c.line,
-            code: c.code,
-            text: c.text,
-        })
-        .collect();
+    let comments: Vec<review_sheet::ReviewComment> = comments.into_iter().map(Into::into).collect();
     review_sheet::comments_message(&comments, request.as_deref())
 }
 

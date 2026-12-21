@@ -834,6 +834,10 @@ struct ChatPanel: View {
                         onReset: { actions.chooseMode(nil) })
                         .padding(.horizontal, 4)
                 }
+                if tools.issue != nil, let missing = tools.missingIssueTools {
+                    LinearToolsLine(tools: missing)
+                        .padding(.horizontal, 4)
+                }
                 if let issue = dictation?.issue {
                     DictationIssueLine(issue: issue, onAction: actions.composer.openDictationIssue)
                 }

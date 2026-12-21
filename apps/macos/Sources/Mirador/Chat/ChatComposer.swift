@@ -106,8 +106,11 @@ struct ChatComposerCard<Send: View>: View {
 
     private var card: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if !tools.attachments.isEmpty {
+            if !tools.attachments.isEmpty || tools.issue != nil {
                 FlowLayout(spacing: 8, lineSpacing: 8) {
+                    if let issue = tools.issue {
+                        LinearIssueChip(task: issue, onRemove: actions.detachIssue)
+                    }
                     ForEach(tools.attachments) { attachment in
                         AttachmentChip(attachment: attachment) { actions.removeAttachment(attachment.id) }
                     }
@@ -163,6 +166,8 @@ struct ChatComposerCard<Send: View>: View {
                 .foregroundStyle(text.isEmpty ? Palette.ink3 : Palette.ink)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(minHeight: ComposerTextView.lineHeight * 2, alignment: .topLeading)
+                // Previews: a long draft pushes the toolbar down, as the real field does.
+                .fixedSize(horizontal: false, vertical: true)
         } else {
             ZStack(alignment: .topLeading) {
                 ComposerTextView(

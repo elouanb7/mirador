@@ -6,8 +6,9 @@ import SwiftUI
 struct LinearActions {
     /// An issue no workspace took: the user picks one (issue id, workspace id).
     var pick: (String, Int64) -> Void = { _, _ in }
-    /// « Lancer avec Claude » (issue, workspace).
-    var launch: (LinearIssueView, Int64) -> Void = { _, _ in }
+    /// « Lancer avec Claude » (issue, workspace): the new task's field opens with its request;
+    /// without a workspace, it is picked there.
+    var launch: (LinearIssueView, Int64?) -> Void = { _, _ in }
     /// « Ouvrir dans Cursor » on the session linked to an issue.
     var openSession: (String) -> Void = { _ in }
     /// The issue in the embedded Linear.
@@ -28,6 +29,11 @@ struct LinearActions {
     var hideColumn: (String) -> Void = { _ in }
     /// An issue dropped in another column, or « Passer en » (issue, column key): Linear too.
     var move: (LinearIssueView, String) -> Void = { _, _ in }
+    /// Another priority, another person (issue, the option's id): Linear too.
+    var setPriority: (LinearIssueView, String) -> Void = { _, _ in }
+    var assign: (LinearIssueView, String) -> Void = { _, _ in }
+    /// « Nouvelle issue ».
+    var newIssue: () -> Void = {}
     /// « Ajouter un workspace Linear »: the dialog for its key.
     var addKey: () -> Void = {}
     var openSettings: () -> Void = {}
@@ -43,7 +49,6 @@ struct LinearPage<Web: View>: View {
     @Binding var layout: LinearLayout
     let workspaces: [WorkspaceView]
     var picks: [String: Int64] = [:]
-    var launching: Set<String> = []
     var shown = LinearShownPreference.everything
     /// The issue whose detail shows at the right.
     var opened: LinearOpenedIssue? = nil
@@ -99,7 +104,6 @@ struct LinearPage<Web: View>: View {
                 opened: opened,
                 workspaces: workspaces,
                 picked: picks[opened.id],
-                isLaunching: launching.contains(opened.id),
                 moves: (opened.issue ?? opened.detail?.issue).flatMap { board?.moves(for: $0) } ?? [],
                 actions: actions
             )
@@ -153,7 +157,7 @@ struct LinearPage<Web: View>: View {
                     noColumn
                 } else {
                     LinearBoard(
-                        board: board, workspaces: workspaces, picks: picks, launching: launching, opened: opened?.id,
+                        board: board, workspaces: workspaces, picks: picks, opened: opened?.id,
                         actions: actions)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 }
@@ -172,7 +176,7 @@ struct LinearPage<Web: View>: View {
     private var listPage: some View {
         if let board, board.connected {
             LinearList(
-                board: board, workspaces: workspaces, picks: picks, launching: launching, opened: opened?.id,
+                board: board, workspaces: workspaces, picks: picks, opened: opened?.id,
                 actions: actions
             ) {
                 VStack(alignment: .leading, spacing: 0) {
@@ -219,8 +223,14 @@ struct LinearPage<Web: View>: View {
             Spacer(minLength: Theme.Space.s3)
             // Before the selector: they come and go without moving it.
             if isConnected, layout != .web {
+                Button(action: actions.newIssue) {
+                    Label(tr("Nouvelle issue"), systemImage: "plus")
+                }
+                .buttonStyle(.window(.secondary))
+                .fixedSize()
+                .help(tr("Écrire une issue et la créer dans Linear."))
                 Button(action: actions.addKey) {
-                    Label(tr("Ajouter un workspace Linear"), systemImage: "plus")
+                    Text(tr("Ajouter un workspace Linear"))
                 }
                 .buttonStyle(.window(.secondary))
                 .fixedSize()

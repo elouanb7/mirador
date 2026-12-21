@@ -9,7 +9,6 @@ struct LinearList<Head: View>: View {
     let board: LinearBoardView
     let workspaces: [WorkspaceView]
     let picks: [String: Int64]
-    let launching: Set<String>
     /// The issue whose detail is open.
     let opened: String?
     let actions: LinearActions
@@ -44,7 +43,7 @@ struct LinearList<Head: View>: View {
             LazyVStack(alignment: .leading, spacing: 0) {
                 ForEach(board.columns, id: \.key) { column in
                     LinearListGroup(
-                        column: column, board: board, workspaces: workspaces, picks: picks, launching: launching,
+                        column: column, board: board, workspaces: workspaces, picks: picks,
                         opened: opened, room: room, actions: actions, drag: drag)
                 }
             }
@@ -63,7 +62,6 @@ private struct LinearListGroup: View {
     let board: LinearBoardView
     let workspaces: [WorkspaceView]
     let picks: [String: Int64]
-    let launching: Set<String>
     let opened: String?
     let room: LinearIssueRow.Room
     let actions: LinearActions
@@ -90,7 +88,6 @@ private struct LinearListGroup: View {
                     issue: issue,
                     workspaces: workspaces,
                     picked: picks[issue.id],
-                    isLaunching: launching.contains(issue.id),
                     isOpened: opened == issue.id,
                     room: room,
                     isFirst: issue.id == column.issues.first?.id,
@@ -122,7 +119,6 @@ struct LinearIssueRow: View {
     let issue: LinearIssueView
     let workspaces: [WorkspaceView]
     var picked: Int64?
-    var isLaunching = false
     var isOpened = false
     let room: Room
     let isFirst: Bool
@@ -177,7 +173,7 @@ struct LinearIssueRow: View {
                     issue: issue, workspaces: workspaces, picked: picked, isSmall: true,
                     onPick: { actions.pick(issue.id, $0) })
                 LinearCardAction(
-                    issue: issue, picked: picked, isLaunching: isLaunching, isHovered: isHovered, actions: actions)
+                    issue: issue, picked: picked, isHovered: isHovered, actions: actions)
             }
             .frame(width: 252, alignment: .trailing)
         }
@@ -194,7 +190,7 @@ struct LinearIssueRow: View {
         .onHover { isHovered = $0 }
         .onTapGesture { actions.open(issue.id) }
         .contextMenu {
-            LinearIssueMenu(issue: issue, picked: picked, isLaunching: isLaunching, moves: moves, actions: actions)
+            LinearIssueMenu(issue: issue, picked: picked, moves: moves, actions: actions)
         }
         .help(issue.title)
         .accessibilityElement(children: .contain)

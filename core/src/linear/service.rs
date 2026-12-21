@@ -9,8 +9,17 @@
 //! reading keeps what was read and shows a short sentence. A column the page hides is not read
 //! until it shows again. An issue in full ([`super::detail`]) is read when the user opens it.
 //!
+//! What the user changes from Mirador is in two files of its own: launching an issue
+//! ([`launch`]), creating one and changing it ([`edit`]).
+//!
 //! The keys are read from the keychain once, by the polling thread (never on the interface's
 //! thread: the system may ask the user first), then kept in memory.
+
+mod edit;
+mod launch;
+
+pub use edit::{IssueChoices, NewIssue, NewIssueChoices};
+pub use launch::IssueTask;
 
 use super::api::{self, ApiError, Catalog, Client, Transport, WorkflowState};
 use super::board::{self, Board, Card, Loaded, Shown, SyncInfo};
@@ -22,7 +31,7 @@ use super::keys::{self, SavedKey};
 use super::routing::{self, Target};
 use super::search::Search;
 use super::secret::{self, SecretStore};
-use super::{Issue, IssueState, Link, Organization, Route, launch_prompt};
+use super::{Issue, Link, Organization, Route};
 use crate::model::{Session, Workspace, WorkspaceStatus};
 use crate::server::ServerHandle;
 use crate::store::{Store, StoreError};
@@ -147,8 +156,8 @@ struct Connection {
     pages: HashMap<String, Page>,
     /// When the pages or the changes were last read: the next changes are asked from there.
     since: Option<i64>,
-    /// The issues assigned to the key's owner and still to do.
-    mine: Vec<String>,
+    /// The issues assigned to the key's owner and still to do, as last read.
+    mine: Vec<Issue>,
     /// Last successful reading.
     fetched_at: Option<i64>,
     /// Last failure; worded when shown, in the language of the moment.
@@ -196,6 +205,17 @@ impl Connection {
 
     fn issues(&self) -> impl Iterator<Item = &Issue> {
         self.pages.values().flat_map(|p| p.issues.iter())
+    }
+
+    /// Its owner's issues still to do; those started or given to someone since are left out.
+    fn to_do(&self) -> impl Iterator<Item = &Issue> {
+        self.mine.iter().filter(|issue| {
+            issue.state.kind == "unstarted"
+                && match (&issue.assignee, &self.viewer_id) {
+                    (Some(assignee), Some(viewer)) => &assignee.id == viewer,
+                    _ => true,
+                }
+        })
     }
 
     /// Puts an issue in the column of its state, out of any other: the most recently changed
@@ -281,7 +301,7 @@ struct Reading {
     pages: Vec<(Job, Vec<Issue>, Option<String>)>,
     /// The changes, and whether they were all read.
     changes: Option<(Vec<Issue>, bool)>,
-    mine: Option<Vec<String>>,
+    mine: Option<Vec<Issue>>,
     error: Option<ApiError>,
 }
 
@@ -335,6 +355,33 @@ impl State {
         self.extra.drain(..excess);
     }
 
+    /// The Linear workspace an issue was read in.
+    fn connection_of(&self, issue: &Issue) -> Option<&Connection> {
+        self.connections()
+            .iter()
+            .find(|c| id_of(&c.saved.organization) == id_of(&issue.organization))
+    }
+
+    /// Changes an issue wherever it was read; another state is another column.
+    fn change(&mut self, issue_id: &str, change: impl Fn(&mut Issue)) {
+        for connection in self.connections.iter_mut().flatten() {
+            let found = connection.issues().find(|i| i.id == issue_id).cloned();
+            if let Some(mut issue) = found {
+                change(&mut issue);
+                connection.place(issue, true);
+            }
+            connection
+                .mine
+                .iter_mut()
+                .filter(|i| i.id == issue_id)
+                .for_each(&change);
+        }
+        self.extra
+            .iter_mut()
+            .filter(|i| i.id == issue_id)
+            .for_each(change);
+    }
+
     /// One sentence for the page: the workspace is named when several are read and they do not
     /// all fail the same way.
     fn error(&self) -> Option<String> {
@@ -364,6 +411,7 @@ impl State {
             .iter()
             .flat_map(Connection::issues)
             .chain(self.extra.iter().rev())
+            .chain(self.connections().iter().flat_map(|c| c.mine.iter()))
             .find(|i| {
                 (i.id == id || i.identifier.eq_ignore_ascii_case(id))
                     && url_key.is_none_or(|key| opens(i.organization.as_ref(), key))
@@ -821,7 +869,14 @@ impl LinearService {
             .find(|c| c.saved.key == key)
             .expect("found above");
         if let Some(mine) = reading.mine {
-            connection.mine = mine;
+            let organization = &connection.saved.organization;
+            connection.mine = mine
+                .into_iter()
+                .map(|issue| Issue {
+                    organization: organization.clone(),
+                    ..issue
+                })
+                .collect();
         }
         match reading.error {
             Some(error) => {
@@ -982,7 +1037,7 @@ impl LinearService {
             let mine: Vec<String> = state
                 .connections()
                 .iter()
-                .flat_map(|c| c.mine.iter().cloned())
+                .flat_map(|c| c.to_do().map(|issue| issue.id.clone()))
                 .collect();
             (sources, loaded, mine)
         };
@@ -1030,12 +1085,7 @@ impl LinearService {
     /// The states of an issue's Linear workspace, as read with its teams.
     fn states_of(&self, issue: &Issue) -> Vec<WorkflowState> {
         self.lock()
-            .connections()
-            .iter()
-            .find(|c| {
-                c.saved.organization.is_some()
-                    && id_of(&c.saved.organization) == id_of(&issue.organization)
-            })
+            .connection_of(issue)
             .map(|c| c.catalog.states.clone())
             .unwrap_or_default()
     }
@@ -1250,158 +1300,6 @@ impl LinearService {
         Ok(())
     }
 
-    /// Gives an issue another state where it was read: it changes column at once.
-    fn set_state(&self, issue_id: &str, state: &IssueState) {
-        let mut guard = self.lock();
-        let all = &mut *guard;
-        for connection in all.connections.iter_mut().flatten() {
-            let found = connection.issues().find(|i| i.id == issue_id).cloned();
-            if let Some(mut issue) = found {
-                issue.state = state.clone();
-                connection.place(issue, true);
-            }
-        }
-        for issue in all.extra.iter_mut().filter(|i| i.id == issue_id) {
-            issue.state = state.clone();
-        }
-    }
-
-    /// An issue dropped in another column ([`columns::key`]): it moves there at once, then
-    /// Linear is told (its team's state of that name); back where it was if Linear refuses.
-    /// Blocks on the network: never on the interface's thread. The error is the sentence to
-    /// show.
-    pub fn move_issue(&self, issue_id: &str, column: &str) -> Result<(), String> {
-        let (issue, key, target) = {
-            let state = self.lock();
-            let issue = state.issue(issue_id, None).cloned().ok_or_else(|| {
-                tr!("Issue introuvable : une nouvelle lecture de Linear peut la ramener.")
-                    .to_string()
-            })?;
-            let connection = state
-                .connections()
-                .iter()
-                .find(|c| id_of(&c.saved.organization) == id_of(&issue.organization))
-                .ok_or_else(|| {
-                    tr!("Aucune clé pour le workspace Linear de cette issue.").to_string()
-                })?;
-            let states = connection.team_states(&issue.team.id);
-            let target = columns::state_for(&states, &issue.team.id, column)
-                .cloned()
-                .ok_or_else(|| {
-                    tr!(
-                        "L'équipe {0} n'a pas cet état : {1} reste en {2}.",
-                        issue.team.name,
-                        issue.identifier,
-                        issue.state.name
-                    )
-                })?;
-            (issue, connection.saved.key.clone(), target)
-        };
-        if target.id == issue.state.id || columns::key_of(&issue.state) == column {
-            return Ok(());
-        }
-        self.set_state(&issue.id, &target.issue_state());
-        self.store.notify();
-        let moved = self.client(&key).move_to(&issue.id, &target);
-        let result = match moved {
-            Ok(state) => {
-                self.set_state(&issue.id, &state);
-                Ok(())
-            }
-            Err(error) => {
-                self.set_state(&issue.id, &issue.state);
-                Err(tr!(
-                    "{0} reste en {1} : {2}",
-                    issue.identifier,
-                    issue.state.name,
-                    error
-                ))
-            }
-        };
-        self.store.notify();
-        result
-    }
-
-    /// « Lancer avec Claude »: records the launch (the session that starts in this workspace
-    /// is linked to the issue), lets `open` bring the editor up with the prompt filled in (not
-    /// sent: the user sends it), then moves the issue to « In Progress » in Linear. Blocks on
-    /// the editor and the network. Returns the sentence to show.
-    pub fn launch(
-        &self,
-        issue_id: &str,
-        workspace_id: i64,
-        editor_label: &str,
-        now: i64,
-        open: impl FnOnce(&Workspace, &str) -> Result<(), String>,
-    ) -> Result<String, String> {
-        let issue = self.known_issue(issue_id, None).ok_or_else(|| {
-            tr!("Issue introuvable : une nouvelle lecture de Linear peut la ramener.").to_string()
-        })?;
-        let workspace = read(self.store.as_ref(), |store| store.workspace(workspace_id))
-            .map_err(internal)?
-            .filter(|w| w.status != WorkspaceStatus::Ignored)
-            .ok_or_else(|| tr!("Workspace n° {0} introuvable.", workspace_id))?;
-        let several = self.lock().connections().len() > 1;
-        let url = Some(issue.url.as_str()).filter(|url| several && !url.is_empty());
-        let prompt = launch_prompt(&issue.identifier, url);
-        read(self.store.as_ref(), |store| {
-            store.record_linear_launch(&issue.id, &issue.identifier, workspace_id, now)
-        })
-        .map_err(internal)?;
-        self.store.notify();
-
-        if let Err(error) = open(&workspace, &prompt) {
-            // Nothing opened: the issue is not waiting for a session.
-            let _ = read(self.store.as_ref(), |store| {
-                store.forget_linear_launch(&issue.id)
-            });
-            self.store.notify();
-            return Err(error);
-        }
-
-        // With the key of the issue's own Linear workspace, and its team's states if read.
-        let found = {
-            let state = self.lock();
-            state
-                .connections()
-                .iter()
-                .find(|c| id_of(&c.saved.organization) == id_of(&issue.organization))
-                .map(|c| (c.saved.key.clone(), c.team_states(&issue.team.id)))
-        };
-        let moved = match &found {
-            Some((key, states)) => self
-                .client(key)
-                .start(&issue, states)
-                .map_err(|e| e.to_string()),
-            None => self.keys().map(|_| None),
-        };
-        let message = match moved {
-            Ok(Some(state)) => {
-                self.set_state(&issue.id, &state);
-                tr!(
-                    "{0} s'ouvre avec la demande pré-remplie. {1} passe en {2}.",
-                    editor_label,
-                    issue.identifier,
-                    state.name
-                )
-            }
-            Ok(None) => tr!(
-                "{0} s'ouvre avec la demande pré-remplie pour {1}.",
-                editor_label,
-                issue.identifier
-            ),
-            Err(error) => tr!(
-                "{0} s'ouvre avec la demande pré-remplie. {1} reste en {2} : {3}",
-                editor_label,
-                issue.identifier,
-                issue.state.name,
-                error
-            ),
-        };
-        self.store.notify();
-        Ok(message)
-    }
-
     /// What a workspace's page shows and edits.
     pub fn route(&self, workspace_id: i64) -> Result<Route, String> {
         read(self.store.as_ref(), |store| {
@@ -1519,11 +1417,11 @@ mod tests {
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    const NOW: i64 = 5_000_000;
+    pub(super) const NOW: i64 = 5_000_000;
 
-    struct TestStore {
+    pub(super) struct TestStore {
         store: Mutex<Store>,
-        notices: AtomicUsize,
+        pub(super) notices: AtomicUsize,
     }
 
     impl StoreAccess for TestStore {
@@ -1537,7 +1435,9 @@ mod tests {
     }
 
     /// One workspace, « portail », whose Linear project is « Portail client ».
-    fn setup(key: Option<&str>) -> (Arc<LinearService>, Arc<FakeTransport>, Arc<TestStore>, i64) {
+    pub(super) fn setup(
+        key: Option<&str>,
+    ) -> (Arc<LinearService>, Arc<FakeTransport>, Arc<TestStore>, i64) {
         let store = Store::open_in_memory().unwrap();
         let candidate = Candidate {
             key: PathBuf::from("/w/portail"),
@@ -1584,7 +1484,7 @@ mod tests {
 
     /// The answers of « Atelier Nord » for any key: its teams, `issues` for every column (each
     /// issue goes to its own), nothing changed, STU-3 to do.
-    fn atelier(transport: &FakeTransport, issues: &str) {
+    pub(super) fn atelier(transport: &FakeTransport, issues: &str) {
         transport.reply("MiradorViewer", 200, VIEWER);
         transport.reply("MiradorCatalog", 200, CATALOG);
         transport.reply("MiradorIssues", 200, issues);
@@ -1593,7 +1493,7 @@ mod tests {
     }
 
     /// From now on, `operation` answers this.
-    fn only(transport: &FakeTransport, operation: &str, status: u16, body: &str) {
+    pub(super) fn only(transport: &FakeTransport, operation: &str, status: u16, body: &str) {
         transport
             .replies
             .lock()
@@ -1602,11 +1502,11 @@ mod tests {
         transport.reply(operation, status, body);
     }
 
-    fn column<'a>(board: &'a Board, title: &str) -> &'a board::ColumnView {
+    pub(super) fn column<'a>(board: &'a Board, title: &str) -> &'a board::ColumnView {
         board.columns.iter().find(|c| c.title == title).unwrap()
     }
 
-    fn identifiers(board: &Board, title: &str) -> Vec<String> {
+    pub(super) fn identifiers(board: &Board, title: &str) -> Vec<String> {
         column(board, title)
             .cards
             .iter()
@@ -1614,7 +1514,7 @@ mod tests {
             .collect()
     }
 
-    fn asked(transport: &FakeTransport, name: &str) -> usize {
+    pub(super) fn asked(transport: &FakeTransport, name: &str) -> usize {
         transport
             .operations()
             .iter()
@@ -1983,13 +1883,9 @@ mod tests {
             service.known_issue("issue-142", None).unwrap().state.name,
             "In Progress"
         );
-        let said = service
-            .launch("issue-142", workspace, "Cursor", NOW, |_, prompt| {
-                assert!(prompt.contains("ELO-142"), "{prompt}");
-                Ok(())
-            })
-            .unwrap();
-        assert!(said.contains("ELO-142"), "{said}");
+        let task = service.issue_task("issue-142").unwrap();
+        assert!(task.prompt.contains("ELO-142"), "{}", task.prompt);
+        service.expect_session("issue-142", workspace, NOW).unwrap();
     }
 
     #[test]
@@ -2192,17 +2088,11 @@ mod tests {
             200,
             r#"{"data":{"issueUpdate":{"success":true,"issue":{"state":{"id":"state-other-progress","name":"In Progress","type":"started"}}}}}"#,
         );
+        let task = service.issue_task("issue-other-stu-3").unwrap();
+        assert!(task.prompt.contains("linear.app/studio-bleu/issue/STU-3"));
         let message = service
-            .launch(
-                "issue-other-stu-3",
-                workspace,
-                "Cursor",
-                NOW,
-                |_, prompt| {
-                    assert!(prompt.contains("linear.app/studio-bleu/issue/STU-3"));
-                    Ok(())
-                },
-            )
+            .launched("issue-other-stu-3", Some(workspace), None, NOW)
+            .unwrap()
             .unwrap();
         assert!(message.contains("In Progress"), "{message}");
         assert_eq!(asked(&transport, "MiradorTeamStates"), 0);
@@ -2316,72 +2206,6 @@ mod tests {
         assert_eq!(service.key_status().state, KeyState::Absent);
         assert_eq!(service.secrets.read().unwrap(), None);
         assert!(!service.board(&Shown::default(), NOW).unwrap().connected);
-    }
-
-    #[test]
-    fn launching_links_opens_then_moves_the_issue() {
-        let (service, transport, access, workspace) = setup(Some("k"));
-        atelier(&transport, ISSUES_LAST_PAGE);
-        transport.reply(
-            "MiradorMoveIssue",
-            200,
-            r#"{"data":{"issueUpdate":{"success":true,"issue":{"state":{"id":"state-stu-progress","name":"In Progress","type":"started"}}}}}"#,
-        );
-        service.sync(NOW).unwrap();
-
-        let mut opened = None;
-        let message = service
-            .launch("issue-stu-3", workspace, "Cursor", NOW, |w, prompt| {
-                opened = Some((w.id, prompt.to_string()));
-                Ok(())
-            })
-            .unwrap();
-        assert_eq!(
-            opened,
-            Some((
-                workspace,
-                "Prends l'issue STU-3 avec le MCP Linear. Pose-moi tes questions avant de commencer."
-                    .to_string()
-            ))
-        );
-        assert_eq!(
-            message,
-            "Cursor s'ouvre avec la demande pré-remplie. STU-3 passe en In Progress."
-        );
-        let links = read(access.as_ref() as &dyn StoreAccess, |s| s.linear_links()).unwrap();
-        assert_eq!(links.len(), 1);
-        assert_eq!(links[0].workspace_id, Some(workspace));
-        assert_eq!(transport.operations().last().unwrap(), "MiradorMoveIssue");
-        let board = service.board(&Shown::default(), NOW + 1000).unwrap();
-        let card = &column(&board, "In Progress").cards[0];
-        assert_eq!(card.identifier, "STU-3");
-        assert_eq!(card.state_label, "In Progress");
-        assert!(!card.can_launch);
-        assert_eq!(card.status_label.as_deref(), Some(board::SESSION_EXPECTED));
-        assert_eq!(board.to_launch, 0, "a session is coming");
-    }
-
-    #[test]
-    fn a_launch_that_cannot_open_is_forgotten() {
-        let (service, transport, access, workspace) = setup(Some("k"));
-        atelier(&transport, ISSUES_LAST_PAGE);
-        service.sync(NOW).unwrap();
-        let error = service
-            .launch("STU-3", workspace, "Cursor", NOW, |_, _| {
-                Err("Cursor n'a pas pu ouvrir /w/portail".into())
-            })
-            .unwrap_err();
-        assert!(error.contains("Cursor"));
-        assert!(
-            read(access.as_ref() as &dyn StoreAccess, |s| s.linear_links())
-                .unwrap()
-                .is_empty()
-        );
-        assert!(
-            service
-                .launch("ELO-404", workspace, "Cursor", NOW, |_, _| Ok(()))
-                .is_err()
-        );
     }
 
     #[test]

@@ -3,12 +3,17 @@ import MiradorCore
 import SwiftUI
 import WebKit
 
-/// The Linear page in the window: reads the model's Linear state and runs the clicks
-/// (« Lancer avec Claude » waits for the editor and Linear, a card dropped elsewhere for Linear,
-/// off the main thread). « Ajouter un workspace Linear » opens its dialog over the page.
+/// The Linear page in the window: reads the model's Linear state and runs the clicks (a card
+/// dropped elsewhere, another priority wait for Linear off the main thread). « Lancer avec
+/// Claude » and « Nouvelle issue » go to the window; « Ajouter un workspace Linear » opens its
+/// dialog over the page.
 struct LinearScreen: View {
     /// nil: no core (the page says where the key goes).
     let model: (any LinearModel)?
+    /// « Lancer avec Claude » (issue, workspace).
+    var onLaunch: (String, Int64?) -> Void = { _, _ in }
+    /// Shows a session: its conversation here, or its editor.
+    var onOpenSession: (String) -> Void = { _ in }
     let onOpenSettings: () -> Void
     /// A sentence at the bottom of the window.
     let onToast: (WindowToast) -> Void
@@ -17,6 +22,7 @@ struct LinearScreen: View {
     @State private var isAddingKey = false
     /// The Linear key's page, read when the dialog opens.
     @State private var keyInfo: ApiKeyView?
+    @Environment(\.writeLinearIssue) private var writeIssue
 
     var body: some View {
         if let model {
@@ -35,7 +41,6 @@ struct LinearScreen: View {
             layout: Binding(get: { state.layout }, set: { state.layout = $0 }),
             workspaces: model.workspaces,
             picks: state.picks,
-            launching: state.launching,
             shown: state.shown,
             opened: state.opened,
             actions: actions
@@ -45,7 +50,6 @@ struct LinearScreen: View {
                 state: state,
                 workspaces: model.workspaces,
                 picks: state.picks,
-                launching: state.launching,
                 actions: actions,
                 lookup: { await model.linearIssue(address: $0) }
             )
@@ -64,20 +68,19 @@ struct LinearScreen: View {
         }
     }
 
+    /// A change Linear may refuse (its sentence shows); the issue's panel follows.
+    private func change(_ issue: LinearIssueView, with model: any LinearModel, _ change: @escaping () async -> String?) {
+        Task {
+            if let error = await change() { onToast(WindowToast(message: error, tone: .error)) }
+            if model.linear.openedIds.contains(issue.id) { await model.readLinearDetail(issue.id) }
+        }
+    }
+
     private func actions(_ model: any LinearModel, state: LinearState) -> LinearActions {
         LinearActions(
             pick: { issueId, workspaceId in state.picks[issueId] = workspaceId },
-            launch: { issue, workspaceId in
-                guard !state.launching.contains(issue.id) else { return }
-                state.launching.insert(issue.id)
-                Task {
-                    let message = await model.launchLinearIssue(issue.id, in: workspaceId)
-                    state.launching.remove(issue.id)
-                    state.picks[issue.id] = nil
-                    if let message { onToast(WindowToast(message: message)) }
-                }
-            },
-            openSession: { sessionId in Task { await model.openSession(sessionId) } },
+            launch: { issue, workspaceId in onLaunch(issue.id, workspaceId) },
+            openSession: onOpenSession,
             showInLinear: { url in
                 guard let url = URL(string: url) else { return }
                 state.layout = .web
@@ -97,14 +100,15 @@ struct LinearScreen: View {
             closeDetail: { state.closeDetail() },
             hideColumn: { model.showLinear(state.shown.togglingColumn($0)) },
             move: { issue, column in
-                Task {
-                    if let error = await model.moveLinearIssue(issue.id, to: column) {
-                        onToast(WindowToast(message: error, tone: .error))
-                    }
-                    // Its panel follows.
-                    if state.openedIds.contains(issue.id) { await model.readLinearDetail(issue.id) }
-                }
+                change(issue, with: model) { await model.moveLinearIssue(issue.id, to: column) }
             },
+            setPriority: { issue, id in
+                change(issue, with: model) { await model.setLinearPriority(issue.id, to: id) }
+            },
+            assign: { issue, id in
+                change(issue, with: model) { await model.assignLinearIssue(issue.id, to: id) }
+            },
+            newIssue: { writeIssue?(LinearNewIssueSeed()) },
             addKey: { isAddingKey = true },
             openSettings: onOpenSettings
         )
@@ -120,7 +124,6 @@ struct LinearWebTab: View {
     var state: LinearState?
     let workspaces: [WorkspaceView]
     let picks: [String: Int64]
-    let launching: Set<String>
     let actions: LinearActions
     /// The issue of a page, from its address (may read Linear).
     let lookup: (String) async -> LinearIssueView?
@@ -146,7 +149,6 @@ struct LinearWebTab: View {
                         issue: issue,
                         workspaces: workspaces,
                         picked: picks[issue.id],
-                        isLaunching: launching.contains(issue.id),
                         actions: actions
                     )
                     .padding(.bottom, 18)
@@ -156,7 +158,7 @@ struct LinearWebTab: View {
             }
             .animation(.easeOut(duration: 0.2), value: issue?.id)
             // Again when the address changes, and once a launch is over (the issue moved).
-            .task(id: LookupKey(url: page.url, launching: launching)) {
+            .task(id: LookupKey(url: page.url, launches: state?.launches ?? 0)) {
                 guard let address = page.url?.absoluteString,
                       let identifier = linearIssueIdentifier(url: address)
                 else {
@@ -172,7 +174,7 @@ struct LinearWebTab: View {
 
     private struct LookupKey: Equatable {
         var url: URL?
-        var launching: Set<String>
+        var launches: Int
     }
 }
 
@@ -262,7 +264,6 @@ struct LinearLaunchBar: View {
     let issue: LinearIssueView
     let workspaces: [WorkspaceView]
     var picked: Int64?
-    var isLaunching = false
     var actions = LinearActions()
 
     var body: some View {
@@ -284,7 +285,6 @@ struct LinearLaunchBar: View {
                 issue: issue,
                 workspaces: workspaces,
                 picked: picked,
-                isLaunching: isLaunching,
                 actions: actions
             )
             .fixedSize()

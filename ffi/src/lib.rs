@@ -18,6 +18,7 @@ mod i18n;
 mod isolation;
 mod keys;
 mod linear;
+mod linear_edit;
 mod one_off;
 mod overview;
 mod paging;

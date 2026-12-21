@@ -314,6 +314,9 @@ struct ReviewPage: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: Theme.Space.s2)
+                if let selected {
+                    ReviewIssueButton(notes: notes, session: selected, request: sheet?.firstRequest ?? sheet?.request)
+                }
                 Button(tr("Préparer le message"), action: onWriteMessage)
                     .buttonStyle(.window(.accent, size: .sm))
                     .fixedSize()
@@ -323,6 +326,29 @@ struct ReviewPage: View {
             .windowOverlay(radius: Theme.Radius.lg)
             .padding(.horizontal, Theme.Space.s6)
             .padding(.vertical, Theme.Space.s3)
+        }
+    }
+}
+
+/// « Créer une issue » with the comments, for a task to take up later; nothing without a Linear
+/// key.
+private struct ReviewIssueButton: View {
+    let notes: [ReviewNote]
+    let session: SessionView
+    let request: String?
+
+    @Environment(\.writeLinearIssue) private var writeIssue
+
+    var body: some View {
+        if let writeIssue {
+            Button(tr("Créer une issue")) {
+                let draft = linearDraftFromReview(
+                    comments: notes.map(\.comment), session: session.label, request: request)
+                writeIssue(LinearNewIssueSeed(draft, workspaceId: session.workspaceId))
+            }
+            .buttonStyle(.window(.secondary, size: .sm))
+            .fixedSize()
+            .help(tr("Réunir les commentaires dans une issue Linear, à relire avant de la créer. Ils restent ici."))
         }
     }
 }

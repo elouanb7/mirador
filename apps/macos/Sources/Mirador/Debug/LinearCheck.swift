@@ -277,9 +277,17 @@ private final class CheckLinearModel: LinearModel {
     func loadMoreLinear(_ column: String) {}
     func linearKeyInfo() async -> ApiKeyView? { nil }
     func addLinearKey(_ key: String) async -> LinearKeyOutcome { .refused("") }
-    func launchLinearIssue(_ issueId: String, in workspaceId: Int64) async -> String? { nil }
+    func linearIssueTask(_ issueId: String) -> LinearIssueTask? { nil }
+    func expectLinearSession(_ issueId: String, in workspaceId: Int64) {}
+    func forgetLinearLaunch(_ issueId: String) {}
+    func linearLaunched(_ issueId: String, in workspaceId: Int64?, session: String?) async -> String? { nil }
+    func readLinearAgentTools() async -> LinearAgentTools { LinearSamples.missingTools }
+    func setLinearPriority(_ issueId: String, to priority: String) async -> String? { nil }
+    func assignLinearIssue(_ issueId: String, to assignee: String) async -> String? { nil }
+    func linearNewIssueChoices(workspaceId: Int64?, team: String?) -> LinearNewIssueChoices? { nil }
+    func linearNewIssueProjects(team: String, workspaceId: Int64?) async -> [LinearFacetOption] { [] }
+    func createLinearIssue(_ issue: LinearNewIssue) async -> LinearCreation { .refused("") }
     func linearIssue(address: String) async -> LinearIssueView? { nil }
     func linearWorkspaceSettings(_ workspaceId: Int64) -> LinearWorkspaceSettings? { nil }
     func setLinearWorkspaceSettings(_ settings: LinearWorkspaceSettings) {}
-    func openSession(_ sessionId: String) async {}
 }

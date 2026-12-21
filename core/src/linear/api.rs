@@ -188,15 +188,18 @@ pub fn changes_request(since: &str, after: Option<&str>) -> Value {
 }
 
 /// The issues assigned to the key's owner and still to do (Linear's « unstarted »): the number by
-/// « Linear » in the sidebar.
+/// « Linear » in the sidebar, and those offered with the tasks to come.
 pub fn mine_request() -> Value {
     json!({
         "operationName": "MiradorMine",
-        "query": "query MiradorMine {
-  issues(filter: { assignee: { isMe: { eq: true } }, state: { type: { eq: \"unstarted\" } } }, first: 100) {
-    nodes { id }
-  }
-}",
+        "query": format!(
+            "query MiradorMine {{
+  issues(filter: {{ assignee: {{ isMe: {{ eq: true }} }}, state: {{ type: {{ eq: \"unstarted\" }} }} }}, first: 100) {{
+    nodes {{ ...MiradorIssue }}
+  }}
+}}
+{ISSUE_FIELDS}"
+        ),
     })
 }
 
@@ -290,6 +293,50 @@ pub fn move_request(issue_id: &str, state_id: &str) -> Value {
   issueUpdate(id: $id, input: { stateId: $stateId }) { success issue { state { id name type color } } }
 }",
         "variables": { "id": issue_id, "stateId": state_id },
+    })
+}
+
+/// Changes an issue: `input` is Linear's `IssueUpdateInput`.
+pub fn update_request(issue_id: &str, input: &Value) -> Value {
+    json!({
+        "operationName": "MiradorUpdateIssue",
+        "query": format!(
+            "mutation MiradorUpdateIssue($id: String!, $input: IssueUpdateInput!) {{
+  issueUpdate(id: $id, input: $input) {{ success issue {{ ...MiradorIssue }} }}
+}}
+{ISSUE_FIELDS}"
+        ),
+        "variables": { "id": issue_id, "input": input },
+    })
+}
+
+/// Creates an issue: `input` is Linear's `IssueCreateInput`.
+pub fn create_request(input: &Value) -> Value {
+    json!({
+        "operationName": "MiradorCreateIssue",
+        "query": format!(
+            "mutation MiradorCreateIssue($input: IssueCreateInput!) {{
+  issueCreate(input: $input) {{ success issue {{ ...MiradorIssue }} }}
+}}
+{ISSUE_FIELDS}"
+        ),
+        "variables": { "input": input },
+    })
+}
+
+/// The projects an issue of a team can be in: Linear refuses the others. Done and canceled ones
+/// are left out.
+pub fn team_projects_request(team_id: &str) -> Value {
+    json!({
+        "operationName": "MiradorTeamProjects",
+        "query": "query MiradorTeamProjects($id: String!) {
+  team(id: $id) {
+    projects(first: 100, filter: { status: { type: { nin: [\"completed\", \"canceled\"] } } }) {
+      nodes { id name color }
+    }
+  }
+}",
+        "variables": { "id": team_id },
     })
 }
 
@@ -469,7 +516,18 @@ pub fn parse_catalog(data: &Value) -> Catalog {
         .filter_map(parse_user)
         .collect();
     users.sort_by_cached_key(|u| u.name.to_lowercase());
-    let mut projects: Vec<Project> = nodes(data, "/projects/nodes")
+    Catalog {
+        teams,
+        projects: parse_projects(nodes(data, "/projects/nodes")),
+        states,
+        labels,
+        users,
+    }
+}
+
+/// Projects, by name.
+fn parse_projects(nodes: &[Value]) -> Vec<Project> {
+    let mut projects: Vec<Project> = nodes
         .iter()
         .filter_map(|node| {
             Some(Project {
@@ -480,13 +538,7 @@ pub fn parse_catalog(data: &Value) -> Catalog {
         })
         .collect();
     projects.sort_by_cached_key(|p| p.name.to_lowercase());
-    Catalog {
-        teams,
-        projects,
-        states,
-        labels,
-        users,
-    }
+    projects
 }
 
 /// An attachment that is a pull request: GitHub's `/pull/12`, GitLab's `/merge_requests/12`.
@@ -547,19 +599,6 @@ fn states_of(nodes: Option<&Value>) -> Vec<WorkflowState> {
         .unwrap_or_default()
 }
 
-/// The ids of [`mine_request`]'s issues.
-pub fn parse_ids(data: &Value) -> Vec<String> {
-    data.pointer("/issues/nodes")
-        .and_then(Value::as_array)
-        .map(|nodes| {
-            nodes
-                .iter()
-                .filter_map(|node| node.get("id")?.as_str().map(str::to_string))
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
 /// The state « Lancer avec Claude » moves an issue to: the team's « In Progress », else its
 /// first started state that is not a review.
 pub fn in_progress_state(states: &[WorkflowState]) -> Option<&WorkflowState> {
@@ -573,6 +612,17 @@ pub fn in_progress_state(states: &[WorkflowState]) -> Option<&WorkflowState> {
                 .min_by(by_position)
         })
         .or_else(|| started().min_by(by_position))
+}
+
+/// The issue a mutation returned.
+fn written(data: &Value, payload: &str) -> Result<Issue, ApiError> {
+    let success = data.pointer(&format!("{payload}/success"));
+    if success.and_then(Value::as_bool) != Some(true) {
+        return Err(ApiError::Graphql(tr!("modification refusée").into()));
+    }
+    data.pointer(&format!("{payload}/issue"))
+        .and_then(parse_issue)
+        .ok_or_else(|| ApiError::Invalid("issue".into()))
 }
 
 /// The calls Mirador makes, with one key.
@@ -644,9 +694,32 @@ impl Client<'_> {
         Ok((issues, false))
     }
 
-    /// The ids of the issues assigned to the key's owner and still to do.
-    pub fn mine(&self) -> Result<Vec<String>, ApiError> {
-        self.call(&mine_request()).map(|data| parse_ids(&data))
+    /// The issues assigned to the key's owner and still to do.
+    pub fn mine(&self) -> Result<Vec<Issue>, ApiError> {
+        let data = self.call(&mine_request())?;
+        Ok(nodes(&data, "/issues/nodes")
+            .iter()
+            .filter_map(parse_issue)
+            .collect())
+    }
+
+    /// Changes an issue; returns it as Linear has it now.
+    pub fn update(&self, issue_id: &str, input: &Value) -> Result<Issue, ApiError> {
+        written(
+            &self.call(&update_request(issue_id, input))?,
+            "/issueUpdate",
+        )
+    }
+
+    /// Creates an issue; returns it.
+    pub fn create(&self, input: &Value) -> Result<Issue, ApiError> {
+        written(&self.call(&create_request(input))?, "/issueCreate")
+    }
+
+    /// The projects an issue of this team can be in, by name.
+    pub fn team_projects(&self, team_id: &str) -> Result<Vec<Project>, ApiError> {
+        let data = self.call(&team_projects_request(team_id))?;
+        Ok(parse_projects(nodes(&data, "/team/projects/nodes")))
     }
 
     /// Moves an issue to a state of its team; returns the state Linear set.
@@ -956,6 +1029,32 @@ pub(crate) mod tests {
         assert_eq!(transport.calls.lock().unwrap().len(), CHANGES_PAGES);
     }
 
+    /// Writes every request where `MIRADOR_LINEAR_QUERIES` says, to be checked against Linear's
+    /// public schema (`packages/sdk/src/schema.graphql` in their repository).
+    #[test]
+    #[ignore = "writes a file"]
+    fn writes_every_request() {
+        let Ok(path) = std::env::var("MIRADOR_LINEAR_QUERIES") else {
+            return;
+        };
+        let any = json!({});
+        let requests = [
+            issues_request(&any, &any, 1, None),
+            changes_request("", None),
+            mine_request(),
+            issue_request(""),
+            detail_request(""),
+            viewer_request(),
+            catalog_request(),
+            team_states_request(""),
+            team_projects_request(""),
+            move_request("", ""),
+            update_request("", &any),
+            create_request(&any),
+        ];
+        std::fs::write(path, json!(requests).to_string()).unwrap();
+    }
+
     #[test]
     fn reads_my_issues_to_do() {
         let transport = FakeTransport::default();
@@ -964,7 +1063,9 @@ pub(crate) mod tests {
             transport: &transport,
             key: "k",
         };
-        assert_eq!(client.mine().unwrap(), ["issue-stu-3"]);
+        let mine = client.mine().unwrap();
+        assert_eq!(mine.len(), 1);
+        assert_eq!(mine[0].id, "issue-stu-3");
         let query = mine_request()["query"].as_str().unwrap().to_string();
         assert!(query.contains("isMe") && query.contains("unstarted"));
     }

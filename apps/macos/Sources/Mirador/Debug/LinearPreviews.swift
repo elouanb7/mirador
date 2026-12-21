@@ -187,7 +187,7 @@ enum LinearSamples {
         ]
     }
 
-    private static func option(
+    static func option(
         _ id: String, _ title: String, detail: String? = nil, section: String? = nil, color: String? = nil,
         initials: String? = nil, selected: Set<String> = []
     ) -> LinearFacetOption {
@@ -255,7 +255,7 @@ enum LinearSamples {
             attachments: [
                 LinearAttachment(title: "Maquette du sélecteur de studio", subtitle: "Figma", url: "https://example.com/maquette"),
             ])
-        return LinearOpenedIssue(id: issue.id, issue: issue, detail: detail)
+        return LinearOpenedIssue(id: issue.id, issue: issue, detail: detail, choices: issueChoices)
     }
 
     /// Linear could not be read: the last issues stay, with the sentence.
@@ -452,7 +452,7 @@ struct LinearPartsSheet: View {
                 VStack(alignment: .leading, spacing: 10) {
                     LinearIssueCard(issue: board.columns[0].issues[0], workspaces: workspaces, picked: 8)
                         .frame(width: 330)
-                    LinearIssueCard(issue: board.columns[1].issues[0], workspaces: workspaces, isLaunching: true)
+                    LinearIssueCard(issue: board.columns[1].issues[0], workspaces: workspaces)
                         .frame(width: 330)
                 }
             }

@@ -562,27 +562,46 @@ pub fn loss(copy: &IsolatedCopy) -> Result<Loss> {
 
 // Writing: each on the user's click
 
+/// What a new copy is named after.
+#[derive(Debug, Clone, Copy)]
+pub struct CopyName<'a> {
+    /// The request, or the issue's title: its first line names the copy, its folder and, without
+    /// `branch`, its branch.
+    pub task: &'a str,
+    /// The branch asked for: the one Linear suggests for its issue, so that Linear follows the
+    /// pull request. Taken already, or a name git refuses: the nearest free one, which still
+    /// holds the issue's identifier.
+    pub branch: Option<&'a str>,
+}
+
+impl<'a> From<&'a str> for CopyName<'a> {
+    fn from(task: &'a str) -> Self {
+        Self { task, branch: None }
+    }
+}
+
 /// Makes a copy of `source` under `root`, on a new branch cut from `base` (the branch checked
 /// out when `None`), named after the task. Nothing of it stays when it fails.
-pub fn create(
+pub fn create<'a>(
     root: &Path,
     source: &Source,
     base: Option<&str>,
-    task: &str,
+    name: impl Into<CopyName<'a>>,
     now: i64,
 ) -> Result<IsolatedCopy> {
-    create_with_ports(root, source, base, task, now, 0)
+    create_with_ports(root, source, base, name, now, 0)
 }
 
 /// [`create`], with a range of `ports` of its own, that no other copy under `root` holds.
-pub fn create_with_ports(
+pub fn create_with_ports<'a>(
     root: &Path,
     source: &Source,
     base: Option<&str>,
-    task: &str,
+    name: impl Into<CopyName<'a>>,
     now: i64,
     ports: u16,
 ) -> Result<IsolatedCopy> {
+    let CopyName { task, branch } = name.into();
     let _alone = one_at_a_time();
     let repository = &source.repository;
     let project = folder_name(repository);
@@ -602,7 +621,7 @@ pub fn create_with_ports(
         .ok_or_else(|| IsolationError::UnknownBranch(base.clone()))?;
 
     let group = project_folder(root, repository)?;
-    let (branch, folder) = free_name(repository, &group, &slug(task))?;
+    let (branch, folder) = free_name(repository, &group, &slug(task), branch)?;
     let added = write(
         repository,
         &[
@@ -945,29 +964,77 @@ fn project_folder(root: &Path, repository: &Path) -> Result<PathBuf> {
     unreachable!("a free number always comes")
 }
 
-/// A branch and a folder nothing uses, for this task.
-fn free_name(repository: &Path, group: &Path, slug: &str) -> Result<(String, PathBuf)> {
+/// A branch and a folder nothing uses, for this task; on the branch `asked` for, or the nearest.
+fn free_name(
+    repository: &Path,
+    group: &Path,
+    slug: &str,
+    asked: Option<&str>,
+) -> Result<(String, PathBuf)> {
     let slug = if slug.is_empty() { "tache" } else { slug };
+    let known: HashSet<PathBuf> = worktrees(repository)?.into_iter().map(|w| w.0).collect();
+    let is_free = |folder: &Path| {
+        !folder.exists() && !record_path(folder).exists() && !known.contains(folder)
+    };
+    if let Some(asked) = asked.and_then(|name| usable_branch(repository, name)) {
+        let branch = first_free(&asked, |name| !is_taken(repository, name));
+        let folder = first_free(slug, |name| is_free(&group.join(name)));
+        return Ok((branch, group.join(folder)));
+    }
     // Git cannot hold both a branch `mirador` and a branch `mirador/…`.
     let separator = if branch_commit(repository, BRANCH_PREFIX).is_some() {
         '-'
     } else {
         '/'
     };
-    let known: HashSet<PathBuf> = worktrees(repository)?.into_iter().map(|w| w.0).collect();
-    for number in 1.. {
-        let name = numbered(slug, number);
-        let branch = format!("{BRANCH_PREFIX}{separator}{name}");
-        let folder = group.join(name);
-        if !folder.exists()
-            && !record_path(&folder).exists()
-            && !known.contains(&folder)
-            && branch_commit(repository, &branch).is_none()
-        {
-            return Ok((branch, folder));
-        }
+    let branch = |name: &str| format!("{BRANCH_PREFIX}{separator}{name}");
+    let name = first_free(slug, |name| {
+        is_free(&group.join(name)) && branch_commit(repository, &branch(name)).is_none()
+    });
+    Ok((branch(&name), group.join(name)))
+}
+
+/// `name`, `name-2`, `name-3`…: the first one that `is_free`.
+fn first_free(name: &str, is_free: impl Fn(&str) -> bool) -> String {
+    (1..)
+        .map(|number| numbered(name, number))
+        .find(|name| is_free(name))
+        .unwrap_or_default()
+}
+
+/// The name asked for as git takes it: flattened (`elouan-elo-142`) when a branch stands where
+/// one of its folders would (`elouan`); `None` when git refuses it.
+fn usable_branch(repository: &Path, name: &str) -> Option<String> {
+    let name = name.trim();
+    // An option to git, never a branch.
+    if name.is_empty() || name.starts_with('-') {
+        return None;
     }
-    unreachable!("a free number always comes")
+    read(repository, &["check-ref-format", &branch_ref(name)]).ok()?;
+    let blocked = name
+        .match_indices('/')
+        .any(|(at, _)| branch_commit(repository, &name[..at]).is_some());
+    Some(if blocked {
+        name.replace('/', "-")
+    } else {
+        name.to_string()
+    })
+}
+
+/// A branch of that name is there, or was pushed by someone: starting it anew would refuse the
+/// push.
+fn is_taken(repository: &Path, name: &str) -> bool {
+    branch_commit(repository, name).is_some()
+        || read(
+            repository,
+            &[
+                "for-each-ref",
+                "--count=1",
+                "--format=%(refname)",
+                &format!("refs/remotes/*/{name}"),
+            ],
+        )
+        .is_ok_and(|found| !found.trim().is_empty())
 }
 
 fn numbered(name: &str, number: usize) -> String {
@@ -1355,12 +1422,12 @@ impl ServerHandle {
 
     /// Makes the copy a task starts in, and remembers it. `repository`: one of
     /// [`Self::copy_sources`]. On the user's click, off the main thread.
-    pub fn create_copy(
+    pub fn create_copy<'a>(
         &self,
         workspace_id: i64,
         repository: &Path,
         base: Option<&str>,
-        task: &str,
+        name: impl Into<CopyName<'a>>,
     ) -> std::result::Result<IsolatedCopy, String> {
         if !git_state::is_available() {
             return Err(IsolationError::NoGit.to_string());
@@ -1375,7 +1442,7 @@ impl ServerHandle {
         if commands_to_confirm(&root, repository, &settings).is_some() {
             return Err(IsolationError::CommandsNotConfirmed.to_string());
         }
-        let copy = create_with_ports(&root, &source, base, task, now_ms(), settings.ports)
+        let copy = create_with_ports(&root, &source, base, name, now_ms(), settings.ports)
             .map_err(|e| e.to_string())?;
         let handle = self.clone();
         prepare::start(

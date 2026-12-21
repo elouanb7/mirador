@@ -225,7 +225,6 @@ struct LinearIssueCard: View {
     let issue: LinearIssueView
     let workspaces: [WorkspaceView]
     var picked: Int64?
-    var isLaunching = false
     /// Its detail is open.
     var isOpened = false
     /// « Passer en »: the states it can go to.
@@ -278,7 +277,7 @@ struct LinearIssueCard: View {
                     )
                     Spacer(minLength: 0)
                     LinearCardAction(
-                        issue: issue, picked: picked, isLaunching: isLaunching, isHovered: isHovered, actions: actions)
+                        issue: issue, picked: picked, isHovered: isHovered, actions: actions)
                 }
                 .frame(height: 24)
             }
@@ -300,7 +299,7 @@ struct LinearIssueCard: View {
         .onHover { isHovered = $0 }
         .onTapGesture { actions.open(issue.id) }
         .contextMenu {
-            LinearIssueMenu(issue: issue, picked: picked, isLaunching: isLaunching, moves: moves, actions: actions)
+            LinearIssueMenu(issue: issue, picked: picked, moves: moves, actions: actions)
         }
         .help(issue.title)
         .accessibilityElement(children: .contain)
@@ -344,7 +343,6 @@ private struct LinearCardMarks: View {
 struct LinearCardAction: View {
     let issue: LinearIssueView
     let picked: Int64?
-    let isLaunching: Bool
     let isHovered: Bool
     let actions: LinearActions
 
@@ -374,20 +372,13 @@ struct LinearCardAction: View {
             .help(tr("Voir la PR"))
         } else if issue.canLaunch {
             Button {
-                if let target { actions.launch(issue, target) }
+                actions.launch(issue, target)
             } label: {
-                if isLaunching {
-                    Label { Text(tr("Lancement…")) } icon: { BusyIndicator(size: 11) }
-                } else {
-                    Label(tr("Lancer"), systemImage: "play.fill")
-                }
+                Label(tr("Lancer"), systemImage: "play.fill")
             }
-            .buttonStyle(.window(isHovered && target != nil ? .ink : .secondary, size: .sm))
-            .disabled(target == nil || isLaunching)
+            .buttonStyle(.window(isHovered ? .ink : .secondary, size: .sm))
             .fixedSize()
-            .help(target == nil
-                  ? tr("Un workspace est à choisir d’abord.")
-                  : tr("Lancer avec Claude : ouvre le workspace dans son éditeur, la demande pré-remplie, et passe l’issue en In Progress."))
+            .help(LinearLaunch.help)
         }
     }
 }
@@ -495,13 +486,11 @@ struct LinearIssueStatus: View {
 }
 
 /// What an issue offers, in its detail and over the embedded Linear: its workspace, then
-/// « Lancer avec Claude » in ink (blocked until a workspace is chosen), or the way to its session
-/// or its pull request.
+/// « Lancer avec Claude » in ink, or the way to its session or its pull request.
 struct LinearIssueAction: View {
     let issue: LinearIssueView
     let workspaces: [WorkspaceView]
     var picked: Int64?
-    var isLaunching = false
     var actions = LinearActions()
 
     /// The user's choice wins over the core's route.
@@ -516,21 +505,10 @@ struct LinearIssueAction: View {
                     picked: picked,
                     onPick: { actions.pick(issue.id, $0) }
                 )
-                Button {
-                    if let target { actions.launch(issue, target) }
-                } label: {
-                    if isLaunching {
-                        Label { Text(tr("Lancement…")) } icon: { BusyIndicator(size: 11) }
-                    } else {
-                        Text(tr("Lancer avec Claude"))
-                    }
-                }
-                .buttonStyle(.window(target == nil ? .secondary : .ink, size: .sm))
-                .disabled(target == nil || isLaunching)
-                .help(target == nil
-                      ? tr("Un workspace est à choisir d’abord.")
-                      : tr("Ouvre le workspace dans son éditeur, la demande pré-remplie, et passe l’issue en In Progress."))
-                .fixedSize()
+                Button(tr("Lancer avec Claude")) { actions.launch(issue, target) }
+                    .buttonStyle(.window(.ink, size: .sm))
+                    .help(LinearLaunch.help)
+                    .fixedSize()
             }
         } else if let sessionId = issue.sessionId {
             Button(tr("Ouvrir la session")) { actions.openSession(sessionId) }
@@ -549,7 +527,6 @@ struct LinearIssueAction: View {
 struct LinearIssueMenu: View {
     let issue: LinearIssueView
     var picked: Int64?
-    var isLaunching = false
     let moves: [LinearMove]
     let actions: LinearActions
 
@@ -558,10 +535,7 @@ struct LinearIssueMenu: View {
     var body: some View {
         Button(tr("Voir le détail"), systemImage: "sidebar.right") { actions.open(issue.id) }
         if issue.canLaunch {
-            Button(tr("Lancer avec Claude"), systemImage: "play") {
-                if let target { actions.launch(issue, target) }
-            }
-            .disabled(target == nil || isLaunching)
+            Button(tr("Lancer avec Claude"), systemImage: "play") { actions.launch(issue, target) }
         }
         if !moves.isEmpty {
             Menu(tr("Passer en"), systemImage: "arrow.right.circle") {

@@ -269,6 +269,8 @@ final class WindowState: Identifiable {
     /// The page each long list of « Vue d’ensemble » shows, kept while the window lives.
     var overviewPages = ListPages()
     var toast: WindowToast?
+    /// « Nouvelle issue » being written, over the window.
+    var newIssue: LinearNewIssueSeed?
     /// « Détecter les workspaces » is reading the editors' recent folders.
     var isDetecting = false
 
@@ -327,6 +329,7 @@ final class WindowState: Identifiable {
         guard trimmedCommand.isEmpty else { return }
         pickedWorkspace = nil
         picksNoWorkspace = false
+        chat.store.issues[chat.newDraftKey] = nil
     }
 
     func resetCommand() {
@@ -351,10 +354,27 @@ final class WindowState: Identifiable {
         chat.open(.new)
     }
 
+    /// « Lancer avec Claude » on a Linear issue: the chat, on a new conversation that starts with
+    /// its request, after what was already written there. `workspaceId` nil: to pick.
+    func startTask(for issue: LinearIssueTask, in workspaceId: Int64?) {
+        let store = chat.store
+        let key = chat.newDraftKey
+        // Another issue opened and left as it was: this one takes its place.
+        if let other = store.issues[key], other.request == trimmedCommand { forgetRequest() }
+        commandText = trimmedCommand.isEmpty ? issue.request : commandText + "\n\n" + issue.request
+        store.issues[key] = issue
+        if let workspaceId {
+            startSession(in: workspaceId)
+        } else {
+            chat.open(.new)
+        }
+    }
+
     /// Nothing written, joined nor asked yet: a new conversation can take its place.
     var isBlank: Bool {
         chat.selection == .new && trimmedCommand.isEmpty && !isLaunching && !chat.dictation.holdsField
             && chat.store.attachments[chat.newDraftKey]?.isEmpty != false
+            && chat.store.issues[chat.newDraftKey] == nil
     }
 
     /// « Détacher », « Réintégrer »: what `other` shows comes here, its request being written
@@ -368,6 +388,7 @@ final class WindowState: Identifiable {
             chat.attach(store.attachments[other.chat.newDraftKey] ?? [], to: chat.newDraftKey)
             store.choices[chat.newDraftKey] = store.choices[other.chat.newDraftKey]
             store.launchModes[chat.newDraftKey] = store.launchModes[other.chat.newDraftKey]
+            if let issue = store.issues[other.chat.newDraftKey] { store.issues[chat.newDraftKey] = issue }
             other.forgetRequest()
         }
         chat.select(other.chat.selection, conversation: other.chat.selectedConversation)
@@ -385,5 +406,6 @@ final class WindowState: Identifiable {
         chat.store.choices[chat.newDraftKey] = nil
         chat.store.folderChoices[chat.newDraftKey] = nil
         chat.store.launchModes[chat.newDraftKey] = nil
+        chat.store.issues[chat.newDraftKey] = nil
     }
 }

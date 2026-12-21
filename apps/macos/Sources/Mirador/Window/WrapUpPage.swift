@@ -205,6 +205,7 @@ private struct ValidationGroupPanel: View {
     let onOpen: () -> Void
 
     @State private var showsValidated = false
+    @Environment(\.writeLinearIssue) private var writeIssue
 
     private var left: [ValidationItemView] { group.items.filter { !$0.isValidated } }
     private var validated: [ValidationItemView] { group.items.filter(\.isValidated) }
@@ -217,7 +218,14 @@ private struct ValidationGroupPanel: View {
                 onOpen: onOpen)
             ForEach(left, id: \.text) { item in
                 WrapUpRule()
-                ValidationRow(item: item, onToggle: { onValidate(item, true) }, onReply: { onReply(item) })
+                ValidationRow(
+                    item: item, onToggle: { onValidate(item, true) }, onReply: { onReply(item) },
+                    onWriteIssue: writeIssue.map { write in
+                        {
+                            let draft = linearDraftFromValidation(text: item.text, project: group.title)
+                            write(LinearNewIssueSeed(draft, workspaceId: group.workspaceId))
+                        }
+                    })
             }
             if !validated.isEmpty {
                 WrapUpRule()
@@ -275,6 +283,8 @@ private struct ValidationRow: View {
     let onToggle: () -> Void
     /// nil: already validated.
     var onReply: (() -> Void)?
+    /// nil: already validated, or no Linear key.
+    var onWriteIssue: (() -> Void)?
 
     @State private var isUnfolded = false
     @State private var isHovered = false
@@ -303,6 +313,13 @@ private struct ValidationRow: View {
                 .onTapGesture { isUnfolded.toggle() }
                 .accessibilityHidden(true)
             if let onReply {
+                if let onWriteIssue {
+                    ToolbarIconButton(label: tr("Créer une issue Linear avec ce point"), size: 24, action: onWriteIssue) {
+                        Image(systemName: "checklist")
+                            .font(.system(size: 12))
+                            .foregroundStyle(isHovered ? Palette.ink2 : Palette.ink3)
+                    }
+                }
                 Button(tr("Répondre"), action: onReply)
                     .buttonStyle(ChipButtonStyle(isOn: false))
                     .help(tr("Écrire à Claude à propos de ce point"))
