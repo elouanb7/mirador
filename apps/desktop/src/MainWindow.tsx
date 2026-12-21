@@ -5,9 +5,16 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { api, errorText, performRequest } from "./api";
-import { t } from "./i18n";
+import { t, tn } from "./i18n";
 import type { AppState, RequestAction, RequestView, SessionState, SettingsView, WorkspaceView } from "./types";
-import { COMMAND_BAR_EVENT, isCommandKey, OPEN_CONVERSATION_EVENT, platformClass, shortcutText } from "./state";
+import {
+  COMMAND_BAR_EVENT,
+  isCommandKey,
+  OPEN_CONVERSATION_EVENT,
+  platformClass,
+  QUIT_QUESTION_EVENT,
+  shortcutText,
+} from "./state";
 import { OPEN_UPDATES_EVENT, UPDATES_ANCHOR } from "./updates";
 import type { Shell } from "./shell";
 import { ChatLayer } from "./chat/ChatLayer";
@@ -100,6 +107,24 @@ export function MainWindow(props: { state: AppState }) {
       void unlisten.then((stop) => stop());
     };
   }, [openChat]);
+
+  // The tray's « Quitter », while sessions that would stop with Mirador work or wait.
+  useEffect(() => {
+    const unlisten = listen<{ count: number; stopping: boolean }>(QUIT_QUESTION_EVENT, ({ payload }) =>
+      setConfirmation({
+        title: tn(payload.count, "Une session travaille dans Mirador", "{0} sessions travaillent dans Mirador"),
+        message: t(
+          "Claude Code y travaille ou attend une réponse. Quitter Mirador arrête ces sessions ; leur conversation est gardée et se reprend ensuite dans Mirador ou dans l’éditeur.",
+        ),
+        action: t("Quitter quand même"),
+        destructive: true,
+        run: () => void api.quit(payload.stopping),
+      }),
+    );
+    return () => {
+      void unlisten.then((stop) => stop());
+    };
+  }, []);
 
   // The tray's « Rechercher une mise à jour… » : Réglages › Général, « Mises à jour » lit up.
   useEffect(() => {

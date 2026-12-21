@@ -337,12 +337,7 @@ export function SettingsPage(props: {
           change={change}
           onSetup={props.onSetup}
         />
-        <HostedSessionsSection
-          settings={settings}
-          editorLabel={state.editorLabel}
-          outlive={sessionsOutliveMirador(state.platform)}
-          change={change}
-        />
+        <HostedSessionsSection editorLabel={state.editorLabel} outlive={sessionsOutliveMirador(state.platform)} />
       </>
     );
   } else if (tab === "integrations") {

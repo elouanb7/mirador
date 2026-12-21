@@ -26,10 +26,14 @@ const EVENTS_WAIT: Duration = Duration::from_secs(20);
 /// A page that left does not make the list grow for ever.
 const EVENTS_KEPT: usize = 500;
 
+/// An event's number, its name and what it carries.
+type Event = (u64, String, serde_json::Value);
+
 /// What the shell would send the windows, numbered: a page asks for what came after what it has.
 #[derive(Default)]
 struct Events {
-    list: Mutex<(u64, VecDeque<(u64, String, serde_json::Value)>)>,
+    /// The last number, and the last events.
+    list: Mutex<(u64, VecDeque<Event>)>,
     more: Condvar,
 }
 

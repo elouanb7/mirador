@@ -374,9 +374,6 @@ pub struct SettingsView {
     /// « Masquer les workspaces au repos » : the sidebar keeps those with something waiting, at
     /// work or to review; the pinned ones and the one open stay.
     pub sidebar_hide_idle: bool,
-    /// « Sessions sans éditeur (essai) » : the chat can start Claude Code in a terminal Mirador
-    /// owns, without an editor window. Off by default.
-    pub hosted_sessions: bool,
     /// « Dictée » : who turns the chat's dictation into text (`apple`, `elevenlabs`,
     /// `wispr_flow`). Apple's is the stored default and does not run here: no engine until a
     /// cloud one is chosen (`dictation_setting`'s `chosen`).
@@ -898,7 +895,6 @@ pub fn settings(view: ffi::SettingsView) -> SettingsView {
         usage_from_claude_code: view.usage_from_claude_code,
         suggest_replies: view.suggest_replies,
         sidebar_hide_idle: view.sidebar_hide_idle,
-        hosted_sessions: view.hosted_sessions,
         dictation_engine: crate::dictation_settings::engine(view.dictation_engine),
         dictation_review: view.dictation_review,
         check_for_updates: view.check_for_updates,
@@ -949,7 +945,6 @@ pub fn apply_settings(target: &mut ffi::SettingsView, from: SettingsView) {
     target.usage_from_claude_code = from.usage_from_claude_code;
     target.suggest_replies = from.suggest_replies;
     target.sidebar_hide_idle = from.sidebar_hide_idle;
-    target.hosted_sessions = from.hosted_sessions;
     target.dictation_engine = crate::dictation_settings::ffi_engine(from.dictation_engine);
     target.dictation_review = from.dictation_review;
     target.check_for_updates = from.check_for_updates;

@@ -153,10 +153,6 @@ pub struct AppSettings {
     /// and Claude Haiku suggest a short reply, shown in the chat's field (`reply_suggestion`).
     /// Sends Claude's closing lines out: off by default.
     pub suggest_replies: bool,
-    /// « Sessions sans éditeur » while they were a trial: the Windows and Linux interface still
-    /// shows « Lancer dans Mirador » only when it is on. The Mac offers them always (« Lancer »
-    /// starts in Mirador, its menu opens the editor instead) and the core no longer checks it.
-    pub hosted_sessions: bool,
     /// « Dictée » : who turns the composer's dictation into text. Apple's speech recognition,
     /// on the Mac, by default (nothing leaves the machine); a cloud engine with its key.
     pub dictation_engine: dictation::Engine,
@@ -212,7 +208,6 @@ impl Default for AppSettings {
             usage_from_claude_code: true,
             show_codex_sessions: true,
             suggest_replies: false,
-            hosted_sessions: false,
             dictation_engine: dictation::Engine::Apple,
             dictation_review: true,
             check_for_updates: true,
@@ -459,7 +454,6 @@ mod tests {
         assert!(s.usage_from_claude_code, "the quotas, asked of Claude Code");
         assert!(s.show_codex_sessions, "read only: shown when found");
         assert!(!s.suggest_replies, "sends Claude's lines out: asked for");
-        assert!(!s.hosted_sessions, "Windows and Linux: still a trial there");
         assert_eq!(s.dictation_engine, dictation::Engine::Apple, "on the Mac");
         assert!(s.dictation_review, "runs once an Anthropic key is saved");
         assert!(
@@ -541,12 +535,10 @@ mod tests {
         assert!(!settings.live_thumbnails);
         assert!(!settings.follow_up_messages);
         assert!(!settings.suggest_replies);
-        assert!(!settings.hosted_sessions);
         let on = AppSettings {
             live_thumbnails: true,
             follow_up_messages: true,
             suggest_replies: true,
-            hosted_sessions: true,
             ..AppSettings::default()
         };
         assert_eq!(AppSettings::from_json(&on.to_json()), on);

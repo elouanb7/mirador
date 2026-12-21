@@ -3,7 +3,8 @@
 // becomes, which session a launch became and what can reach Claude Code are the core's
 // (chat_tools); this file only keeps what the screen shows.
 import type { LinearIssueTask } from "../linear/types";
-import type { ChatTarget, SlashCommandView, WorkspaceFileView } from "../types";
+import type { ChatTarget, SlashCommandView, WorkspaceChoice, WorkspaceFileView } from "../types";
+import type { LaunchedCopy } from "./launch/types";
 
 /** What the chat shows on its right side. */
 export type ChatSelection =
@@ -30,7 +31,7 @@ export interface LaunchedRequest {
   workspaceId: number | null;
   /** « Portail client », « Sans workspace ». */
   workspaceName: string;
-  /** The scratch folder (`~/…`) of « Sans workspace ». */
+  /** The scratch folder (`~/…`) of « Sans workspace », or the copy it works in. */
   folder: string | null;
   /** The editor the request opened in (« Cursor », « Kiro »). */
   editorName: string;
@@ -38,6 +39,8 @@ export interface LaunchedRequest {
   at: number;
   /** The conversations listed at launch: the request's session is a new one. */
   known: string[];
+  /** The project's commands prepare the copy it goes to: not gone yet. */
+  copy: LaunchedCopy | null;
 }
 
 /**
@@ -64,7 +67,11 @@ export function attachmentId(): string {
 /** The draft of a new conversation; a session's draft is keyed by its id. */
 export const NEW_DRAFT = "new";
 
-export type PopupKind = "files" | "commands" | "model" | "effort";
+/** `projects`: `@` before a project is chosen; the files of the one picked follow. */
+export type PopupKind = "files" | "projects" | "commands" | "model" | "effort";
+
+/** « Ultracode », under the efforts. */
+export const ULTRACODE = "ultracode";
 
 /** The typed `@…` or `/…` the choice replaces, in UTF-16 units of the draft. */
 export interface TokenRange {
@@ -81,13 +88,16 @@ export interface ChatPopup {
   token: TokenRange | null;
   files: WorkspaceFileView[];
   commands: SlashCommandView[];
+  projects: WorkspaceChoice[];
+  /** The models or the efforts that can be picked here; empty when they are only shown. */
+  options: string[];
   /** The rows were read for `query` at least once. */
   hasLoaded: boolean;
   selected: number;
 }
 
 export function newPopup(kind: PopupKind, query = "", token: TokenRange | null = null): ChatPopup {
-  return { kind, query, token, files: [], commands: [], hasLoaded: false, selected: 0 };
+  return { kind, query, token, files: [], commands: [], projects: [], options: [], hasLoaded: false, selected: 0 };
 }
 
 export function rowCount(popup: ChatPopup): number {
@@ -96,21 +106,17 @@ export function rowCount(popup: ChatPopup): number {
       return popup.files.length;
     case "commands":
       return popup.commands.length;
+    case "projects":
+      return popup.projects.length;
     default:
-      return 0;
+      return popup.options.length;
   }
 }
 
 /** A row ↩ can choose (a command the route cannot carry cannot be). */
 export function isChoosable(popup: ChatPopup, index: number): boolean {
-  switch (popup.kind) {
-    case "files":
-      return index >= 0 && index < popup.files.length;
-    case "commands":
-      return index >= 0 && index < popup.commands.length && popup.commands[index].unavailable === null;
-    default:
-      return false;
-  }
+  if (index < 0 || index >= rowCount(popup)) return false;
+  return popup.kind !== "commands" || popup.commands[index].unavailable === null;
 }
 
 /** The next choosable row from `selected`, `delta` rows away, wrapping around. */

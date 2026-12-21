@@ -13,6 +13,8 @@ export const COMMAND_BAR_EVENT = "focus-command-bar";
  * « Ouvrir » on a session Mirador runs, or on one of its requests (from the floating window too):
  * sent to the main window with the session id; its chat opens on that conversation.
  */
+/** Sessions at work would stop with Mirador: asked before it quits (src-tauri/src/hosted.rs). */
+export const QUIT_QUESTION_EVENT = "quit-question";
 export const OPEN_CONVERSATION_EVENT = "open-conversation";
 
 export function useAppState(): AppState | null {

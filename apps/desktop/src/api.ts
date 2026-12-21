@@ -52,6 +52,7 @@ import type {
   TagQueryView,
   TagView,
 } from "./types";
+import type { SessionChoice } from "./chat/launch/types";
 
 export const api = {
   state: () => invoke<AppState>("get_state"),
@@ -110,9 +111,11 @@ export const api = {
     invoke<ProjectSuggestion>("settle_project", { text, modelAnswer }),
   pickWithFallback: (text: string) => invoke<string | null>("pick_with_fallback", { text }),
   pickProject: (text: string) => invoke<ProjectSuggestion>("pick_project", { text }),
-  launch: (workspaceId: number, text: string, suggestedId: number | null) =>
-    invoke<void>("launch", { workspaceId, text, suggestedId }),
-  launchWithoutWorkspace: (text: string) => invoke<void>("launch_without_workspace", { text }),
+  /** `editorId`: another editor than the project's. */
+  launch: (workspaceId: number, text: string, suggestedId: number | null, editorId: string | null = null) =>
+    invoke<void>("launch", { workspaceId, text, suggestedId, editorId }),
+  launchWithoutWorkspace: (text: string, editorId: string | null = null) =>
+    invoke<void>("launch_without_workspace", { text, editorId }),
   /** « Ouvrir » on a session: its editor, or the chat when Mirador runs it (decided in Rust). */
   openSession: (sessionId: string) => invoke<void>("open_session", { sessionId }),
 
@@ -127,6 +130,8 @@ export const api = {
   updateStatus: () => invoke<UpdateStatus>("update_status"),
   checkForUpdate: () => invoke<void>("check_for_update"),
   installUpdate: () => invoke<void>("install_update"),
+  /** « Quitter quand même » ; `stopping`: with every session Mirador runs. */
+  quit: (stopping: boolean) => invoke<void>("quit", { stopping }),
   editors: () => invoke<EditorView[]>("editors"),
   claudeIntegration: () => invoke<IntegrationStatus>("claude_integration"),
   connectClaudeCode: (replaceNotifications: boolean, removeOtherApps: boolean) =>
@@ -218,8 +223,8 @@ export const api = {
 
   // Sessions sans éditeur (src-tauri/src/hosted.rs): each after a click or ↩, nothing on its own.
   /** « Lancer dans Mirador » : Claude Code in the project, the request as its first message; the session id. */
-  launchHosted: (target: ChatTarget, text: string, suggestedId: number | null) =>
-    invoke<string>("launch_hosted", { target, text, suggestedId }),
+  launchHosted: (target: ChatTarget, text: string, suggestedId: number | null, choice: SessionChoice) =>
+    invoke<string>("launch_hosted", { target, text, suggestedId, choice }),
   hostedSession: (sessionId: string) => invoke<HostedSessionView | null>("hosted_session", { sessionId }),
   sendToHosted: (sessionId: string, text: string) => invoke<void>("send_to_hosted", { sessionId, text }),
   interruptHosted: (sessionId: string) => invoke<void>("interrupt_hosted", { sessionId }),

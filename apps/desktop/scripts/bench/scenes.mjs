@@ -1,6 +1,7 @@
 // The scenes of the bench: a name, what to click, and the size. `answers` (JavaScript) replaces
 // what a command would answer, for what needs Linear or GitHub.
 
+import { SCENES as launch } from "./scenes/launch.mjs";
 import { SCENES as linear } from "./scenes/linear.mjs";
 import { SCENES as review } from "./scenes/review.mjs";
 import { SCENES as wrapup } from "./scenes/wrapup.mjs";
@@ -15,6 +16,7 @@ export const SCENES = [
     },
   },
   { name: "float", query: { window: "float" }, width: 544, height: 320 },
+  ...launch,
   ...linear,
   ...review,
   ...wrapup,

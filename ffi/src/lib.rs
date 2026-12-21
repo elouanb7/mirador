@@ -66,6 +66,14 @@ pub use recap::{
 pub use reply_suggestion::ReplySuggestionSettingView;
 // « Sessions sans éditeur » : the Tauri shell answers a dialog by its kind.
 pub use hosted::{HostedSessionView, TerminalDialogKind, TerminalDialogView};
+// A new task: where it starts, in a copy or not (`src-tauri/src/launching.rs`).
+pub use chat_tools::{PermissionModeOption, full_access_notice, permission_mode_options};
+pub use isolation::{
+    CopyChoice, CopyCommandsView, CopyForTask, CopyLaunch, CopyLossView, CopyPlace,
+    CopyPreparationState, CopyPreparationView, CopySessionView, CopySettingsView, CopySourceView,
+    CopyTask, CopyView,
+};
+pub use linear_edit::{LinearAgentTools, linear_agent_tools};
 // « En cours » of a STATUS.md: the Tauri shell words its own view from it.
 pub use status_rule::{
     ClaudeRule, ClaudeRuleView, StatusRuleState, StatusRuleView, status_rule_at,
@@ -1541,10 +1549,6 @@ pub struct SettingsView {
     /// waiting, at work or to review; the pinned ones and the one open stay. Off by default.
     #[uniffi(default = false)]
     pub sidebar_hide_idle: bool,
-    /// « Sessions sans éditeur » while they were a trial: read by the Windows and Linux
-    /// interface only. The Mac offers them always.
-    #[uniffi(default = false)]
-    pub hosted_sessions: bool,
     /// « Dictée » : who turns the composer's dictation into text (Apple's on the Mac by
     /// default; ElevenLabs Scribe or Wispr Flow with their key).
     pub dictation_engine: DictationEngine,
@@ -1757,7 +1761,6 @@ fn settings_view(s: AppSettings) -> SettingsView {
         show_codex_sessions: s.show_codex_sessions,
         suggest_replies: s.suggest_replies,
         sidebar_hide_idle: s.sidebar_hide_idle,
-        hosted_sessions: s.hosted_sessions,
         dictation_engine: dictation::engine_view(s.dictation_engine),
         dictation_review: s.dictation_review,
         check_for_updates: s.check_for_updates,
@@ -1817,7 +1820,6 @@ fn app_settings(v: SettingsView) -> AppSettings {
         show_codex_sessions: v.show_codex_sessions,
         suggest_replies: v.suggest_replies,
         sidebar_hide_idle: v.sidebar_hide_idle,
-        hosted_sessions: v.hosted_sessions,
         dictation_engine: dictation::engine(v.dictation_engine),
         dictation_review: v.dictation_review,
         check_for_updates: v.check_for_updates,

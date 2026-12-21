@@ -9,6 +9,8 @@ export interface MenuItem {
   /** What it means, or why it cannot be chosen: a second line, smaller. */
   detail?: string | null;
   icon?: ReactNode;
+  /** On hover. */
+  help?: string;
   /** The choice of the moment: ✓. Give it (true or false) to every item of the same choice. */
   checked?: boolean;
   disabled?: boolean;
@@ -35,6 +37,7 @@ export function MenuButton(props: {
   above?: boolean;
   /** The floating window's black version. */
   notch?: boolean;
+  className?: string;
 }) {
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLSpanElement>(null);
@@ -64,6 +67,7 @@ export function MenuButton(props: {
             props.align === "end" && "is-end",
             props.above && "is-above",
             props.notch && "is-notch",
+            props.className,
           )}
           role="menu"
         >
@@ -81,6 +85,7 @@ export function MenuButton(props: {
                 role={item.checked === undefined ? "menuitem" : "menuitemradio"}
                 aria-checked={item.checked}
                 disabled={item.disabled}
+                title={item.help}
                 className={cx(
                   "mi-menu-item",
                   isRich(item) && "is-rich",

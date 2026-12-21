@@ -15,6 +15,29 @@ const PATHS: Record<string, string[]> = {
   sidebar: ["M2 3h12v10H2Z", "M6 3v10"],
   folder: ["M2 4.5h4l1.5 1.5H14v6.5H2Z"],
   chevron: ["M6 4l4 4-4 4"],
+  down: ["M3.5 6 8 10.5 12.5 6"],
+  // « Lancer » : in Mirador, or in another app.
+  send: ["M8 13V3", "M3.5 7.5 8 3l4.5 4.5"],
+  open: ["M5 11 11 5", "M6 5h5v5"],
+  // An isolated copy: its branch leaves the project's.
+  branch: [
+    "M4.5 2.25a1.5 1.5 0 1 1 0 3a1.5 1.5 0 1 1 0-3Z",
+    "M4.5 10.75a1.5 1.5 0 1 1 0 3a1.5 1.5 0 1 1 0-3Z",
+    "M11.5 4.25a1.5 1.5 0 1 1 0 3a1.5 1.5 0 1 1 0-3Z",
+    "M4.5 5.25v5.5",
+    "M11.5 7.25c0 2.2-3.2 1.7-7 3.5",
+  ],
+  // How freely a session works.
+  lock: [
+    "M4 7h8a.8.8 0 0 1 .8.8v4.9a.8.8 0 0 1-.8.8H4a.8.8 0 0 1-.8-.8V7.8A.8.8 0 0 1 4 7Z",
+    "M5.3 7V5a2.7 2.7 0 0 1 5.4 0v2",
+  ],
+  unlock: [
+    "M4 7h8a.8.8 0 0 1 .8.8v4.9a.8.8 0 0 1-.8.8H4a.8.8 0 0 1-.8-.8V7.8A.8.8 0 0 1 4 7Z",
+    "M5.3 7V5a2.7 2.7 0 0 1 5.2-1",
+  ],
+  info: ["M8 2a6 6 0 1 1 0 12a6 6 0 1 1 0-12Z", "M8 7.2v3.6", "M8 5.1v.01"],
+  copy: ["M6 5.5h7v7.5H6Z", "M10 5.5V3H3v7.5h3"],
   trash: ["M3 4.5h10", "M6.5 4.5V3h3v1.5", "M4.5 4.5l.7 8.5h5.6l.7-8.5"],
   refresh: ["M13 8a5 5 0 1 1-1.6-3.7", "M13 2.5v3h-3"],
   minus: ["M4 8h8"],

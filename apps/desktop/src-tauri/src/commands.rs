@@ -226,10 +226,10 @@ pub async fn set_scratch_folder(
 pub async fn launch_without_workspace(
     mirador: State<'_, Mirador>,
     text: String,
+    editor_id: Option<String>,
 ) -> CommandResult<()> {
-    // The editor of Réglages: this screen has no editor menu yet.
     off_main(&mirador, move |core| {
-        core.launch_without_workspace(text, None)
+        core.launch_without_workspace(text, editor_id)
     })
     .await
 }
@@ -326,10 +326,10 @@ pub async fn launch(
     workspace_id: i64,
     text: String,
     suggested_id: Option<i64>,
+    editor_id: Option<String>,
 ) -> CommandResult<()> {
     off_main(&mirador, move |core| {
-        // The project's editor: this screen has no editor menu yet.
-        core.launch(workspace_id, text, suggested_id, None)
+        core.launch(workspace_id, text, suggested_id, editor_id)
     })
     .await
 }
@@ -524,6 +524,12 @@ pub async fn add_allow_rules(
 #[tauri::command]
 pub fn show_main(app: AppHandle) {
     desktop::show_main(&app);
+}
+
+/// « Quitter quand même », after the question that sessions at work would stop.
+#[tauri::command]
+pub fn quit(app: AppHandle, stopping: bool) {
+    crate::hosted::quit(&app, stopping);
 }
 
 /// « Réduire » in the floating window: it comes back with the next request.

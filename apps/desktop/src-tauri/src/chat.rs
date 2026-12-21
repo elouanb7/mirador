@@ -320,9 +320,14 @@ pub struct ComposerInfoView {
     pub current_model: Option<String>,
     pub current_model_alias: Option<String>,
     pub current_effort: Option<String>,
-    /// The model and the effort can be chosen from Mirador.
+    /// Ultracode was turned on in the session, as far as its transcript tells.
+    pub ultracode: bool,
+    /// The model and the effort of the session can be changed from Mirador: not here, where
+    /// nothing is pasted into the editor.
     pub model_and_effort: bool,
     pub model_and_effort_help: String,
+    /// How they go to a new session started in Mirador, where they always can.
+    pub launch_model_and_effort_help: String,
     pub attachments: bool,
     pub attachments_help: String,
     pub commands_help: String,
@@ -735,8 +740,10 @@ pub async fn chat_composer_info(
             current_model: info.current_model,
             current_model_alias: info.current_model_alias,
             current_effort: info.current_effort,
+            ultracode: info.ultracode,
             model_and_effort: false,
             model_and_effort_help: info.model_and_effort_help,
+            launch_model_and_effort_help: info.launch_model_and_effort_help,
             attachments: info.attachments,
             attachments_help: info.attachments_help,
             commands_help: info.commands_help,

@@ -1,4 +1,4 @@
-//! « Sessions sans éditeur (essai) » in the chat, for Windows and Linux: Claude Code runs in a
+//! « Sessions sans éditeur » in the chat, for Windows and Linux: Claude Code runs in a
 //! terminal Mirador owns (core `hosted`: ConPTY on Windows, a pseudo-terminal on Linux), and the
 //! chat is its window. These commands cross to `mirador-ffi`'s calls, the Mac's own; the work and
 //! the words are the core's. Each follows the user's click or ↩: nothing is written into a
@@ -7,10 +7,12 @@
 use crate::chat::TargetArg;
 use crate::commands::{CommandResult, off_main};
 use crate::desktop::Mirador;
-use mirador_core::tr;
 use mirador_ffi as ffi;
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State};
+
+/// Tells the main window to ask before a quit that would stop sessions at work.
+const QUIT_EVENT: &str = "quit-question";
 
 /// A blocking screen of Claude Code (`ffi::TerminalDialogKind`), as the interface names it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -101,12 +103,6 @@ pub fn dialog_view(view: ffi::TerminalDialogView) -> TerminalDialogView {
     }
 }
 
-fn failed(message: &str) -> ffi::CoreError {
-    ffi::CoreError::Failed {
-        message: message.to_string(),
-    }
-}
-
 /// « Lancer dans Mirador » : Claude Code in the project (or the scratch folder of « Sans
 /// workspace »), in a terminal Mirador owns, with the user's request as its first message.
 /// Returns the session id: the chat shows it at once. Reads the login environment the first
@@ -117,21 +113,36 @@ pub async fn launch_hosted(
     target: TargetArg,
     text: String,
     suggested_id: Option<i64>,
+    choice: ffi::ChatSessionChoice,
 ) -> CommandResult<String> {
     off_main(&mirador, move |core| {
-        if !core.settings()?.hosted_sessions {
-            // Why « Lancer dans Mirador » is refused while the trial is off.
-            return Err(failed(tr!(
-                "Les sessions sans éditeur sont désactivées : Réglages › Éditeurs › Sans éditeur."
-            )));
-        }
-        // The model and the effort are not chosen in this app yet: the user's defaults.
-        core.launch_hosted(
-            target.ffi(),
-            text,
-            suggested_id,
-            ffi::ChatSessionChoice::default(),
-        )
+        core.launch_hosted(target.ffi(), text, suggested_id, choice)
+    })
+    .await
+}
+
+/// Another permission mode for a session Mirador runs, picked in the chat: between two turns, its
+/// process stops, then takes the same conversation up again in that mode.
+#[tauri::command]
+pub async fn change_hosted_mode(
+    mirador: State<'_, Mirador>,
+    session_id: String,
+    mode: ffi::PermissionModeKind,
+) -> CommandResult<()> {
+    off_main(&mirador, move |core| {
+        core.change_hosted_mode(session_id, mode)
+    })
+    .await
+}
+
+/// What « Accès complet » would mean for this session, read before it changes to it.
+#[tauri::command]
+pub async fn hosted_full_access_notice(
+    mirador: State<'_, Mirador>,
+    session_id: String,
+) -> CommandResult<String> {
+    off_main(&mirador, move |core| {
+        Ok(core.full_access_notice_for(session_id))
     })
     .await
 }
@@ -246,13 +257,44 @@ pub fn on_quit(app: &AppHandle) {
     for window in app.webview_windows().values() {
         let _ = window.hide();
     }
+    // A copy being prepared says so: « Préparer à nouveau » at the next start.
+    core.stop_copy_preparations();
     core.quit_keeping_hosted();
 }
 
-/// « Quitter et arrêter les sessions » (the tray's menu, Linux): every session ends, kept or not,
-/// then Mirador quits.
-pub fn quit_stopping_sessions(app: &AppHandle) {
-    if let Some(core) = app.state::<Mirador>().core.clone() {
+/// What the window asks before a quit that would stop sessions at work.
+#[derive(Debug, Clone, Copy, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct QuitQuestion {
+    /// The sessions that work or wait for the user, and would stop.
+    count: u32,
+    /// « Quitter et arrêter les sessions », rather than « Quitter Mirador ».
+    stopping: bool,
+}
+
+/// The tray's « Quitter Mirador », or « Quitter et arrêter les sessions » (`stopping`): asked first
+/// in the main window when sessions at work would stop (on Windows, any quit stops them); their
+/// conversation is kept either way.
+pub fn ask_to_quit(app: &AppHandle, stopping: bool) {
+    let count = app.state::<Mirador>().core.as_ref().map_or(0, |core| {
+        if stopping {
+            core.hosted_sessions_at_work()
+        } else {
+            core.hosted_sessions_lost_on_quit()
+        }
+    });
+    if count == 0 {
+        return quit(app, stopping);
+    }
+    crate::desktop::show_main(app);
+    let question = QuitQuestion { count, stopping };
+    let _ = app.emit_to(crate::desktop::MAIN, QUIT_EVENT, question);
+}
+
+/// Mirador quits: `on_quit` does the rest, but for « Quitter et arrêter les sessions », where
+/// every session ends, kept or not.
+pub fn quit(app: &AppHandle, stopping: bool) {
+    if stopping && let Some(core) = app.state::<Mirador>().core.clone() {
         for window in app.webview_windows().values() {
             let _ = window.hide();
         }

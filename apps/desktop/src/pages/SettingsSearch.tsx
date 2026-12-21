@@ -84,8 +84,10 @@ function capitalized(text: string): string {
 // MARK: - Clés API, Dictée, Sans éditeur
 
 /** « Sans éditeur » (Éditeurs): the row reads its words from here. */
-export const HOSTED_SESSIONS_TITLE = tk("Sessions sans éditeur (essai)");
-export const HOSTED_SESSIONS_SUBTITLE = tk("Le chat lance Claude Code dans Mirador, sans fenêtre d’éditeur");
+export const HOSTED_SESSIONS_TITLE = tk("Sessions sans éditeur");
+export const HOSTED_SESSIONS_SUBTITLE = tk(
+  "« Lancer » démarre Claude Code dans Mirador ; son menu ouvre l’éditeur à la place",
+);
 
 /** « Thème de la fenêtre flottante » (the Mac's « Thème de l’encoche »). */
 export const FLOAT_THEME_TITLE = tk("Thème de la fenêtre flottante");
@@ -401,15 +403,7 @@ const SETTINGS: SettingsEntry[] = [
     tab: "editors",
     title: HOSTED_SESSIONS_TITLE,
     subtitle: HOSTED_SESSIONS_SUBTITLE,
-    keywords: [
-      "terminal",
-      tk("sans cursor"),
-      tk("lancer dans mirador"),
-      tk("essai"),
-      "pty",
-      "claude code",
-      tk("reprendre"),
-    ],
+    keywords: ["terminal", tk("sans cursor"), tk("lancer dans mirador"), "pty", "claude code", tk("reprendre")],
     anchor: { row: HOSTED_SESSIONS_TITLE },
   },
   {

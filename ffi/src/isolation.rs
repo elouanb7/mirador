@@ -15,13 +15,16 @@ use mirador_core::isolation::{
     self, CopyReason, CopyState, IsolatedCopy, ListedCopy, Loss, Removed, Source, uncommitted_files,
 };
 use mirador_core::model::{Session, Snapshot, Workspace};
-use mirador_core::{launcher, present, tr, trn};
+use mirador_core::{extension_windows, launcher, present, tr, trn};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
 /// The ids of the copies' windows, below [`mirador_core::editor_windows::FOLDER_TARGET_ID`]:
 /// never a workspace's.
 const FIRST_COPY_TARGET_ID: i64 = -2;
+
+/// How long an editor may take to open a copy's window, as the Mac waits for it.
+const COPY_WINDOW_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
 
 /// A repository of the project, where a copy can be made.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
@@ -540,6 +543,31 @@ impl MiradorCore {
 }
 
 impl MiradorCore {
+    /// [`Self::launch_in_copy`] then [`Self::fill_copy_request`], where the interface cannot see
+    /// the editor's windows (Windows, Linux): the copy's is waited for by what its extension
+    /// writes. Waits for the editor: call it off the main thread.
+    pub fn launch_in_copy_and_fill(
+        &self,
+        workspace_id: i64,
+        folder: String,
+        request: String,
+        editor_id: Option<String>,
+        wait: bool,
+    ) -> Result<CopyLaunch, CoreError> {
+        let launch = self.launch_in_copy(workspace_id, folder, request, editor_id.clone(), wait)?;
+        let claude = mirador_core::paths::claude_home();
+        if !extension_windows::wait_for(&claude, Path::new(&launch.folder), COPY_WINDOW_WAIT) {
+            return Err(failed(tr!(
+                "La copie est prête, sur la page du workspace, mais sa fenêtre {0} ne s’est pas ouverte : la demande n’y est pas remplie.",
+                launch.editor_name
+            )));
+        }
+        // The extension has started; the window takes the front.
+        std::thread::sleep(std::time::Duration::from_millis(900));
+        self.fill_copy_request(workspace_id, launch.request.clone(), editor_id)?;
+        Ok(launch)
+    }
+
     fn make_copy(
         &self,
         workspace_id: i64,

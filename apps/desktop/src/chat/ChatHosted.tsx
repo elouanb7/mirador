@@ -1,17 +1,16 @@
-// « Sessions sans éditeur (essai) » in the chat (the Mac's `ChatHosted`): Claude Code runs in a
+// « Sessions sans éditeur » in the chat (the Mac's `ChatHosted`): Claude Code runs in a
 // terminal Mirador owns, and the chat is its window. What runs it is the core's (`hosted`, through
 // src-tauri/src/hosted.rs); these views show where it stands and offer the user's buttons. Nothing
 // is written into the terminal without a click or ↩, and no screen of Claude Code is answered
 // without a click.
-import type { HostedSessionView, Platform, TerminalDialogView } from "../types";
+import type { ReactNode } from "react";
+import type { HostedSessionView, PermissionMode, Platform, TerminalDialogView } from "../types";
 import { Button } from "../components/Button";
-import { cx } from "../components/cx";
 import { Busy } from "../components/Layout";
 import { KeyCap, Strip } from "../components/Tower";
 import { t } from "../i18n";
-
-/** Where a new conversation starts while the trial is on: the editor, or Mirador. */
-export type LaunchPlace = "editor" | "mirador";
+import { ChipMenu } from "./launch/TaskLines";
+import type { PermissionModeOption } from "./launch/types";
 
 /** A session Mirador started, as the composer shows it. */
 export interface HostedState {
@@ -64,92 +63,12 @@ export interface HostedActions {
   answer: (sessionId: string, dialog: TerminalDialogView, index: number) => void;
 }
 
-// MARK: - Where a new conversation starts
-
-const LAUNCH_PLACE_KEY = "chat.launchPlace";
-
-/** The last place chosen, kept across launches (a display preference, as the Mac keeps it). */
-export function storedLaunchPlace(): LaunchPlace {
-  try {
-    return window.localStorage.getItem(LAUNCH_PLACE_KEY) === "mirador" ? "mirador" : "editor";
-  } catch {
-    return "editor";
-  }
-}
-
-export function storeLaunchPlace(place: LaunchPlace): void {
-  try {
-    window.localStorage.setItem(LAUNCH_PLACE_KEY, place);
-  } catch {
-    // Private mode or a full storage: the choice holds until the window closes.
-  }
-}
-
 /**
  * Whether the sessions Mirador runs go on when it quits: on Linux (and macOS) a keeper process
  * holds each one's terminal (`hosted::keeper` in the core); not on Windows yet.
  */
 export function sessionsOutliveMirador(platform: Platform): boolean {
   return platform !== "windows";
-}
-
-/**
- * « Lancer dans » the editor or Mirador, under the project row while the trial is on. Says, next to
- * the choice, whether a session in Mirador goes on or stops when Mirador quits.
- */
-export function ChatLaunchPlaceRow(props: {
-  place: LaunchPlace;
-  /** The workspace's editor (« Cursor »). */
-  editorName: string;
-  /** The session goes on when Mirador quits (`sessionsOutliveMirador`). */
-  outlives: boolean;
-  onChoose: (place: LaunchPlace) => void;
-}) {
-  const { place, editorName, outlives } = props;
-  return (
-    <div className="mi-chat-project mi-chat-place" role="group" aria-label={t("Lieu de la session")}>
-      <span className="mi-chat-project-label">{t("Lancer dans")}</span>
-      <span className="mi-chat-project-choices">
-        <button
-          type="button"
-          className={cx("mi-chat-project-chip", place === "editor" && "is-on")}
-          aria-pressed={place === "editor"}
-          title={t("{0} s’ouvre dans le projet, la demande pré-remplie ; l’envoi se fait depuis {0}", editorName)}
-          onMouseDown={(event) => event.preventDefault()}
-          onClick={() => props.onChoose("editor")}
-        >
-          {editorName}
-        </button>
-        <button
-          type="button"
-          className={cx("mi-chat-project-chip", place === "mirador" && "is-on")}
-          aria-pressed={place === "mirador"}
-          title={
-            outlives
-              ? t(
-                  "Claude Code tourne dans Mirador, sans fenêtre d’éditeur : la conversation se suit et se poursuit ici. La session continue quand Mirador quitte ; « Reprendre dans {0} » la continue dans l’éditeur.",
-                  editorName,
-                )
-              : t(
-                  "Claude Code tourne dans Mirador, sans fenêtre d’éditeur : la conversation se suit et se poursuit ici. La session s’arrête quand Mirador quitte ; « Reprendre dans {0} » la continue dans l’éditeur.",
-                  editorName,
-                )
-          }
-          onMouseDown={(event) => event.preventDefault()}
-          onClick={() => props.onChoose("mirador")}
-        >
-          Mirador
-        </button>
-      </span>
-      <span className={cx("mi-chat-project-status", place === "mirador" && "is-strong")}>
-        {place !== "mirador"
-          ? t("envoi depuis {0}", editorName)
-          : outlives
-            ? t("continue quand Mirador quitte")
-            : t("s’arrête quand Mirador quitte")}
-      </span>
-    </div>
-  );
 }
 
 // MARK: - A screen of Claude Code's
@@ -226,9 +145,51 @@ function TerminalIcon(props: { size?: number }) {
   );
 }
 
-/** Where the session stands, and « Interrompre » / « Arrêter ». */
+/**
+ * The mode of a session running in Mirador, and the list that changes it: Claude Code stops between
+ * two turns and takes the same conversation up again.
+ */
+export function HostedModeMenu(props: {
+  mode: PermissionMode | null;
+  /** « Auto »; empty until Claude Code has told it. */
+  label: string;
+  options: PermissionModeOption[];
+  /** Claude works or waits: not now. */
+  locked: boolean;
+  onChoose: (mode: PermissionMode) => void;
+}) {
+  const { mode, locked } = props;
+  return (
+    <ChipMenu
+      title={props.label === "" ? t("Autorisations") : props.label}
+      help={
+        locked
+          ? t("Le mode d’autorisation se change une fois le tour de Claude fini")
+          : t("Mode d’autorisation de la session : Claude Code redémarre et reprend la même conversation")
+      }
+      icon={mode === "fullAccess" ? "unlock" : "lock"}
+      disabled={locked}
+      items={props.options.flatMap((option) => {
+        const other = option.mode;
+        if (other === null) return [];
+        return {
+          label: option.label,
+          detail: option.unavailable ?? option.detail,
+          checked: other === mode,
+          disabled: option.unavailable !== null,
+          onSelect: () => {
+            if (other !== mode) props.onChoose(other);
+          },
+        };
+      })}
+    />
+  );
+}
+
+/** Where the session stands, its permission mode, and « Interrompre » / « Arrêter ». */
 export function ChatHostedControls(props: {
   state: HostedState;
+  mode: ReactNode;
   /** « Ctrl . ». */
   interruptShortcut: string;
   onInterrupt: () => void;
@@ -238,7 +199,11 @@ export function ChatHostedControls(props: {
   return (
     <div className="mi-hosted-controls">
       <TerminalIcon />
-      <span className="mi-hosted-status">{state.statusLabel}</span>
+      <span className="mi-hosted-status" title={state.statusLabel}>
+        {state.statusLabel}
+      </span>
+      {props.mode}
+      <span className="mi-spacer" />
       {state.busy ? <Busy /> : null}
       <Button
         variant="quiet"
@@ -265,9 +230,10 @@ export function ChatHostedControls(props: {
 
 /**
  * A session Mirador ran, stopped since: how it ended (the terminal's last lines when it ended on
- * its own), and « Reprendre dans Cursor ».
+ * its own), « Continuer dans Mirador » (the same conversation, in a new terminal) and « Reprendre
+ * dans Cursor ».
  */
-export function ChatHostedStopped(props: { state: HostedState; onResume: () => void }) {
+export function ChatHostedStopped(props: { state: HostedState; onContinue: () => void; onResume: () => void }) {
   const { state } = props;
   return (
     <div className="mi-hosted-stopped">
@@ -275,6 +241,15 @@ export function ChatHostedStopped(props: { state: HostedState; onResume: () => v
         <TerminalIcon size={14} />
         <p>{state.statusLabel}</p>
         {state.busy ? <Busy /> : null}
+        <button
+          type="button"
+          className="mi-chat-fill-btn"
+          disabled={state.busy}
+          title={t("La même conversation reprend ici, dans un nouveau terminal de Mirador")}
+          onClick={props.onContinue}
+        >
+          {t("Continuer dans Mirador")}
+        </button>
         <button type="button" className="mi-chat-fill-btn" disabled={state.busy} onClick={props.onResume}>
           {t("Reprendre dans {0}", state.editorName)}
         </button>

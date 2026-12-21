@@ -38,6 +38,14 @@ const LOCAL: Record<string, Answer> = {
   open_in_editor: () => null,
   reveal_folder: () => null,
   open_session: () => null,
+  // An editor would open.
+  launch: () => null,
+  launch_without_workspace: () => null,
+  launch_in_copy: ({ made }) => ({ ...(made as object), editorName: "Cursor" }),
+  resume_hosted_in_editor: () => null,
+  open_copy: () => null,
+  open_copy_settings: () => null,
+  open_copy_log: () => null,
   show_main: () => null,
   hide_float: () => null,
   fit_float: () => null,
@@ -50,6 +58,7 @@ const LOCAL: Record<string, Answer> = {
   update_status: () => NO_UPDATE,
   check_for_update: () => null,
   install_update: () => null,
+  quit: () => null,
 };
 
 export function connectBench(): void {

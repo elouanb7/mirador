@@ -362,8 +362,6 @@ export interface SettingsView {
   suggestReplies: boolean;
   /** « Masquer les workspaces au repos » : the sidebar drops them (pinned and open ones stay). */
   sidebarHideIdle: boolean;
-  /** « Sessions sans éditeur (essai) » : the chat can start Claude Code in a terminal of Mirador. */
-  hostedSessions: boolean;
   /** « Dictée » : the engine chosen. Apple's is the stored default, offered on the Mac only. */
   dictationEngine: DictationEngine;
   /** « Relecture par Haiku » : Claude Haiku corrects the dictated text (with an Anthropic key). */
@@ -1212,6 +1210,10 @@ export interface ComposerInfoView {
   /** The model and the effort can be chosen from Mirador. */
   modelAndEffort: boolean;
   modelAndEffortHelp: string;
+  /** Ultracode was turned on in the session, as far as its transcript tells. */
+  ultracode: boolean;
+  /** How they go to a new session started in Mirador, where they always can. */
+  launchModelAndEffortHelp: string;
   attachments: boolean;
   attachmentsHelp: string;
   commandsHelp: string;

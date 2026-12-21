@@ -11,6 +11,7 @@ mod dictation_settings;
 mod hook;
 mod hosted;
 mod keys;
+mod launching;
 mod linear;
 mod recap;
 mod review;
@@ -111,6 +112,32 @@ macro_rules! commands {
             hosted::stop_hosted,
             hosted::resume_hosted_in_editor,
             hosted::continue_in_mirador,
+            hosted::change_hosted_mode,
+            hosted::hosted_full_access_notice,
+            launching::launch_editors,
+            launching::permission_modes,
+            launching::full_access_notice,
+            launching::copy_sources,
+            launching::copy_by_default,
+            launching::copy_settings,
+            launching::open_copy_settings,
+            launching::copy_commands_to_confirm,
+            launching::confirm_copy_commands,
+            launching::make_copy_for_task,
+            launching::launch_in_copy,
+            launching::launch_hosted_in_copy,
+            launching::copy_preparation,
+            launching::prepare_copy_again,
+            launching::discard_copy,
+            launching::open_copy_log,
+            launching::workspace_copies,
+            launching::open_copy,
+            launching::integrate_copy,
+            launching::remove_copy,
+            launching::expect_linear_session,
+            launching::forget_linear_launch,
+            launching::linear_launched,
+            launching::linear_agent_tools,
             dictation::dictation_setup,
             dictation::dictation_start,
             dictation::dictation_level,
@@ -201,6 +228,7 @@ pub fn run() {
             commands::reveal_folder,
             commands::open_session,
             commands::show_main,
+            commands::quit,
             commands::hide_float,
             commands::fit_float,
             commands::refresh,
