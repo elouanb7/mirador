@@ -302,6 +302,7 @@ export function MainWindow(props: { state: AppState }) {
     page = (
       <WorkspacePage
         key={workspace.id}
+        shell={shell}
         state={state}
         workspace={workspace}
         onRequest={onRequest}
@@ -314,6 +315,7 @@ export function MainWindow(props: { state: AppState }) {
   } else {
     page = (
       <Overview
+        shell={shell}
         state={state}
         detecting={detecting}
         section={section}

@@ -62,6 +62,9 @@ export function buildWorld(root, short, hook) {
     `#!/bin/sh\nexec "${process.execPath}" "${join(here, "claude.mjs")}" "${hook}" "$@"\n`,
   );
   chmodSync(join(root, "bin", "claude"), 0o755);
+  // GitHub is never asked: this `gh` is found before the real one, and is signed out.
+  write(join(root, "bin", "gh"), "#!/bin/sh\nexit 1\n");
+  chmodSync(join(root, "bin", "gh"), 0o755);
 
   // The projects.
   const portal = join(code, "atelier", "portail");
