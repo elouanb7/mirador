@@ -464,6 +464,7 @@ pub fn close_main(window: &tauri::Window) {
     } else {
         let _ = window.hide();
     }
+    crate::linear::window_open(window.app_handle(), false);
 }
 
 // MARK: - Floating window

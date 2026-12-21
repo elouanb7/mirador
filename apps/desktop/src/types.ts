@@ -398,8 +398,8 @@ export interface ReplySuggestionSettingView {
 /** Who turns the chat's dictation into text (core `dictation::Engine`). */
 export type DictationEngine = "apple" | "elevenlabs" | "wispr_flow";
 
-/** A key of « Clés API » (Linear's is not offered on this platform). */
-export type ApiKeyKind = "anthropic" | "typesafe" | "elevenlabs" | "wisprflow";
+/** A key of « Clés API ». */
+export type ApiKeyKind = "linear" | "anthropic" | "typesafe" | "elevenlabs" | "wisprflow";
 
 /** A key in « Clés API », in the core's words. Never the key itself: only whether one is saved. */
 export interface ApiKeyView {

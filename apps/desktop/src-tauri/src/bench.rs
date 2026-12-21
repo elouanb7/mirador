@@ -76,6 +76,9 @@ pub fn serve() -> Result<(), Box<dyn std::error::Error>> {
             return Err(format!("{name} is not set: start it with scripts/bench/run.mjs").into());
         }
     }
+    // Nor the user's keys: the core's keychain is empty here, and forgets what it is given. The
+    // services they open (Linear, the small models) are then never called.
+    keyring::set_default_credential_builder(keyring::mock::default_credential_builder());
     let port: u16 = std::env::var(PORT_ENV)?.parse()?;
     let events = Arc::new(Events::default());
 

@@ -15,6 +15,7 @@ import { SessionTokens } from "../components/SessionTokens";
 import { StateGlyph } from "../components/StatusBadge";
 import { TagChips, TagPickerButton, withoutTag } from "../components/TagPicker";
 import { Callsign, ControlSection, Panel, rowAction, stopRow } from "../components/Tower";
+import { WorkspaceLinearSection } from "../linear/Settings";
 import { PendingSection } from "./Overview";
 import { ProjectStatusSection } from "./ProjectStatusSection";
 
@@ -84,6 +85,9 @@ export function WorkspacePage(props: {
 
       {/* Each folder's STATUS.md, « En cours » first (ProjectStatusSection.tsx). */}
       <ProjectStatusSection workspace={workspace} onOpenSession={props.onOpenConversation} />
+
+      {/* Its Linear team and project, once a Linear key is saved. */}
+      <WorkspaceLinearSection workspaceId={workspace.id} onError={props.onError} />
     </div>
   );
 }

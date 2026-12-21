@@ -32,6 +32,13 @@
 .mi-key-status.is-saved {
   color: var(--ink-2);
 }
+/* With a line per Linear workspace under it. */
+.mi-key-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
 /* At the right: the actions at rest and, while the editor is open, « Créer une clé ↗ » alone, in
    the same cell; the hidden ones keep their room so the words keep their width. */
 .mi-key-actions {

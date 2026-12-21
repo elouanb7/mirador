@@ -58,6 +58,15 @@ pub use i18n::{
     set_system_languages,
 };
 pub use keys::{ApiKeyKind, ApiKeyView};
+// The Linear page: the Tauri shell's commands hand these views over as they are.
+pub use linear::{
+    LinearAttachment, LinearBoardView, LinearColumnOption, LinearColumnView, LinearComment,
+    LinearConnectionView, LinearFacet, LinearFacetKind, LinearFacetOption, LinearIssueDetail,
+    LinearIssueView, LinearKeyState, LinearKeyStatus, LinearLabel, LinearLinkOption, LinearPerson,
+    LinearPriority, LinearProjectOption, LinearRelatedIssue, LinearShown, LinearSort,
+    LinearSortOption, LinearStateKind, LinearWorkspaceSettings,
+};
+pub use linear_edit::{LinearIssueChoices, LinearIssueTask, LinearNewIssue, LinearNewIssueChoices};
 // « Activité » : the Tauri shell lays the recap out as JSON.
 pub use recap::{
     RecapComparisonView, RecapDayView, RecapFigureView, RecapHourView, RecapKind, RecapQuotaView,

@@ -1,6 +1,6 @@
 // « Clés API » (the Mac's `ApiKeysTab`): one row per key the core offers on this platform
-// (Anthropic for Claude Haiku, TypeSafe for Jev, ElevenLabs and Wispr Flow for the dictation), in
-// its words. The core checks a key with its service before it saves it in the system's keychain;
+// (Linear, Anthropic for Claude Haiku, TypeSafe for Jev, ElevenLabs and Wispr Flow for the
+// dictation), in its words. Linear has a key per Linear workspace, listed under it. The core checks a key with its service before it saves it in the system's keychain;
 // it is never shown again, never written to a file: a saved key can only be replaced or removed.
 import { useEffect, useRef, useState } from "react";
 import { api, errorText } from "../../api";
@@ -12,6 +12,8 @@ import { Busy, Group, Help, Row, Section } from "../../components/Layout";
 import { StateGlyph } from "../../components/StatusBadge";
 import { cx } from "../../components/cx";
 import { t } from "../../i18n";
+import { LinearConnections } from "../../linear/Settings";
+import { useLinear } from "../../linear/store";
 import { apiKeyAnchor } from "../SettingsSearch";
 import "../../styles/settings.css";
 
@@ -91,6 +93,10 @@ function ApiKeyRow(props: {
   const [error, setError] = useState<string | null>(null);
   const field = useRef<HTMLInputElement>(null);
   const candidate = text.trim();
+  // Linear: a key per Linear workspace.
+  const connectionCount = useLinear((linear) => linear.page?.connections.length ?? 0);
+  const hasSeveral = view.kind === "linear" && view.saved;
+  const listsConnections = view.kind === "linear" && connectionCount > 0;
 
   const edit = () => {
     if (view.locked || busy) return;
@@ -193,7 +199,21 @@ function ApiKeyRow(props: {
     actions = (
       <span className="mi-key-actions">
         <span className={cx("mi-row mi-row--nowrap", editing && "is-hidden")}>
-          {view.saved ? (
+          {hasSeveral ? (
+            <>
+              {getKeyLink}
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={busy}
+                title={t("La clé d’un autre workspace Linear, ou une nouvelle clé pour l’un de ceux-ci.")}
+                onClick={edit}
+              >
+                <Icon name="key" size={12} />
+                {t("Ajouter une clé")}
+              </Button>
+            </>
+          ) : view.saved ? (
             <>
               <Button size="sm" variant="secondary" disabled={busy} onClick={edit}>
                 {t("Remplacer")}
@@ -217,17 +237,33 @@ function ApiKeyRow(props: {
     );
   }
 
+  const words = (
+    <div>
+      <div className="mi-group-title">{view.name}</div>
+      <div className="mi-group-sub">{view.purpose}</div>
+    </div>
+  );
   return (
     <Row align="start" anchor={apiKeyAnchor(view.kind)}>
       <div className="mi-group-main mi-key">
-        <div>
-          <div className="mi-group-title">{view.name}</div>
-          <div className="mi-group-sub">{view.purpose}</div>
-        </div>
-        <div className={cx("mi-key-status", view.saved && "is-saved")}>
-          <StateGlyph state={view.saved ? "review" : view.locked ? "error" : "idle"} />
-          <span>{view.status}</span>
-        </div>
+        {listsConnections ? (
+          <>
+            {/* Its lines take the whole width: their buttons line up with those above. */}
+            <div className="mi-key-head">
+              {words}
+              {actions}
+            </div>
+            <LinearConnections disabled={busy} onConfirm={props.onConfirm} onError={setError} />
+          </>
+        ) : (
+          <>
+            {words}
+            <div className={cx("mi-key-status", view.saved && "is-saved")}>
+              <StateGlyph state={view.saved ? "review" : view.locked ? "error" : "idle"} />
+              <span>{view.status}</span>
+            </div>
+          </>
+        )}
         {editing ? (
           <div className="mi-key-editor">
             {/* The look of « Rechercher »: a key icon, then the key as dots. */}
@@ -279,7 +315,7 @@ function ApiKeyRow(props: {
           </div>
         ) : null}
       </div>
-      {actions}
+      {listsConnections ? null : actions}
     </Row>
   );
 }

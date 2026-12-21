@@ -112,6 +112,7 @@ export const DICTATION_REVIEW_SUBTITLE = tk(
 
 /** The keys of « Clés API » in the core's order, with their name until the core has sent it. */
 const API_KEYS: Array<{ kind: ApiKeyKind; name: string; keywords: string[] }> = [
+  { kind: "linear", name: "Linear", keywords: ["linear", "issues"] },
   { kind: "anthropic", name: "Anthropic", keywords: ["anthropic", "claude", "haiku"] },
   { kind: "typesafe", name: "TypeSafe", keywords: ["typesafe", "jev"] },
   {
@@ -474,6 +475,13 @@ const SETTINGS: SettingsEntry[] = [
     subtitle: tk("Claude Code lancé sans message, comme « /usage » : aucun token dépensé"),
     keywords: ["quotas", "usage", tk("forfait"), tk("limites"), tk("5 heures"), tk("semaine"), tk("consommation")],
     anchor: { row: tk("Quotas demandés à Claude Code") },
+  },
+  {
+    tab: "integrations",
+    title: "Linear",
+    subtitle: tk("Les issues de Linear, une colonne par état, lancées avec Claude"),
+    keywords: ["issues", "tickets", tk("clé"), "api"],
+    anchor: { row: "Linear" },
   },
   {
     tab: "picker",
