@@ -49,6 +49,19 @@ const PATHS: Record<string, string[]> = {
   more: ["M4 8h.01", "M8 8h.01", "M12 8h.01"],
   search: ["M7 2.75a4.25 4.25 0 1 1 0 8.5a4.25 4.25 0 1 1 0-8.5Z", "M10.2 10.2 13.5 13.5"],
   close: ["M4 4l8 8", "M12 4l-8 8"],
+  // « À relire » : a comment, a check nothing proves, a branch, a step to come.
+  comment: [
+    "M3.5 3h9a1.5 1.5 0 0 1 1.5 1.5v5a1.5 1.5 0 0 1-1.5 1.5H8l-3 2.5V11H3.5A1.5 1.5 0 0 1 2 9.5v-5A1.5 1.5 0 0 1 3.5 3Z",
+  ],
+  question: ["M5.6 5.8a2.4 2.4 0 1 1 3.6 2.1C8.4 8.4 8 8.8 8 9.7", "M8 12.4h.01"],
+  branch: [
+    "M4.5 2.5a1.5 1.5 0 1 1 0 3a1.5 1.5 0 1 1 0-3Z",
+    "M4.5 10.5a1.5 1.5 0 1 1 0 3a1.5 1.5 0 1 1 0-3Z",
+    "M11.5 2.5a1.5 1.5 0 1 1 0 3a1.5 1.5 0 1 1 0-3Z",
+    "M4.5 5.5v5",
+    "M11.5 5.5c0 3-7 1.8-7 5",
+  ],
+  circle: ["M8 4.5a3.5 3.5 0 1 1 0 7a3.5 3.5 0 1 1 0-7Z"],
   // An editor's window, when its own icon is not at hand.
   editor: [
     "M2.5 3h11a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1Z",

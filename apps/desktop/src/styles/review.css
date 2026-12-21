@@ -1,0 +1,848 @@
+/* « À relire » (review/ReviewScreen.tsx): the finished tasks in a column that stays while the page
+   scrolls, the one chosen beside it, then « Publier » when it was done in a copy. Narrow, a menu
+   replaces the column. A file's changes are one box: its long lines scroll inside it, their number
+   and their sign staying at the left. Green and red only say added and removed, passed and failed,
+   always with a sign or a word. */
+
+.mi-review {
+  display: flex;
+  align-items: flex-start;
+  /* Under the toolbar when the page goes back to its top. */
+  scroll-margin-top: 52px;
+}
+
+/* ---------- The tasks ---------- */
+.mi-review-list {
+  position: sticky;
+  top: 52px;
+  box-sizing: border-box;
+  flex: 0 0 272px;
+  height: calc(100vh - 52px);
+  padding: 16px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  overflow-y: auto;
+  border-right: 1px solid var(--line);
+}
+.mi-review-task {
+  all: unset;
+  box-sizing: border-box;
+  cursor: pointer;
+  flex: none;
+  width: 100%;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  border-radius: 8px;
+}
+.mi-review-task:hover {
+  background: var(--hover);
+}
+.mi-review-task.is-selected {
+  background: var(--control-fill-hover);
+}
+.mi-review-task:focus-visible {
+  outline: 2px solid var(--run);
+  outline-offset: -2px;
+}
+.mi-review-task-title {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.mi-review-task-time,
+.mi-review-task-work {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--ink-3);
+}
+.mi-review-task-work {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ink-2);
+}
+.mi-review-task.is-selected .mi-review-task-time {
+  color: var(--ink-2);
+}
+.mi-review-glyph {
+  flex: none;
+  width: 14px;
+  height: 16px;
+  display: inline-grid;
+  place-items: center;
+  color: var(--ink-3);
+}
+.mi-review-glyph.is-passed {
+  color: var(--done);
+}
+.mi-review-glyph.is-failed {
+  color: var(--danger);
+}
+
+/* ---------- The one chosen ---------- */
+.mi-review-page {
+  flex: 1;
+  min-width: 0;
+  min-height: calc(100vh - 52px);
+  display: flex;
+  flex-direction: column;
+}
+.mi-review-menu {
+  display: none;
+}
+.mi-review-detail {
+  padding: 24px 32px 48px;
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+  min-width: 0;
+}
+.mi-review-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 12px 16px;
+}
+.mi-review-head-words {
+  /* Room for a few words a line: else the buttons go under the title. */
+  flex: 1 1 260px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.mi-review-title {
+  margin: 0;
+  font: 600 17px/22px var(--font-sans);
+  overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.mi-review-where {
+  display: flex;
+  gap: 4px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--ink-3);
+  white-space: nowrap;
+}
+.mi-review-head-buttons {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  max-width: 100%;
+}
+.mi-root .mi-review-scopes {
+  align-self: flex-start;
+  max-width: 100%;
+}
+.mi-review-detail > .mi-help {
+  padding: 0 4px;
+}
+.mi-review-detail .mi-tower-section > .mi-help {
+  display: block;
+  padding: 0 4px;
+}
+.mi-review-detail .mi-publish + .mi-help {
+  margin-top: 8px;
+}
+
+@container main (max-width: 760px) {
+  .mi-review-list {
+    display: none;
+  }
+  .mi-review-menu {
+    display: block;
+    padding: 16px 24px 0;
+  }
+  .mi-review-detail {
+    padding: 16px 24px 40px;
+  }
+}
+
+/* ---------- Panels: rows ruled from one another ---------- */
+.mi-review-detail .mi-panel > * + * {
+  border-top: 1px solid var(--line);
+}
+.mi-review-block {
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.mi-review-label {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--ink-3);
+}
+.mi-review-text {
+  line-height: 20px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.mi-review-text.is-quiet {
+  color: var(--ink-2);
+}
+.mi-review-text.is-cut {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.mi-review-text.is-foldable {
+  cursor: pointer;
+}
+.mi-review-text.is-foldable:focus-visible {
+  outline: 2px solid var(--run);
+  outline-offset: 4px;
+  border-radius: 4px;
+}
+.mi-review-detail .mi-md {
+  flex: 1;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.mi-review-closing {
+  padding: 10px 16px;
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+}
+.mi-review-closing > .mi-review-label {
+  flex: 0 0 70px;
+}
+.mi-review-fold {
+  all: unset;
+  box-sizing: border-box;
+  cursor: pointer;
+  width: 100%;
+  min-height: 36px;
+  padding: 4px 16px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--ink-3);
+}
+.mi-review-fold:hover {
+  color: var(--ink-2);
+}
+.mi-review-fold:focus-visible,
+.mi-review-file-toggle:focus-visible {
+  outline: 2px solid var(--run);
+  outline-offset: -3px;
+  border-radius: 8px;
+}
+.mi-review-chevron {
+  flex: none;
+  width: 14px;
+  display: inline-grid;
+  place-items: center;
+  color: var(--ink-3);
+  transition: transform 0.15s ease-out;
+}
+.mi-review-chevron.is-open {
+  transform: rotate(90deg);
+}
+@media (prefers-reduced-motion: reduce) {
+  .mi-review-chevron {
+    transition: none;
+  }
+}
+
+/* ---------- « Vérifications » ---------- */
+.mi-review-check {
+  padding: 10px 16px;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 12px;
+  line-height: 16px;
+}
+.mi-review-check-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.mi-review-command {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  font: 12px/16px var(--font-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.mi-review-command.is-proof {
+  color: var(--ink-2);
+}
+.mi-review-check-notes {
+  color: var(--ink-3);
+}
+.mi-review-check-side {
+  flex: 0 1 auto;
+  max-width: 45%;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  text-align: right;
+}
+.mi-review-check-side .is-failed {
+  color: var(--danger);
+}
+.mi-review-check-context {
+  color: var(--ink-3);
+  overflow-wrap: anywhere;
+}
+.mi-review-check-context > span {
+  display: inline-block;
+}
+
+/* ---------- Files ---------- */
+.mi-review-files {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+/* Opaque whatever « Verre » says: the numbers cover the line that scrolls under them. */
+.mi-review-file {
+  --file-surface: var(--panel);
+  border-radius: 12px;
+  border: 1px solid var(--surface-edge);
+  background: var(--file-surface);
+  overflow: hidden;
+}
+[data-theme="light"][data-glass="content"] .mi-review-file {
+  border-color: var(--line);
+}
+.mi-review-file-head {
+  min-height: 40px;
+  padding: 0 8px 0 0;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.mi-review-file-toggle {
+  all: unset;
+  box-sizing: border-box;
+  cursor: pointer;
+  flex: 1;
+  min-width: 0;
+  height: 40px;
+  padding: 0 4px 0 12px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+/* Cut at its start: the file's own name is at the end. */
+.mi-review-file-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  direction: rtl;
+  font: 12px/16px var(--font-mono);
+}
+.mi-review-file-label,
+.mi-review-file-notes {
+  flex: none;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--ink-3);
+}
+.mi-review-file-notes {
+  color: var(--ink-2);
+}
+.mi-review-file-head .mi-chat-diff-counts {
+  flex: none;
+}
+.mi-review-chip {
+  all: unset;
+  box-sizing: border-box;
+  cursor: pointer;
+  flex: none;
+  height: 24px;
+  margin: 0 4px;
+  padding: 0 10px;
+  border-radius: 6px;
+  background: var(--control-fill);
+  font: 500 12px/24px var(--font-sans);
+}
+.mi-review-chip:hover {
+  background: var(--control-fill-hover);
+}
+.mi-review-chip:focus-visible {
+  outline: 2px solid var(--run);
+  outline-offset: 1px;
+}
+.mi-review-missing {
+  padding: 10px 16px;
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--ink-3);
+}
+
+/* ---------- A file's changes ---------- */
+.mi-review-diff {
+  /* A comment under a line is as wide as the box, wherever it is scrolled to (100cqi). */
+  container-type: inline-size;
+  border-top: 1px solid var(--line);
+}
+.mi-review-diff-scroll {
+  overflow-x: auto;
+}
+.mi-review-diff-lines {
+  width: max-content;
+  min-width: 100%;
+  padding: 8px 0;
+  font: 12px/18px var(--font-mono);
+  tab-size: 4;
+}
+.mi-review-line {
+  --line-surface: var(--file-surface);
+  display: flex;
+  align-items: stretch;
+  min-height: 22px;
+  background: var(--line-surface);
+}
+.mi-review-line.is-added {
+  --line-surface: var(--done-soft);
+}
+.mi-review-line.is-removed {
+  --line-surface: var(--danger-soft);
+}
+.mi-review-line-gutter {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  flex: none;
+  padding: 2px 0 2px 12px;
+  display: flex;
+  background: var(--line-surface);
+  color: var(--ink-3);
+  user-select: none;
+  -webkit-user-select: none;
+}
+.mi-review-line-number {
+  min-width: 36px;
+  margin-right: 12px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+/* On the soft green and red in light, `ink-3` is too pale. */
+.mi-review-line.is-added .mi-review-line-number,
+.mi-review-line.is-removed .mi-review-line-number {
+  color: var(--ink-2);
+}
+.mi-review-line-mark {
+  width: 14px;
+}
+.mi-review-line.is-added .mi-review-line-mark {
+  color: var(--done);
+}
+.mi-review-line.is-removed .mi-review-line-mark {
+  color: var(--danger);
+}
+.mi-review-line-text {
+  flex: 1 0 auto;
+  padding: 2px 12px 2px 0;
+  white-space: pre;
+  color: var(--ink);
+  user-select: text;
+  -webkit-user-select: text;
+}
+.mi-review-line.is-context .mi-review-line-text {
+  color: var(--ink-2);
+}
+.mi-review-line.is-hunk .mi-review-line-text {
+  color: var(--ink-3);
+}
+/* Of no width, so that a line is never longer for its buttons: they come out at its left. */
+.mi-review-line-tools {
+  position: sticky;
+  right: 6px;
+  z-index: 1;
+  flex: none;
+  width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  opacity: 0;
+}
+.mi-review-line-tools > span {
+  flex: none;
+  display: flex;
+  border-radius: 6px;
+  background: var(--overlay);
+  box-shadow: 0 0 0 0.5px var(--line);
+}
+.mi-review-line:hover .mi-review-line-tools,
+.mi-review-line-tools:focus-within {
+  opacity: 1;
+}
+.mi-review-line-btn {
+  all: unset;
+  box-sizing: border-box;
+  cursor: pointer;
+  width: 26px;
+  height: 20px;
+  display: grid;
+  place-items: center;
+  border-radius: 6px;
+  color: var(--ink);
+}
+.mi-review-line-btn:hover {
+  background: var(--control-fill-hover);
+}
+.mi-review-line-btn:focus-visible {
+  outline: 2px solid var(--run);
+  outline-offset: -1px;
+}
+
+/* ---------- Comments ---------- */
+.mi-review-notes {
+  padding: 12px;
+  border-top: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.mi-review-line-notes {
+  position: sticky;
+  left: 0;
+  box-sizing: border-box;
+  width: 100cqi;
+  padding: 8px 12px 8px 60px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font: 13px/18px var(--font-sans);
+}
+.mi-review-note {
+  padding: 4px 4px 4px 12px;
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+  border-radius: 8px;
+  background: var(--card);
+  box-shadow:
+    var(--shadow-card),
+    0 0 0 1px var(--line);
+}
+.mi-review-note-text {
+  flex: 1;
+  min-width: 0;
+  padding: 5px 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.mi-review-note.is-editing {
+  align-items: flex-end;
+}
+.mi-review-note.is-editing:focus-within {
+  box-shadow:
+    var(--shadow-card),
+    0 0 0 1px var(--focus-ring),
+    0 0 0 4px var(--run-soft);
+}
+.mi-review-note-field {
+  flex: 1;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: 5px 0;
+  border: 0;
+  outline: none;
+  resize: none;
+  background: transparent;
+  color: var(--ink);
+  font: 13px/18px var(--font-sans);
+}
+.mi-review-note-field::placeholder,
+.mi-publish-input::placeholder {
+  color: var(--ink-3);
+  opacity: 1;
+}
+.mi-review-bar {
+  position: sticky;
+  bottom: 12px;
+  z-index: 4;
+  margin: auto 32px 12px;
+  padding: 10px 16px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+  border-radius: 14px;
+  background: var(--overlay);
+  box-shadow:
+    var(--shadow-overlay),
+    0 0 0 0.5px var(--line);
+}
+.mi-review-bar .mi-panel-text {
+  flex: 1 1 260px;
+}
+@container main (max-width: 760px) {
+  .mi-review-bar {
+    margin: auto 24px 12px;
+  }
+}
+
+/* ---------- « Publier » ---------- */
+/* The menu of the button goes past the panel's edge. */
+.mi-publish:has(.mi-menu) {
+  overflow: visible;
+}
+.mi-publish-branch {
+  padding: 14px 16px;
+  display: flex;
+  gap: 8px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--ink-3);
+}
+.mi-publish-branch > .mi-icon {
+  flex: none;
+  margin-top: 1px;
+}
+/* What is left to send goes to the right, or under the branch when there is no room. */
+.mi-publish-branch-words {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 2px 16px;
+}
+.mi-publish-branch-where {
+  min-width: 0;
+  display: flex;
+  gap: 8px;
+}
+.mi-publish-branch-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  color: var(--ink);
+  user-select: text;
+  -webkit-user-select: text;
+}
+.mi-publish-base {
+  flex: none;
+}
+.mi-publish-state {
+  color: var(--ink-2);
+}
+.mi-publish-pr {
+  padding: 10px 16px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+}
+.mi-publish-pr-words {
+  flex: 1 1 240px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.mi-publish-pr-title {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.mi-publish-pr-state {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--ink-3);
+}
+.mi-publish-pr-state > span {
+  color: var(--ink-2);
+}
+.mi-publish-pr-state > .is-blocked {
+  color: var(--danger);
+}
+.mi-publish-pr-state > .is-merged {
+  color: var(--done);
+}
+.mi-publish-pr-buttons {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+}
+.mi-publish-form {
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 16px;
+}
+.mi-publish-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  max-width: 880px;
+}
+.mi-publish-field > .mi-review-label {
+  line-height: 16px;
+  color: var(--ink-2);
+}
+.mi-publish-input {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 6px 10px;
+  border: 0;
+  outline: none;
+  resize: none;
+  border-radius: 8px;
+  background: var(--control-fill);
+  color: var(--ink);
+  font: 13px/20px var(--font-sans);
+}
+.mi-publish-input:focus {
+  box-shadow:
+    0 0 0 1px var(--focus-ring),
+    0 0 0 4px var(--run-soft);
+}
+.mi-publish-input:disabled {
+  color: var(--ink-3);
+}
+.mi-publish-draft {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  align-self: flex-start;
+  cursor: pointer;
+}
+.mi-publish-draft > .mi-check {
+  margin: 0;
+}
+.mi-publish-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.mi-publish-note {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--ink-2);
+}
+.mi-publish-warning {
+  display: flex;
+  gap: 6px;
+  font-size: 12px;
+  line-height: 16px;
+}
+.mi-publish-warning > .mi-icon {
+  flex: none;
+  margin-top: 1px;
+}
+.mi-publish-send {
+  display: flex;
+  gap: 2px;
+}
+.mi-root .mi-publish-send .mi-publish-less {
+  width: 32px;
+  padding: 0;
+}
+.mi-publish-less .mi-icon {
+  transform: rotate(90deg);
+}
+.mi-publish-error,
+.mi-publish-failure {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--danger);
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.mi-publish-error {
+  padding: 12px 16px;
+}
+.mi-publish-progress {
+  scroll-margin-bottom: 32px;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+}
+.mi-publish-steps {
+  min-height: 28px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+}
+.mi-publish-step {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  line-height: 16px;
+}
+.mi-publish-step > :first-child {
+  flex: none;
+}
+.mi-publish-step.is-waiting {
+  color: var(--ink-3);
+}
+.mi-publish-step.is-done > .mi-icon {
+  color: var(--done);
+}
+.mi-publish-step.is-failed > .mi-icon {
+  color: var(--danger);
+}
+.mi-root .mi-publish-stop {
+  margin-left: auto;
+}
+.mi-publish-last {
+  font: 11px/16px var(--font-mono);
+  color: var(--ink-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mi-publish-output {
+  box-sizing: border-box;
+  max-height: 220px;
+  margin: 0;
+  padding: 10px;
+  overflow-y: auto;
+  border-radius: 8px;
+  background: var(--control-fill);
+  font: 11px/16px var(--font-mono);
+  color: var(--ink-2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.mi-root .mi-publish-more {
+  align-self: flex-start;
+  margin-left: -10px;
+}

@@ -70,6 +70,18 @@ pub use hosted::{HostedSessionView, TerminalDialogKind, TerminalDialogView};
 pub use status_rule::{
     ClaudeRule, ClaudeRuleView, StatusRuleState, StatusRuleView, status_rule_at,
 };
+// « À relire » and « Publier »: the Tauri shell hands their views to the interface as they are.
+pub use conversation::DiffLineView;
+pub use linear_edit::{LinearIssueDraft, linear_draft_from_review};
+pub use publish::{
+    CopyPublicationView, CopyPullRequestView, MergeMethodKind, MergeView, PublishChoiceView,
+    PublishOrder, PublishProgressView, PublishStepState, PublishStepView, PublishTextView,
+    PullRequestStage, publish_choices, publish_text_request,
+};
+pub use review_sheet::{
+    CheckResult, ReviewCheckView, ReviewCommentView, ReviewFileView, ReviewScope, ReviewSheetView,
+    ReviewSummaryView, review_comments_message,
+};
 // Tags: the Tauri shell lays the tag views out as JSON.
 pub use tags::{TagChoiceView, TagQueryView, TagView, TagWorkspaceView, tag_query};
 // « Désinstaller Mirador ».

@@ -129,6 +129,21 @@ macro_rules! commands {
             status_rule::uninstall_view,
             recap::recap,
             recap::refresh_recap,
+            review::review_sheet,
+            review::review_summary,
+            review::open_session_file,
+            review::review_comments_message,
+            review::review_writes_issues,
+            review::review_issue_draft,
+            review::session_publication,
+            review::copy_pull_request,
+            review::publish_choices,
+            review::publish_text_request,
+            review::publish_copy,
+            review::publish_progress,
+            review::cancel_publish,
+            review::merge_copy_pull_request,
+            review::remove_merged_copy,
             $($app)*
         ]
     };

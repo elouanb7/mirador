@@ -52,6 +52,8 @@ const take = (prompt) => {
 };
 
 tell("SessionStart", { source: args.includes("--resume") ? "resume" : "startup" });
+// As Claude Code does: a message of several lines arrives as one paste.
+process.stdout.write("\u001b[?2004h");
 if (first) take(first);
 process.stdin.setRawMode?.(true);
 let typed = "";

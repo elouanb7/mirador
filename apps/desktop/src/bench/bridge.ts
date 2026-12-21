@@ -38,6 +38,7 @@ const LOCAL: Record<string, Answer> = {
   open_in_editor: () => null,
   reveal_folder: () => null,
   open_session: () => null,
+  open_session_file: () => null,
   show_main: () => null,
   hide_float: () => null,
   fit_float: () => null,
