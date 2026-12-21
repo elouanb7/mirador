@@ -16,6 +16,7 @@ use mirador_core::isolation::{
 };
 use mirador_core::model::{Session, Snapshot, Workspace};
 use mirador_core::{launcher, present, tr, trn};
+use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
 /// The ids of the copies' windows, below [`mirador_core::editor_windows::FOLDER_TARGET_ID`]:
@@ -23,7 +24,8 @@ use std::path::{Path, PathBuf};
 const FIRST_COPY_TARGET_ID: i64 = -2;
 
 /// A repository of the project, where a copy can be made.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+#[serde(rename_all = "camelCase")]
 pub struct CopySourceView {
     /// As [`CopyChoice`] takes it.
     pub repository: String,
@@ -38,7 +40,8 @@ pub struct CopySourceView {
 }
 
 /// Where the user wants the copy from.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+#[serde(rename_all = "camelCase")]
 pub struct CopyChoice {
     pub repository: String,
     /// `None`: the branch checked out.
@@ -47,7 +50,8 @@ pub struct CopyChoice {
 
 /// The request as written, with what goes with it: put together once the copy is there, so
 /// that each file is the copy's own.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+#[serde(rename_all = "camelCase")]
 pub struct CopyTask {
     pub text: String,
     /// Relative to the workspace's first folder, as the composer picks them.
@@ -62,7 +66,8 @@ pub struct CopyTask {
 
 /// The copy is open in the editor: [`MiradorCore::fill_copy_request`] takes `request` there
 /// once its window has come.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+#[serde(rename_all = "camelCase")]
 pub struct CopyLaunch {
     /// The folder the editor opened.
     pub folder: String,
@@ -76,7 +81,12 @@ pub struct CopyLaunch {
 }
 
 /// Where a task launched in a copy goes: a session of Mirador's, or the editor.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 pub enum CopyPlace {
     Mirador,
     /// `None`: the workspace's editor.
@@ -87,7 +97,8 @@ pub enum CopyPlace {
 
 /// A copy made for a task, being prepared: [`MiradorCore::launch_hosted_in_copy`] or
 /// [`MiradorCore::launch_in_copy`] then takes `request` there once it is ready.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+#[serde(rename_all = "camelCase")]
 pub struct CopyForTask {
     /// What the calls below take.
     pub folder: String,
@@ -100,7 +111,8 @@ pub struct CopyForTask {
 }
 
 /// Where a copy's preparation stands.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
+#[serde(rename_all = "camelCase")]
 pub enum CopyPreparationState {
     Ready,
     Running,
@@ -111,7 +123,8 @@ pub enum CopyPreparationState {
 }
 
 /// A copy's preparation, as the chat and the workspace's page show it.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+#[serde(rename_all = "camelCase")]
 pub struct CopyPreparationView {
     pub state: CopyPreparationState,
     /// « Préparation : pnpm install », « La préparation a échoué : … »; empty when ready.
@@ -123,7 +136,8 @@ pub struct CopyPreparationView {
 }
 
 /// What the project's settings ask of its copies, as the copy's line under the field says it.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+#[serde(rename_all = "camelCase")]
 pub struct CopySettingsView {
     /// « Préparée par pnpm install », « Sans commande de préparation ».
     pub summary: String,
@@ -137,7 +151,8 @@ pub struct CopySettingsView {
 
 /// The commands a file of the repository asks its copies to run, asked about before the first
 /// copy runs them, and again once they change.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+#[serde(rename_all = "camelCase")]
 pub struct CopyCommandsView {
     pub repository: String,
     /// What runs, where it comes from, and when Mirador asks again: one item a line.
@@ -148,7 +163,8 @@ pub struct CopyCommandsView {
 }
 
 /// What removing a copy would destroy. Handed back as it is to confirm.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+#[serde(rename_all = "camelCase")]
 pub struct CopyLossView {
     pub files: u32,
     pub commits: u32,
@@ -157,7 +173,8 @@ pub struct CopyLossView {
 }
 
 /// The session last active in a copy.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+#[serde(rename_all = "camelCase")]
 pub struct CopySessionView {
     pub session_id: String,
     pub title: String,
@@ -166,7 +183,8 @@ pub struct CopySessionView {
 }
 
 /// A copy, as its workspace's page lists it.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+#[serde(rename_all = "camelCase")]
 pub struct CopyView {
     /// What the calls below take.
     pub folder: String,

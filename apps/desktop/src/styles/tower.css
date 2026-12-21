@@ -1769,8 +1769,72 @@ button.mi-strip-title:focus-visible {
 .mi-menu-item.is-destructive {
   color: var(--danger);
 }
-.mi-menu-item:hover,
-.mi-menu-item:focus-visible {
+/* Above its button, at the foot of the window; long, it scrolls. */
+.mi-menu.is-above {
+  top: auto;
+  bottom: calc(100% + 6px);
+}
+.mi-menu:has(.is-rich) {
+  width: max-content;
+  max-height: min(440px, 70vh);
+  overflow-y: auto;
+}
+.mi-menu-heading {
+  padding: 8px 8px 4px;
+  font: 500 11px/14px var(--font-sans);
+  color: var(--ink-3);
+}
+.mi-menu-rule {
+  flex: none;
+  height: 1px;
+  margin: 4px 8px;
+  background: var(--line);
+}
+/* An item with an icon, what it means, or ✓ at its end. */
+.mi-menu-item.is-rich {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  white-space: normal;
+}
+.mi-menu-icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 18px;
+  color: var(--ink-2);
+}
+.mi-menu-words {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.mi-menu-label {
+  line-height: 18px;
+}
+.mi-menu-detail {
+  font-size: 11px;
+  line-height: 15px;
+  color: var(--ink-3);
+}
+.mi-menu-check {
+  flex: none;
+  margin: 3px 0 0 8px;
+  color: var(--ink-2);
+  opacity: 0;
+}
+.mi-menu-check.is-on {
+  opacity: 1;
+}
+.mi-menu-item:disabled {
+  cursor: default;
+  background: none;
+  color: var(--ink-3);
+}
+.mi-menu-item:not(:disabled):hover,
+.mi-menu-item:not(:disabled):focus-visible {
   background: var(--sel);
   color: var(--ink);
 }
@@ -2326,4 +2390,27 @@ button.mi-strip-title:focus-visible {
   flex: none;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
+}
+
+/* ---------- A form over the window ---------- */
+.mi-sheet {
+  box-sizing: border-box;
+  width: min(460px, calc(100vw - 48px));
+  max-height: calc(100vh - 64px);
+  display: flex;
+  flex-direction: column;
+}
+.mi-sheet.is-wide {
+  width: min(640px, calc(100vw - 48px));
+}
+.mi-sheet-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  /* The focus ring of a field at the edge is not cut. */
+  margin: 0 -4px;
+  padding: 4px;
 }

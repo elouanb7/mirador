@@ -42,6 +42,9 @@ const PATHS: Record<string, string[]> = {
   ],
   // « Activité » : three bars on their baseline.
   chart: ["M2.5 13.5h11", "M4.75 11V8", "M8 11V3.5", "M11.25 11V6"],
+  // « À relire » : a page read and ticked. « Linear » : its board's columns.
+  review: ["M9.5 2H4.5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h7a1 1 0 0 0 1-1V5Z", "M9.5 2v3h3", "M6 9.6l1.4 1.4L10 8.2"],
+  columns: ["M3 2.5h2.5v11H3Z", "M6.75 2.5h2.5v7.5h-2.5Z", "M10.5 2.5H13v5h-2.5Z"],
   back: ["M10 3.5 5.5 8l4.5 4.5"],
   more: ["M4 8h.01", "M8 8h.01", "M12 8h.01"],
   search: ["M7 2.75a4.25 4.25 0 1 1 0 8.5a4.25 4.25 0 1 1 0-8.5Z", "M10.2 10.2 13.5 13.5"],

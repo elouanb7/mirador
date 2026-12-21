@@ -5,9 +5,11 @@
 use super::chat_tools::{ChatSessionChoice, ChatTarget};
 use super::{CoreError, MiradorCore, failed};
 use mirador_core::task_queue::QueuedTask;
+use serde::{Deserialize, Serialize};
 
 /// A task written ahead for a workspace.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+#[serde(rename_all = "camelCase")]
 pub struct QueuedTaskView {
     pub id: i64,
     pub workspace_id: i64,
@@ -29,7 +31,8 @@ impl From<QueuedTask> for QueuedTaskView {
 }
 
 /// The next task of a workspace, beside its session that just finished.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+#[serde(rename_all = "camelCase")]
 pub struct TaskProposalView {
     pub session_id: String,
     pub task: QueuedTaskView,

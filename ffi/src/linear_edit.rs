@@ -10,9 +10,11 @@ use mirador_core::linear::agent_tools;
 use mirador_core::linear::draft::IssueDraft;
 use mirador_core::linear::service::{IssueChoices, NewIssue};
 use mirador_core::util::now_ms;
+use serde::{Deserialize, Serialize};
 
 /// An issue about to be launched: what the new task's field starts with.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+#[serde(rename_all = "camelCase")]
 pub struct LinearIssueTask {
     /// For `CopyTask::issue_id` and `linear_launched`.
     pub issue_id: String,
@@ -28,7 +30,8 @@ pub struct LinearIssueTask {
 }
 
 /// The menus of an issue: `LinearFacetOption::id` goes back to the call that changes it.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+#[serde(rename_all = "camelCase")]
 pub struct LinearIssueChoices {
     /// « Sans priorité », « Urgente »…
     pub priorities: Vec<LinearFacetOption>,
@@ -37,7 +40,8 @@ pub struct LinearIssueChoices {
 }
 
 /// What the sheet of a new issue offers.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+#[serde(rename_all = "camelCase")]
 pub struct LinearNewIssueChoices {
     /// The one to create the issue in is `selected`; empty while no team is read.
     pub teams: Vec<LinearFacetOption>,
@@ -46,7 +50,8 @@ pub struct LinearNewIssueChoices {
 }
 
 /// An issue to create; the ids are those of the options picked.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+#[serde(rename_all = "camelCase")]
 pub struct LinearNewIssue {
     pub team: String,
     pub title: String,
@@ -58,7 +63,8 @@ pub struct LinearNewIssue {
 }
 
 /// An issue proposed from something Mirador shows, for the user to read again.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+#[serde(rename_all = "camelCase")]
 pub struct LinearIssueDraft {
     pub title: String,
     pub description: String,
@@ -74,7 +80,8 @@ impl From<IssueDraft> for LinearIssueDraft {
 }
 
 /// Linear's own tools for the agent.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+#[serde(rename_all = "camelCase")]
 pub struct LinearAgentTools {
     /// Claude Code has them in every project.
     pub installed: bool,

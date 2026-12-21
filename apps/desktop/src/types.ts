@@ -108,7 +108,22 @@ export interface SessionView {
   pinned: boolean;
   /** Claude Code holds at least one bookmarked answer of it. */
   bookmarked: boolean;
+  /** Mirador runs it: a message can be sent from here. */
+  hosted: boolean;
+  /** How freely it works; null while Claude Code has not said. */
+  mode: PermissionMode | null;
+  /** « Accès complet »; empty while unknown. */
+  modeLabel: string;
+  /** « Codex », for a session that is not Claude Code's. */
+  agentLabel: string | null;
+  /** Mirador only reads it (Codex): nothing can be sent to it. */
+  readOnly: boolean;
+  /** It works in an isolated copy of its project. */
+  inCopy: boolean;
 }
+
+/** Claude Code's permission modes, as the user picks them (core `permission_modes`). */
+export type PermissionMode = "supervised" | "acceptEdits" | "auto" | "fullAccess" | "plan" | "dontAsk";
 
 export interface SessionTokensView {
   /** Every token of the conversation, subagents included. */

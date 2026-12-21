@@ -2,6 +2,7 @@
 // launched, the files going with a draft, the list open above the composer. What a message
 // becomes, which session a launch became and what can reach Claude Code are the core's
 // (chat_tools); this file only keeps what the screen shows.
+import type { LinearIssueTask } from "../linear/types";
 import type { ChatTarget, SlashCommandView, WorkspaceFileView } from "../types";
 
 /** What the chat shows on its right side. */
@@ -226,5 +227,6 @@ function storeChoice(key: string, value: boolean): void {
 export type ChatOpenRequest =
   | { kind: "toggle" }
   | { kind: "open" }
-  | { kind: "conversation"; sessionId: string }
-  | { kind: "new"; workspaceId: number | null };
+  /** `draft`: written after what its field holds, for the user to read and send. */
+  | { kind: "conversation"; sessionId: string; draft?: string }
+  | { kind: "new"; workspaceId: number | null; draft?: string; issue?: LinearIssueTask };

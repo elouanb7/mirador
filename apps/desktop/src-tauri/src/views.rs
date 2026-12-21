@@ -173,6 +173,18 @@ pub struct SessionView {
     pub pinned: bool,
     /// Claude Code holds at least one bookmarked answer of it.
     pub bookmarked: bool,
+    /// Mirador runs it: a message can be sent from here.
+    pub hosted: bool,
+    /// How freely it works; `None` while Claude Code has not said.
+    pub mode: Option<ffi::PermissionModeKind>,
+    /// « Accès complet »; empty while unknown.
+    pub mode_label: String,
+    /// « Codex », for a session that is not Claude Code's.
+    pub agent_label: Option<String>,
+    /// Mirador only reads it (Codex): nothing can be sent to it.
+    pub read_only: bool,
+    /// It works in an isolated copy of its project.
+    pub in_copy: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -686,6 +698,12 @@ pub fn session(view: ffi::SessionView, now: i64) -> SessionView {
         title: view.title,
         pinned: view.pinned,
         bookmarked: view.bookmarked,
+        hosted: view.hosted,
+        mode: view.mode,
+        mode_label: view.mode_label,
+        agent_label: view.agent_label,
+        read_only: view.read_only,
+        in_copy: view.in_copy,
     }
 }
 

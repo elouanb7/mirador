@@ -336,14 +336,24 @@ export function ChatLayer(props: {
   // Its requests are answered here while the window is in front: the floating window leaves them out.
   useFocusedConversation(shownSessionId);
 
-  // Opened from elsewhere: a conversation, a new one in a project, or as it was left.
+  // Opened from elsewhere: a conversation, a new one in a project, or as it was left. A draft goes
+  // after what its field holds; the user reads it and sends it.
   useEffect(() => {
     const request = props.request?.value;
     if (!request) return;
+    const write = (key: string, draft: string | undefined) => {
+      if (!draft) return;
+      setDrafts((previous) => {
+        const written = (previous[key] ?? "").trimEnd();
+        return { ...previous, [key]: written === "" ? draft : `${written}\n\n${draft}` };
+      });
+    };
     if (request.kind === "conversation") {
       select({ kind: "session", sessionId: request.sessionId });
+      write(request.sessionId, request.draft);
     } else if (request.kind === "new") {
       select(NEW_SELECTION);
+      write(NEW_DRAFT, request.draft);
       if (request.workspaceId !== null) {
         setPicked(request.workspaceId);
         setNoWorkspace(false);

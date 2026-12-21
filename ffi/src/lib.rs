@@ -118,7 +118,8 @@ pub enum RequestKind {
     Terminal,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, uniffi::Enum)]
+#[serde(rename_all = "camelCase")]
 pub enum SessionState {
     Running,
     Waiting,
@@ -1018,7 +1019,8 @@ impl MiradorCore {
 }
 
 /// A workspace offered by the command bar.
-#[derive(Debug, Clone, uniffi::Record)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, uniffi::Record)]
+#[serde(rename_all = "camelCase")]
 pub struct WorkspaceChoice {
     pub id: i64,
     pub name: String,

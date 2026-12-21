@@ -15,6 +15,14 @@ publish = false
 name = "mirador_desktop_lib"
 crate-type = ["rlib"]
 
+[features]
+# `examples/bench.rs`: the real core behind the interface in a browser, without a window.
+bench = ["tauri/test"]
+
+[[example]]
+name = "bench"
+required-features = ["bench"]
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 

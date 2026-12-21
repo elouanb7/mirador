@@ -139,7 +139,8 @@ pub struct ChatImageView {
     pub size_label: Option<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, uniffi::Enum)]
+#[serde(rename_all = "camelCase")]
 pub enum DiffKind {
     Added,
     Removed,
@@ -149,7 +150,8 @@ pub enum DiffKind {
 }
 
 /// One line of an edit, without its `+`, `-` or ` `.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, uniffi::Record)]
+#[serde(rename_all = "camelCase")]
 pub struct DiffLineView {
     pub kind: DiffKind,
     pub text: String,

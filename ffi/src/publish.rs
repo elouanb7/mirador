@@ -12,10 +12,12 @@ use mirador_core::isolation::publish::{
 use mirador_core::isolation::uncommitted_files;
 use mirador_core::pull_requests::{self, BranchPullRequest, MergeMethod, PullRequest, Stage};
 use mirador_core::{tr, trn};
+use serde::{Deserialize, Serialize};
 use std::path::Path;
 
 /// Where a session's copy stands on its way to GitHub.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+#[serde(rename_all = "camelCase")]
 pub struct CopyPublicationView {
     /// The copy, for the calls below.
     pub folder: String,
@@ -40,7 +42,8 @@ pub struct CopyPublicationView {
     pub title: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
+#[serde(rename_all = "camelCase")]
 pub enum PullRequestStage {
     Open,
     Merged,
@@ -48,7 +51,8 @@ pub enum PullRequestStage {
 }
 
 /// The pull request of a copy's branch.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+#[serde(rename_all = "camelCase")]
 pub struct CopyPullRequestView {
     pub number: u64,
     pub title: String,
@@ -64,7 +68,8 @@ pub struct CopyPullRequestView {
 }
 
 /// What « Fusionner » asks GitHub: this pull request, as it was shown.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+#[serde(rename_all = "camelCase")]
 pub struct MergeView {
     pub repository: String,
     pub number: u64,
@@ -76,7 +81,8 @@ pub struct MergeView {
     pub detail: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
+#[serde(rename_all = "camelCase")]
 pub enum MergeMethodKind {
     Merge,
     Squash,
@@ -84,7 +90,8 @@ pub enum MergeMethodKind {
 }
 
 /// What one button of « Publier » does.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+#[serde(rename_all = "camelCase")]
 pub struct PublishChoiceView {
     /// « Commiter, pousser et ouvrir la pull request ».
     pub label: String,
@@ -94,7 +101,8 @@ pub struct PublishChoiceView {
 }
 
 /// The commit's message and the pull request's text.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+#[serde(rename_all = "camelCase")]
 pub struct PublishTextView {
     pub commit: String,
     pub title: String,
@@ -102,7 +110,8 @@ pub struct PublishTextView {
 }
 
 /// What one click asks.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+#[serde(rename_all = "camelCase")]
 pub struct PublishOrder {
     /// Commits everything that is not, under this message; `None`: no commit.
     pub commit: Option<String>,
@@ -113,7 +122,8 @@ pub struct PublishOrder {
     pub draft: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
+#[serde(rename_all = "camelCase")]
 pub enum PublishStepState {
     Waiting,
     Running,
@@ -121,7 +131,8 @@ pub enum PublishStepState {
     Failed,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+#[serde(rename_all = "camelCase")]
 pub struct PublishStepView {
     /// « Commit », « Push », « Pull request ».
     pub label: String,
@@ -129,7 +140,8 @@ pub struct PublishStepView {
 }
 
 /// A publication under way, or how the last one ended.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+#[serde(rename_all = "camelCase")]
 pub struct PublishProgressView {
     pub steps: Vec<PublishStepView>,
     /// What git, the project's hooks and `gh` said.

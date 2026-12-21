@@ -3,9 +3,11 @@
 
 use super::MiradorCore;
 use mirador_core::ai_tools::{self, AiTool, Places};
+use serde::{Deserialize, Serialize};
 
 /// One tool of Réglages › Outils d'IA.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+#[serde(rename_all = "camelCase")]
 pub struct AiToolView {
     /// `claude-code`, `codex`, `gemini-cli`…
     pub id: String,

@@ -4,6 +4,7 @@
 
 use super::{CoreError, MiradorCore, failed};
 use mirador_core::terminals::{CLOSE_GRACE, Output, Size, TerminalStatus};
+use serde::{Deserialize, Serialize};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -15,7 +16,8 @@ pub trait TerminalListener: Send + Sync {
 }
 
 /// A terminal beside a session.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, uniffi::Record)]
+#[serde(rename_all = "camelCase")]
 pub struct SessionTerminalView {
     pub id: String,
     /// The folder it opened in.
@@ -27,7 +29,8 @@ pub struct SessionTerminalView {
 }
 
 /// What a view has to draw after what it drew.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+#[serde(rename_all = "camelCase")]
 pub struct TerminalOutput {
     pub bytes: Vec<u8>,
     /// Where to ask from next time.

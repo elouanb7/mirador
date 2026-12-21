@@ -84,7 +84,8 @@ pub struct ConversationLinksView {
 }
 
 /// A file Claude changed in a conversation.
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize, uniffi::Record)]
+#[serde(rename_all = "camelCase")]
 pub struct ChangedFileView {
     /// Relative to the session's folder, else `~/…`.
     pub name: String,
@@ -205,7 +206,10 @@ pub struct ChatComposerInfo {
 }
 
 /// How freely a session works: Claude Code's permission modes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, uniffi::Enum)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize, uniffi::Enum,
+)]
+#[serde(rename_all = "camelCase")]
 pub enum PermissionModeKind {
     Supervised,
     AcceptEdits,
@@ -242,7 +246,8 @@ impl From<PermissionModeKind> for PermissionMode {
 }
 
 /// A line of « Autorisations », in « Lancer »'s list.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, uniffi::Record)]
+#[serde(rename_all = "camelCase")]
 pub struct PermissionModeOption {
     /// `None`: Claude Code's own setting, the first line.
     pub mode: Option<PermissionModeKind>,
@@ -273,7 +278,10 @@ pub fn full_access_notice(in_copy: bool) -> String {
 }
 
 /// The model, the effort and Ultracode picked in the composer; `None`: left as they are.
-#[derive(Debug, Clone, Default, PartialEq, Eq, uniffi::Record)]
+#[derive(
+    Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize, uniffi::Record,
+)]
+#[serde(rename_all = "camelCase")]
 pub struct ChatSessionChoice {
     /// `opus`.
     pub model: Option<String>,
