@@ -16,6 +16,8 @@ let package = Package(
     dependencies: [
         // Updates from inside the app (Mac only): checked against our own EdDSA key.
         .package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.10.1"),
+        // The view of « Terminal »: it draws what the shell writes, the core holds the shell.
+        .package(url: "https://github.com/migueldeicaza/SwiftTerm", exact: "1.99.6", traits: []),
     ],
     targets: [
         // C header of the Rust core (generated); the code is in the static library.
@@ -37,7 +39,11 @@ let package = Package(
         ),
         .executableTarget(
             name: "Mirador",
-            dependencies: ["MiradorCore", .product(name: "Sparkle", package: "Sparkle")],
+            dependencies: [
+                "MiradorCore",
+                .product(name: "Sparkle", package: "Sparkle"),
+                .product(name: "SwiftTerm", package: "SwiftTerm"),
+            ],
             path: "Sources/Mirador",
             // bundle.sh puts Sparkle.framework in Contents/Frameworks.
             linkerSettings: [.unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks"])]

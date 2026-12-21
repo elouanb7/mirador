@@ -36,6 +36,8 @@ final class AppModel {
     let sessionAlerts = SessionAlertState()
     /// « À relire »'s state (Window/ReviewModel.swift).
     let review = ReviewState()
+    /// The terminals beside the sessions (Terminal/TerminalModel.swift).
+    let terminals = TerminalState()
 
     /// The checks (`--render-window-previews`): a state to show without a core.
     func showSample(_ snapshot: CoreSnapshot) { self.snapshot = snapshot }
@@ -55,6 +57,7 @@ final class AppModel {
             core = try MiradorCore.start(listener: listener)
             // « Réglages › Choix du projet » says whether Apple's model can run here.
             core?.setAppleModelAvailable(available: AppleModelPicker.isAvailable)
+            followTerminals()
             // The sessions Mirador runs go on when it quits; those kept meanwhile come back.
             if let core {
                 Task.detached { core.keepHostedSessions(keeperPath: Self.ownHookPath) }
@@ -87,6 +90,7 @@ final class AppModel {
             reloadValidations()
             reloadTaskQueue()
             reloadAlerts()
+            reloadTerminals()
             onSnapshot?(next)
             if arrived { onNewRequest?() }
             for id in core.takeEditorRaises() { showEditor(forRequest: id) }

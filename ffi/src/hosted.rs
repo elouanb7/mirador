@@ -7,6 +7,7 @@ use super::chat_tools::{ChatSessionChoice, ChatTarget, PermissionModeKind, sends
 use super::{CoreError, MiradorCore, RequestKind, RequestView, failed, open_then_link};
 use mirador_core::hosted::{self, DialogKind, ShownDialog};
 use mirador_core::model::{PermissionMode, Snapshot, TerminalDialog};
+use mirador_core::terminals::CLOSE_GRACE;
 use mirador_core::{editors, follow_up, launcher, present, tr};
 use std::path::PathBuf;
 
@@ -278,17 +279,17 @@ impl MiradorCore {
         self.handle.keep_hosted_sessions(PathBuf::from(keeper_path));
     }
 
-    /// Mirador quits and keeps its sessions: the kept ones go on, those in Mirador's own
+    /// Mirador quits and keeps its sessions and terminals: the kept ones go on, those in Mirador's own
     /// process stop (the hang-up, then the hard way after a few seconds). Blocks until those
     /// are gone; at once when none.
     pub fn quit_keeping_hosted(&self) {
-        self.handle.hosted().on_quit(hosted::STOP_GRACE);
+        self.handle.let_go_of_kept(hosted::STOP_GRACE, CLOSE_GRACE);
     }
 
-    /// « Quitter et arrêter les sessions » : every hosted session ends (the hang-up, then the
+    /// « Quitter et arrêter les sessions » : every hosted session and terminal ends (the hang-up, then the
     /// hard way after a few seconds), kept or not. Blocks until they are gone.
     pub fn stop_all_hosted(&self) {
-        self.handle.hosted().stop_all(hosted::STOP_GRACE);
+        self.handle.stop_everything(hosted::STOP_GRACE, CLOSE_GRACE);
     }
 }
 

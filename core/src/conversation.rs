@@ -350,6 +350,26 @@ pub fn diff_numbers(lines: &[String]) -> Vec<Option<u64>> {
         .collect()
 }
 
+/// Where each line of an edit is in the new file: a removed line is where the next one kept
+/// went. For opening the editor there.
+pub fn diff_positions(lines: &[String]) -> Vec<Option<u64>> {
+    let mut new: Option<u64> = None;
+    lines
+        .iter()
+        .map(|line| {
+            if line.starts_with("@@") {
+                new = hunk_starts(line).map(|(_, n)| n);
+                return new;
+            }
+            let position = new;
+            if !line.starts_with('-') {
+                new = new.map(|n| n + 1);
+            }
+            position
+        })
+        .collect()
+}
+
 /// `@@ -12,4 +12,5 @@` → (12, 12).
 pub(crate) fn hunk_starts(header: &str) -> Option<(u64, u64)> {
     let mut parts = header.trim_start_matches('@').split_whitespace();
@@ -1005,6 +1025,36 @@ mod tests {
                 Some(13),
                 Some(14),
                 Some(15),
+                None,
+                None
+            ]
+        );
+    }
+
+    #[test]
+    fn places_each_line_of_a_patch_in_the_new_file() {
+        let lines: Vec<String> = [
+            "@@ -12,4 +20,5 @@",
+            " a",
+            "-b",
+            "-c",
+            "+d",
+            " e",
+            "@@",
+            "+f",
+        ]
+        .iter()
+        .map(|l| l.to_string())
+        .collect();
+        assert_eq!(
+            diff_positions(&lines),
+            [
+                Some(20),
+                Some(20),
+                Some(21),
+                Some(21),
+                Some(21),
+                Some(22),
                 None,
                 None
             ]

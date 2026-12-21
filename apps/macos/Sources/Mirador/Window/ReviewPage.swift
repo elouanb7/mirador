@@ -59,6 +59,7 @@ struct ReviewScreen: View {
             onOpenConversation: { if let selected { onOpenConversation(selected.sessionId) } },
             publishActions: selected.map(publishActions) ?? PublishActions()
         )
+        .environment(\.fileOpener, selected.flatMap(fileOpener))
         // The task being read stays, whatever arrives above it in the list.
         .onChange(of: selected?.sessionId, initial: true) { _, id in
             if model.review.selected != id { model.review.selected = id }
@@ -81,6 +82,11 @@ struct ReviewScreen: View {
             }
         }
         .task(id: sessions.map { "\($0.sessionId) \($0.lastActivityAt)" }) { await model.readReviewSummaries(sessions) }
+    }
+
+    private func fileOpener(for session: SessionView) -> FileOpener? {
+        guard let editor = model.review.sheet?.editor, !editor.isEmpty else { return nil }
+        return FileOpener(editor: editor) { file, line in model.openFile(file.path, at: line, of: session.sessionId) }
     }
 
     private func publishActions(for session: SessionView) -> PublishActions {
@@ -769,6 +775,11 @@ private struct ReviewFilePanel: View {
     let onSave: (ReviewNote) -> Void
     let onDelete: (ReviewNote) -> Void
 
+    @Environment(\.fileOpener) private var fileOpener
+
+    /// The one of the files that are still there.
+    private var opener: FileOpener? { file.isThere ? fileOpener : nil }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
@@ -788,7 +799,9 @@ private struct ReviewFilePanel: View {
                 } else {
                     DiffBlock(lines: file.lines, comments: DiffComments(
                         under: { line in under(line) },
-                        onComment: { onDraft(ReviewNote(file: file.name, anchor: .init($0), text: "")) }))
+                        onComment: { onDraft(ReviewNote(file: file.name, anchor: .init($0), text: "")) },
+                        onOpen: opener.map { opener in { opener.open(file, $0) } },
+                        editor: opener?.editor))
                     if file.partial {
                         ReviewRule()
                         missingLines
@@ -835,6 +848,11 @@ private struct ReviewFilePanel: View {
             Button(tr("Commenter")) { onDraft(ReviewNote(file: file.name, text: "")) }
                 .buttonStyle(ChipButtonStyle(isOn: false))
                 .help(tr("Commenter le fichier"))
+            if let opener {
+                ChatIconButton(
+                    label: tr("Ouvrir dans \(opener.editor)"), systemImage: "arrow.up.forward.app"
+                ) { opener.open(file) }
+            }
         }
         .padding(.horizontal, Theme.Space.s3)
         .frame(minHeight: 40)

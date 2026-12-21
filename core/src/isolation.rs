@@ -317,6 +317,8 @@ pub struct Removed {
     pub last_commit: Option<String>,
     /// Its branch could not go: it is checked out somewhere else.
     pub branch_kept: Option<String>,
+    /// What ran in its terminals (« pnpm dev »), closed with it.
+    pub stopped: Vec<String>,
 }
 
 /// Why nothing was done, in a sentence to show as it is.
@@ -1341,6 +1343,8 @@ pub struct ListedCopy {
     pub session: Option<Session>,
     /// Why « Intégrer » would refuse for what is known already; `None` when it can be tried.
     pub cannot_integrate: Option<String>,
+    /// What runs in its terminals (« pnpm dev »): removing it stops that.
+    pub running: Vec<String>,
 }
 
 /// Why a new task starts in a copy without the user asking ([`ServerHandle::copy_by_default`]).
@@ -1408,7 +1412,7 @@ impl ServerHandle {
             return Err(IsolationError::NoGit.to_string());
         }
         let sessions = self.snapshot()?.sessions;
-        Ok(std::thread::scope(|scope| {
+        let mut read: Vec<ListedCopy> = std::thread::scope(|scope| {
             let reads: Vec<_> = copies
                 .into_iter()
                 .map(|copy| {
@@ -1417,7 +1421,11 @@ impl ServerHandle {
                 })
                 .collect();
             reads.into_iter().filter_map(|r| r.join().ok()).collect()
-        }))
+        });
+        for listed in &mut read {
+            listed.running = self.commands_running_in(&listed.copy.folder);
+        }
+        Ok(read)
     }
 
     /// Makes the copy a task starts in, and remembers it. `repository`: one of
@@ -1634,9 +1642,10 @@ impl ServerHandle {
         Ok(integrated)
     }
 
-    /// « Supprimer » : its preparation stops, its `teardown` runs (unless `skip_teardown`, the
-    /// user's « Supprimer sans le script de fin » after it failed), then see [`remove`]. Never a
-    /// folder outside Mirador's copies. On the user's click, off the main thread.
+    /// « Supprimer » : its preparation stops, its terminals close, its `teardown` runs (unless
+    /// `skip_teardown`, the user's « Supprimer sans le script de fin » after it failed), then see
+    /// [`remove`]. Never a folder outside Mirador's copies. On the user's click, off the main
+    /// thread.
     pub fn remove_copy(
         &self,
         folder: &Path,
@@ -1662,27 +1671,30 @@ impl ServerHandle {
             return Err(IsolationError::Publishing.to_string());
         }
         prepare::cancel_and_wait(&copy);
-        if !skip_teardown && !copy.torn_down {
-            // What would be lost is asked first: the teardown never runs for a copy then kept.
-            let loss = loss(&copy).map_err(|e| e.to_string())?;
-            if !loss.is_empty() && accepted != Some(loss) {
-                return Err(IsolationError::WouldLose(loss, copy.base.clone()).to_string());
-            }
-            if !copy.teardown.is_empty() {
-                let done = prepare::teardown(&copy);
-                update_record(&copy.folder, |record| {
-                    record.torn_down = done.is_ok();
-                    record.teardown_failed = done.clone().err();
-                });
-                if let Err(reason) = done {
-                    self.notify_change();
-                    return Err(IsolationError::TeardownFailed(reason).to_string());
-                }
+        // What would be lost is asked first: nothing stops, and the teardown never runs, for a
+        // copy then kept.
+        let loss = loss(&copy).map_err(|e| e.to_string())?;
+        if !loss.is_empty() && accepted != Some(loss) {
+            return Err(IsolationError::WouldLose(loss, copy.base.clone()).to_string());
+        }
+        let stopped = self.commands_running_in(&copy.folder);
+        self.terminals()
+            .close_in(&copy.folder, crate::terminals::CLOSE_GRACE)
+            .map_err(|e| e.to_string())?;
+        if !skip_teardown && !copy.torn_down && !copy.teardown.is_empty() {
+            let done = prepare::teardown(&copy);
+            update_record(&copy.folder, |record| {
+                record.torn_down = done.is_ok();
+                record.teardown_failed = done.clone().err();
+            });
+            if let Err(reason) = done {
+                self.notify_change();
+                return Err(IsolationError::TeardownFailed(reason).to_string());
             }
         }
         let removed = remove(&copy, accepted).map_err(|e| e.to_string())?;
         self.notify_change();
-        Ok(removed)
+        Ok(Removed { stopped, ..removed })
     }
 
     /// The copy a session works in, whatever the state of the session.
@@ -1812,6 +1824,7 @@ fn listed(copy: IsolatedCopy, sessions: &[Session]) -> ListedCopy {
         state: state.map_err(|e| e.to_string()),
         cannot_integrate: cannot_integrate.map(|e| e.to_string()),
         copy,
+        running: Vec::new(),
     }
 }
 

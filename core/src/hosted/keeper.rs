@@ -13,11 +13,15 @@
 //! - `<dir>/<session id>.json` ([`Manifest`]) tells who is there: the session, its folder,
 //!   Claude Code's pid, and once it ended, how. A session that ended while Mirador was closed
 //!   leaves that file for Mirador's next start, which tells the chat and then removes it.
+//! - A terminal of the user's ([`crate::terminals`]) is kept the same way, in a folder of its
+//!   own: what is told on connecting is then everything it wrote lately, and Mirador sends
+//!   frames ([`crate::terminals::frame`]), since its view may change size.
 //! - The keeper writes nothing on its own and answers nothing: it only carries bytes.
 //! - A keeper started by an older Mirador runs on from its own binary; the file's `protocol`
 //!   tells whether this Mirador can talk to it.
 
 use super::{Spawn, screen};
+use crate::terminals::{History, Size, frame};
 use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 use serde::{Deserialize, Serialize};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -271,11 +275,35 @@ pub struct Keeper {
     writer: Box<dyn Write + Send>,
     /// Kept open while it runs: closing it would hang the session up.
     master: Box<dyn portable_pty::MasterPty + Send>,
+    is_terminal: bool,
 }
 
-/// The screen and the Mirador connections that follow it.
+/// What a Mirador that connects is told first.
+enum Past {
+    Screen(Box<vt100::Parser>),
+    /// A terminal's.
+    History(History),
+}
+
+impl Past {
+    fn process(&mut self, bytes: &[u8]) {
+        match self {
+            Self::Screen(parser) => parser.process(bytes),
+            Self::History(history) => history.push(bytes),
+        }
+    }
+
+    fn retold(&self) -> Vec<u8> {
+        match self {
+            Self::Screen(parser) => snapshot(parser),
+            Self::History(history) => history.read(None).bytes,
+        }
+    }
+}
+
+/// The pseudo-terminal, and the Mirador connections that follow it.
 struct Shared {
-    parser: vt100::Parser,
+    past: Past,
     clients: Vec<(u64, UnixStream)>,
     next_client: u64,
 }
@@ -328,6 +356,7 @@ impl Keeper {
             reader,
             writer,
             master,
+            is_terminal: spawn.terminal.is_some(),
         };
         write_manifest(dir, &keeper.manifest).map_err(|e| e.to_string())?;
         Ok(keeper)
@@ -346,12 +375,15 @@ impl Keeper {
         String,
     > {
         let pair = native_pty_system()
-            .openpty(PtySize {
-                rows: screen::ROWS,
-                cols: screen::COLS,
-                pixel_width: 0,
-                pixel_height: 0,
-            })
+            .openpty(spawn.terminal.map_or(
+                PtySize {
+                    rows: screen::ROWS,
+                    cols: screen::COLS,
+                    pixel_width: 0,
+                    pixel_height: 0,
+                },
+                Size::pty,
+            ))
             .map_err(|e| e.to_string())?;
         let mut command = CommandBuilder::new(&spawn.program);
         command.args(&spawn.args);
@@ -387,15 +419,25 @@ impl Keeper {
             mut reader,
             writer,
             master,
+            is_terminal,
         } = self;
-        let rows = std::num::NonZeroU16::new(screen::ROWS).expect("rows");
-        let cols = std::num::NonZeroU16::new(screen::COLS).expect("cols");
+        let past = if is_terminal {
+            Past::History(History::default())
+        } else {
+            let rows = std::num::NonZeroU16::new(screen::ROWS).expect("rows");
+            let cols = std::num::NonZeroU16::new(screen::COLS).expect("cols");
+            Past::Screen(Box::new(vt100::Parser::new(rows, cols, 0)))
+        };
         let shared = Arc::new(Mutex::new(Shared {
-            parser: vt100::Parser::new(rows, cols, 0),
+            past,
             clients: Vec::new(),
             next_client: 0,
         }));
-        let writer = Arc::new(Mutex::new(writer));
+        let typed = Arc::new(Typed {
+            writer: Mutex::new(writer),
+            master: Mutex::new(master),
+            is_terminal,
+        });
 
         let (drained, drain_done) = mpsc::channel::<()>();
         let drain_shared = Arc::clone(&shared);
@@ -416,12 +458,12 @@ impl Keeper {
             });
 
         let accept_shared = Arc::clone(&shared);
-        let accept_writer = Arc::clone(&writer);
+        let accept_typed = Arc::clone(&typed);
         let _ = std::thread::Builder::new()
             .name("mirador-keeper-accept".into())
             .spawn(move || {
                 for stream in listener.incoming().flatten() {
-                    welcome(stream, &accept_shared, &accept_writer);
+                    welcome(stream, &accept_shared, &accept_typed);
                 }
             });
 
@@ -440,15 +482,47 @@ impl Keeper {
         for (_, client) in lock(&shared).clients.drain(..) {
             let _ = client.shutdown(Shutdown::Both);
         }
-        drop(master);
+        drop(typed);
     }
 }
 
-/// What Claude Code wrote: onto the keeper's screen, then to every Mirador connected. One that
+/// Where what Mirador sends goes.
+struct Typed {
+    writer: Mutex<Box<dyn Write + Send>>,
+    /// Kept open with it: closing it would hang the program up.
+    master: Mutex<Box<dyn portable_pty::MasterPty + Send>>,
+    is_terminal: bool,
+}
+
+impl Typed {
+    fn write(&self, bytes: &[u8]) -> std::io::Result<()> {
+        let mut writer = lock(&self.writer);
+        writer.write_all(bytes).and_then(|()| writer.flush())
+    }
+
+    /// Bytes as they come from Mirador. False once nothing more can go through.
+    fn take(&self, decoder: &mut frame::Decoder, bytes: &[u8]) -> bool {
+        if !self.is_terminal {
+            return self.write(bytes).is_ok();
+        }
+        let Some(frames) = decoder.push(bytes) else {
+            return false;
+        };
+        frames.into_iter().all(|frame| match frame {
+            frame::Frame::Input(bytes) => self.write(&bytes).is_ok(),
+            frame::Frame::Resize(size) => {
+                let _ = lock(&self.master).resize(size.pty());
+                true
+            }
+        })
+    }
+}
+
+/// What Claude Code wrote: into what the keeper retells, then to every Mirador connected. One that
 /// cannot take it is dropped.
 fn broadcast(shared: &Mutex<Shared>, bytes: &[u8]) {
     let mut shared = lock(shared);
-    shared.parser.process(bytes);
+    shared.past.process(bytes);
     shared.clients.retain_mut(|(_, client)| {
         let sent = client.write_all(bytes).is_ok();
         if !sent {
@@ -458,20 +532,16 @@ fn broadcast(shared: &Mutex<Shared>, bytes: &[u8]) {
     });
 }
 
-/// A Mirador connects: the screen as it stands, then the output from there on, under the same
+/// A Mirador connects: what it missed ([`Past`]), then the output from there on, under the same
 /// lock so no byte is lost or doubled; what it writes goes into the terminal.
-fn welcome(
-    stream: UnixStream,
-    shared: &Arc<Mutex<Shared>>,
-    writer: &Arc<Mutex<Box<dyn Write + Send>>>,
-) {
+fn welcome(stream: UnixStream, shared: &Arc<Mutex<Shared>>, typed: &Arc<Typed>) {
     let _ = stream.set_write_timeout(Some(WRITE_TIMEOUT));
     let Ok(mut sending) = stream.try_clone() else {
         return;
     };
     let id = {
         let mut shared = lock(shared);
-        if sending.write_all(&snapshot(&shared.parser)).is_err() {
+        if sending.write_all(&shared.past.retold()).is_err() {
             return;
         }
         let id = shared.next_client;
@@ -480,22 +550,18 @@ fn welcome(
         id
     };
     let shared = Arc::clone(shared);
-    let writer = Arc::clone(writer);
+    let typed = Arc::clone(typed);
     let _ = std::thread::Builder::new()
         .name("mirador-keeper-input".into())
         .spawn(move || {
             let mut stream = stream;
+            let mut decoder = frame::Decoder::default();
             let mut buffer = [0u8; 8192];
             loop {
                 match stream.read(&mut buffer) {
                     Ok(0) => break,
                     Ok(n) => {
-                        let mut writer = lock(&writer);
-                        if writer
-                            .write_all(&buffer[..n])
-                            .and_then(|()| writer.flush())
-                            .is_err()
-                        {
+                        if !typed.take(&mut decoder, &buffer[..n]) {
                             break;
                         }
                     }

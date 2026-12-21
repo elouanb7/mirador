@@ -152,7 +152,8 @@ enum IsolationSamples {
                 state: "3 fichiers non commités · 2 commits à intégrer",
                 cannot: "Une session travaille dans cette copie : attendre la fin de son tour.",
                 loss: CopyLossView(files: 3, commits: 2, sentence: "3 fichiers non commités et 2 commits absents de main seront perdus."),
-                session: ("Export PDF des tournées", .running, "En cours"), ports: "Ports 41000 à 41009"),
+                session: ("Export PDF des tournées", .running, "En cours"), ports: "Ports 41000 à 41009",
+                running: "pnpm dev s’arrêtera avec son terminal."),
             copy(
                 "corrige-le-calcul-de-la-tva", "Corrige le calcul de la TVA sur les avoirs", at: now - 95 * WindowSample.minute,
                 state: "4 commits à intégrer · en retard de 1 commit sur main", cannot: nil,
@@ -182,13 +183,14 @@ enum IsolationSamples {
     private static func copy(
         _ slug: String, _ title: String, at: Int64, state: String, cannot: String?, loss: CopyLossView?,
         session: (String, SessionState, String)?, ports: String? = nil,
-        preparation: CopyPreparationView = ready, teardownFailed: String? = nil
+        preparation: CopyPreparationView = ready, teardownFailed: String? = nil, running: String? = nil
     ) -> CopyView {
         CopyView(
             folder: "/Users/demo/.mirador/copies/portail/\(slug)", folderLabel: "~/.mirador/copies/portail/\(slug)",
             title: title, branch: "mirador/\(slug)", base: "main", stateLabel: state, cannotIntegrate: cannot,
             loss: loss,
             session: session.map { CopySessionView(sessionId: slug, title: $0.0, state: $0.1, stateLabel: $0.2) },
-            createdAt: at, portsLabel: ports, preparation: preparation, teardownFailed: teardownFailed)
+            createdAt: at, portsLabel: ports, preparation: preparation, teardownFailed: teardownFailed,
+            runningSentence: running)
     }
 }

@@ -1226,6 +1226,9 @@ private struct OutputBlock: View {
 struct DiffComments {
     let under: (DiffLineView) -> AnyView?
     let onComment: (DiffLineView) -> Void
+    /// « Ouvrir dans Cursor », on the line; nil when the file no longer opens.
+    var onOpen: ((DiffLineView) -> Void)?
+    var editor: String?
 }
 
 /// An edit: each line with its number, removed in red, added in green, the lines around in
@@ -1246,7 +1249,11 @@ struct DiffBlock: View {
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(Array(lines.prefix(shownLines).enumerated()), id: \.offset) { _, line in
                     if let comments, line.kind != .hunk {
-                        CommentableLine(onComment: { comments.onComment(line) }) { row(line) }
+                        CommentableLine(
+                            onComment: { comments.onComment(line) },
+                            onOpen: comments.onOpen.map { open in { open(line) } },
+                            editor: comments.editor ?? ""
+                        ) { row(line) }
                         comments.under(line)
                     } else {
                         row(line)
@@ -1295,9 +1302,12 @@ struct DiffBlock: View {
     }
 }
 
-/// A line of a diff with its « Commenter » button, at the right while the pointer is on it.
+/// A line of a diff with its buttons, at the right while the pointer is on it: « Commenter »,
+/// and the line in the editor.
 private struct CommentableLine<Row: View>: View {
     let onComment: () -> Void
+    let onOpen: (() -> Void)?
+    let editor: String
     @ViewBuilder let row: Row
 
     @State private var isHovered = false
@@ -1306,21 +1316,35 @@ private struct CommentableLine<Row: View>: View {
         row
             .overlay(alignment: .trailing) {
                 if isHovered {
-                    Button(action: onComment) {
-                        Image(systemName: "text.bubble")
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(Palette.ink)
-                            .frame(width: 24, height: 20)
-                            .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(Palette.overlay))
-                            .contentShape(Rectangle())
+                    HStack(spacing: 0) {
+                        button("text.bubble", label: tr("Commenter la ligne"), action: onComment)
+                        if let onOpen {
+                            button("arrow.up.forward.app", label: openLabel, action: onOpen)
+                        }
                     }
-                    .buttonStyle(.plain)
-                    .help(tr("Commenter la ligne"))
+                    .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(Palette.overlay))
                     .padding(.trailing, 6)
                 }
             }
             .onHover { isHovered = $0 }
             .accessibilityAction(named: tr("Commenter la ligne"), onComment)
+            .accessibilityActions {
+                if let onOpen { Button(openLabel, action: onOpen) }
+            }
+    }
+
+    private var openLabel: String { tr("Ouvrir la ligne dans \(editor)") }
+
+    private func button(_ symbol: String, label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(Palette.ink)
+                .frame(width: 24, height: 20)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(label)
     }
 }
 

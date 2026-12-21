@@ -27,6 +27,7 @@ fn script(id: &str, body: &str) -> Spawn {
         args: vec!["-c".to_string(), body.to_string()],
         cwd: std::env::temp_dir(),
         env: command::session_env([("PATH".to_string(), "/usr/bin:/bin".to_string())]),
+        terminal: None,
     }
 }
 

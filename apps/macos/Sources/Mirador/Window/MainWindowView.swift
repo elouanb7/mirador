@@ -78,6 +78,7 @@ struct MainWindowView<Model: WindowModel>: View {
         // The queued tasks and the alerts, on the rows of the sessions, the pages and the chat.
         .environment(\.taskQueue, TaskQueueActions(model: model, state: state))
         .environment(\.sessionAlerts, SessionAlertActions(model: model))
+        .environment(\.terminalModel, model as? any TerminalModel)
         // The issues assigned to the user, in their workspace's queue, and « Créer une issue ».
         .environment(\.linearToLaunch, linearToLaunch)
         .environment(\.writeLinearIssue, writesIssues ? { state.newIssue = $0 } : nil)

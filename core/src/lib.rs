@@ -109,6 +109,7 @@ pub mod summary;
 pub mod tags;
 pub mod task_owners;
 pub mod task_queue;
+pub mod terminals;
 pub mod timeline;
 pub mod transcript;
 pub mod transport;

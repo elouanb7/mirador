@@ -4,8 +4,10 @@
 //! otherwise. Elsewhere the editor's command line does the same. Putting a precise window in
 //! front (Accessibility, `SetForegroundWindow`, X11) comes with the command bar step.
 
+use crate::editors::Family;
+use std::ffi::OsString;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 pub use crate::editors::Editor;
@@ -43,6 +45,153 @@ pub fn open_workspace(editor: &Editor, path: &Path) -> io::Result<()> {
             editor.name,
             path.display()
         )))
+    }
+}
+
+/// How an editor is asked for a file at a line.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum FileCall {
+    Command {
+        program: PathBuf,
+        args: Vec<OsString>,
+    },
+    /// `cursor://file/<path>:<line>`.
+    Link(String),
+}
+
+/// Opens `file` at `line` in `editor`, in the window of `folder` (its project, or the task's
+/// copy), which opens when it was not. The line follows the text ([`line_of`]).
+pub fn open_file(
+    editor: &Editor,
+    folder: Option<&Path>,
+    file: &Path,
+    line: Option<u64>,
+) -> io::Result<()> {
+    let call = file_call(editor, folder, file, line).ok_or_else(|| {
+        io::Error::other(tr!(
+            "{0} ne peut pas ouvrir un fichier à une ligne.",
+            editor.name
+        ))
+    })?;
+    let (program, args) = match call {
+        FileCall::Link(link) => return open_link(&link),
+        FileCall::Command { program, args } => (program, args),
+    };
+    let status = Command::new(program)
+        .args(args)
+        // Set when Mirador was started from an editor's terminal: the command would talk to
+        // that window alone.
+        .env_remove("VSCODE_IPC_HOOK_CLI")
+        .env_remove("ELECTRON_RUN_AS_NODE")
+        .status()?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(io::Error::other(tr!(
+            "{0} n'a pas pu ouvrir {1}",
+            editor.name,
+            file.display()
+        )))
+    }
+}
+
+/// The command of the VS Code family is the one inside its app: it needs neither `PATH` nor
+/// the confirmation its links ask for. `None` for a terminal.
+fn file_call(
+    editor: &Editor,
+    folder: Option<&Path>,
+    file: &Path,
+    line: Option<u64>,
+) -> Option<FileCall> {
+    let at_line = || {
+        let mut text = file.as_os_str().to_os_string();
+        if let Some(line) = line {
+            text.push(format!(":{line}"));
+        }
+        text
+    };
+    let folder = folder.map(|f| f.as_os_str().to_os_string());
+    match editor.family {
+        Family::VsCode => {
+            let args = folder
+                .into_iter()
+                .chain(["--goto".into(), at_line()])
+                .collect();
+            if !cfg!(target_os = "macos") {
+                let cli = editor.cli.clone().unwrap_or_else(|| editor.id.clone());
+                let program = if cfg!(windows) {
+                    format!("{cli}.cmd")
+                } else {
+                    cli
+                };
+                return Some(FileCall::Command {
+                    program: program.into(),
+                    args,
+                });
+            }
+            let inside = editor.app_path.as_ref().and_then(|app| {
+                let cli = editor.cli.as_deref()?;
+                Some(app.join("Contents/Resources/app/bin").join(cli)).filter(|p| p.is_file())
+            });
+            if let Some(program) = inside {
+                return Some(FileCall::Command { program, args });
+            }
+            let mut link = url::Url::from_file_path(file).ok()?.to_string();
+            link.replace_range(..FILE_SCHEME.len(), "");
+            if let Some(line) = line {
+                link.push_str(&format!(":{line}"));
+            }
+            let scheme = editor.url_scheme.as_deref()?;
+            Some(FileCall::Link(format!("{scheme}://file{link}")))
+        }
+        // The IDE already running takes the call over.
+        Family::JetBrains if cfg!(target_os = "macos") => {
+            let mut args: Vec<OsString> = ["-n", "-b", editor.bundle_id()?, "--args"]
+                .map(OsString::from)
+                .to_vec();
+            args.extend(folder);
+            if let Some(line) = line {
+                args.extend(["--line".into(), line.to_string().into()]);
+            }
+            args.push(file.as_os_str().to_os_string());
+            Some(FileCall::Command {
+                program: "open".into(),
+                args,
+            })
+        }
+        Family::JetBrains | Family::Terminal => None,
+    }
+}
+
+const FILE_SCHEME: &str = "file://";
+/// Past this, the line is trusted as given.
+const MAX_FILE_BYTES: u64 = 4 * 1024 * 1024;
+
+/// The line `text` is on in `file` now: `line` when it still is, else the nearest one that
+/// reads the same (the file went on changing since the diff), else `line`.
+pub fn line_of(file: &Path, line: Option<u64>, text: Option<&str>) -> Option<u64> {
+    let Some(text) = text.filter(|t| !t.trim().is_empty()) else {
+        return line;
+    };
+    let small = std::fs::metadata(file).is_ok_and(|m| m.len() <= MAX_FILE_BYTES);
+    let Some(content) = small
+        .then(|| std::fs::read(file).ok())
+        .flatten()
+        .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+    else {
+        return line;
+    };
+    let same = (1u64..)
+        .zip(content.lines())
+        .filter(|(_, l)| *l == text)
+        .map(|(number, _)| number);
+    match line {
+        Some(line) => same.min_by_key(|n| n.abs_diff(line)).or(Some(line)),
+        None => {
+            // Without a number, only a line found once is that one.
+            let mut same = same;
+            same.next().filter(|_| same.next().is_none())
+        }
     }
 }
 
@@ -148,6 +297,85 @@ mod tests {
         assert_eq!(
             extension_link(&editor("vscode"), None, Some("0a1b")).unwrap(),
             "vscode://anthropic.claude-code/open?session=0a1b"
+        );
+    }
+
+    #[cfg(target_os = "macos")]
+    fn args(call: Option<FileCall>) -> (PathBuf, Vec<String>) {
+        let Some(FileCall::Command { program, args }) = call else {
+            panic!("{call:?}")
+        };
+        let args = args.into_iter().map(|a| a.into_string().unwrap());
+        (program, args.collect())
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn a_file_opens_at_its_line_in_its_project() {
+        let app = tempfile::tempdir().unwrap();
+        let bin = app.path().join("Contents/Resources/app/bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::write(bin.join("cursor"), "").unwrap();
+        let mut cursor = editor("cursor");
+        cursor.app_path = Some(app.path().into());
+        let (folder, file) = (Path::new("/w/my app"), Path::new("/w/my app/src/été.rs"));
+        assert_eq!(
+            args(file_call(&cursor, Some(folder), file, Some(12))),
+            (
+                bin.join("cursor"),
+                vec![
+                    "/w/my app".into(),
+                    "--goto".into(),
+                    "/w/my app/src/été.rs:12".into()
+                ]
+            )
+        );
+        // Without its command: the link.
+        assert_eq!(
+            file_call(&editor("vscode"), Some(folder), file, Some(12)),
+            Some(FileCall::Link(
+                "vscode://file/w/my%20app/src/%C3%A9t%C3%A9.rs:12".into()
+            ))
+        );
+        assert_eq!(
+            args(file_call(
+                &editor("jetbrains"),
+                Some(folder),
+                file,
+                Some(12)
+            ))
+            .1,
+            [
+                "-n",
+                "-b",
+                "com.jetbrains.intellij",
+                "--args",
+                "/w/my app",
+                "--line",
+                "12",
+                "/w/my app/src/été.rs"
+            ]
+        );
+        assert_eq!(file_call(&editor("iterm"), None, file, None), None);
+    }
+
+    #[test]
+    fn the_line_follows_its_text() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("a.rs");
+        std::fs::write(&file, "one\ntwo\n}\nthree\n}\n").unwrap();
+        // Still there, moved, gone, the nearest of two.
+        assert_eq!(line_of(&file, Some(2), Some("two")), Some(2));
+        assert_eq!(line_of(&file, Some(9), Some("three")), Some(4));
+        assert_eq!(line_of(&file, Some(3), Some("four")), Some(3));
+        assert_eq!(line_of(&file, Some(6), Some("}")), Some(5));
+        // Without a number: found once, or not at all.
+        assert_eq!(line_of(&file, None, Some("one")), Some(1));
+        assert_eq!(line_of(&file, None, Some("}")), None);
+        assert_eq!(line_of(&file, Some(3), None), Some(3));
+        assert_eq!(
+            line_of(&folder.path().join("gone"), Some(3), Some("a")),
+            Some(3)
         );
     }
 
