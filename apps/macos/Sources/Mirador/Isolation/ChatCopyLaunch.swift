@@ -15,6 +15,8 @@ struct LaunchedCopy: Equatable {
     let text: String
     let attachments: [ChatAttachment]?
     let folderChoice: ChatFolderChoice
+    /// The Linear issue the task is about.
+    var issue: LinearIssueTask?
     var preparation: CopyPreparationView?
     /// Why the request did not go: the preparation failed or stopped, or the launch after it.
     var failure: String?

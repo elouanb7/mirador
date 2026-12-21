@@ -205,6 +205,10 @@ struct ChatPopup: Equatable {
 struct ChatComposerTools: Equatable {
     var info: ChatComposerInfo?
     var attachments: [ChatAttachment] = []
+    /// The Linear issue the new conversation is about (Linear/LinearLaunch.swift).
+    var issue: LinearIssueTask?
+    /// Said with an issue when Claude Code cannot read it.
+    var missingIssueTools: LinearAgentTools?
     var popup: ChatPopup?
     /// Files can be joined (a project is known).
     var canAttach = true
@@ -264,6 +268,8 @@ struct ChatComposerActions {
     var stepEffort: (Int) -> Void = { _ in }
     var attach: ([URL]) -> Void = { _ in }
     var removeAttachment: (UUID) -> Void = { _ in }
+    /// Takes the Linear issue off the new conversation; its words stay.
+    var detachIssue: () -> Void = {}
     /// The microphone or ⇧⌘D: starts the dictation, or stops it.
     var dictate: () -> Void = {}
     /// The button under a dictation's error: Réglages Système or Clés API.

@@ -7,7 +7,6 @@ struct LinearBoard: View {
     let board: LinearBoardView
     let workspaces: [WorkspaceView]
     let picks: [String: Int64]
-    let launching: Set<String>
     /// The issue whose detail is open.
     let opened: String?
     let actions: LinearActions
@@ -42,7 +41,6 @@ struct LinearBoard: View {
                     board: board,
                     workspaces: workspaces,
                     picks: picks,
-                    launching: launching,
                     opened: opened,
                     actions: actions,
                     drag: drag
@@ -65,7 +63,6 @@ private struct LinearBoardColumn: View {
     let board: LinearBoardView
     let workspaces: [WorkspaceView]
     let picks: [String: Int64]
-    let launching: Set<String>
     let opened: String?
     let actions: LinearActions
     let drag: LinearDragState
@@ -108,7 +105,6 @@ private struct LinearBoardColumn: View {
                     issue: issue,
                     workspaces: workspaces,
                     picked: picks[issue.id],
-                    isLaunching: launching.contains(issue.id),
                     isOpened: opened == issue.id,
                     moves: board.moves(for: issue),
                     actions: actions

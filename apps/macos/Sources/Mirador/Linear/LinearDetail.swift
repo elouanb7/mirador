@@ -12,18 +12,20 @@ struct LinearOpenedIssue {
     var isLoading = false
     /// Why the detail could not be read.
     var error: String?
+    /// Its priorities and the people it can be assigned to; nil until read.
+    var choices: LinearIssueChoices?
     /// An issue was open before this one (its parent, a sub-issue).
     var canGoBack = false
 }
 
-/// An issue in full, at the right of the page: its state (a menu to change it), its properties,
+/// An issue in full, at the right of the page: its state, its priority and who it is assigned to
+/// (each a menu to change it), its other properties,
 /// « Lancer avec Claude », its description, its sub-issues, its links and its comments; « Ouvrir
 /// dans Linear » at the top.
 struct LinearDetailPanel: View {
     let opened: LinearOpenedIssue
     let workspaces: [WorkspaceView]
     var picked: Int64?
-    var isLaunching = false
     /// The states it can go to.
     var moves: [LinearMove] = []
     var actions = LinearActions()
@@ -133,13 +135,19 @@ struct LinearDetailPanel: View {
         Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 14, verticalSpacing: 9) {
             property(tr("État")) { state(issue) }
             property(tr("Priorité")) {
-                HStack(spacing: 7) {
+                LinearChoiceMenu(
+                    options: opened.choices?.priorities ?? [], help: tr("Changer la priorité dans Linear"),
+                    onChoose: { actions.setPriority(issue, $0) }
+                ) {
                     LinearPriorityIcon(priority: issue.priority, label: issue.priorityLabel)
                     value(issue.priorityLabel ?? tr("Sans priorité"), isMissing: issue.priorityLabel == nil)
                 }
             }
             property(tr("Assignation")) {
-                HStack(spacing: 7) {
+                LinearChoiceMenu(
+                    options: opened.choices?.assignees ?? [], help: tr("Assigner l’issue à quelqu’un d’autre dans Linear"),
+                    onChoose: { actions.assign(issue, $0) }
+                ) {
                     LinearAssigneeBadge(person: issue.assignee, size: 18)
                     value(issue.assignee?.name ?? tr("Sans assignation"), isMissing: issue.assignee == nil)
                 }
@@ -232,7 +240,7 @@ struct LinearDetailPanel: View {
         HStack(spacing: Theme.Space.s2) {
             LinearIssueStatus(issue: issue)
             LinearIssueAction(
-                issue: issue, workspaces: workspaces, picked: picked, isLaunching: isLaunching, actions: actions)
+                issue: issue, workspaces: workspaces, picked: picked, actions: actions)
             Spacer(minLength: 0)
         }
         .padding(10)
@@ -309,6 +317,54 @@ struct LinearDetailPanel: View {
             content()
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// A property to change: its value, and the list of what it can be. Without a list yet, its value
+/// alone.
+struct LinearChoiceMenu<Value: View>: View {
+    let options: [LinearFacetOption]
+    let help: String
+    let onChoose: (String) -> Void
+    @ViewBuilder let value: () -> Value
+
+    @State private var isHovered = false
+
+    var body: some View {
+        let label = HStack(spacing: 7) {
+            value()
+            if !options.isEmpty {
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 8, weight: .semibold))
+                    .foregroundStyle(Palette.ink3)
+                    .accessibilityHidden(true)
+            }
+        }
+        if options.isEmpty {
+            label
+        } else {
+            Menu {
+                Picker(help, selection: Binding(get: { options.first(where: \.selected)?.id }, set: { if let id = $0 { onChoose(id) } })) {
+                    ForEach(options, id: \.id) { Text($0.title).tag(String?.some($0.id)) }
+                }
+                .pickerStyle(.inline)
+                .labelsHidden()
+            } label: {
+                label
+                    .padding(.horizontal, 6)
+                    .frame(height: 24)
+                    .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(isHovered ? Palette.hover : .clear))
+                    .contentShape(Rectangle())
+            }
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            // Its words stay lined up with the other properties'.
+            .padding(.leading, -6)
+            .onHover { isHovered = $0 }
+            .help(help)
+        }
     }
 }
 

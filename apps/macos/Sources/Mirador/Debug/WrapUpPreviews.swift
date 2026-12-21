@@ -16,6 +16,7 @@ extension WindowPreviews {
                     pullRequests: WrapUpSamples.pullRequests, now: now
                 ).pageBody
             }
+            .environment(\.writeLinearIssue) { _ in }
         }
         // One merged from here, its copy to delete; one GitHub refused to merge.
         try write("wrapup-merged-\(suffix).png", scheme: scheme, to: directory) {
@@ -36,6 +37,7 @@ extension WindowPreviews {
         }
         try write("wrapup-narrow-\(suffix).png", scheme: scheme, to: directory) {
             WrapUpPage(validations: WrapUpSamples.validations, work: nil, now: now).pageBody
+                .environment(\.writeLinearIssue) { _ in }
                 .frame(width: 560)
                 .background(Palette.paper)
         }

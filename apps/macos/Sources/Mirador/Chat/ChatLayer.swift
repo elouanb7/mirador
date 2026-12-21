@@ -185,6 +185,8 @@ struct ChatHost<Model: WindowModel>: View {
     @State private var permissionModes: [PermissionModeOption] = []
     /// « Accès complet » asked for a session already open.
     @State private var fullAccessQuestion: FullAccessQuestion?
+    /// Linear's tools, read while a request is about an issue.
+    @State private var issueTools: LinearAgentTools?
     /// A launch in a copy held while the user reads the project's commands.
     @State private var pendingCommands: PendingCopyCommands?
 
@@ -192,6 +194,7 @@ struct ChatHost<Model: WindowModel>: View {
     private var store: ChatStore { state.chat.store }
     private var chatModel: (any ChatModel)? { model as? any ChatModel }
     private var isolation: (any IsolationModel)? { model as? any IsolationModel }
+    private var linear: (any LinearModel)? { model as? any LinearModel }
 
     /// The session whose conversation is on screen, if the chat is open on one.
     private var shownSessionId: String? { chat.isOpen ? chat.selection.sessionId : nil }
@@ -352,6 +355,7 @@ struct ChatHost<Model: WindowModel>: View {
         .task(id: infoTarget) { await readComposerInfo() }
         .task(id: state.picksNoWorkspace) { noWorkspace = model.oneOffSettings() }
         .task(id: copySourcesKey) { await readCopySources() }
+        .task(id: draftIssue?.issueId) { await readIssueTools() }
         .copyCommandsQuestion($pendingCommands, model: isolation) { show(WindowToast(message: $0)) }
         .fullAccessQuestion($fullAccessQuestion) { changeMode($0, to: .fullAccess) }
         .task(id: chat.isOpen ? chat.selection : nil) {
@@ -494,6 +498,23 @@ struct ChatHost<Model: WindowModel>: View {
         pick.modes = permissionModes
         pick.mode = store.launchModes[chat.newDraftKey]
         return pick
+    }
+
+    /// The Linear issue the request being written is about.
+    private var draftIssue: LinearIssueTask? {
+        chat.selection == .new ? store.issues[chat.newDraftKey] : nil
+    }
+
+    /// Again every few seconds until Claude Code has them: the user may be running the command.
+    private func readIssueTools() async {
+        guard draftIssue != nil, let linear else { return }
+        while !Task.isCancelled {
+            let tools = await linear.readLinearAgentTools()
+            guard !Task.isCancelled else { return }
+            if issueTools != tools { issueTools = tools }
+            if tools.installed { return }
+            try? await Task.sleep(for: .seconds(5))
+        }
     }
 
     private struct CopySourcesKey: Equatable {
@@ -640,6 +661,8 @@ struct ChatHost<Model: WindowModel>: View {
         ChatComposerTools(
             info: infoTarget.flatMap { chat.composerInfo[$0] },
             attachments: store.attachments[chat.draftKey] ?? [],
+            issue: draftIssue,
+            missingIssueTools: issueTools.flatMap { $0.installed ? nil : $0 },
             popup: chat.popup,
             // A new conversation takes files before its project is chosen: they wait with the
             // draft (absolute paths), and go with the request once it is launched.
@@ -762,6 +785,7 @@ struct ChatHost<Model: WindowModel>: View {
                 store.composeErrors[chat.draftKey] = nil
             },
             removeAttachment: { id in chat.removeAttachment(id, from: chat.draftKey) },
+            detachIssue: { store.issues[chat.newDraftKey] = nil },
             dictate: dictate,
             openDictationIssue: { action in
                 switch action {
@@ -1335,7 +1359,9 @@ struct ChatHost<Model: WindowModel>: View {
               noWorkspace || workspace != nil, !state.isLaunching
         else { return }
         let target: ChatTarget = workspace.map { .workspace(workspaceId: $0) } ?? .scratch
-        let suggested = state.suggestion?.chosen
+        let issue = store.issues[key]
+        // An issue's request says nothing of its project: it teaches the picker nothing.
+        let suggested = issue == nil ? state.suggestion?.chosen : workspace
         let scratch = noWorkspace ? model.oneOffSettings() : nil
         guard folderPick?.isReady != false else { return }
         let copy = folderPick?.copy
@@ -1375,10 +1401,11 @@ struct ChatHost<Model: WindowModel>: View {
             chat.select(.launched)
             let attachments = store.attachments[key]
             store.attachments[key] = nil
+            store.issues[key] = nil
             state.resetCommand()
             var isLaunched: Bool
             if let workspace, let copy, let isolation {
-                let task = CopyTask(text: text, mentions: mentions, attachments: files)
+                let task = CopyTask(text: text, mentions: mentions, attachments: files, issueId: issue?.issueId)
                 let folderChoice = folderChoice
                 switch await isolation.makeCopy(
                     for: task, in: workspace, copy: copy, suggested: suggested, place: .editor(editorId: editor?.id))
@@ -1388,7 +1415,7 @@ struct ChatHost<Model: WindowModel>: View {
                     chat.launched?.folder = made.folderLabel
                     chat.launched?.copy = LaunchedCopy(
                         made: made, workspaceId: workspace, place: .editor, editor: editor, choice: .unchanged,
-                        text: text, attachments: attachments, folderChoice: folderChoice)
+                        text: text, attachments: attachments, folderChoice: folderChoice, issue: issue)
                     store.folderChoices[key] = nil
                     // The next task starts in Mirador again.
                     store.launchPlace = .mirador
@@ -1400,6 +1427,7 @@ struct ChatHost<Model: WindowModel>: View {
                 case .success(let made):
                     switch await isolation.launchInCopy(made, in: workspace, editor: editor, wait: true) {
                     case .success(let launch):
+                        expectSession(of: issue, in: workspace)
                         store.launchedCopies.insert(launch.folderLabel)
                         chat.launched?.folder = launch.folderLabel
                         store.folderChoices[key] = nil
@@ -1414,6 +1442,7 @@ struct ChatHost<Model: WindowModel>: View {
                     isLaunched = false
                 }
             } else if let workspace {
+                expectSession(of: issue, in: workspace)
                 await model.launch(request, in: workspace, suggested: suggested, editor: editor)
                 isLaunched = model.lastError == nil
             } else {
@@ -1426,15 +1455,38 @@ struct ChatHost<Model: WindowModel>: View {
                 store.launchPlace = .mirador
                 store.launchEditorId = nil
                 store.launchModes[key] = nil
-                show(WindowToast(message: tr("\(editorName) s’ouvre avec la demande pré-remplie, prête à être envoyée.")))
+                let said = tr("\(editorName) s’ouvre avec la demande pré-remplie, prête à être envoyée.")
+                show(WindowToast(message: said))
+                launched(issue, in: workspace, session: nil, after: said)
             } else {
+                if let issue { linear?.forgetLinearLaunch(issue.issueId) }
                 // The editor did not open (the toast says why): the request goes back to the composer.
                 chat.launched = nil
                 chat.select(.new)
                 state.commandText = text
                 if let workspace { state.pickedWorkspace = workspace } else { state.picksNoWorkspace = true }
                 store.attachments[key] = attachments
+                store.issues[key] = issue
             }
+        }
+    }
+
+    // MARK: A request about a Linear issue
+
+    /// The next session that starts in the workspace is the issue's. Said just before its editor
+    /// opens, or once a copy is open: its preparation takes a while, and another session may start
+    /// meanwhile.
+    private func expectSession(of issue: LinearIssueTask?, in workspace: Int64) {
+        if let issue { linear?.expectLinearSession(issue.issueId, in: workspace) }
+    }
+
+    /// The request went, in `session` when Mirador runs it: the issue goes to « In Progress », and
+    /// the window says so (`after` what it says already).
+    private func launched(_ issue: LinearIssueTask?, in workspace: Int64?, session: String?, after said: String? = nil) {
+        guard let issue, let linear else { return }
+        Task {
+            guard let sentence = await linear.linearLaunched(issue.issueId, in: workspace, session: session) else { return }
+            show(WindowToast(message: said.map { "\($0) \(sentence)" } ?? sentence))
         }
     }
 
@@ -1451,7 +1503,9 @@ struct ChatHost<Model: WindowModel>: View {
               noWorkspace || workspace != nil, !state.isLaunching
         else { return }
         let target: ChatTarget = noWorkspace ? .scratch : workspace.map { .workspace(workspaceId: $0) } ?? .scratch
-        let suggested = state.suggestion?.chosen
+        let issue = store.issues[key]
+        // An issue's request says nothing of its project: it teaches the picker nothing.
+        let suggested = issue == nil ? state.suggestion?.chosen : workspace
         var choice = store.choices[key] ?? .unchanged
         choice.permissionMode = launchMode
         guard folderPick?.isReady != false else { return }
@@ -1476,7 +1530,7 @@ struct ChatHost<Model: WindowModel>: View {
             if let workspace, let copy, let isolation {
                 let folderChoice = folderChoice
                 switch await isolation.makeCopy(
-                    for: CopyTask(text: text, mentions: mentions, attachments: files),
+                    for: CopyTask(text: text, mentions: mentions, attachments: files, issueId: issue?.issueId),
                     in: workspace, copy: copy, suggested: suggested, place: .mirador)
                 {
                 case .success(let made) where made.runsCommands:
@@ -1492,7 +1546,7 @@ struct ChatHost<Model: WindowModel>: View {
                         knownSessions: Set(chat.conversations.map(\.sessionId)),
                         copy: LaunchedCopy(
                             made: made, workspaceId: workspace, place: .mirador, editor: nil, choice: choice,
-                            text: text, attachments: store.attachments[key], folderChoice: folderChoice)
+                            text: text, attachments: store.attachments[key], folderChoice: folderChoice, issue: issue)
                     )
                     chat.select(.launched)
                     state.forgetRequest()
@@ -1512,6 +1566,7 @@ struct ChatHost<Model: WindowModel>: View {
             case .success(let id):
                 state.forgetRequest()
                 state.isLaunching = false
+                self.launched(issue, in: workspace, session: id)
                 store.hosted[id] = await chatModel.hostedSession(id)
                 chat.select(.session(id))
                 await read()
@@ -1554,6 +1609,7 @@ struct ChatHost<Model: WindowModel>: View {
                 case .success(let id):
                     chat.launched = nil
                     chat.store.adoptedSessions.insert(id)
+                    self.launched(copy.issue, in: copy.workspaceId, session: id)
                     chat.store.hosted[id] = await chatModel?.hostedSession(id)
                     if chat.selection == .launched { chat.select(.session(id)) }
                     await read()
@@ -1572,7 +1628,10 @@ struct ChatHost<Model: WindowModel>: View {
                     chat.launched?.copy = nil
                     chat.launched?.folder = launch.folderLabel
                     chat.launched?.at = Self.now()
-                    show(WindowToast(message: tr("\(launch.editorName) s’ouvre avec la demande pré-remplie, prête à être envoyée.")))
+                    let said = tr("\(launch.editorName) s’ouvre avec la demande pré-remplie, prête à être envoyée.")
+                    show(WindowToast(message: said))
+                    expectSession(of: copy.issue, in: copy.workspaceId)
+                    self.launched(copy.issue, in: copy.workspaceId, session: nil, after: said)
                 case .failure(let error):
                     chat.launched?.copy?.failure = error.message
                     chat.launched?.copy?.isBusy = false
@@ -1652,6 +1711,7 @@ struct ChatHost<Model: WindowModel>: View {
             store.attachments[chat.newDraftKey] = copy.attachments
             store.folderChoices[chat.newDraftKey] = copy.folderChoice
             store.launchModes[chat.newDraftKey] = copy.choice.permissionMode
+            store.issues[chat.newDraftKey] = copy.issue
         }
         Task { await isolation.discardCopy(copy.made.folder) }
     }

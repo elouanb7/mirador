@@ -57,6 +57,7 @@ struct MainWindowView<Model: WindowModel>: View {
         .tint(Palette.run)
         .overlay { ChatLayer(model: model, state: state) }
         .sheet(isPresented: isSettingUp) { setupSheet }
+        .sheet(item: $state.newIssue) { newIssueSheet($0) }
         .overlay(alignment: .bottom) { toastLayer }
         .background { shortcuts }
         .onChange(of: state.chat.isOpen) { _, isOpen in
@@ -77,6 +78,9 @@ struct MainWindowView<Model: WindowModel>: View {
         // The queued tasks and the alerts, on the rows of the sessions, the pages and the chat.
         .environment(\.taskQueue, TaskQueueActions(model: model, state: state))
         .environment(\.sessionAlerts, SessionAlertActions(model: model))
+        // The issues assigned to the user, in their workspace's queue, and « Créer une issue ».
+        .environment(\.linearToLaunch, linearToLaunch)
+        .environment(\.writeLinearIssue, writesIssues ? { state.newIssue = $0 } : nil)
         // « Tags » in Réglages › Workspaces.
         .environment(\.tagSettings, tagSettings)
     }
@@ -90,6 +94,55 @@ struct MainWindowView<Model: WindowModel>: View {
             rename: { name, newName in tagModel?.renameTag(name, to: newName) },
             delete: { name in tagModel?.deleteTag(name) }
         )
+    }
+
+    // MARK: Linear
+
+    private var linear: (any LinearModel)? { model as? any LinearModel }
+
+    /// A Linear key is saved, and its teams are read.
+    private var writesIssues: Bool {
+        linear?.linear.board?.connected == true && linear?.linear.connections.isEmpty == false
+    }
+
+    private var linearToLaunch: LinearToLaunch {
+        LinearToLaunch(
+            issues: linear?.linear.assigned ?? [],
+            launch: { launchIssue($0.id, in: $0.workspaceId) },
+            open: { issue in
+                guard let linear else { return }
+                if linear.linear.layout == .web { linear.linear.layout = .board }
+                linear.linear.open(issue.id, isWithin: false)
+                state.destination = .linear
+                Task { await linear.readLinearDetail(issue.id) }
+            })
+    }
+
+    /// « Lancer avec Claude »: its request in the new task's field, for the user to send.
+    private func launchIssue(_ id: String, in workspaceId: Int64?) {
+        guard let task = linear?.linearIssueTask(id) else { return }
+        state.startTask(for: task, in: workspaceId ?? task.workspaceId)
+    }
+
+    @ViewBuilder
+    private func newIssueSheet(_ seed: LinearNewIssueSeed) -> some View {
+        if let linear {
+            LinearNewIssueSheet(
+                seed: seed,
+                source: LinearNewIssueSource(
+                    choices: { linear.linearNewIssueChoices(workspaceId: seed.workspaceId, team: $0) },
+                    projects: { await linear.linearNewIssueProjects(team: $0, workspaceId: seed.workspaceId) },
+                    create: { await linear.createLinearIssue($0) }),
+                onDone: { issue, launches in
+                    state.newIssue = nil
+                    if launches {
+                        launchIssue(issue.id, in: seed.workspaceId ?? issue.workspaceId)
+                    } else {
+                        state.show(WindowToast(message: tr("\(issue.identifier) est créée dans Linear : \(issue.title)")), for: 6)
+                    }
+                },
+                onCancel: { state.newIssue = nil })
+        }
     }
 
     // MARK: First setup
@@ -161,7 +214,13 @@ struct MainWindowView<Model: WindowModel>: View {
             }
         case .linear:
             LinearScreen(
-                model: model as? any LinearModel,
+                model: linear,
+                onLaunch: launchIssue,
+                onOpenSession: { id in
+                    // Mirador runs it: its conversation is here.
+                    let runsHere = model.snapshot.sessions.first { $0.sessionId == id }?.hosted == true
+                    if runsHere { openConversation(id) } else { openSession(id) }
+                },
                 onOpenSettings: {
                     // The Linear key lives in Réglages › Clés API: open there, its row lit up.
                     SettingsNavigation.prepare(.apiKeys, highlight: .apiKey(.linear))

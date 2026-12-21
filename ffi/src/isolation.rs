@@ -54,6 +54,10 @@ pub struct CopyTask {
     pub mentions: Vec<String>,
     /// Absolute paths.
     pub attachments: Vec<String>,
+    /// The Linear issue the task is about: the copy is named after it, on the branch Linear
+    /// suggests.
+    #[uniffi(default = None)]
+    pub issue_id: Option<String>,
 }
 
 /// The copy is open in the editor: [`MiradorCore::fill_copy_request`] takes `request` there
@@ -520,12 +524,22 @@ impl MiradorCore {
         choice: &CopyChoice,
         task: &CopyTask,
     ) -> Result<IsolatedCopy, CoreError> {
+        // An issue Linear no longer shows is a task as any other.
+        let issue = task
+            .issue_id
+            .as_ref()
+            .and_then(|id| self.linear().issue_task(id).ok());
+        let label = issue.as_ref().map(|issue| issue.label());
+        let name = isolation::CopyName {
+            task: label.as_deref().unwrap_or(&task.text),
+            branch: issue.as_ref().and_then(|issue| issue.branch.as_deref()),
+        };
         self.handle
             .create_copy(
                 workspace_id,
                 Path::new(&choice.repository),
                 choice.base.as_deref(),
-                &task.text,
+                name,
             )
             .map_err(failed)
     }

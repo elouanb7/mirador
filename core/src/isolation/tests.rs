@@ -172,6 +172,57 @@ fn names_never_collide() {
 }
 
 #[test]
+fn an_issue_gets_the_branch_linear_suggests() {
+    let f = fixture();
+    let copy_on = |branch: &str| {
+        let name = CopyName {
+            task: "ELO-142 Corriger l'export PDF",
+            branch: Some(branch),
+        };
+        create(&f.root, &f.source(), None, name, NOW).unwrap()
+    };
+    let first = copy_on("elouan/elo-142-corriger-l-export-pdf");
+    assert_eq!(first.branch, "elouan/elo-142-corriger-l-export-pdf");
+    assert_eq!(
+        first.folder,
+        f.root.join("atelier/elo-142-corriger-l-export-pdf")
+    );
+    assert_eq!(first.title, "ELO-142 Corriger l'export PDF");
+    assert_eq!(
+        git(&first.folder, &["branch", "--show-current"]),
+        first.branch
+    );
+
+    // Taken: the next one still names the issue, which is what Linear reads.
+    let second = copy_on("elouan/elo-142-corriger-l-export-pdf");
+    assert_eq!(second.branch, "elouan/elo-142-corriger-l-export-pdf-2");
+    assert_eq!(
+        second.folder,
+        f.root.join("atelier/elo-142-corriger-l-export-pdf-2")
+    );
+
+    // Pushed by someone else, and never checked out here.
+    let head = git(&f.project, &["rev-parse", "HEAD"]);
+    git(
+        &f.project,
+        &["update-ref", "refs/remotes/origin/camille/elo-143", &head],
+    );
+    assert_eq!(copy_on("camille/elo-143").branch, "camille/elo-143-2");
+
+    // Git cannot hold both a branch `dev` and a branch `dev/…`.
+    git(&f.project, &["branch", "dev"]);
+    assert_eq!(copy_on("dev/elo-144").branch, "dev-elo-144");
+
+    // Never a name git would refuse, nor an option.
+    for refused in ["", " ", "elo 142", "-elo-142", "elo..142", "elo-142.lock"] {
+        assert!(
+            copy_on(refused).branch.starts_with("mirador/elo-142-"),
+            "{refused:?}"
+        );
+    }
+}
+
+#[test]
 fn slugs_are_short_and_plain() {
     assert_eq!(slug("  Où est l'œuvre ? "), "ou-est-l-oeuvre");
     assert_eq!(slug("../../etc -rf"), "etc-rf");

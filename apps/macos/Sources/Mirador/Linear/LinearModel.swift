@@ -39,8 +39,13 @@ final class LinearState {
     var layout: LinearLayout = .board
     /// Issue id → workspace chosen by the user, for the issues no workspace took.
     var picks: [String: Int64] = [:]
-    /// Issues whose « Lancer avec Claude » is under way.
-    var launching: Set<String> = []
+    /// Counts the launches: the embedded Linear reads its issue again after each.
+    private(set) var launches = 0
+    /// The issues assigned to the user that no session took, the most pressing first: offered in
+    /// their workspace's queue (LinearToLaunch.swift).
+    var assigned: [LinearIssueView] = []
+    /// The menus of the issues opened.
+    var choices: [String: LinearIssueChoices] = [:]
 
     /// The issue whose detail is open, the one before it last.
     private(set) var openedIds: [String] = []
@@ -54,7 +59,7 @@ final class LinearState {
         guard let id = openedIds.last else { return nil }
         return LinearOpenedIssue(
             id: id, issue: board?.issue(id: id), detail: details[id], isLoading: loadingDetails.contains(id),
-            error: detailErrors[id], canGoBack: openedIds.count > 1)
+            error: detailErrors[id], choices: choices[id], canGoBack: openedIds.count > 1)
     }
 
     /// `isWithin`: from the detail of another one (its parent, a sub-issue).
@@ -64,7 +69,10 @@ final class LinearState {
     }
 
     func openPrevious() { if openedIds.count > 1 { openedIds.removeLast() } }
-    func closeDetail() { openedIds = [] }
+    func closeDetail() {
+        openedIds = []
+        choices = [:]
+    }
 
     func isReadingDetail(of id: String) { loadingDetails.insert(id) }
 
@@ -83,6 +91,11 @@ final class LinearState {
     @ObservationIgnored private var page: WebPage?
 
     func coreAnswered() { revision += 1 }
+
+    func wasLaunched(_ issueId: String) {
+        launches += 1
+        picks[issueId] = nil
+    }
 
     /// The embedded Linear, created on first use on linear.app, signed in with the user's own
     /// Linear session (the default website data store keeps it between launches).
@@ -168,15 +181,30 @@ protocol LinearModel: AnyObject {
     func linearKeyInfo() async -> ApiKeyView?
     /// Checks a pasted key with Linear, then saves it next to the others.
     func addLinearKey(_ key: String) async -> LinearKeyOutcome
-    /// Puts the workspace's editor window in front, opens it with the prompt filled in, moves
-    /// the issue to « In Progress ». Returns the sentence to show, nil on failure (the error goes
-    /// to the window's toast).
-    func launchLinearIssue(_ issueId: String, in workspaceId: Int64) async -> String?
+    /// What the new task's field starts with for an issue; nil when it is no longer known (the
+    /// error goes to the window's toast).
+    func linearIssueTask(_ issueId: String) -> LinearIssueTask?
+    /// Before an editor opens with the issue's request: the next session of the workspace is its.
+    func expectLinearSession(_ issueId: String, in workspaceId: Int64)
+    /// That editor did not open.
+    func forgetLinearLaunch(_ issueId: String)
+    /// The issue was launched, in `session` when Mirador runs it: it goes to « In Progress ».
+    /// Returns the sentence to show, if any.
+    func linearLaunched(_ issueId: String, in workspaceId: Int64?, session: String?) async -> String?
+    /// Whether the agent has Linear's own tools.
+    func readLinearAgentTools() async -> LinearAgentTools
+    /// Another priority, another person: at once, then Linear is told. The error to show when it
+    /// refused, nil otherwise.
+    func setLinearPriority(_ issueId: String, to priority: String) async -> String?
+    func assignLinearIssue(_ issueId: String, to assignee: String) async -> String?
+    /// What « Nouvelle issue » offers, for `team` once picked.
+    func linearNewIssueChoices(workspaceId: Int64?, team: String?) -> LinearNewIssueChoices?
+    func linearNewIssueProjects(team: String, workspaceId: Int64?) async -> [LinearFacetOption]
+    func createLinearIssue(_ issue: LinearNewIssue) async -> LinearCreation
     /// The issue of a page of the embedded Linear, read from Linear when it is not on the board.
     func linearIssue(address: String) async -> LinearIssueView?
     func linearWorkspaceSettings(_ workspaceId: Int64) -> LinearWorkspaceSettings?
     func setLinearWorkspaceSettings(_ settings: LinearWorkspaceSettings)
-    func openSession(_ sessionId: String) async
 }
 
 extension AppModel: LinearModel {
@@ -187,6 +215,8 @@ extension AppModel: LinearModel {
         if let board = try? core.linearBoard(shown: linear.shown) {
             linear.board = board
         }
+        if let assigned = try? core.linearAssignedIssues(), assigned != linear.assigned { linear.assigned = assigned }
+        readLinearChoices()
         linear.keyStatus = core.linearKeyStatus()
         linear.connections = core.linearConnections()
         linear.coreAnswered()
@@ -208,17 +238,25 @@ extension AppModel: LinearModel {
     }
 
     func moveLinearIssue(_ issueId: String, to column: String) async -> String? {
-        guard let core else { return nil }
-        let result = await Task.detached { Result { try core.moveLinearIssue(issueId: issueId, column: column) } }.value
-        if case .failure(let error) = result { return coreErrorMessage(error) }
-        return nil
+        await changeLinear { try $0.moveLinearIssue(issueId: issueId, column: column) }
     }
 
     func readLinearDetail(_ issueId: String) async {
         guard let core, !linear.loadingDetails.contains(issueId) else { return }
         linear.isReadingDetail(of: issueId)
+        readLinearChoices()
         let detail = await Task.detached { Result { try core.linearIssueDetail(issueId: issueId) } }.value
         linear.receive(detail: detail, of: issueId)
+        readLinearChoices()
+    }
+
+    /// The menus of the issues opened (from the core's last reading: quick).
+    private func readLinearChoices() {
+        guard let core else { return }
+        for id in linear.openedIds {
+            guard let choices = try? core.linearIssueChoices(issueId: id), linear.choices[id] != choices else { continue }
+            linear.choices[id] = choices
+        }
     }
 
     func linearKeyInfo() async -> ApiKeyView? {
@@ -240,13 +278,69 @@ extension AppModel: LinearModel {
         core?.setLinearWindowOpen(open: open)
     }
 
-    func launchLinearIssue(_ issueId: String, in workspaceId: Int64) async -> String? {
-        raiseEditorWindow(ofWorkspace: workspaceId)
-        let message = LaunchMessage()
-        await background { core in
-            message.value = try core.launchLinearIssue(issueId: issueId, workspaceId: workspaceId)
+    func linearIssueTask(_ issueId: String) -> LinearIssueTask? {
+        var task: LinearIssueTask?
+        send { task = try $0.linearIssueTask(issueId: issueId) }
+        return task
+    }
+
+    func expectLinearSession(_ issueId: String, in workspaceId: Int64) {
+        send { try $0.expectLinearSession(issueId: issueId, workspaceId: workspaceId) }
+    }
+
+    func forgetLinearLaunch(_ issueId: String) {
+        core?.forgetLinearLaunch(issueId: issueId)
+    }
+
+    func linearLaunched(_ issueId: String, in workspaceId: Int64?, session: String?) async -> String? {
+        guard let core else { return nil }
+        let result = await Task.detached {
+            Result { try core.linearLaunched(issueId: issueId, workspaceId: workspaceId, sessionId: session) }
+        }.value
+        linear.wasLaunched(issueId)
+        switch result {
+        case .success(let sentence): return sentence
+        case .failure(let error): return coreErrorMessage(error)
         }
-        return message.value
+    }
+
+    func readLinearAgentTools() async -> LinearAgentTools {
+        await Task.detached { linearAgentTools() }.value
+    }
+
+    func setLinearPriority(_ issueId: String, to priority: String) async -> String? {
+        await changeLinear { try $0.setLinearPriority(issueId: issueId, priority: priority) }
+    }
+
+    func assignLinearIssue(_ issueId: String, to assignee: String) async -> String? {
+        await changeLinear { try $0.assignLinearIssue(issueId: issueId, assignee: assignee) }
+    }
+
+    /// Off the main thread: Linear is told.
+    private func changeLinear(_ change: @escaping @Sendable (MiradorCore) throws -> Void) async -> String? {
+        guard let core else { return nil }
+        let result = await Task.detached { Result { try change(core) } }.value
+        if case .failure(let error) = result { return coreErrorMessage(error) }
+        return nil
+    }
+
+    func linearNewIssueChoices(workspaceId: Int64?, team: String?) -> LinearNewIssueChoices? {
+        try? core?.linearNewIssueChoices(workspaceId: workspaceId, team: team)
+    }
+
+    func linearNewIssueProjects(team: String, workspaceId: Int64?) async -> [LinearFacetOption] {
+        guard let core else { return [] }
+        return await Task.detached {
+            (try? core.linearNewIssueProjects(team: team, workspaceId: workspaceId)) ?? []
+        }.value
+    }
+
+    func createLinearIssue(_ issue: LinearNewIssue) async -> LinearCreation {
+        guard let core else { return .refused(tr("Le cœur de Mirador n’a pas démarré.")) }
+        switch await Task.detached(operation: { Result { try core.createLinearIssue(issue: issue) } }).value {
+        case .success(let created): return .created(created)
+        case .failure(let error): return .refused(coreErrorMessage(error))
+        }
     }
 
     func linearIssue(address: String) async -> LinearIssueView? {
@@ -274,9 +368,11 @@ enum LinearKeyOutcome: Equatable {
     case refused(String)
 }
 
-/// Carries the core's sentence out of `background` (written there, read after the await).
-private final class LaunchMessage: @unchecked Sendable {
-    var value: String?
+/// What « Créer l’issue » gave.
+enum LinearCreation {
+    case created(LinearIssueView)
+    /// Linear's reason.
+    case refused(String)
 }
 
 /// The Linear model, for the views deep in a page (a workspace's Linear settings).

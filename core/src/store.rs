@@ -1447,6 +1447,32 @@ impl Store {
         Ok(())
     }
 
+    /// An issue launched in a session Mirador started itself: it is that one's, and no other
+    /// launch waiting in the same workspace may hold the session. A session not known yet is
+    /// linked by its first events, as an editor's.
+    pub fn record_linear_session(
+        &self,
+        issue_id: &str,
+        identifier: &str,
+        workspace_id: Option<i64>,
+        session_id: &str,
+        at: i64,
+    ) -> Result<()> {
+        self.conn.execute(
+            "UPDATE linear_links SET session_id = NULL, linked_at = NULL
+             WHERE session_id = ?1 AND issue_id <> ?2",
+            params![session_id, issue_id],
+        )?;
+        self.conn.execute(
+            "INSERT INTO linear_links (issue_id, identifier, workspace_id, session_id, launched_at, linked_at)
+             VALUES (?1, ?2, ?3, (SELECT session_id FROM sessions WHERE session_id = ?4), ?5, ?5)
+             ON CONFLICT(issue_id) DO UPDATE SET identifier = ?2, workspace_id = ?3,
+                session_id = excluded.session_id, launched_at = ?5, linked_at = ?5",
+            params![issue_id, identifier, workspace_id, session_id, at],
+        )?;
+        Ok(())
+    }
+
     /// The editor could not open: the issue no longer waits for a session.
     pub fn forget_linear_launch(&self, issue_id: &str) -> Result<()> {
         self.conn.execute(

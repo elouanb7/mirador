@@ -268,6 +268,7 @@ enum WindowPreviews {
             try renderReviewPreviews(data: data, scheme: scheme, suffix: suffix, to: directory)
             try renderPublishPreviews(data: data, scheme: scheme, suffix: suffix, to: directory)
             try renderLinear(data: data, scheme: scheme, suffix: suffix, to: directory)
+            try renderLinearLaunchPreviews(data: data, scheme: scheme, suffix: suffix, to: directory)
             try renderChat(data: data, scheme: scheme, suffix: suffix, to: directory)
             try renderTimelinePreviews(data: data, scheme: scheme, suffix: suffix, to: directory)
             try renderChatToolsPreviews(data: data, scheme: scheme, suffix: suffix, to: directory)

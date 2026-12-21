@@ -101,7 +101,8 @@ Mirador watches every Claude Code session on your machine. When one needs you, t
 **And also:**
 
 - Task progress for each session, read from a `STATUS.md` that Claude keeps up to date (optional rule).
-- Your Linear issues inside Mirador, as a board or a list, in the colors they have in Linear: search them, choose which columns show, open one to read it in full, drag a card to change its state in Linear, start an issue with Claude in the right workspace with one click. Link a workspace to a Linear workspace, team or project; filter by team, project, label or assignee (macOS).
+- Your Linear issues inside Mirador, as a board or a list, in the colors they have in Linear: search them, choose which columns show, open one to read it in full, drag a card to change its state in Linear, change its priority or who it is assigned to. Link a workspace to a Linear workspace, team or project; filter by team, project, label or assignee (macOS).
+- From a Linear issue to its pull request: **Launch with Claude** opens a new task with the request written for you to send, in the right workspace. In an isolated copy, the task works on the branch Linear suggests, so Linear's GitHub integration links the pull request and moves the issue by itself. The issues assigned to you wait in their workspace's task queue, and a review comment, an alert or an item to validate can become an issue (macOS).
 - Live thumbnails of your editor windows (macOS, off by default).
 - Follow-up messages sent to an open session from Mirador, with the model, the effort and Ultracode you pick for that conversation only (macOS, off by default).
 - Sessions without an editor window on Windows and Linux too (trial, off by default). On Linux they keep running when Mirador quits; the tray menu has **Quit and stop sessions**.
@@ -294,7 +295,7 @@ Everything below is optional, and only runs once you save a key:
 
 | Service | What for | What it receives |
 | --- | --- | --- |
-| Linear | Your issues, and the ones to start with Claude | Issue reads and status changes |
+| Linear | Your issues, and the ones to start with Claude | Issue reads, and the changes and new issues you make |
 | Anthropic | Faster project picking, suggested replies, dictation cleanup | Your request and workspace list, the end of Claude's message, the dictated text |
 | TypeSafe | Project picking, suggested replies | Your request and workspace list, the end of Claude's message |
 | ElevenLabs or Wispr Flow | Dictation | The audio of each dictation |

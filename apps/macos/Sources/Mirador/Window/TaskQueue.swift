@@ -138,7 +138,7 @@ extension EnvironmentValues {
 // MARK: - On a workspace's page
 
 /// « File de tâches »: the workspace's tasks in order, each with its launch, then a field to add
-/// one.
+/// one, then the Linear issues assigned to the user that go there.
 struct TaskQueueSection: View {
     let workspace: WorkspaceView
     /// The previews' task being edited, and the one whose row is under the pointer.
@@ -146,6 +146,7 @@ struct TaskQueueSection: View {
     var previewHovered: Int64?
 
     @Environment(\.taskQueue) private var queue
+    @Environment(\.linearToLaunch) private var linear
     @State private var newTask = ""
     @State private var editing: Int64?
     @State private var editedText = ""
@@ -196,6 +197,12 @@ struct TaskQueueSection: View {
                     // Empty again once the task is kept, ready for the next one.
                     onCommit: { text in if queue.add(workspace.id, text) { newTask = "" } }
                 )
+                // The issues assigned to the user that go here, each on a click
+                // (Linear/LinearLaunch.swift).
+                let issues = linear.issues(in: workspace.id)
+                if !issues.isEmpty {
+                    LinearToLaunchRows(issues: issues, onLaunch: linear.launch, onOpen: linear.open)
+                }
             }
             .controlPanel()
         }

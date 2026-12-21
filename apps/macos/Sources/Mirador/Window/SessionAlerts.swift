@@ -37,6 +37,7 @@ extension AppModel: SessionAlertModel {
 struct SessionAlertActions {
     var alerts: [AlertView] = []
     var dismiss: (AlertView) -> Void = { _ in }
+    var session: (String) -> SessionView? = { _ in nil }
 
     func alerts(of sessionId: String) -> [AlertView] { alerts.filter { $0.sessionId == sessionId } }
     /// The plan's: no session causes it alone, it shows once.
@@ -45,9 +46,11 @@ struct SessionAlertActions {
 
 extension SessionAlertActions {
     @MainActor
-    init(model: some WindowModel) {
-        guard let model = model as? any SessionAlertModel else { return }
+    init(model windowModel: some WindowModel) {
+        guard let model = windowModel as? any SessionAlertModel else { return }
         alerts = model.sessionAlerts.alerts
+        let sessions = windowModel.snapshot.sessions
+        session = { id in sessions.first { $0.sessionId == id } }
         dismiss = { alert in withAnimation(.easeOut(duration: 0.2)) { model.dismissAlert(alert) } }
     }
 }
@@ -63,6 +66,9 @@ struct AlertLine: View {
     let onDismiss: () -> Void
     /// One line in a row of a table, the whole sentence in its tooltip.
     var isCompact = false
+
+    @Environment(\.sessionAlerts) private var alerts
+    @Environment(\.writeLinearIssue) private var writeIssue
 
     var body: some View {
         HStack(alignment: .center, spacing: Theme.Space.s2) {
@@ -84,6 +90,17 @@ struct AlertLine: View {
                 .buttonStyle(.window(.quiet, size: .sm))
                 .fixedSize()
                 .help(tr("Ne plus afficher cette alerte"))
+        }
+        .contentShape(Rectangle())
+        .contextMenu {
+            // The plan's concerns no project.
+            if let writeIssue, let session = alert.sessionId.flatMap(alerts.session) {
+                Button(tr("Créer une issue Linear…"), systemImage: "checklist") {
+                    let draft = linearDraftFromAlert(sentence: alert.sentence, session: session.label)
+                    writeIssue(LinearNewIssueSeed(draft, workspaceId: session.workspaceId))
+                }
+            }
+            Button(tr("Ignorer"), systemImage: "eye.slash", action: onDismiss)
         }
     }
 }

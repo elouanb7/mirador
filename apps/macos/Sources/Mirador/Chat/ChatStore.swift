@@ -134,6 +134,9 @@ final class ChatStore {
     var drafts: [String: String] = [:]
     /// Mentions and joined files of each draft.
     var attachments: [String: [ChatAttachment]] = [:]
+    /// The Linear issue each new conversation is about: linked to its session once launched, and
+    /// its copy takes the branch Linear suggests.
+    var issues: [String: LinearIssueTask] = [:]
     /// Why a draft's message could not be put together, by draft.
     var composeErrors: [String: String] = [:]
     /// The model, the effort and Ultracode picked, until the message that takes them along.

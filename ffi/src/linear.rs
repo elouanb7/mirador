@@ -1,15 +1,15 @@
 //! Linear (V1.1), as Swift sees it: the board in words ready to draw (a column per state, read a
 //! page at a time), its filters, search and order, an issue in full, moving one, the keys (one per Linear workspace),
-//! « Lancer avec Claude », what each workspace is linked to.
+//! what each workspace is linked to.
+//! Launching an issue, creating one and changing it are in `linear_edit`.
 //! The work is in `mirador_core::linear`; this file only crosses the bridge.
 
-use super::{CoreError, MiradorCore, SessionState, WorkspaceChoice, failed, open_then_link, state};
-use mirador_core::launcher;
+use super::{CoreError, MiradorCore, SessionState, WorkspaceChoice, failed, state};
 use mirador_core::linear::api::HttpTransport;
 use mirador_core::linear::board::{self, Board, Card, Shown};
 use mirador_core::linear::choices::LinkSettings;
 use mirador_core::linear::detail::{Detail, Related};
-use mirador_core::linear::filter::{Facet, FacetKind, Filter, Sort};
+use mirador_core::linear::filter::{Facet, FacetKind, FacetOption, Filter, Sort};
 use mirador_core::linear::secret::Keychain;
 use mirador_core::linear::service::{ConnectionView, KeyState, KeyStatus};
 use mirador_core::linear::{self, LinearService, Route, User};
@@ -62,7 +62,7 @@ pub struct LinearPerson {
 
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct LinearIssueView {
-    /// Linear's id, to hand back to `launch_linear_issue`.
+    /// Linear's id, for `linear_issue_task`, `linear_issue_detail` and the changes.
     pub id: String,
     /// « ELO-142 », shown in `code`.
     pub identifier: String,
@@ -430,32 +430,6 @@ impl MiradorCore {
         self.linear().set_window_open(open);
     }
 
-    /// « Lancer avec Claude »: opens the workspace in the editor with the prompt filled in (not
-    /// sent), links the issue to the session that starts there, and moves the issue to « In
-    /// Progress ». Put the workspace's editor window in front first. Waits for the editor and
-    /// Linear: call it off the main thread. Returns the sentence to show.
-    pub fn launch_linear_issue(
-        &self,
-        issue_id: String,
-        workspace_id: i64,
-    ) -> Result<String, CoreError> {
-        let editor = self.launch_editor(workspace_id);
-        self.linear()
-            .launch(
-                &issue_id,
-                workspace_id,
-                &editor.name,
-                now_ms(),
-                |workspace: &Workspace, prompt: &str| {
-                    let link = launcher::extension_link(&editor, Some(prompt), None)
-                        .map_err(|e| e.to_string())?;
-                    open_then_link(&editor, &workspace.open_target(), &link)
-                        .map_err(|e| e.to_string())
-                },
-            )
-            .map_err(failed)
-    }
-
     /// The issue of a page of the embedded Linear (its address), read from Linear when it is not
     /// on the board. `None` without a key for its Linear workspace or for an issue Linear does
     /// not show. May wait for Linear: call it off the main thread.
@@ -595,20 +569,23 @@ fn facet_view(facet: Facet) -> LinearFacet {
         title: facet.title,
         label: facet.label,
         active: facet.active,
-        options: facet
-            .options
-            .into_iter()
-            .map(|o| LinearFacetOption {
-                id: o.id,
-                title: o.title,
-                detail: o.detail,
-                section: o.section,
-                color: o.color,
-                initials: o.initials,
-                selected: o.selected,
-            })
-            .collect(),
+        options: option_views(facet.options),
     }
+}
+
+pub(crate) fn option_views(options: Vec<FacetOption>) -> Vec<LinearFacetOption> {
+    options
+        .into_iter()
+        .map(|o| LinearFacetOption {
+            id: o.id,
+            title: o.title,
+            detail: o.detail,
+            section: o.section,
+            color: o.color,
+            initials: o.initials,
+            selected: o.selected,
+        })
+        .collect()
 }
 
 fn connection_view(connection: ConnectionView) -> LinearConnectionView {
@@ -683,7 +660,7 @@ fn detail_view(detail: Detail, workspaces: &[Workspace]) -> LinearIssueDetail {
     }
 }
 
-fn issue_view(card: Card, workspaces: &[Workspace]) -> LinearIssueView {
+pub(crate) fn issue_view(card: Card, workspaces: &[Workspace]) -> LinearIssueView {
     LinearIssueView {
         choices: card
             .candidates

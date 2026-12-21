@@ -1,9 +1,9 @@
 //! Linear integration (cahier des charges, « Intégration Linear (V1.1) »).
 //!
 //! Mirador shows the issues of each Linear workspace as Linear does, a column per state, read a
-//! page at a time; it sorts them by Mirador workspace and launches the session in the editor in
-//! one click. Claude, in the session, reads the issue itself through the Linear MCP: Mirador
-//! only fills the prompt.
+//! page at a time; it sorts them by Mirador workspace and makes a new task of an issue in one
+//! click, on the branch Linear suggests when the task gets a copy. Claude, in the session, reads
+//! the issue itself through the Linear MCP: Mirador only fills the prompt.
 //!
 //! A key belongs to one Linear workspace (« organization » in its API): Mirador keeps one key per
 //! Linear workspace and reads them all.
@@ -20,17 +20,21 @@
 //! - [`detail`]: one issue in full: its description, sub-issues, comments.
 //! - [`look`]: the colors and the initials Linear gives its things.
 //! - [`links`]: an issue launched from Mirador is linked to the session that starts for it.
-//! - [`service`]: the pages read, the polling, the keys, moving an issue, « Lancer avec
-//!   Claude ».
+//! - [`service`]: the pages read, the polling, the keys, changing an issue and creating one,
+//!   « Lancer avec Claude ».
+//! - [`draft`]: the issue proposed from what a session left to check.
+//! - [`agent_tools`]: whether Claude Code has Linear's own MCP server, and how to add it.
 //!
 //! Nothing read from Linear is stored: only what Mirador decides (the workspace an issue was
 //! launched in, the session it is linked to, each workspace's team and project) goes to SQLite.
 
+pub mod agent_tools;
 pub mod api;
 pub mod board;
 pub mod choices;
 pub mod columns;
 pub mod detail;
+pub mod draft;
 pub mod filter;
 pub mod keys;
 pub mod links;

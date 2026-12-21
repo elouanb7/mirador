@@ -17,6 +17,7 @@ extension WindowPreviews {
                     draft: ReviewSamples.draft
                 ).pageBody
             }
+            .environment(\.writeLinearIssue) { _ in }
             .environment(\.chatStaticRendering, true)
         }
         // The README's picture: the sheet as a window shows it, nothing noted yet.
@@ -36,6 +37,7 @@ extension WindowPreviews {
                     takesMessages: false
                 ).pageBody
             }
+            .environment(\.writeLinearIssue) { _ in }
             .environment(\.chatStaticRendering, true)
         }
         try write("review-narrow-\(suffix).png", scheme: scheme, to: directory) {
