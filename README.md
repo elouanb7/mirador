@@ -42,7 +42,7 @@ Mirador watches every Claude Code session on your machine. When one needs you, t
 
 **Start work in the right project.** Press <kbd>⌘K</kbd> (or <kbd>⌃⌥Space</kbd> from any app), describe the task, and Mirador suggests the workspace. Press Enter and Claude Code starts there, inside Mirador, with your request as its first message. It keeps running when you quit Mirador or it updates, and comes back when Mirador opens; <kbd>⌥⌘Q</kbd> quits and stops these sessions. The Launch button's menu lets you pick an editor instead: any of the editors checked in Settings that can take the request, shown with its icon. It opens in the project with the prompt filled in. Attach files and images before you pick the project, if you like. On Windows and Linux, the project's editor is still the default.
 
-**Review what an agent did.** A finished task opens as one page: what you asked, what the agent says it did, the tests and builds it ran, then every file it changed. A check reads "Passed" only when its output or exit code proves it, never because the agent said so. Comment on a line, and Mirador gathers your comments into one message for the conversation, which you send yourself.
+**Review what an agent did.** A finished task opens as one page: what you asked, what the agent says it did, the tests and builds it ran, then every file it changed. A check reads "Passed" only when its output or exit code proves it, never because the agent said so. Comment on a line, and Mirador gathers your comments into one message for the conversation, which you send yourself. On the Mac, a file opens in your editor from its header, or at the exact line from the diff.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/review-dark.webp">
@@ -54,6 +54,8 @@ Mirador watches every Claude Code session on your machine. When one needs you, t
 **Go from the copy to the merged pull request.** On the Mac, "To review" shows everything the copy changed since it left its branch, as git sees it, including what a script or another agent wrote. Below the files, write the commit message and the pull request, or ask the session's agent to suggest them, then commit, push and open the pull request in one click, or stop at the commit or the push. The output of your git hooks shows as they run. Once GitHub's checks pass, merge from there or from "Open work", then delete the copy.
 
 **Decide how freely each agent works.** On the Mac, the Launch button's menu also sets the permissions of a session started in Mirador: Claude Code's own setting, Supervised, Edits accepted, Auto or Full access. The choice is for that session only, and the next one starts from Claude Code's setting again. Full access starts in an isolated copy unless you say otherwise, and stays marked wherever the session is listed. You can change the mode later, between two turns, under the message field.
+
+**Keep a terminal beside the agent.** On the Mac, <kbd>⌃⌥T</kbd> opens your own shell under a conversation, in its project or its isolated copy, to start a server or run the tests by hand while the agent works. Open several in tabs; the sessions of one copy share them. A server keeps running when you quit Mirador, <kbd>⌥⌘Q</kbd> stops it, and deleting a copy tells you first what would stop. The agent doesn't see these terminals, and Mirador types nothing in them.
 
 **Line up the next tasks.** Write them down per project while an agent works. When it finishes, Mirador offers the next one, and starts it when you click. It also points out an agent that looks stuck: the same command failing again and again, the same edit going back and forth, a conversation that is almost full.
 
@@ -245,14 +247,14 @@ Claude Code ──▶ mirador-hook ──▶ local socket ──▶ Mirador ─�
 
 For a permission, the hook waits for your answer and hands it back to Claude Code. If Mirador is closed or something goes wrong, the hook exits without deciding, and Claude Code behaves as if Mirador were not there. After about ten minutes without an answer, it also hands the request back to the editor.
 
-A session started inside Mirador runs in a terminal held by `mirador-hook keeper`, a small process of its own. That is why it outlives Mirador quitting or updating (macOS and Linux): when Mirador opens again, it reconnects and finds the screen as it was. The keeper only carries what Claude Code writes and what you send; it answers nothing by itself.
+A session started inside Mirador runs in a terminal held by `mirador-hook keeper`, a small process of its own. That is why it outlives Mirador quitting or updating (macOS and Linux): when Mirador opens again, it reconnects and finds the screen as it was. The keeper only carries what Claude Code writes and what you send; it answers nothing by itself. On the Mac, the terminals you open under a conversation are held the same way.
 
 ### Isolated copies
 
 A copy lives in `~/.mirador/copies/<project>/<task>`, outside your repository, on a branch named `mirador/<task>`. Before your request goes to the agent, Mirador prepares it:
 
 1. It copies the files git ignores that the copy needs, by default `.env`, `.env.*`, `CLAUDE.local.md` and `.claude/settings.local.json`. A file git tracks is never copied: the copy already has it from its branch.
-2. It reserves ten free ports, from 41000 up, and passes the first one as `PORT` and `MIRADOR_PORT` to the setup commands and to a session started in Mirador.
+2. It reserves ten free ports, from 41000 up, and passes the first one as `PORT` and `MIRADOR_PORT` to the setup commands and to the sessions and terminals opened in Mirador.
 3. It runs the project's setup commands in the copy and writes their output to a log beside it. Your request waits in the chat meanwhile. If a command fails, you can read the log, prepare the copy again, launch anyway or delete the copy.
 
 **Publish**, on "To review", works on the copy's own branch. It commits every file git doesn't ignore, and warns you about a new file whose name suggests a secret. It runs your git hooks, never forces a push, and never publishes the branch the copy started from. The pull request opens with `gh` on the repository's own GitHub remote: opening one from a fork isn't supported yet. With another host, Mirador stops at the push.
@@ -384,4 +386,4 @@ Bug reports, ideas and pull requests are welcome in the [issues](https://github.
 
 ## License
 
-[MIT](LICENSE). Mirador is an independent project, not affiliated with Anthropic, Cursor or Linear.
+[MIT](LICENSE). Mirador is an independent project, not affiliated with Anthropic, Cursor or Linear. The Mac app includes [Sparkle](https://sparkle-project.org) for its updates and [SwiftTerm](https://github.com/migueldeicaza/SwiftTerm) for its terminals; their licenses are in the app, under `Contents/Resources/Licenses`.

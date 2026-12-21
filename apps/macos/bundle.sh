@@ -34,6 +34,11 @@ cp "$APP_DIR/Resources/$ICON.icns" "$BUNDLE/Contents/Resources/$ICON.icns"
 # The languages macOS knows the app in (its own menus, panels, the texts of Info.plist). The
 # app's texts are translated by the core's catalogs (core/locales), not by these folders.
 cp -R "$APP_DIR"/Resources/*.lproj "$BUNDLE/Contents/Resources/"
+# The packages' licences ask that their notice goes with every copy of the app.
+mkdir -p "$BUNDLE/Contents/Resources/Licenses"
+for PACKAGE in Sparkle SwiftTerm; do
+    cp "$APP_DIR/.build/checkouts/$PACKAGE/LICENSE" "$BUNDLE/Contents/Resources/Licenses/$PACKAGE.txt"
+done
 sed "s/@VERSION@/$VERSION/g" "$APP_DIR/Info.plist" > "$BUNDLE/Contents/Info.plist"
 # The build, shown in « À propos » and in bug reports: the commit, « + » when built with
 # changes not committed, and the day (MiradorBuild, read by AppBuild).

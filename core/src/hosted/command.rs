@@ -20,6 +20,10 @@ pub struct Spawn {
     pub cwd: PathBuf,
     /// The whole environment (nothing else is inherited).
     pub env: Vec<(String, String)>,
+    /// Set for a terminal of the user's ([`crate::terminals`]), with the size of its view;
+    /// `None` for Claude Code, whose screen has one size for life.
+    #[serde(default)]
+    pub terminal: Option<crate::terminals::Size>,
 }
 
 /// A new session id: Claude Code takes any UUID (`claude --session-id <uuid>`, read in
@@ -146,20 +150,26 @@ fn spawn_in(folder: &Path, session_id: String, args: Vec<String>) -> Result<Spaw
         .map(|(_, value)| std::ffi::OsString::from(value));
     let program = find_claude(path_var.as_deref(), &crate::paths::home())
         .ok_or(HostedError::ClaudeCodeMissing)?;
-    // In a copy, its own ports (`PORT`) and where it is, over the user's.
+    Ok(Spawn {
+        args,
+        session_id,
+        program,
+        cwd: folder.to_path_buf(),
+        env: env_in(folder, base),
+        terminal: None,
+    })
+}
+
+/// [`session_env`] of what runs in `folder`: in a copy, its own ports (`PORT`) and where it is,
+/// over the user's.
+pub(crate) fn env_in(folder: &Path, base: Vec<(String, String)>) -> Vec<(String, String)> {
     let own = crate::isolation::copy_environment(folder);
     let mut base: Vec<(String, String)> = base
         .into_iter()
         .filter(|(key, _)| !own.iter().any(|(mine, _)| mine == key))
         .collect();
     base.extend(own);
-    Ok(Spawn {
-        args,
-        session_id,
-        program,
-        cwd: folder.to_path_buf(),
-        env: session_env(base),
-    })
+    session_env(base)
 }
 
 #[cfg(test)]

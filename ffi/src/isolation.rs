@@ -193,6 +193,10 @@ pub struct CopyView {
     /// Why its cleanup failed the last time « Supprimer » was clicked: « Supprimer sans le
     /// script de fin » is then offered.
     pub teardown_failed: Option<String>,
+    /// « pnpm dev s’arrêtera avec son terminal. » : what runs in its terminals; `None` when
+    /// nothing does. Asked before « Supprimer », as a loss is.
+    #[uniffi(default = None)]
+    pub running_sentence: Option<String>,
 }
 
 #[uniffi::export]
@@ -652,6 +656,7 @@ fn copy_view(listed: ListedCopy) -> CopyView {
         state: read,
         session,
         cannot_integrate,
+        running,
     } = listed;
     let (state_label, loss, branch) = match read {
         Ok((now, loss)) => (
@@ -684,6 +689,14 @@ fn copy_view(listed: ListedCopy) -> CopyView {
             session_id: session.session_id,
         }),
         created_at: copy.created_at,
+        running_sentence: match running.as_slice() {
+            [] => None,
+            [command] => Some(tr!("{0} s’arrêtera avec son terminal.", command)),
+            commands => Some(tr!(
+                "{0} s’arrêteront avec leurs terminaux.",
+                commands.join(", ")
+            )),
+        },
     }
 }
 
@@ -845,19 +858,25 @@ fn copy_state_label(state: &CopyState, base: &str) -> String {
 }
 
 pub(crate) fn removed_sentence(removed: &Removed) -> String {
-    if let Some(branch) = &removed.branch_kept {
-        return tr!(
+    let sentence = match (&removed.branch_kept, &removed.last_commit) {
+        (Some(branch), _) => tr!(
             "Copie supprimée. Sa branche {0}, ouverte ailleurs, est conservée.",
             branch
-        );
-    }
-    match &removed.last_commit {
-        Some(commit) => tr!(
+        ),
+        (None, Some(commit)) => tr!(
             "Copie supprimée. Dernier commit de sa branche : {0}.",
             commit
         ),
-        None => tr!("Copie supprimée.").to_string(),
+        (None, None) => tr!("Copie supprimée.").to_string(),
+    };
+    if removed.stopped.is_empty() {
+        return sentence;
     }
+    let stopped = tr!(
+        "Arrêté dans ses terminaux : {0}.",
+        removed.stopped.join(", ")
+    );
+    format!("{sentence} {stopped}")
 }
 
 #[cfg(test)]
@@ -919,10 +938,15 @@ mod tests {
             state: Err("Git a refusé : x".into()),
             session: None,
             cannot_integrate: Some("Git a refusé : x".into()),
+            running: vec!["pnpm dev".into()],
         });
         assert_eq!(view.state_label, "Git a refusé : x");
         assert_eq!(view.branch, "mirador/export-pdf");
         assert_eq!(view.loss, None);
+        assert_eq!(
+            view.running_sentence.as_deref(),
+            Some("pnpm dev s’arrêtera avec son terminal.")
+        );
     }
 
     /// The window of a copy named like a workspace is not taken for that workspace's.

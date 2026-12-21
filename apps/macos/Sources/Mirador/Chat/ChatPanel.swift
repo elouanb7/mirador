@@ -55,6 +55,8 @@ struct ChatActions {
     var toggleChanges: () -> Void = {}
     var showChange: (ChangedFileView) -> Void = { _ in }
     var toggleFocusView: () -> Void = {}
+    /// « Terminal »: opens or folds the drawer of the conversation.
+    var toggleTerminal: () -> Void = {}
     /// « Rechercher dans la conversation ».
     var find = ChatFindActions()
     var composer = ChatComposerActions()
@@ -354,6 +356,7 @@ struct ChatPanel: View {
         if let selected, selection.sessionId != nil {
             Button(tr("Rechercher dans la conversation"), action: actions.find.open)
             Toggle(tr("Vue concentrée"), isOn: Binding(get: { isFocusView }, set: { _ in actions.toggleFocusView() }))
+            TerminalMenuItem(sessionId: selected.sessionId, action: actions.toggleTerminal)
             ChatBookmarkMenuItem(isBookmarked: list.isBookmarked(selected.sessionId)) {
                 actions.list.setConversationBookmark(selected.sessionId, $0)
             }
@@ -430,6 +433,7 @@ struct ChatPanel: View {
                     .padding(.bottom, Theme.Space.s4)
                     // The lists above the composer go over the thread.
                     .zIndex(1)
+                TerminalDrawer(sessionId: selection.sessionId, onFold: actions.toggleTerminal)
             }
             if sidePanelBeside, showsSidePanel {
                 // From the right edge as the thread narrows, in one move; out the same way.
@@ -652,6 +656,7 @@ struct ChatPanel: View {
                         : tr("Vue concentrée : les messages, les outils repliés (⌃⌥F)"),
                     systemImage: "text.alignleft", isOn: isFocusView, action: actions.toggleFocusView
                 )
+                TerminalToggle(sessionId: selected.sessionId, action: actions.toggleTerminal)
                 let isBookmarked = list.isBookmarked(selected.sessionId)
                 ChatIconButton(
                     label: isBookmarked

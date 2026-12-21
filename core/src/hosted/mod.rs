@@ -226,6 +226,7 @@ impl HostedSessions {
         }
     }
 
+    #[cfg(unix)]
     fn keeping(&self) -> Option<Keeping> {
         lock(&self.keeping).clone()
     }
@@ -813,7 +814,7 @@ impl Process {
 /// `kill(-pid, signal)`: portable-pty starts the child as the leader of a new session and
 /// process group, so its group id is its pid. Falls back to the process alone.
 #[cfg(unix)]
-fn signal_group(pid: u32, signal: libc::c_int) {
+pub(crate) fn signal_group(pid: u32, signal: libc::c_int) {
     let Ok(pid) = libc::pid_t::try_from(pid) else {
         return;
     };
@@ -888,6 +889,7 @@ mod tests {
             args: vec!["-c".to_string(), body.to_string()],
             cwd: std::env::temp_dir(),
             env: command::session_env([("PATH".to_string(), "/usr/bin:/bin".to_string())]),
+            terminal: None,
         }
     }
 

@@ -177,6 +177,7 @@ struct Shared {
     launching_tasks: Mutex<BTreeSet<i64>>,
     /// « Sessions sans éditeur (essai) » : the Claude Code sessions Mirador runs itself.
     hosted: hosted::HostedSessions,
+    terminals: crate::terminals::Terminals,
     /// Claude Code's bookmarks files, kept by the transcripts' thread (`bookmarks`).
     bookmark_reader: Mutex<crate::bookmarks::BookmarkReader>,
     /// Claude Code's bookmarks, as last read.
@@ -291,6 +292,7 @@ impl Server {
             alerts: Mutex::new(Vec::new()),
             launching_tasks: Mutex::new(BTreeSet::new()),
             hosted: hosted::HostedSessions::new(config.on_change.clone()),
+            terminals: crate::terminals::Terminals::new(config.on_change.clone()),
             bookmark_reader: Mutex::new(crate::bookmarks::BookmarkReader::default()),
             bookmarks: Mutex::new(crate::bookmarks::Bookmarks::new()),
             conversation_index: crate::conversation_search::ConversationIndex::default(),
@@ -573,6 +575,24 @@ impl ServerHandle {
         self.editor_map(&snapshot)
             .session(session_id, workspace)
             .clone()
+    }
+
+    /// The editor a session's files open in: the one it runs in, or for a session of a terminal
+    /// or of Mirador its workspace's.
+    pub fn editor_for_files(&self, session_id: &str) -> editors::Editor {
+        let opens_files = |editor: &editors::Editor| editor.family != editors::Family::Terminal;
+        let editor = self.editor_for_session(session_id);
+        if opens_files(&editor) {
+            return editor;
+        }
+        let workspace = self
+            .snapshot()
+            .ok()
+            .and_then(|s| s.session(session_id).and_then(|s| s.workspace_id));
+        workspace
+            .map(|id| self.editor_for_workspace(id))
+            .filter(opens_files)
+            .unwrap_or_else(|| self.default_editor())
     }
 
     pub fn set_workspace_status(&self, id: i64, status: WorkspaceStatus) -> Result<(), String> {
@@ -1291,6 +1311,11 @@ impl ServerHandle {
         &self.shared.hosted
     }
 
+    /// The terminals the user opened beside their sessions.
+    pub fn terminals(&self) -> &crate::terminals::Terminals {
+        &self.shared.terminals
+    }
+
     /// The sessions Mirador runs whose Claude works or waits for the user (« En cours »,
     /// « En attente ») : what quitting Mirador would cut short, so it asks first. Those resting
     /// at their prompt are left out: stopping them loses nothing, their conversation is kept.
@@ -1325,10 +1350,14 @@ impl ServerHandle {
     /// `mirador-hook`), so they go on when Mirador quits or updates; the sessions kept while
     /// Mirador was closed are taken up again. macOS and Linux; nothing changes elsewhere.
     pub fn keep_hosted_sessions(&self, program: PathBuf) {
-        self.shared.hosted.keep_with(hosted::Keeping {
-            program,
-            dir: crate::paths::kept_dir(),
+        let dir = crate::paths::kept_dir();
+        self.shared.terminals.keep_with(hosted::Keeping {
+            program: program.clone(),
+            dir: dir.join("terminals"),
         });
+        self.shared
+            .hosted
+            .keep_with(hosted::Keeping { program, dir });
         self.shared.notify();
     }
 

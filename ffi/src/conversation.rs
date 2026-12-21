@@ -157,6 +157,9 @@ pub struct DiffLineView {
     /// edit does not tell.
     #[uniffi(default = None)]
     pub number: Option<u64>,
+    /// Where it is in the new file, a removed line included: the editor opens there.
+    #[uniffi(default = None)]
+    pub position: Option<u64>,
 }
 
 /// One usage window of the plan.
@@ -375,12 +378,7 @@ fn chat_message_view(m: conversation::ChatMessage) -> ChatMessageView {
         at: m.at,
         output: m.output,
         output_is_error: m.output_error,
-        diff: m
-            .diff
-            .iter()
-            .zip(conversation::diff_numbers(&m.diff))
-            .map(|(line, number)| diff_line_view(line, number))
-            .collect(),
+        diff: diff_line_views(&m.diff),
         added: m.added,
         removed: m.removed,
         tool_name: m.tool_name,
@@ -399,7 +397,16 @@ fn chat_message_view(m: conversation::ChatMessage) -> ChatMessageView {
     }
 }
 
-pub(super) fn diff_line_view(line: &str, number: Option<u64>) -> DiffLineView {
+pub(super) fn diff_line_views(lines: &[String]) -> Vec<DiffLineView> {
+    lines
+        .iter()
+        .zip(conversation::diff_numbers(lines))
+        .zip(conversation::diff_positions(lines))
+        .map(|((line, number), position)| diff_line_view(line, number, position))
+        .collect()
+}
+
+fn diff_line_view(line: &str, number: Option<u64>, position: Option<u64>) -> DiffLineView {
     let (kind, text) = match line.chars().next() {
         Some('+') => (DiffKind::Added, &line[1..]),
         Some('-') => (DiffKind::Removed, &line[1..]),
@@ -410,6 +417,7 @@ pub(super) fn diff_line_view(line: &str, number: Option<u64>) -> DiffLineView {
         kind,
         text: text.to_string(),
         number,
+        position,
     }
 }
 

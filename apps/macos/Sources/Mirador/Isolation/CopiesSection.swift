@@ -98,9 +98,9 @@ struct CopiesSection: View {
         receive(await model?.integrateCopy(copy), of: copy)
     }
 
-    /// What would be lost is read first; with nothing to lose, the click is enough.
+    /// What would be lost, or stopped, is read first; with neither, the click is enough.
     private func askToRemove(_ copy: CopyView) {
-        if copy.loss == nil {
+        if copy.loss == nil, copy.runningSentence == nil {
             run(copy) { await remove(copy, accepted: nil) }
         } else {
             state.errors[copy.folder] = nil
@@ -242,8 +242,8 @@ private struct CopyRow: View {
             if let failed = copy.teardownFailed {
                 teardownFailed(failed)
             }
-            if isConfirming, let loss = copy.loss {
-                confirmation(loss)
+            if isConfirming, !asked.isEmpty {
+                confirmation
             }
             if let error {
                 Text(error)
@@ -382,9 +382,14 @@ private struct CopyRow: View {
         .disabled(isBusy)
     }
 
-    private func confirmation(_ loss: CopyLossView) -> some View {
+    /// What goes with the copy.
+    private var asked: String {
+        [copy.loss?.sentence, copy.runningSentence].compactMap(\.self).joined(separator: " ")
+    }
+
+    private var confirmation: some View {
         HStack(spacing: Theme.Space.s3) {
-            Text(loss.sentence)
+            Text(asked)
                 .font(.system(size: 13))
                 .foregroundStyle(Palette.ink)
                 .fixedSize(horizontal: false, vertical: true)
@@ -392,7 +397,7 @@ private struct CopyRow: View {
             HStack(spacing: Theme.Space.s2) {
                 Button(tr("Annuler"), action: actions.cancel)
                     .buttonStyle(.window(.secondary, size: .sm))
-                Button(tr("Supprimer définitivement")) { actions.confirm(copy) }
+                Button(copy.loss == nil ? tr("Supprimer") : tr("Supprimer définitivement")) { actions.confirm(copy) }
                     .buttonStyle(.window(.deny, size: .sm))
             }
             .fixedSize()

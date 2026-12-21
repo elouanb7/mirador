@@ -51,6 +51,7 @@ fn script(id: &str, cwd: PathBuf, body: &str) -> Spawn {
         args: vec!["-c".into(), body.into()],
         cwd,
         env: hosted::command::session_env([("PATH".to_string(), "/usr/bin:/bin".to_string())]),
+        terminal: None,
     }
 }
 

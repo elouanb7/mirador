@@ -2,10 +2,11 @@
 //! `mirador_core::checks` and `mirador_core::transcript::work`; this file only crosses the
 //! bridge.
 
-use super::conversation::{DiffLineView, diff_line_view};
+use super::conversation::{DiffLineView, diff_line_views};
 use super::publish::PublishTextView;
 use super::{CoreError, MiradorCore, failed};
-use mirador_core::{checks, conversation, present, review_sheet};
+use mirador_core::{checks, present, review_sheet};
+use std::path::Path;
 
 /// How much of a conversation a review covers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, uniffi::Enum)]
@@ -53,6 +54,9 @@ pub struct ReviewSheetView {
     /// The text the agent proposed to publish the work, once asked.
     #[uniffi(default = None)]
     pub proposed: Option<PublishTextView>,
+    /// « Cursor », where `open_session_file` opens the files; empty when they cannot open.
+    #[uniffi(default = "")]
+    pub editor: String,
 }
 
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
@@ -91,6 +95,9 @@ pub struct ReviewFileView {
     /// The conversation does not hold the lines of one of its changes.
     #[uniffi(default = false)]
     pub partial: bool,
+    /// False once it was deleted, or with its copy: it no longer opens.
+    #[uniffi(default = true)]
+    pub is_there: bool,
 }
 
 /// A task's review in a line, for the list.
@@ -132,7 +139,10 @@ impl MiradorCore {
         };
         self.handle
             .review_sheet(&session_id, scope)
-            .map(sheet_view)
+            .map(|sheet| ReviewSheetView {
+                editor: self.handle.editor_for_files(&session_id).name,
+                ..sheet_view(sheet)
+            })
             .map_err(failed)
     }
 
@@ -194,6 +204,7 @@ fn sheet_view(sheet: review_sheet::ReviewSheet) -> ReviewSheetView {
         added: sheet.added,
         removed: sheet.removed,
         files: sheet.files.into_iter().map(file_view).collect(),
+        editor: String::new(),
     }
 }
 
@@ -224,12 +235,8 @@ fn check_result(result: checks::CheckResult) -> CheckResult {
 
 fn file_view(file: review_sheet::ReviewedFile) -> ReviewFileView {
     ReviewFileView {
-        lines: file
-            .lines
-            .iter()
-            .zip(conversation::diff_numbers(&file.lines))
-            .map(|(line, number)| diff_line_view(line, number))
-            .collect(),
+        lines: diff_line_views(&file.lines),
+        is_there: Path::new(&file.path).is_file(),
         name: file.name,
         path: file.path,
         label: file.label,

@@ -182,7 +182,9 @@ struct ChatWindowRoot<Model: WindowModel>: View {
             Palette.paper
             if window.isVisible {
                 ChatHost(model: model, state: state, window: window)
-                    .background(ChatKeys { state.chat.handle($0, in: window) })
+                    .background(ChatKeys { key in
+                        key == .terminal ? state.chat.toggleTerminal(of: model) : state.chat.handle(key, in: window)
+                    })
             }
         }
         .overlay { dropRing }
@@ -191,6 +193,7 @@ struct ChatWindowRoot<Model: WindowModel>: View {
         .tint(Palette.run)
         .environment(\.sessionNaming, SessionNamingActions(model: model))
         .environment(\.sessionAlerts, SessionAlertActions(model: model))
+        .environment(\.terminalModel, model as? any TerminalModel)
         .onChange(of: model.lastError) { _, error in
             if let error, window.isFront { state.show(WindowToast(message: error, tone: .error), for: 6) }
         }

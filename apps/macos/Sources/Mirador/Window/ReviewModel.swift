@@ -1,6 +1,7 @@
 import Foundation
 import MiradorCore
 import Observation
+import SwiftUI
 
 /// What the user noted on a file of « À relire », or on one of its lines. Kept here until it
 /// becomes a message the user sends.
@@ -35,6 +36,23 @@ struct ReviewNote: Identifiable, Equatable {
     var comment: ReviewCommentView {
         ReviewCommentView(file: file, line: anchor?.number, code: anchor?.code, text: text)
     }
+}
+
+/// « Ouvrir dans Cursor » on a file of the work and on its lines, handed down to the diffs.
+struct FileOpener {
+    /// « Cursor ».
+    let editor: String
+    let open: (ReviewFileView, DiffLineView?) -> Void
+
+    /// The file on its first change.
+    func open(_ file: ReviewFileView) {
+        open(file, file.lines.first { $0.kind == .added || $0.kind == .removed })
+    }
+}
+
+extension EnvironmentValues {
+    /// nil: the files do not open from here.
+    @Entry var fileOpener: FileOpener?
 }
 
 /// « À relire »'s state, owned by `AppModel`: the comments stay while the page is closed.
@@ -82,6 +100,8 @@ protocol ReviewModel: AnyObject {
     func readReviewSummaries(_ sessions: [SessionView]) async
     /// « Marquer comme relu » : « À relire » becomes « Au repos » (core `review`).
     func markSessionRead(_ sessionId: String)
+    /// A file of the work in its editor, on `line` of its diff when given.
+    func openFile(_ path: String, at line: DiffLineView?, of sessionId: String)
 }
 
 extension ReviewModel {
@@ -111,6 +131,16 @@ extension AppModel: ReviewModel {
         review.shown = key
         review.error = error
         if review.sheet != sheet { review.sheet = sheet }
+    }
+
+    func openFile(_ path: String, at line: DiffLineView?, of sessionId: String) {
+        // A removed line is no longer in the file: only its place is.
+        let text = line.flatMap { $0.kind == .removed ? nil : $0.text }
+        Task {
+            await background {
+                try $0.openSessionFile(sessionId: sessionId, path: path, position: line?.position, text: text)
+            }
+        }
     }
 
     func readReviewSummaries(_ sessions: [SessionView]) async {

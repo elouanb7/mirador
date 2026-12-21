@@ -35,6 +35,7 @@ mod system_accent;
 mod tags;
 mod task_progress;
 mod task_queue;
+mod terminals;
 mod timeline;
 mod uninstall;
 mod wrap_up;
@@ -724,6 +725,31 @@ impl MiradorCore {
         let link = launcher::extension_link(&editor, None, Some(&session_id))
             .map_err(|e| failed(e.to_string()))?;
         open_then_link(&editor, &target, &link)
+    }
+
+    /// « Ouvrir dans Cursor » on a file of a session's changes, or on one of its lines: the
+    /// file in the window of the session's project or copy. `position` and `text` are the
+    /// line's in the diff; the file may have moved on since. Waits for the editor: call it off
+    /// the main thread.
+    pub fn open_session_file(
+        &self,
+        session_id: String,
+        path: String,
+        position: Option<u64>,
+        text: Option<String>,
+    ) -> Result<(), CoreError> {
+        let file = PathBuf::from(path);
+        if !file.is_file() {
+            return Err(failed(tr!("{0} n'existe plus.", file.display())));
+        }
+        let snapshot = self.handle.snapshot().map_err(failed)?;
+        let session = snapshot
+            .session(&session_id)
+            .ok_or_else(|| failed(tr!("Session introuvable.")))?;
+        let target = self.session_target(&snapshot, session);
+        let editor = self.handle.editor_for_files(&session_id);
+        let line = launcher::line_of(&file, position, text.as_deref());
+        launcher::open_file(&editor, Some(&target), &file, line).map_err(|e| failed(e.to_string()))
     }
 
     /// The message de suivi, its window already in front: the extension's link alone brings the

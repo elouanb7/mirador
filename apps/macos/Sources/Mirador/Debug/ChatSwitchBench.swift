@@ -26,6 +26,11 @@ enum ChatSwitchBench {
             try WindowsCheck.run(to: directory)
             return
         }
+        // MIRADOR_CHECK_TERMINAL=1: « Terminal » under a conversation, alone.
+        if ProcessInfo.processInfo.environment["MIRADOR_CHECK_TERMINAL"] == "1" {
+            try TerminalCheck.run(to: directory)
+            return
+        }
         // MIRADOR_CHECK_SIDEBAR=1: the sidebar while a new version arrives, alone.
         if ProcessInfo.processInfo.environment["MIRADOR_CHECK_SIDEBAR"] == "1" {
             SidebarCheck.run(to: directory)
@@ -675,6 +680,10 @@ final class BenchChatModel: WindowModel, ChatModel {
     private var readOnce: Set<String> = []
     private var linksOnce: Set<String> = []
     private let coreQueue = DispatchQueue(label: "bench.core")
+    /// « Terminal », for `TerminalCheck`: its shells, what runs in them.
+    let terminals = TerminalState()
+    var shells: [String: SampleShell] = [:]
+    var commands: [String: String] = [:]
 
     init(conversations: [BenchConversation]) {
         benchConversations = conversations

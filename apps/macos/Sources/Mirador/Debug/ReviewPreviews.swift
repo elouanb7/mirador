@@ -18,6 +18,7 @@ extension WindowPreviews {
                 ).pageBody
             }
             .environment(\.writeLinearIssue) { _ in }
+            .environment(\.fileOpener, ReviewSamples.opener)
             .environment(\.chatStaticRendering, true)
         }
         // The README's picture: the sheet as a window shows it, nothing noted yet.
@@ -28,6 +29,7 @@ extension WindowPreviews {
                     sheet: ReviewSamples.sheet, now: WindowSample.now
                 ).pageBody
             }
+            .environment(\.fileOpener, ReviewSamples.opener)
         }
         try write("review-plain-\(suffix).png", scheme: scheme, to: directory) {
             WindowReplica(data: data, selection: .review, title: "À relire", height: 860) {
@@ -38,6 +40,7 @@ extension WindowPreviews {
                 ).pageBody
             }
             .environment(\.writeLinearIssue) { _ in }
+            .environment(\.fileOpener, ReviewSamples.opener)
             .environment(\.chatStaticRendering, true)
         }
         try write("review-narrow-\(suffix).png", scheme: scheme, to: directory) {
@@ -45,6 +48,7 @@ extension WindowPreviews {
                 sessions: samples.sessions, summaries: samples.summaries, selected: samples.sessions[0],
                 sheet: ReviewSamples.sheet, now: WindowSample.now, startsNarrow: true
             ).pageBody
+                .environment(\.fileOpener, ReviewSamples.opener)
                 .frame(width: 560)
                 .background(Palette.paper)
         }
@@ -117,7 +121,7 @@ private struct ReviewSamples {
             ReviewFileView(name: "src/billing/invoice.test.ts", path: "/a/src/billing/invoice.test.ts", label: "Créé", added: 64, removed: 0, lines: created),
             ReviewFileView(name: "src/export/csv.ts", path: "/a/src/export/csv.ts", label: "Modifié", added: 18, removed: 11, lines: created),
             ReviewFileView(name: "package-lock.json", path: "/a/package-lock.json", label: "Modifié", added: 0, removed: 0, lines: [], partial: true),
-            ReviewFileView(name: "src/export/old-format.ts", path: "/a/src/export/old-format.ts", label: "Supprimé", added: 0, removed: 0, lines: [], partial: true),
+            ReviewFileView(name: "src/export/old-format.ts", path: "/a/src/export/old-format.ts", label: "Supprimé", added: 0, removed: 0, lines: [], partial: true, isThere: false),
         ],
         added: 84, removed: 12,
         notes: [
@@ -139,6 +143,8 @@ private struct ReviewSamples {
         ReviewNote(file: "src/billing/invoice.ts", anchor: .init(edited[3]), text: "Et si la quantité est décimale (heures) ? Arrondis après la multiplication."),
         ReviewNote(file: "src/VehicleForm.tsx", text: "Vérifie aussi la page de modification."),
     ]
+
+    static let opener = FileOpener(editor: "Cursor") { _, _ in }
 
     static let draft = ReviewNote(file: "src/billing/invoice.ts", anchor: .init(edited[4]), text: "")
 }

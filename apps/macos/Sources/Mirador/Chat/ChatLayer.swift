@@ -18,7 +18,9 @@ struct ChatLayer<Model: WindowModel>: View {
                     ChatScrim { state.chat.close() }
                         .transition(.opacity)
                     ChatHost(model: model, state: state)
-                        .background(ChatKeys { state.chat.handle($0) })
+                        .background(ChatKeys { key in
+                            key == .terminal ? state.chat.toggleTerminal(of: model) : state.chat.handle(key)
+                        })
                         .frame(
                             width: ChatPanelSize.width(in: proxy.size),
                             height: ChatPanelSize.height(in: proxy.size)
@@ -59,6 +61,14 @@ extension ChatState {
         case .bookmark: bookmarks.toggleConversation()
         default: return false
         }
+        return true
+    }
+
+    /// « Terminal » (⌃⌥T): folded, the keyboard goes back to the composer.
+    @discardableResult
+    func toggleTerminal(of model: some WindowModel) -> Bool {
+        guard let id = selection.sessionId, let model = model as? any TerminalModel else { return false }
+        if !model.toggleTerminals(of: id) { focusComposer() }
         return true
     }
 
@@ -951,6 +961,7 @@ struct ChatHost<Model: WindowModel>: View {
                 jump(to: file.messageId, messagesFromEnd: file.messagesFromEnd, opensTool: true)
             },
             toggleFocusView: { chat.isFocusView.toggle() },
+            toggleTerminal: { chat.toggleTerminal(of: model) },
             find: findActions,
             composer: composerActions,
             chooseLaunchPlace: { place in
@@ -1839,6 +1850,8 @@ struct ChatKeys: NSViewRepresentable {
         case previousPrompt, nextPrompt
         /// ⌃⌥F: « Vue concentrée ».
         case focusView
+        /// ⌃⌥T: « Terminal ».
+        case terminal
         /// ⇧⌘F: « Rechercher une conversation ».
         case findConversation
         /// ⌘D: the conversation goes into « Signets », or leaves them.
@@ -1867,6 +1880,7 @@ struct ChatKeys: NSViewRepresentable {
                 switch (event.charactersIgnoringModifiers?.lowercased(), modifiers) {
                 case ("f", .command): self = .find
                 case ("f", [.control, .option]): self = .focusView
+                case ("t", [.control, .option]): self = .terminal
                 case ("f", [.command, .shift]): self = .findConversation
                 case ("d", .command): self = .bookmark
                 case ("t", .command), ("n", .command): self = .newTab
@@ -1913,6 +1927,8 @@ struct ChatKeys: NSViewRepresentable {
                     return event
                 }
                 if key == .escape, let text = window.firstResponder as? NSTextView, text.hasMarkedText() { return event }
+                // The shell's programs have their own use of it.
+                if key == .escape, window.firstResponder is ShellScreen { return event }
                 return self.onKey?(key) == true ? nil : event
             }
         }
