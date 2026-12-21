@@ -19,6 +19,11 @@
 //! - [`remove`] refuses a copy whose work would be lost until the caller hands back the very
 //!   [`Loss`] the user accepted.
 //!
+//! Once made, a copy is prepared ([`prepare`]): the files git ignores that the project's
+//! settings name ([`config`]) are copied into it, its ports reserved ([`ports`]), the project's
+//! commands run; the session's request waits for them. Its `teardown` commands run before it
+//! goes.
+//!
 //! Nothing here knows which agent works in a copy, and nothing is pushed.
 
 use crate::detect::COPIES_MARKER;
@@ -33,6 +38,13 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Mutex, MutexGuard, mpsc};
 use std::time::{Duration, Instant};
+
+pub mod config;
+pub mod ports;
+pub mod prepare;
+
+use ports::Ports;
+use prepare::Preparation;
 
 /// The branches of the copies: `mirador/<task>`.
 const BRANCH_PREFIX: &str = "mirador";
@@ -74,6 +86,17 @@ pub struct IsolatedCopy {
     pub title: String,
     /// Milliseconds.
     pub created_at: i64,
+    /// Its own, for its development servers; `None` when the project wants none.
+    pub ports: Option<Ports>,
+    /// `None` for a copy made before preparations.
+    pub preparation: Option<Preparation>,
+    /// Its `teardown` ran: it does not run again when the removal is confirmed after it.
+    pub torn_down: bool,
+    /// Why its `teardown` failed, the copy being kept.
+    pub teardown_failed: Option<String>,
+    /// The commands its removal runs: the project's `teardown` as it was when the copy was
+    /// prepared, confirmed then with its `setup`.
+    pub teardown: Vec<String>,
 }
 
 impl IsolatedCopy {
@@ -106,6 +129,16 @@ struct Record {
     title: String,
     #[serde(default)]
     created_at: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    ports: Option<Ports>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    preparation: Option<Preparation>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    torn_down: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    teardown_failed: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    teardown: Vec<String>,
 }
 
 fn record_path(folder: &Path) -> PathBuf {
@@ -113,6 +146,7 @@ fn record_path(folder: &Path) -> PathBuf {
     folder.with_extension("json")
 }
 
+/// Written whole then put in place: a list read meanwhile never finds half a record.
 fn write_record(copy: &IsolatedCopy) -> std::io::Result<()> {
     let record = Record {
         repository: copy.repository.clone(),
@@ -121,11 +155,16 @@ fn write_record(copy: &IsolatedCopy) -> std::io::Result<()> {
         start_in: copy.start_in.clone(),
         title: copy.title.clone(),
         created_at: copy.created_at,
+        ports: copy.ports,
+        preparation: copy.preparation.clone(),
+        torn_down: copy.torn_down,
+        teardown_failed: copy.teardown_failed.clone(),
+        teardown: copy.teardown.clone(),
     };
-    std::fs::write(
-        record_path(&copy.folder),
-        serde_json::to_string_pretty(&record)?,
-    )
+    let path = record_path(&copy.folder);
+    let fresh = path.with_extension("json.new");
+    std::fs::write(&fresh, serde_json::to_string_pretty(&record)?)?;
+    std::fs::rename(&fresh, &path)
 }
 
 fn read_record(path: &Path) -> Option<IsolatedCopy> {
@@ -138,7 +177,26 @@ fn read_record(path: &Path) -> Option<IsolatedCopy> {
         start_in: record.start_in,
         title: record.title,
         created_at: record.created_at,
+        ports: record.ports,
+        preparation: record.preparation,
+        torn_down: record.torn_down,
+        teardown_failed: record.teardown_failed,
+        teardown: record.teardown,
     })
+}
+
+/// One change to a record at a time.
+static RECORDS: Mutex<()> = Mutex::new(());
+
+/// Changes the record of the copy in `folder` as it is on disk now; nothing when it is gone
+/// (the copy was removed meanwhile). Returns whether it was changed.
+fn update_record(folder: &Path, edit: impl FnOnce(&mut IsolatedCopy)) -> bool {
+    let _alone = RECORDS.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(mut copy) = read_record(&record_path(folder)) else {
+        return false;
+    };
+    edit(&mut copy);
+    write_record(&copy).is_ok()
 }
 
 /// Every copy under `root` made and not removed yet, the newest first.
@@ -316,6 +374,10 @@ pub enum IsolationError {
     Folder(String),
     #[error("{}", tr!("Git a refusé : {0}", .0))]
     Git(String),
+    #[error("{}", tr!("Le script de fin de la copie a échoué : {0} La copie est gardée.", .0))]
+    TeardownFailed(String),
+    #[error("{}", tr!("Les commandes des copies de ce projet sont à confirmer avant de les lancer."))]
+    CommandsNotConfirmed,
 }
 
 type Result<T> = std::result::Result<T, IsolationError>;
@@ -501,6 +563,18 @@ pub fn create(
     task: &str,
     now: i64,
 ) -> Result<IsolatedCopy> {
+    create_with_ports(root, source, base, task, now, 0)
+}
+
+/// [`create`], with a range of `ports` of its own, that no other copy under `root` holds.
+pub fn create_with_ports(
+    root: &Path,
+    source: &Source,
+    base: Option<&str>,
+    task: &str,
+    now: i64,
+    ports: u16,
+) -> Result<IsolatedCopy> {
     let _alone = one_at_a_time();
     let repository = &source.repository;
     let project = folder_name(repository);
@@ -543,6 +617,7 @@ pub fn create(
         }
     }
     let title = first_line(task, MAX_TITLE_CHARS);
+    let taken: Vec<Ports> = list(root).iter().filter_map(|copy| copy.ports).collect();
     let copy = IsolatedCopy {
         repository: repository.clone(),
         start_in: source.start_in.clone(),
@@ -555,6 +630,11 @@ pub fn create(
         branch,
         base,
         created_at: now,
+        ports: ports::reserve(ports, &taken, ports::is_free),
+        preparation: None,
+        torn_down: false,
+        teardown_failed: None,
+        teardown: Vec::new(),
     };
     if let Err(error) = write_record(&copy) {
         // Nobody would find it again.
@@ -742,6 +822,7 @@ pub fn remove(copy: &IsolatedCopy, accepted: Option<Loss>) -> Result<Removed> {
         }
     }
     let _ = std::fs::remove_file(record_path(&copy.folder));
+    let _ = std::fs::remove_file(prepare::log_path(copy));
     Ok(outcome)
 }
 
@@ -781,6 +862,51 @@ pub fn files_in_copy(
             .map(|file| in_copy(file).unwrap_or_else(|| file.clone())),
     );
     (kept, joined)
+}
+
+/// The project's folder of copies under `root`, where its personal settings are; `None` while
+/// it has none.
+fn personal_folder(root: &Path, repository: &Path) -> Option<PathBuf> {
+    let root = std::fs::canonicalize(root).ok()?;
+    std::fs::read_dir(&root)
+        .ok()?
+        .flatten()
+        .map(|entry| entry.path())
+        .find(|folder| {
+            std::fs::read_to_string(folder.join(COPIES_MARKER))
+                .is_ok_and(|owner| owner.lines().next().map(Path::new) == Some(repository))
+        })
+}
+
+/// The commands of a project the user confirmed last, in its folder of copies: a name with a dot,
+/// which no copy's record has.
+const CONFIRMED_FILE: &str = "confirmed.commands.json";
+
+/// The commands of `repository` the user confirmed last; `None` before any.
+fn confirmed_commands(root: &Path, repository: &Path) -> Option<config::ProjectCommands> {
+    let file = personal_folder(root, repository)?.join(CONFIRMED_FILE);
+    serde_json::from_str(&std::fs::read_to_string(file).ok()?).ok()
+}
+
+/// What of `settings` the user is still to confirm: the commands a file of `repository` asks,
+/// unless they are those confirmed last. With the file they come from.
+fn commands_to_confirm(
+    root: &Path,
+    repository: &Path,
+    settings: &config::CopySettings,
+) -> Option<(config::ProjectCommands, PathBuf)> {
+    let (commands, file) = settings.repository_commands(repository)?;
+    (confirmed_commands(root, repository).as_ref() != Some(&commands)).then_some((commands, file))
+}
+
+/// [`prepare::environment`] of the copy holding `folder`; nothing outside the copies.
+pub fn copy_environment(folder: &Path) -> Vec<(String, String)> {
+    let folder = std::fs::canonicalize(folder).unwrap_or_else(|_| folder.to_path_buf());
+    list(&crate::paths::copies_dir())
+        .iter()
+        .find(|copy| copy.contains(&folder))
+        .map(prepare::environment)
+        .unwrap_or_default()
 }
 
 // Names
@@ -952,6 +1078,32 @@ fn checkout_of(repository: &Path, branch: &str) -> Result<Option<PathBuf>> {
         .into_iter()
         .find(|(folder, on)| on.as_deref() == Some(branch) && folder.is_dir())
         .map(|(folder, _)| folder))
+}
+
+/// Those of `paths` (from the repository's top folder) git ignores there: not followed, and
+/// named by a `.gitignore`, `.git/info/exclude` or the user's own excludes.
+/// A path git would have to quote (a line break, a quote in its name) is taken as not ignored:
+/// it stays out of the copy.
+fn ignored(repository: &Path, paths: &[PathBuf]) -> Result<HashSet<PathBuf>> {
+    let mut args: Vec<std::ffi::OsString> = ["-c", "core.quotePath=false", "check-ignore", "--"]
+        .iter()
+        .map(Into::into)
+        .collect();
+    args.extend(paths.iter().map(|path| path.as_os_str().to_os_string()));
+    let output = run(repository, &args, READ_TIMEOUT, Access::Read)?;
+    // 1: none of them is ignored.
+    if !matches!(output.code, Some(0 | 1)) {
+        return Err(output
+            .success()
+            .err()
+            .unwrap_or_else(|| IsolationError::Git(String::new())));
+    }
+    Ok(output
+        .text
+        .lines()
+        .filter(|path| !path.is_empty() && !path.starts_with('"'))
+        .map(PathBuf::from)
+        .collect())
 }
 
 /// A merge, a cherry-pick or a revert of the user's is not finished there.
@@ -1200,9 +1352,178 @@ impl ServerHandle {
             .find(|source| source.repository == repository)
             .ok_or_else(|| IsolationError::NotARepository(folder_name(repository)).to_string())?;
         let root = crate::paths::copies_dir();
-        let copy = create(&root, &source, base, task, now_ms()).map_err(|e| e.to_string())?;
+        let settings = self.copy_settings(repository).map_err(|e| e.to_string())?;
+        if commands_to_confirm(&root, repository, &settings).is_some() {
+            return Err(IsolationError::CommandsNotConfirmed.to_string());
+        }
+        let copy = create_with_ports(&root, &source, base, task, now_ms(), settings.ports)
+            .map_err(|e| e.to_string())?;
+        let handle = self.clone();
+        prepare::start(
+            &copy,
+            settings,
+            now_ms(),
+            Box::new(move || handle.notify_change()),
+        );
         self.notify_change();
         Ok(copy)
+    }
+
+    /// What the project's files ask of its copies ([`config`]).
+    pub fn copy_settings(
+        &self,
+        repository: &Path,
+    ) -> std::result::Result<config::CopySettings, config::SettingsError> {
+        let personal = personal_folder(&crate::paths::copies_dir(), repository);
+        config::read(repository, personal.as_deref())
+    }
+
+    /// The file of `repository`'s settings to edit, `personal` or the project's, made from
+    /// [`config::template`] when it is not there yet. On the user's click.
+    pub fn copy_settings_file(
+        &self,
+        repository: &Path,
+        personal: bool,
+    ) -> std::result::Result<PathBuf, String> {
+        if repository_root(repository).as_deref() != Some(repository) {
+            return Err(IsolationError::NotARepository(folder_name(repository)).to_string());
+        }
+        let file = if personal {
+            let _alone = one_at_a_time();
+            project_folder(&crate::paths::copies_dir(), repository)
+                .map_err(|e| e.to_string())?
+                .join(config::PERSONAL_FILE)
+        } else {
+            repository.join(config::PROJECT_FILE)
+        };
+        if !file.exists() {
+            let failed = |e: std::io::Error| IsolationError::Folder(e.to_string()).to_string();
+            if let Some(parent) = file.parent() {
+                std::fs::create_dir_all(parent).map_err(failed)?;
+            }
+            std::fs::write(&file, config::template(repository, personal)).map_err(failed)?;
+            // The install command Mirador wrote there, on the user's click, is not asked about.
+            if !personal && let Ok(Some((commands, _))) = self.copy_commands_to_confirm(repository)
+            {
+                self.confirm_copy_commands(repository, &commands)?;
+            }
+        }
+        Ok(file)
+    }
+
+    /// The commands a file of `repository` asks its copies to run, while the user has not
+    /// confirmed them as they are (first time, or changed since): with the file they come
+    /// from. `None`: nothing to ask.
+    pub fn copy_commands_to_confirm(
+        &self,
+        repository: &Path,
+    ) -> std::result::Result<Option<(config::ProjectCommands, PathBuf)>, config::SettingsError>
+    {
+        let settings = self.copy_settings(repository)?;
+        Ok(commands_to_confirm(
+            &crate::paths::copies_dir(),
+            repository,
+            &settings,
+        ))
+    }
+
+    /// « Lancer les commandes » : the commands the user read for `repository`, remembered in its
+    /// folder of copies. A copy runs them from then on, until they change. On the user's click.
+    pub fn confirm_copy_commands(
+        &self,
+        repository: &Path,
+        commands: &config::ProjectCommands,
+    ) -> std::result::Result<(), String> {
+        if repository_root(repository).as_deref() != Some(repository) {
+            return Err(IsolationError::NotARepository(folder_name(repository)).to_string());
+        }
+        let _alone = one_at_a_time();
+        let folder =
+            project_folder(&crate::paths::copies_dir(), repository).map_err(|e| e.to_string())?;
+        let text = serde_json::to_string_pretty(commands).map_err(|e| e.to_string())?;
+        std::fs::write(folder.join(CONFIRMED_FILE), text)
+            .map_err(|e| IsolationError::Folder(e.to_string()).to_string())
+    }
+
+    /// Why a new task in this workspace starts in a copy unless the user says otherwise: its
+    /// project asks it always ([`config::ByDefault::Always`]), or (the default) another session
+    /// works or waits in the project's own folders ([`config::ByDefault::Busy`]). `None`: it
+    /// starts in the project; always for a project that is no git repository.
+    pub fn copy_by_default(&self, workspace_id: i64) -> Option<config::ByDefault> {
+        let folders = self.folders_of(workspace_id).ok()?;
+        let repository = folders.iter().find_map(|folder| repository_root(folder))?;
+        let settings = self.copy_settings(&repository).ok()?;
+        let applies = match settings.by_default {
+            config::ByDefault::Always => true,
+            config::ByDefault::Never => false,
+            config::ByDefault::Busy => self.snapshot().is_ok_and(|snapshot| {
+                snapshot.sessions.iter().any(|session| {
+                    matches!(session.state, SessionState::Running | SessionState::Waiting)
+                        && folders.iter().any(|folder| session.cwd.starts_with(folder))
+                        && self.copy_holding(&session.cwd).is_none()
+                })
+            }),
+        };
+        applies.then_some(settings.by_default)
+    }
+
+    /// Waits for the copy in `folder` to be ready: `Ok` with it then, the sentence of what
+    /// failed otherwise. Off the main thread: an install can take minutes.
+    pub fn wait_for_copy(&self, folder: &Path) -> std::result::Result<IsolatedCopy, String> {
+        let copy = self.known_copy(folder)?;
+        prepare::wait(&copy)?;
+        self.known_copy(folder)
+    }
+
+    /// Where the preparation of the copy in `folder` stands.
+    pub fn copy_preparation(&self, folder: &Path) -> std::result::Result<prepare::Status, String> {
+        Ok(prepare::status(&self.known_copy(folder)?))
+    }
+
+    /// « Annuler » while a copy is prepared: the command under way is stopped.
+    pub fn cancel_copy_preparation(&self, folder: &Path) {
+        prepare::cancel(folder);
+    }
+
+    /// « Préparer à nouveau » : the files, then the project's commands, as at its making. On
+    /// the user's click.
+    pub fn prepare_copy_again(&self, folder: &Path) -> std::result::Result<(), String> {
+        let copy = self.known_copy(folder)?;
+        if !copy.folder.is_dir() {
+            return Err(IsolationError::FolderMissing.to_string());
+        }
+        if matches!(
+            prepare::status(&copy),
+            prepare::Status::Running { .. } | prepare::Status::RunningElsewhere
+        ) {
+            return Ok(());
+        }
+        let settings = self
+            .copy_settings(&copy.repository)
+            .map_err(|e| e.to_string())?;
+        if commands_to_confirm(&crate::paths::copies_dir(), &copy.repository, &settings).is_some() {
+            return Err(IsolationError::CommandsNotConfirmed.to_string());
+        }
+        let handle = self.clone();
+        prepare::start(
+            &copy,
+            settings,
+            now_ms(),
+            Box::new(move || handle.notify_change()),
+        );
+        self.notify_change();
+        Ok(())
+    }
+
+    /// Mirador quits: the preparations under way stop, and their copies say so.
+    pub fn stop_copy_preparations(&self) {
+        prepare::stop_all();
+    }
+
+    /// What a session started in `folder` is given when `folder` is in a copy: its ports
+    /// (`PORT`) and where it is ([`prepare::environment`]).
+    pub fn copy_environment(&self, folder: &Path) -> Vec<(String, String)> {
+        copy_environment(folder)
     }
 
     /// « Intégrer » : see [`integrate`]. On the user's click, off the main thread.
@@ -1216,13 +1537,20 @@ impl ServerHandle {
         Ok(integrated)
     }
 
-    /// « Supprimer » : see [`remove`]. On the user's click, off the main thread.
+    /// « Supprimer » : its preparation stops, its `teardown` runs (unless `skip_teardown`, the
+    /// user's « Supprimer sans le script de fin » after it failed), then see [`remove`]. Never a
+    /// folder outside Mirador's copies. On the user's click, off the main thread.
     pub fn remove_copy(
         &self,
         folder: &Path,
         accepted: Option<Loss>,
+        skip_teardown: bool,
     ) -> std::result::Result<Removed, String> {
         let copy = self.known_copy(folder)?;
+        let root = std::fs::canonicalize(crate::paths::copies_dir()).map_err(|e| e.to_string())?;
+        if !copy.folder.starts_with(&root) || copy.folder == root {
+            return Err(tr!("Copie introuvable.").to_string());
+        }
         let sessions = self.snapshot()?.sessions;
         if is_at_work(&sessions, &copy) {
             return Err(IsolationError::SessionAtWork.to_string());
@@ -1232,6 +1560,25 @@ impl ServerHandle {
             .any(|s| copy.contains(&s.cwd) && self.hosted().is_running(&s.session_id));
         if open_here {
             return Err(IsolationError::SessionOpen.to_string());
+        }
+        prepare::cancel_and_wait(&copy);
+        if !skip_teardown && !copy.torn_down {
+            // What would be lost is asked first: the teardown never runs for a copy then kept.
+            let loss = loss(&copy).map_err(|e| e.to_string())?;
+            if !loss.is_empty() && accepted != Some(loss) {
+                return Err(IsolationError::WouldLose(loss, copy.base.clone()).to_string());
+            }
+            if !copy.teardown.is_empty() {
+                let done = prepare::teardown(&copy);
+                update_record(&copy.folder, |record| {
+                    record.torn_down = done.is_ok();
+                    record.teardown_failed = done.clone().err();
+                });
+                if let Err(reason) = done {
+                    self.notify_change();
+                    return Err(IsolationError::TeardownFailed(reason).to_string());
+                }
+            }
         }
         let removed = remove(&copy, accepted).map_err(|e| e.to_string())?;
         self.notify_change();

@@ -174,8 +174,15 @@ struct ChatHost<Model: WindowModel>: View {
     @State private var noWorkspace: OneOffSettingsView?
     /// The repositories of the projects picked, for « Dans une copie isolée », as last read.
     @State private var copySources: [Int64: [CopySourceView]] = [:]
+    /// Why a new task of a project starts in a copy by default (another session works there);
+    /// absent: in the project.
+    @State private var copyDefaults: [Int64: String] = [:]
+    /// What each repository's settings ask of its copies, read again while the copy's line shows.
+    @State private var copySettings: [String: CopySettingsView] = [:]
     /// « Lancer »'s editors for the project picked (the core's `launch_editors`), as last read.
     @State private var launchEditorList: [EditorView] = []
+    /// A launch in a copy held while the user reads the project's commands.
+    @State private var pendingCommands: PendingCopyCommands?
 
     private var chat: ChatState { state.chat }
     private var store: ChatStore { state.chat.store }
@@ -339,10 +346,8 @@ struct ChatHost<Model: WindowModel>: View {
         .task(id: findRequest) { await searchConversation() }
         .task(id: infoTarget) { await readComposerInfo() }
         .task(id: state.picksNoWorkspace) { noWorkspace = model.oneOffSettings() }
-        .task(id: copySourcesKey) {
-            guard let id = copySourcesKey?.workspaceId, let sources = await isolation?.copySources(id) else { return }
-            copySources[id] = sources
-        }
+        .task(id: copySourcesKey) { await readCopySources() }
+        .copyCommandsQuestion($pendingCommands, model: isolation) { show(WindowToast(message: $0)) }
         .task(id: launchEditorsKey) {
             guard let key = launchEditorsKey else { return }
             launchEditorList = model.launchEditors(for: key.noWorkspace ? nil : key.workspaceId)
@@ -491,14 +496,43 @@ struct ChatHost<Model: WindowModel>: View {
         return CopySourcesKey(workspaceId: id, isIsolated: folderChoice.isIsolated)
     }
 
+    /// The user's choice; until there is one, a copy when another session works in the project.
     private var folderChoice: ChatFolderChoice {
-        store.folderChoices[chat.newDraftKey] ?? ChatFolderChoice()
+        if let chosen = store.folderChoices[chat.newDraftKey] { return chosen }
+        return ChatFolderChoice(isIsolated: copyDefaultReason != nil)
+    }
+
+    /// Why the project picked starts its new tasks in a copy, while the user has not chosen.
+    private var copyDefaultReason: String? {
+        guard store.folderChoices[chat.newDraftKey] == nil else { return nil }
+        return state.selectedWorkspace.flatMap { copyDefaults[$0] }
     }
 
     /// There before the project is found too: the field does not move while the user types.
     private var folderPick: ChatFolderPick? {
         guard isolation != nil, !state.picksNoWorkspace else { return nil }
-        return ChatFolderPick(sources: state.selectedWorkspace.flatMap { copySources[$0] }, choice: folderChoice)
+        var pick = ChatFolderPick(sources: state.selectedWorkspace.flatMap { copySources[$0] }, choice: folderChoice)
+        pick.settings = copySettings
+        pick.defaultReason = copyDefaultReason
+        return pick
+    }
+
+    /// The project's repositories and whether its tasks start in a copy; while the copy's line
+    /// shows, its settings every few seconds (the user may be editing them).
+    private func readCopySources() async {
+        guard let id = copySourcesKey?.workspaceId, let isolation else { return }
+        let sources = await isolation.copySources(id)
+        guard !Task.isCancelled else { return }
+        copySources[id] = sources
+        copyDefaults[id] = await isolation.copyByDefault(id)
+        while !Task.isCancelled, copySourcesKey?.isIsolated == true {
+            for source in sources {
+                if let settings = await isolation.copySettings(source.repository), copySettings[source.repository] != settings {
+                    copySettings[source.repository] = settings
+                }
+            }
+            try? await Task.sleep(for: .seconds(5))
+        }
     }
 
     /// The suggestions, with the user's pick in front when the model did not offer it.
@@ -895,6 +929,8 @@ struct ChatHost<Model: WindowModel>: View {
                 store.composeErrors[chat.newDraftKey] = nil
                 chat.focusComposer()
             },
+            openCopySettings: openCopySettings,
+            copyLaunch: copyLaunchActions,
             hosted: hostedActions
         )
     }
@@ -1252,7 +1288,7 @@ struct ChatHost<Model: WindowModel>: View {
     /// ↩ on a new conversation: Cursor opens in the project (or the scratch folder of « Sans
     /// workspace ») with the request pre-filled (its files as `@path`); the user sends it there.
     /// The chat waits for its session, then shows it.
-    private func launch() {
+    private func launch(commandsConfirmed: Bool = false) {
         let text = state.trimmedCommand
         let key = chat.newDraftKey
         let (mentions, files) = parts(of: key)
@@ -1266,6 +1302,9 @@ struct ChatHost<Model: WindowModel>: View {
         let scratch = noWorkspace ? model.oneOffSettings() : nil
         guard folderPick?.isReady != false else { return }
         let copy = folderPick?.copy
+        if let copy, !commandsConfirmed {
+            return askCommands(repository: copy.repository) { launch(commandsConfirmed: true) }
+        }
         // Picked in « Lancer »'s list; nil: the project's editor, as the core chooses it.
         let editor = store.launchEditorId == nil ? nil : chosenEditor
         let editorName = launchEditor
@@ -1303,12 +1342,35 @@ struct ChatHost<Model: WindowModel>: View {
             var isLaunched: Bool
             if let workspace, let copy, let isolation {
                 let task = CopyTask(text: text, mentions: mentions, attachments: files)
-                switch await isolation.launchInCopy(task, in: workspace, copy: copy, suggested: suggested, editor: editor) {
-                case .success(let launch):
-                    store.launchedCopies.insert(launch.folderLabel)
-                    chat.launched?.folder = launch.folderLabel
+                let folderChoice = folderChoice
+                switch await isolation.makeCopy(
+                    for: task, in: workspace, copy: copy, suggested: suggested, place: .editor(editorId: editor?.id))
+                {
+                case .success(let made) where made.runsCommands:
+                    // The editor opens once the project's commands are done: the request waits here.
+                    chat.launched?.folder = made.folderLabel
+                    chat.launched?.copy = LaunchedCopy(
+                        made: made, workspaceId: workspace, place: .editor, editor: editor, choice: .unchanged,
+                        text: text, attachments: attachments, folderChoice: folderChoice)
                     store.folderChoices[key] = nil
-                    isLaunched = true
+                    // The next task starts in Mirador again.
+                    store.launchPlace = .mirador
+                    store.launchEditorId = nil
+                    state.isLaunching = false
+                    goOnInCopy(wait: true)
+                    return
+                case .success(let made):
+                    switch await isolation.launchInCopy(made, in: workspace, editor: editor, wait: true) {
+                    case .success(let launch):
+                        store.launchedCopies.insert(launch.folderLabel)
+                        chat.launched?.folder = launch.folderLabel
+                        store.folderChoices[key] = nil
+                        isLaunched = true
+                    case .failure(let error):
+                        await isolation.discardCopy(made.folder)
+                        store.composeErrors[key] = error.message
+                        isLaunched = false
+                    }
                 case .failure(let error):
                     store.composeErrors[key] = error.message
                     isLaunched = false
@@ -1340,7 +1402,7 @@ struct ChatHost<Model: WindowModel>: View {
     /// ↩ on a new conversation, « Lancer dans Mirador »: the core starts Claude Code in the
     /// project (or the scratch folder) with the request as its first message, in a terminal it
     /// owns; the chat shows the session at once. On failure the request stays in the composer.
-    private func launchInMirador() {
+    private func launchInMirador(commandsConfirmed: Bool = false) {
         let text = state.trimmedCommand
         let key = chat.newDraftKey
         let (mentions, files) = parts(of: key)
@@ -1354,6 +1416,9 @@ struct ChatHost<Model: WindowModel>: View {
         let choice = store.choices[key] ?? .unchanged
         guard folderPick?.isReady != false else { return }
         let copy = folderPick?.copy
+        if let copy, !commandsConfirmed {
+            return askCommands(repository: copy.repository) { launchInMirador(commandsConfirmed: true) }
+        }
         state.isLaunching = true
         store.composeErrors[key] = nil
         Task {
@@ -1367,12 +1432,41 @@ struct ChatHost<Model: WindowModel>: View {
                     return
                 }
             }
-            let launched = if let workspace, let copy, let isolation {
-                await isolation.launchHostedInCopy(
-                    CopyTask(text: text, mentions: mentions, attachments: files),
-                    in: workspace, copy: copy, suggested: suggested, choice: choice)
+            let launched: Result<String, ChatComposeError>
+            if let workspace, let copy, let isolation {
+                let folderChoice = folderChoice
+                switch await isolation.makeCopy(
+                    for: CopyTask(text: text, mentions: mentions, attachments: files),
+                    in: workspace, copy: copy, suggested: suggested, place: .mirador)
+                {
+                case .success(let made) where made.runsCommands:
+                    // The session starts once the project's commands are done: the request waits here.
+                    let shown = model.workspaces.first { $0.id == workspace }
+                    chat.launched = LaunchedRequest(
+                        text: text,
+                        workspaceId: nil,
+                        workspaceName: shown?.name ?? "",
+                        folder: made.folderLabel,
+                        editorName: launchEditor,
+                        at: Self.now(),
+                        knownSessions: Set(chat.conversations.map(\.sessionId)),
+                        copy: LaunchedCopy(
+                            made: made, workspaceId: workspace, place: .mirador, editor: nil, choice: choice,
+                            text: text, attachments: store.attachments[key], folderChoice: folderChoice)
+                    )
+                    chat.select(.launched)
+                    state.forgetRequest()
+                    state.isLaunching = false
+                    goOnInCopy(wait: true)
+                    return
+                case .success(let made):
+                    launched = await isolation.launchHostedInCopy(made, choice: choice, wait: true)
+                    if case .failure = launched { await isolation.discardCopy(made.folder) }
+                case .failure(let error):
+                    launched = .failure(error)
+                }
             } else {
-                await chatModel.launchHosted(target, text: request, suggested: suggested, choice: choice)
+                launched = await chatModel.launchHosted(target, text: request, suggested: suggested, choice: choice)
             }
             switch launched {
             case .success(let id):
@@ -1384,6 +1478,153 @@ struct ChatHost<Model: WindowModel>: View {
             case .failure(let error):
                 state.isLaunching = false
                 store.composeErrors[key] = error.message
+            }
+        }
+    }
+
+    // MARK: A request waiting for its copy
+
+    /// The request of `chat.launched` goes into its copy once the project's commands are done
+    /// (at once when not `wait`: « Lancer quand même »); meanwhile the chat shows what runs.
+    private func goOnInCopy(wait: Bool) {
+        guard let isolation, var copy = chat.launched?.copy else { return }
+        let folder = copy.made.folder
+        copy.failure = nil
+        copy.isBusy = true
+        chat.launched?.copy = copy
+        let chat = chat
+        Task {
+            let watch = Task { @MainActor in
+                while !Task.isCancelled {
+                    if let preparation = await isolation.copyPreparation(folder),
+                       chat.launched?.copy?.made.folder == folder
+                    {
+                        chat.launched?.copy?.preparation = preparation
+                    }
+                    try? await Task.sleep(for: .milliseconds(400))
+                }
+            }
+            defer { watch.cancel() }
+            switch copy.place {
+            case .mirador:
+                let launched = await isolation.launchHostedInCopy(copy.made, choice: copy.choice, wait: wait)
+                // Dropped meanwhile (« Annuler »): nothing more to show.
+                guard chat.launched?.copy?.made.folder == folder else { return }
+                switch launched {
+                case .success(let id):
+                    chat.launched = nil
+                    chat.store.adoptedSessions.insert(id)
+                    chat.store.hosted[id] = await chatModel?.hostedSession(id)
+                    if chat.selection == .launched { chat.select(.session(id)) }
+                    await read()
+                case .failure(let error):
+                    chat.launched?.copy?.failure = error.message
+                    chat.launched?.copy?.isBusy = false
+                    chat.launched?.copy?.preparation = await isolation.copyPreparation(folder)
+                }
+            case .editor:
+                let launched = await isolation.launchInCopy(copy.made, in: copy.workspaceId, editor: copy.editor, wait: wait)
+                guard chat.launched?.copy?.made.folder == folder else { return }
+                switch launched {
+                case .success(let launch):
+                    // From here, as any launch in the editor: its session is waited for.
+                    chat.store.launchedCopies.insert(launch.folderLabel)
+                    chat.launched?.copy = nil
+                    chat.launched?.folder = launch.folderLabel
+                    chat.launched?.at = Self.now()
+                    show(WindowToast(message: tr("\(launch.editorName) s’ouvre avec la demande pré-remplie, prête à être envoyée.")))
+                case .failure(let error):
+                    chat.launched?.copy?.failure = error.message
+                    chat.launched?.copy?.isBusy = false
+                    chat.launched?.copy?.preparation = await isolation.copyPreparation(folder)
+                }
+            }
+        }
+    }
+
+    private var copyLaunchActions: ChatCopyLaunchActions {
+        ChatCopyLaunchActions(
+            drop: dropCopy,
+            launchAnyway: { goOnInCopy(wait: false) },
+            prepareAgain: prepareCopyAgain,
+            openLog: {
+                guard let copy = chat.launched?.copy, let isolation else { return }
+                Task {
+                    if let failure = await isolation.openCopyLog(copy.made.folder, in: copy.workspaceId) {
+                        show(WindowToast(message: failure))
+                    }
+                }
+            }
+        )
+    }
+
+    /// The project's commands, asked about before a copy runs them the first time or once they
+    /// changed; `go` at once otherwise. `repository` for a new copy, `copy` for one prepared again.
+    private func askCommands(repository: String? = nil, copy: String? = nil, then go: @escaping () -> Void) {
+        guard let isolation else { return go() }
+        Task {
+            let asked: CopyCommandsView? =
+                if let repository {
+                    await isolation.copyCommandsToConfirm(repository: repository)
+                } else if let copy {
+                    await isolation.copyCommandsToConfirm(copy: copy)
+                } else {
+                    nil
+                }
+            if let asked {
+                pendingCommands = PendingCopyCommands(commands: asked, then: go)
+            } else {
+                go()
+            }
+        }
+    }
+
+    /// « Préparer à nouveau » : the project's commands run again, then the request goes.
+    private func prepareCopyAgain() {
+        guard let copy = chat.launched?.copy, !copy.isBusy else { return }
+        askCommands(copy: copy.made.folder) { prepareCopyAgainConfirmed() }
+    }
+
+    private func prepareCopyAgainConfirmed() {
+        guard let isolation, let copy = chat.launched?.copy, !copy.isBusy else { return }
+        chat.launched?.copy?.isBusy = true
+        Task {
+            if let failure = await isolation.prepareCopyAgain(copy.made.folder) {
+                chat.launched?.copy?.failure = failure
+                chat.launched?.copy?.isBusy = false
+                return
+            }
+            chat.launched?.copy?.isBusy = false
+            goOnInCopy(wait: true)
+        }
+    }
+
+    /// « Annuler », « Supprimer la copie » : the preparation stops, the copy goes (unless work
+    /// would be lost: it then stays on the workspace's page), and the request comes back to the
+    /// field when the field is empty.
+    private func dropCopy() {
+        guard let isolation, let copy = chat.launched?.copy else { return }
+        chat.launched = nil
+        chat.select(.new)
+        if state.trimmedCommand.isEmpty {
+            state.commandText = copy.text
+            state.pickedWorkspace = copy.workspaceId
+            store.attachments[chat.newDraftKey] = copy.attachments
+            store.folderChoices[chat.newDraftKey] = copy.folderChoice
+        }
+        Task { await isolation.discardCopy(copy.made.folder) }
+    }
+
+    /// « Réglage » under the copy's line: the file opens in the project's editor (made first
+    /// when missing); said in the field when it cannot.
+    private func openCopySettings(_ repository: String, personal: Bool) {
+        guard let isolation, let workspace = state.selectedWorkspace else { return }
+        let key = chat.newDraftKey
+        Task {
+            if let failure = await isolation.openCopySettings(repository, in: workspace, personal: personal) {
+                store.composeErrors[key] = failure
+            } else if let settings = await isolation.copySettings(repository) {
+                copySettings[repository] = settings
             }
         }
     }

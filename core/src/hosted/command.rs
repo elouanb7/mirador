@@ -129,6 +129,13 @@ fn spawn_in(folder: &Path, session_id: String, args: Vec<String>) -> Result<Spaw
         .map(|(_, value)| std::ffi::OsString::from(value));
     let program = find_claude(path_var.as_deref(), &crate::paths::home())
         .ok_or(HostedError::ClaudeCodeMissing)?;
+    // In a copy, its own ports (`PORT`) and where it is, over the user's.
+    let own = crate::isolation::copy_environment(folder);
+    let mut base: Vec<(String, String)> = base
+        .into_iter()
+        .filter(|(key, _)| !own.iter().any(|(mine, _)| mine == key))
+        .collect();
+    base.extend(own);
     Ok(Spawn {
         args,
         session_id,

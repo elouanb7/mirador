@@ -64,6 +64,10 @@ struct ChatActions {
     var chooseLaunchEditor: (EditorView) -> Void = { _ in }
     /// « Dans le projet » or « Dans une copie isolée » (« Lancer »'s list, the line under the field).
     var chooseFolder: (ChatFolderChoice) -> Void = { _ in }
+    /// « Réglage du projet » (false) or « Réglage personnel » (true) of a repository's copies.
+    var openCopySettings: (String, Bool) -> Void = { _, _ in }
+    /// The buttons of a request waiting for its copy.
+    var copyLaunch = ChatCopyLaunchActions()
     /// A session Mirador runs: « Interrompre », « Arrêter », « Reprendre dans Cursor », the
     /// buttons of its terminal's dialog.
     var hosted = ChatHostedActions()
@@ -332,7 +336,11 @@ struct ChatPanel: View {
         case .new:
             return launchesInMirador ? tr("dans Mirador, sans éditeur") : tr("dans \(launchEditor)")
         case .launched:
-            return launched.map { tr("\($0.workspaceName) · pré-remplie dans \($0.editorName)") } ?? ""
+            return launched.map { launched in
+                launched.copy == nil
+                    ? tr("\(launched.workspaceName) · pré-remplie dans \(launched.editorName)")
+                    : "\(launched.workspaceName) · \(launched.placeLabel)"
+            } ?? ""
         }
     }
 
@@ -584,7 +592,9 @@ struct ChatPanel: View {
         case .launched:
             title(launched?.text ?? tr("Nouvelle conversation"))
             if let launched {
-                subtitle(tr("\(launched.workspaceName) · pré-remplie dans \(launched.editorName)"))
+                subtitle(launched.copy == nil
+                    ? tr("\(launched.workspaceName) · pré-remplie dans \(launched.editorName)")
+                    : "\(launched.workspaceName) · \(launched.placeLabel)")
             }
         }
     }
@@ -798,7 +808,9 @@ struct ChatPanel: View {
                     )
                 }
                 if let folder = pick.folder, folder.isIsolated {
-                    ChatCopyLine(pick: folder, projectName: pick.current?.name ?? "", onChoose: actions.chooseFolder)
+                    ChatCopyLine(
+                        pick: folder, projectName: pick.current?.name ?? "", onChoose: actions.chooseFolder,
+                        onOpenSettings: actions.openCopySettings)
                         .padding(.horizontal, 4)
                 }
                 if let issue = dictation?.issue {
@@ -909,15 +921,19 @@ struct ChatPanel: View {
             }
 
         case .launched:
-            HStack(spacing: Theme.Space.s2) {
-                BusyIndicator()
-                Text(tr("La conversation s’affiche ici dès l’envoi de la demande depuis \(launched?.editorName ?? tr("l’éditeur"))."))
-                    .font(.calloutText)
-                    .foregroundStyle(Palette.ink2)
-                    .fixedSize(horizontal: false, vertical: true)
+            if let copy = launched?.copy {
+                ChatCopyLaunchLine(copy: copy, actions: actions.copyLaunch)
+            } else {
+                HStack(spacing: Theme.Space.s2) {
+                    BusyIndicator()
+                    Text(tr("La conversation s’affiche ici dès l’envoi de la demande depuis \(launched?.editorName ?? tr("l’éditeur"))."))
+                        .font(.calloutText)
+                        .foregroundStyle(Palette.ink2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.vertical, 6)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(.vertical, 6)
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
@@ -1523,7 +1539,7 @@ private struct LaunchedRow: View {
                         .font(.system(size: 13))
                         .foregroundStyle(Palette.ink)
                         .lineLimit(1)
-                    Text(tr("pré-remplie dans \(launched.editorName)"))
+                    Text(launched.placeLabel)
                         .font(.system(size: 11))
                         .foregroundStyle(Palette.ink3)
                         .lineLimit(1)

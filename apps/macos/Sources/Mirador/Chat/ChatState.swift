@@ -303,7 +303,8 @@ final class ChatState {
     /// launch's workspace (or its scratch folder) or titled after its request, is the launched
     /// one. One that another tab's request became is not.
     private func adoptLaunchedSession(from list: [ConversationView], now: Int64) {
-        guard let launched else { return }
+        // A request waiting for its copy has no session yet: the launch tells it when it goes.
+        guard let launched, launched.copy == nil else { return }
         if now - launched.at > LaunchedRequest.expiry {
             self.launched = nil
             if selection == .launched { select(.new) }
