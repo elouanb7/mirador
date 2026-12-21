@@ -28,7 +28,7 @@
 
 use crate::detect::COPIES_MARKER;
 use crate::git_state;
-use crate::model::{Session, SessionState};
+use crate::model::{PermissionMode, Session, SessionState};
 use crate::server::ServerHandle;
 use crate::util::{first_line, fold, now_ms};
 use serde::{Deserialize, Serialize};
@@ -1268,6 +1268,17 @@ pub struct ListedCopy {
     pub cannot_integrate: Option<String>,
 }
 
+/// Why a new task starts in a copy without the user asking ([`ServerHandle::copy_by_default`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CopyReason {
+    /// Its project's settings ask it for every task.
+    Project,
+    /// Another session works or waits in the project's own folders.
+    Busy,
+    /// The task goes with « Accès complet ».
+    FullAccess,
+}
+
 impl ServerHandle {
     /// The repositories of a workspace where a copy can be made. Runs git: call it off the main
     /// thread.
@@ -1445,26 +1456,34 @@ impl ServerHandle {
             .map_err(|e| IsolationError::Folder(e.to_string()).to_string())
     }
 
-    /// Why a new task in this workspace starts in a copy unless the user says otherwise: its
-    /// project asks it always ([`config::ByDefault::Always`]), or (the default) another session
-    /// works or waits in the project's own folders ([`config::ByDefault::Busy`]). `None`: it
-    /// starts in the project; always for a project that is no git repository.
-    pub fn copy_by_default(&self, workspace_id: i64) -> Option<config::ByDefault> {
+    /// Why a new task in this workspace starts in a copy unless the user says otherwise. `None`:
+    /// it starts in the project; always for a project that is no git repository, or whose
+    /// settings want none. `mode`: the permission mode picked for the task.
+    pub fn copy_by_default(
+        &self,
+        workspace_id: i64,
+        mode: Option<PermissionMode>,
+    ) -> Option<CopyReason> {
         let folders = self.folders_of(workspace_id).ok()?;
         let repository = folders.iter().find_map(|folder| repository_root(folder))?;
         let settings = self.copy_settings(&repository).ok()?;
-        let applies = match settings.by_default {
-            config::ByDefault::Always => true,
-            config::ByDefault::Never => false,
-            config::ByDefault::Busy => self.snapshot().is_ok_and(|snapshot| {
-                snapshot.sessions.iter().any(|session| {
-                    matches!(session.state, SessionState::Running | SessionState::Waiting)
-                        && folders.iter().any(|folder| session.cwd.starts_with(folder))
-                        && self.copy_holding(&session.cwd).is_none()
+        match settings.by_default {
+            config::ByDefault::Never => None,
+            config::ByDefault::Always => Some(CopyReason::Project),
+            config::ByDefault::Busy if mode == Some(PermissionMode::FullAccess) => {
+                Some(CopyReason::FullAccess)
+            }
+            config::ByDefault::Busy => self
+                .snapshot()
+                .is_ok_and(|snapshot| {
+                    snapshot.sessions.iter().any(|session| {
+                        matches!(session.state, SessionState::Running | SessionState::Waiting)
+                            && folders.iter().any(|folder| session.cwd.starts_with(folder))
+                            && self.copy_holding(&session.cwd).is_none()
+                    })
                 })
-            }),
-        };
-        applies.then_some(settings.by_default)
+                .then_some(CopyReason::Busy),
+        }
     }
 
     /// Waits for the copy in `folder` to be ready: `Ok` with it then, the sentence of what

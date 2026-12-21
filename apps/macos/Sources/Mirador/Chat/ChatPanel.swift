@@ -64,6 +64,8 @@ struct ChatActions {
     var chooseLaunchEditor: (EditorView) -> Void = { _ in }
     /// « Dans le projet » or « Dans une copie isolée » (« Lancer »'s list, the line under the field).
     var chooseFolder: (ChatFolderChoice) -> Void = { _ in }
+    /// « Autorisations »: the permission mode of the session to start; nil: Claude Code's setting.
+    var chooseMode: (PermissionModeKind?) -> Void = { _ in }
     /// « Réglage du projet » (false) or « Réglage personnel » (true) of a repository's copies.
     var openCopySettings: (String, Bool) -> Void = { _, _ in }
     /// The buttons of a request waiting for its copy.
@@ -155,6 +157,8 @@ struct ChatPanel: View {
     var canContinueInMirador = false
     /// « Continuer dans Mirador » is under way for the selected conversation.
     var isContinuing = false
+    /// The permission modes a session running in Mirador may change to, Claude Code's setting first.
+    var permissionModes: [PermissionModeOption] = []
     /// In its own window: narrow, its title the window's, the conversations in a menu. Nil over
     /// the main window.
     var window: ChatWindowStyle? = nil
@@ -608,6 +612,16 @@ struct ChatPanel: View {
                 Text("· \(model)")
                     .foregroundStyle(Palette.ink3)
             }
+            // Running in Mirador, the list under the field says it.
+            if hosted?.running != true {
+                if selected.mode == .fullAccess {
+                    FullAccessMark()
+                } else if !selected.modeLabel.isEmpty {
+                    Text("· \(selected.modeLabel)")
+                        .foregroundStyle(Palette.ink3)
+                        .help(tr("Mode d’autorisation de la session"))
+                }
+            }
         }
         .font(.system(size: 12))
         .lineLimit(1)
@@ -804,6 +818,7 @@ struct ChatPanel: View {
                         onChooseMirador: { actions.chooseLaunchPlace(.mirador) },
                         onChooseEditor: actions.chooseLaunchEditor,
                         onChooseFolder: actions.chooseFolder,
+                        onChooseMode: actions.chooseMode,
                         action: actions.submit
                     )
                 }
@@ -811,6 +826,12 @@ struct ChatPanel: View {
                     ChatCopyLine(
                         pick: folder, projectName: pick.current?.name ?? "", onChoose: actions.chooseFolder,
                         onOpenSettings: actions.openCopySettings)
+                        .padding(.horizontal, 4)
+                }
+                if let mode = pick.pickedMode {
+                    ChatModeLine(
+                        option: mode, isInCopy: pick.folder?.isIsolated == true,
+                        onReset: { actions.chooseMode(nil) })
                         .padding(.horizontal, 4)
                 }
                 if let issue = dictation?.issue {
@@ -905,6 +926,7 @@ struct ChatPanel: View {
                     }
                     ChatHostedControls(
                         state: hosted,
+                        mode: hostedMode(id, hosted),
                         onInterrupt: { actions.hosted.interrupt(id) },
                         onStop: { actions.hosted.stop(id) }
                     )
@@ -935,6 +957,15 @@ struct ChatPanel: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
+    }
+
+    /// The mode of the session running here, and the list that changes it.
+    private func hostedMode(_ id: String, _ hosted: ChatHostedState) -> HostedModeMenu? {
+        guard let selected, !permissionModes.isEmpty else { return nil }
+        return HostedModeMenu(
+            mode: selected.mode, label: selected.modeLabel, options: permissionModes,
+            isLocked: selected.state == .running || selected.state == .waiting || hosted.dialog != nil,
+            onChoose: { actions.hosted.changeMode(id, $0) })
     }
 
     /// Text, or files going with the message.
@@ -1434,6 +1465,13 @@ private struct ConversationRow: View {
                                 .lineLimit(1)
                                 .fixedSize()
                         }
+                        if conversation.mode == .fullAccess {
+                            // The mark alone: its words would leave no room for the callsign.
+                            Image(systemName: "lock.open")
+                                .font(.system(size: 9, weight: .semibold))
+                                .foregroundStyle(Palette.ink2)
+                                .help(tr("Accès complet"))
+                        }
                         if conversation.hosted {
                             // Runs in Mirador (Sessions sans éditeur): the chat is its window.
                             Text("Mirador")
@@ -1493,6 +1531,7 @@ private struct ConversationRow: View {
         if conversation.pinned { parts.append(tr("épinglée")) }
         if conversation.hosted { parts.append(tr("dans Mirador")) }
         if let agent = conversation.agentLabel { parts.append(tr("Session \(agent)")) }
+        if conversation.mode == .fullAccess { parts.append(tr("Accès complet")) }
         parts += [conversation.stateLabel, timeLabel]
         return parts.joined(separator: ", ")
     }

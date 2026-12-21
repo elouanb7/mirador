@@ -49,6 +49,7 @@ fn apply_session(
                 ended_at: None,
                 last_prompt_at: t.last_prompt_at,
                 agent: t.agent,
+                mode: None,
             };
             store.insert_transcript_session(&session)
         }

@@ -10,7 +10,7 @@ protocol IsolationModel: AnyObject {
     func copySources(_ workspaceId: Int64) async -> [CopySourceView]
     /// Why a new task of this project starts in a copy unless the user says otherwise; nil when
     /// it starts in the project.
-    func copyByDefault(_ workspaceId: Int64) async -> String?
+    func copyByDefault(_ workspaceId: Int64, mode: PermissionModeKind?) async -> String?
     /// What the settings of a repository ask of its copies.
     func copySettings(_ repository: String) async -> CopySettingsView?
     /// « Réglage du projet » / « Réglage personnel » : made when missing, opened in the editor.
@@ -65,9 +65,9 @@ extension AppModel: IsolationModel {
         return await Task.detached { (try? core.copySources(workspaceId: workspaceId)) ?? [] }.value
     }
 
-    func copyByDefault(_ workspaceId: Int64) async -> String? {
+    func copyByDefault(_ workspaceId: Int64, mode: PermissionModeKind?) async -> String? {
         guard let core else { return nil }
-        return await Task.detached { core.copyByDefault(workspaceId: workspaceId) }.value
+        return await Task.detached { core.copyByDefault(workspaceId: workspaceId, mode: mode) }.value
     }
 
     func copySettings(_ repository: String) async -> CopySettingsView? {

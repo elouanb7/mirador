@@ -4,15 +4,15 @@
 //! click, and every call here runs git, waits for a preparation or for the editor: off the main
 //! thread.
 
-use super::chat_tools::{ChatSessionChoice, ChatTarget};
+use super::chat_tools::{ChatSessionChoice, ChatTarget, PermissionModeKind};
 use super::editor_windows::EditorWindowInfo;
 use super::{CoreError, MiradorCore, SessionState, failed, session_names, state};
 use mirador_core::chat_tools::compose;
 use mirador_core::editor_windows::{WindowTarget, macos_bundle_id};
-use mirador_core::isolation::config::{ByDefault, CopySettings, PROJECT_FILE, ProjectCommands};
+use mirador_core::isolation::config::{CopySettings, PROJECT_FILE, ProjectCommands};
 use mirador_core::isolation::prepare::{self, Status};
 use mirador_core::isolation::{
-    self, CopyState, IsolatedCopy, ListedCopy, Loss, Removed, Source, uncommitted_files,
+    self, CopyReason, CopyState, IsolatedCopy, ListedCopy, Loss, Removed, Source, uncommitted_files,
 };
 use mirador_core::model::{Session, Snapshot, Workspace};
 use mirador_core::{launcher, present, tr, trn};
@@ -419,19 +419,29 @@ impl MiradorCore {
     }
 
     /// Why a new task in this workspace starts in a copy unless the user says otherwise (another
-    /// session works or waits in the project, or its settings ask it always), in a sentence;
-    /// `None`: it starts in the project.
-    pub fn copy_by_default(&self, workspace_id: i64) -> Option<String> {
+    /// session works or waits in the project, the task goes with « Accès complet », or the
+    /// project's settings ask it always), in a sentence; `None`: it starts in the project.
+    /// `mode`: the permission mode picked for the task.
+    pub fn copy_by_default(
+        &self,
+        workspace_id: i64,
+        mode: Option<PermissionModeKind>,
+    ) -> Option<String> {
         self.handle
-            .copy_by_default(workspace_id)
-            .map(|reason| match reason {
-                ByDefault::Always => {
-                    tr!("Le réglage du projet lance chaque tâche dans une copie.").to_string()
+            .copy_by_default(workspace_id, mode.map(Into::into))
+            .map(|reason| {
+                match reason {
+                    CopyReason::Project => {
+                        tr!("Le réglage du projet lance chaque tâche dans une copie.")
+                    }
+                    CopyReason::Busy => tr!(
+                        "Une autre session travaille dans ce projet : la tâche part dans une copie."
+                    ),
+                    CopyReason::FullAccess => {
+                        tr!("Avec l’accès complet, la tâche part dans une copie.")
+                    }
                 }
-                ByDefault::Busy | ByDefault::Never => tr!(
-                    "Une autre session travaille dans ce projet : la tâche part dans une copie."
-                )
-                .to_string(),
+                .to_string()
             })
     }
 

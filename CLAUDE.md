@@ -23,7 +23,7 @@ Lire `STATUS.md` en début de session. Une étape du plan par session ; en fin d
 ## Règles
 
 - Ne jamais modifier `~/.claude/settings.json` sans accord explicite dans la conversation, et toujours après une copie `settings.json.bak`.
-- Mirador ne répond jamais à une demande d'autorisation sans clic de l'utilisateur. Aucune autorisation automatique dans le code.
+- Mirador ne répond jamais à une demande d'autorisation sans clic de l'utilisateur. Le mode d'autorisation d'une session, du supervisé à l'accès complet, est choisi par l'utilisateur au lancement et transmis à l'agent ; Mirador ne l'élargit jamais de lui-même.
 - Mirador ne fait jamais travailler Claude de lui-même : pas d'Agent SDK, pas de `claude -p` pour coder, aucun message envoyé sans l'utilisateur. Exceptions prévues, en option : le choix du projet par Claude Haiku, la « Réponse proposée » (Jev et Haiku proposent un texte, rien ne part sans ↩) et la relecture de la dictée par Haiku. Les « sessions sans éditeur » lancent le vrai Claude Code interactif dans un terminal de Mirador : sur Mac, c'est le lancement par défaut d'une nouvelle tâche (l'éditeur reste dans le menu de « Lancer ») ; sous Windows et Linux, encore un essai désactivé par défaut. La demande en est le premier message, envoyé par le ↩ de l'utilisateur, et chaque message suivant y est tapé et envoyé par lui.
 - Plusieurs outils dès la conception : une nouvelle page ou un nouveau type du cœur ne suppose jamais que l'agent est Claude Code. Ce qui lui est propre reste dans son module.
 - Plusieurs agents sur un même projet, chacun dans sa copie de travail git : Mirador ne crée, ne fusionne et ne supprime une copie que sur clic de l'utilisateur, et ne supprime jamais un travail non commité sans le dire.

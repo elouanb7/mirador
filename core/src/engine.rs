@@ -199,6 +199,7 @@ impl Engine {
                     ended_at: None,
                     last_prompt_at: None,
                     agent: Default::default(),
+                    mode: None,
                 }
             }
         };
@@ -208,6 +209,14 @@ impl Engine {
         }
         if event.transcript_path.is_some() {
             session.transcript_path = event.transcript_path.clone();
+        }
+        // A subagent's own mode says nothing of the session's.
+        if event.agent_id.is_none()
+            && let Some(mode) = event
+                .text("permission_mode")
+                .and_then(crate::model::PermissionMode::parse)
+        {
+            session.mode = Some(mode);
         }
         // The session must exist before a request can point to it.
         self.store.save_session(&session)?;
@@ -964,6 +973,27 @@ mod tests {
         e.handle(&event(USER_PROMPT_SUBMIT, json!({"prompt": "ok"})), None, 5)
             .unwrap();
         assert!(e.store().pending_for_session("s1").unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_session_goes_by_the_mode_its_last_event_told() {
+        use crate::model::PermissionMode;
+        let mut e = engine();
+        let mode = |e: &Engine| e.store().session("s1").unwrap().unwrap().mode;
+        e.handle(&event(SESSION_START, json!({})), None, 10)
+            .unwrap();
+        assert_eq!(mode(&e), None);
+        let told = json!({"prompt": "Corrige", "permission_mode": "acceptEdits"});
+        e.handle(&event(USER_PROMPT_SUBMIT, told), None, 20)
+            .unwrap();
+        assert_eq!(mode(&e), Some(PermissionMode::AcceptEdits));
+        // A subagent's own mode, then an event that says nothing.
+        let subagent = json!({"tool_name": "Read", "agent_id": "a1",
+                              "permission_mode": "bypassPermissions"});
+        e.handle(&event(PRE_TOOL_USE, subagent), None, 30).unwrap();
+        e.handle(&event(PRE_TOOL_USE, json!({"tool_name": "Read"})), None, 40)
+            .unwrap();
+        assert_eq!(mode(&e), Some(PermissionMode::AcceptEdits));
     }
 
     /// Claude Code's notification for a permission it shows in the editor.

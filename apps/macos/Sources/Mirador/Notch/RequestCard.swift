@@ -140,6 +140,7 @@ struct RequestCard: View {
                     .foregroundStyle(Palette.notchInk)
                     .lineLimit(1)
                     .truncationMode(.tail)
+                if request.fullAccess { FullAccessMark(inNotch: true) }
                 Spacer(minLength: 0)
                 if canShowContext {
                     RequestContextButton(isOpen: currentContext.isOpen, inNotch: true, action: toggleContext)

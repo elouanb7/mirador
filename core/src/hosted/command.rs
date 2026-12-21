@@ -3,6 +3,7 @@
 
 use super::HostedError;
 use crate::chat_tools::compose::SessionChoice;
+use crate::model::PermissionMode;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
@@ -41,9 +42,21 @@ pub fn claude_args(session_id: &str, prompt: &str, choice: &SessionChoice) -> Ve
 }
 
 /// `claude --resume <id>`: the same conversation goes on, under the same id (no
-/// `--fork-session`), in the interactive session; nothing is typed into it.
-pub fn claude_resume_args(session_id: &str) -> Vec<String> {
-    vec!["--resume".to_string(), session_id.to_string()]
+/// `--fork-session`), in the interactive session; nothing is typed into it. In `mode` when
+/// given: without it, Claude Code goes back to its own setting, maybe freer than the session was.
+pub fn claude_resume_args(session_id: &str, mode: Option<PermissionMode>) -> Vec<String> {
+    let mut args = vec!["--resume".to_string(), session_id.to_string()];
+    if let Some(mode) = mode {
+        args.extend(["--permission-mode".to_string(), mode.as_str().to_string()]);
+    }
+    args
+}
+
+/// The permission mode a command line asks for.
+pub fn mode_in(args: &[String]) -> Option<PermissionMode> {
+    let options = args.split(|arg| arg == "--").next()?;
+    let at = options.iter().position(|arg| arg == "--permission-mode")?;
+    PermissionMode::parse(options.get(at + 1)?)
 }
 
 /// Variables that must not reach the hosted session: a parent Claude Code (`claude` refuses
@@ -110,11 +123,15 @@ pub fn claude_spawn(
 
 /// Everything to resume the conversation `session_id` in `folder` (« Continuer dans
 /// Mirador »). Same environment as [`claude_spawn`]: call it off the interface's thread.
-pub fn claude_resume_spawn(folder: &Path, session_id: &str) -> Result<Spawn, HostedError> {
+pub fn claude_resume_spawn(
+    folder: &Path,
+    session_id: &str,
+    mode: Option<PermissionMode>,
+) -> Result<Spawn, HostedError> {
     spawn_in(
         folder,
         session_id.to_string(),
-        claude_resume_args(session_id),
+        claude_resume_args(session_id, mode),
     )
 }
 
@@ -157,11 +174,16 @@ mod tests {
             !args.iter().any(|a| a == "-p" || a == "--print"),
             "never -p"
         );
-        assert_eq!(claude_resume_args("0a1b"), ["--resume", "0a1b"]);
+        assert_eq!(claude_resume_args("0a1b", None), ["--resume", "0a1b"]);
+        assert_eq!(
+            claude_resume_args("0a1b", Some(PermissionMode::Supervised)),
+            ["--resume", "0a1b", "--permission-mode", "default"]
+        );
         let picked = SessionChoice {
             model: Some("opus".into()),
             effort: Some("high".into()),
             ultracode: None,
+            permission_mode: None,
         };
         assert_eq!(
             claude_args("0a1b", "Bonjour", &picked),
@@ -176,6 +198,15 @@ mod tests {
                 "Bonjour"
             ]
         );
+        let free = SessionChoice {
+            permission_mode: Some(PermissionMode::FullAccess),
+            ..SessionChoice::default()
+        };
+        let args = claude_args("0a1b", "--permission-mode plan", &free);
+        assert_eq!(mode_in(&args), Some(PermissionMode::FullAccess));
+        // What the user wrote is no option.
+        let plain = claude_args("0a1b", "--permission-mode", &SessionChoice::default());
+        assert_eq!(mode_in(&plain), None);
         let id = new_session_id();
         assert!(uuid::Uuid::parse_str(&id).is_ok() && id.len() == 36);
         assert_ne!(id, new_session_id());
@@ -236,7 +267,7 @@ mod tests {
             Err(HostedError::NoFolder(_))
         ));
         assert!(matches!(
-            claude_resume_spawn(Path::new("/nonexistent/mirador-hosted"), "0a1b"),
+            claude_resume_spawn(Path::new("/nonexistent/mirador-hosted"), "0a1b", None),
             Err(HostedError::NoFolder(_))
         ));
     }

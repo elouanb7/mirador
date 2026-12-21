@@ -45,6 +45,7 @@ struct WindowRequestCard: View {
                     VStack(alignment: .leading, spacing: 2) {
                         title
                         HStack(alignment: .firstTextBaseline, spacing: Theme.Space.s3) {
+                            if request.fullAccess { FullAccessMark() }
                             metaText
                             Spacer(minLength: Theme.Space.s2)
                             contextButton
@@ -53,6 +54,7 @@ struct WindowRequestCard: View {
                 } else {
                     HStack(alignment: .firstTextBaseline, spacing: Theme.Space.s3) {
                         title
+                        if request.fullAccess { FullAccessMark() }
                         Spacer(minLength: Theme.Space.s2)
                         contextButton
                         metaText

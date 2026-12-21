@@ -271,6 +271,7 @@ mod tests {
 
     fn conversation(id: &str, title: &str) -> Conversation {
         Conversation {
+            mode: None,
             session_id: id.into(),
             workspace_id: None,
             workspace_name: "Portail client".into(),

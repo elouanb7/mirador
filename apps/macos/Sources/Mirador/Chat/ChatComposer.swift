@@ -470,6 +470,7 @@ struct ChatLaunchButton: View {
     var onChooseMirador: () -> Void = {}
     var onChooseEditor: (EditorView) -> Void = { _ in }
     var onChooseFolder: (ChatFolderChoice) -> Void = { _ in }
+    var onChooseMode: (PermissionModeKind?) -> Void = { _ in }
     let action: () -> Void
 
     @State private var isHovered = false
@@ -547,10 +548,14 @@ struct ChatLaunchButton: View {
                     onChooseFolder: { choice in
                         isMenuOpen = false
                         onChooseFolder(choice)
+                    },
+                    onChooseMode: { mode in
+                        isMenuOpen = false
+                        onChooseMode(mode)
                     }
                 )
             }
-            .help(tr("Où lancer la session : Mirador, sans éditeur, ou un éditeur ; et dans une copie isolée"))
+            .help(tr("Où lancer la session : Mirador, sans éditeur, ou un éditeur ; dans une copie isolée ; avec quelles autorisations"))
             .accessibilityLabel(tr("Lieu de la session"))
         }
         .background(
@@ -564,13 +569,14 @@ struct ChatLaunchButton: View {
 
 /// The list « Lancer »'s ⌄ opens: Mirador (the default), each editor the request can open in
 /// (the project's first, each with its own icon), then « Dans une copie isolée », always there,
-/// greyed with its reason when it cannot be made.
+/// greyed with its reason when it cannot be made, and in Mirador « Autorisations ».
 struct ChatLaunchMenu: View {
     let place: ChatLaunchPlace
     let pick: ChatProjectPick
     let onChooseMirador: () -> Void
     let onChooseEditor: (EditorView) -> Void
     let onChooseFolder: (ChatFolderChoice) -> Void
+    var onChooseMode: (PermissionModeKind?) -> Void = { _ in }
 
     private static let width: CGFloat = 300
 
@@ -598,6 +604,15 @@ struct ChatLaunchMenu: View {
             Rectangle().fill(Palette.line).frame(height: 1)
             copyRow
                 .padding(6)
+            // The editor's own sessions go by the editor's setting.
+            if place == .mirador, !pick.modes.isEmpty {
+                Rectangle().fill(Palette.line).frame(height: 1)
+                VStack(alignment: .leading, spacing: 0) {
+                    heading(tr("Autorisations"))
+                    PermissionModeRows(options: pick.modes, selected: pick.mode, onChoose: onChooseMode)
+                }
+                .padding(6)
+            }
         }
         .frame(width: Self.width)
         .accessibilityElement(children: .contain)
@@ -1176,6 +1191,16 @@ struct ChatProjectPick: Equatable {
     var editorId: String?
     /// In the project or in an isolated copy (« Lancer »'s menu). Nil with « Sans workspace ».
     var folder: ChatFolderPick? = nil
+    /// The permission modes « Lancer »'s menu offers in Mirador, Claude Code's setting first.
+    var modes: [PermissionModeOption] = []
+    /// The one picked there; nil: Claude Code's setting.
+    var mode: PermissionModeKind?
+
+    /// The line of the mode picked, when it applies: a session started in Mirador.
+    var pickedMode: PermissionModeOption? {
+        guard launchesInMirador, let mode else { return nil }
+        return modes.first { $0.mode == mode }
+    }
 
     /// The session starts in Mirador rather than in the editor.
     var launchesInMirador: Bool { launchPlace == .mirador }

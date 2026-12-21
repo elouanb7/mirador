@@ -367,6 +367,7 @@ final class WindowState: Identifiable {
             if other.picksNoWorkspace { picksNoWorkspace = true } else { pickedWorkspace = other.pickedWorkspace }
             chat.attach(store.attachments[other.chat.newDraftKey] ?? [], to: chat.newDraftKey)
             store.choices[chat.newDraftKey] = store.choices[other.chat.newDraftKey]
+            store.launchModes[chat.newDraftKey] = store.launchModes[other.chat.newDraftKey]
             other.forgetRequest()
         }
         chat.select(other.chat.selection, conversation: other.chat.selectedConversation)
@@ -383,5 +384,6 @@ final class WindowState: Identifiable {
         chat.store.composeErrors[chat.newDraftKey] = nil
         chat.store.choices[chat.newDraftKey] = nil
         chat.store.folderChoices[chat.newDraftKey] = nil
+        chat.store.launchModes[chat.newDraftKey] = nil
     }
 }

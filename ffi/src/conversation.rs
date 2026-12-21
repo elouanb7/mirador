@@ -2,6 +2,7 @@
 //! `mirador_core::conversation`, `mirador_core::transcript` and `mirador_core::usage`; this file
 //! only crosses the bridge.
 
+use super::chat_tools::PermissionModeKind;
 use super::{CoreError, MiradorCore, SessionState, failed, state};
 use mirador_core::{conversation, integration, paths, tr, usage};
 
@@ -56,6 +57,12 @@ pub struct ConversationView {
     /// Mirador only shows it: no message, no name goes back to its tool.
     #[uniffi(default = false)]
     pub read_only: bool,
+    /// How freely it works, as Claude Code last told; `None` until it does.
+    #[uniffi(default = None)]
+    pub mode: Option<PermissionModeKind>,
+    /// « Accès complet », « Auto »; empty without a mode.
+    #[uniffi(default = "")]
+    pub mode_label: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
@@ -350,6 +357,8 @@ fn conversation_view(c: conversation::Conversation) -> ConversationView {
         bookmarked: c.bookmarked,
         agent_label: super::agent_label(c.agent),
         read_only: c.agent.is_read_only(),
+        mode: c.mode.map(Into::into),
+        mode_label: super::mode_label(c.mode),
     }
 }
 

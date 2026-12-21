@@ -39,7 +39,8 @@ mod wrap_up;
 
 // The Tauri shell (apps/desktop) takes this crate as a Rust library: what it builds or matches.
 pub use chat_tools::{
-    ChatLinkFilter, ChatLinkKind, ChatLinkSender, ChatSessionChoice, ChatTarget, SlashCommandSource,
+    ChatLinkFilter, ChatLinkKind, ChatLinkSender, ChatSessionChoice, ChatTarget,
+    PermissionModeKind, SlashCommandSource,
 };
 pub use conversation::{ChatRole, DiffKind};
 pub use dictation::{
@@ -194,6 +195,9 @@ pub struct RequestView {
     /// title, `detail` the command a permission prompt shows.
     #[uniffi(default = None)]
     pub terminal: Option<TerminalDialogView>,
+    /// Its session has « Accès complet » : what still asks is worth a look.
+    #[uniffi(default = false)]
+    pub full_access: bool,
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
@@ -243,6 +247,12 @@ pub struct SessionView {
     /// « Renommer… » starts from.
     #[uniffi(default = "")]
     pub title: String,
+    /// How freely it works, as Claude Code last told; `None` until it does.
+    #[uniffi(default = None)]
+    pub mode: Option<PermissionModeKind>,
+    /// « Accès complet », « Auto »; empty without a mode.
+    #[uniffi(default = "")]
+    pub mode_label: String,
     /// Pinned in Mirador (« Épingler »).
     #[uniffi(default = false)]
     pub pinned: bool,
@@ -1922,6 +1932,8 @@ fn session_view(snapshot: &Snapshot, session: &Session) -> SessionView {
         one_off: snapshot.is_one_off(session),
         hosted: false,
         title: session_names::shown_title(session),
+        mode: session.mode.map(Into::into),
+        mode_label: mode_label(session.mode),
         pinned: snapshot.is_pinned(&session.session_id),
         bookmarked: snapshot.is_bookmarked(&session.session_id),
         agent_label: agent_label(session.agent),
@@ -2137,6 +2149,12 @@ fn workspace_session_views(snapshot: &Snapshot, workspace_id: i64) -> Vec<Sessio
         .collect()
 }
 
+/// « Accès complet », « Auto »; empty until Claude Code tells the mode.
+fn mode_label(mode: Option<model::PermissionMode>) -> String {
+    mode.map(|mode| mode.label().to_string())
+        .unwrap_or_default()
+}
+
 fn request_view(snapshot: &Snapshot, request: &Request) -> RequestView {
     let words = present::request_words(request);
     let session = snapshot.session(&request.session_id);
@@ -2191,6 +2209,7 @@ fn request_view(snapshot: &Snapshot, request: &Request) -> RequestView {
         // The app is filled in with the hosts (`fill_request_hosts`).
         editor_prompt: request.in_editor.then(|| present::editor_prompt_label("")),
         terminal: None,
+        full_access: session.and_then(|s| s.mode) == Some(model::PermissionMode::FullAccess),
     }
 }
 
@@ -2268,6 +2287,7 @@ mod tests {
             ended_at: None,
             last_prompt_at: Some(at),
             agent: Default::default(),
+            mode: None,
         }
     }
 

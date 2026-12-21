@@ -219,6 +219,7 @@ mod tests {
             ended_at: None,
             last_prompt_at: None,
             agent,
+            mode: None,
         };
         let claude = session("claude", AgentKind::ClaudeCode, 1);
         let codex = session("codex", AgentKind::Codex, 2);

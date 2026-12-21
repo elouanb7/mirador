@@ -34,6 +34,7 @@
 
 use super::links::ATTACHMENTS_FOLDER;
 use super::{Route, relative_to, resolved};
+use crate::model::PermissionMode;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -110,6 +111,8 @@ pub struct SessionChoice {
     pub effort: Option<String>,
     /// « Ultracode » : dynamic workflows on every task of the session.
     pub ultracode: Option<bool>,
+    /// How freely a session started here works; `None`: Claude Code's own setting.
+    pub permission_mode: Option<PermissionMode>,
 }
 
 impl SessionChoice {
@@ -155,6 +158,9 @@ impl SessionChoice {
         };
         if let Some(effort) = effort {
             args.extend(["--effort".to_string(), effort.to_string()]);
+        }
+        if let Some(mode) = self.permission_mode {
+            args.extend(["--permission-mode".to_string(), mode.as_str().to_string()]);
         }
         args
     }
@@ -577,6 +583,7 @@ mod tests {
             model: Some("fable".into()),
             effort: Some("xhigh".into()),
             ultracode: Some(true),
+            permission_mode: Some(PermissionMode::FullAccess),
         };
         assert_eq!(
             choice.commands(),
@@ -584,7 +591,14 @@ mod tests {
         );
         assert_eq!(
             choice.launch_args(),
-            ["--model", "fable", "--effort", "ultracode"]
+            [
+                "--model",
+                "fable",
+                "--effort",
+                "ultracode",
+                "--permission-mode",
+                "bypassPermissions"
+            ]
         );
         assert!(choice.commands().iter().all(|c| sets_model_or_effort(c)));
         assert!(SessionChoice::default().commands().is_empty());
@@ -593,6 +607,7 @@ mod tests {
             model: Some("opus; rm".into()),
             effort: Some("énorme".into()),
             ultracode: None,
+            permission_mode: None,
         };
         assert!(unknown.commands().is_empty() && unknown.launch_args().is_empty());
         assert!(!sets_model_or_effort("/model"));
