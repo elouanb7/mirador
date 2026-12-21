@@ -270,16 +270,16 @@ struct LinearIssueCard: View {
 
             if !issue.isClosed {
                 Spacer(minLength: 0)
+                // The workspace as a select across the card, then its button, at the same height.
                 HStack(spacing: 6) {
                     LinearWorkspaceChip(
                         issue: issue, workspaces: workspaces, picked: picked, isSmall: true,
-                        onPick: { actions.pick(issue.id, $0) }
+                        fills: true, onPick: { actions.pick(issue.id, $0) }
                     )
-                    Spacer(minLength: 0)
                     LinearCardAction(
                         issue: issue, picked: picked, isHovered: isHovered, actions: actions)
                 }
-                .frame(height: 24)
+                .frame(height: Theme.Size.controlMd)
             }
         }
         .padding(.horizontal, Theme.Space.s3)
@@ -393,6 +393,8 @@ struct LinearWorkspaceChip: View {
     let picked: Int64?
     /// On a card.
     var isSmall = false
+    /// Takes the width it is given, its chevron at the end, like a select.
+    var fills = false
     let onPick: (Int64) -> Void
 
     /// The user's choice wins over the core's route.
@@ -425,7 +427,7 @@ struct LinearWorkspaceChip: View {
     }
 
     private var chip: some View {
-        let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous)
         return HStack(spacing: 5) {
             if let chosen {
                 CallsignText(chosen.callsign, size: isSmall ? 11 : 12)
@@ -440,6 +442,9 @@ struct LinearWorkspaceChip: View {
                 Text(tr("Choisir un workspace"))
                     .foregroundStyle(Palette.ink)
             }
+            if fills {
+                Spacer(minLength: 0)
+            }
             if issue.canLaunch {
                 Image(systemName: "chevron.down")
                     .font(.system(size: 8, weight: .semibold))
@@ -448,8 +453,9 @@ struct LinearWorkspaceChip: View {
         }
         .font(.system(size: isSmall ? 11 : 12))
         .lineLimit(1)
-        .padding(.horizontal, isSmall ? 7 : Theme.Space.s2)
-        .frame(height: isSmall ? 22 : 26)
+        .padding(.horizontal, isSmall ? 8 : Theme.Space.s2)
+        // As high as the buttons beside it.
+        .frame(maxWidth: fills ? .infinity : nil, minHeight: Theme.Size.controlMd, maxHeight: Theme.Size.controlMd)
         .background {
             shape.fill(isOpen || isHovered ? Palette.controlFillHover : Palette.controlFill)
         }
