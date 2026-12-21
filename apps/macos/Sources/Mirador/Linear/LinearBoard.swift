@@ -14,7 +14,7 @@ struct LinearBoard: View {
     @Environment(\.drawsScrollsAsClips) private var drawsScrollsAsClips
     @State private var drag = LinearDragState()
 
-    static let columnWidth: CGFloat = 292
+    static let columnWidth: CGFloat = 304
 
     var body: some View {
         if drawsScrollsAsClips {
@@ -71,21 +71,26 @@ private struct LinearBoardColumn: View {
     @Environment(\.colorScheme) private var colorScheme
 
     private static let padding: CGFloat = 6
+    /// Between the cards and the column's sides: a thin scroll bar (11 pt from the edge) fits in it.
+    static let lane: CGFloat = 12
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             LinearColumnHeader(column: column) { actions.hideColumn(column.key) }
-                .padding(.leading, 6)
-            if drawsScrollsAsClips {
-                cards
-            } else {
-                // The bar runs in the column's padding, not over the cards.
-                LaneScrollView(lane: Self.padding) { cards }
-                    .scrollContentBackground(.hidden)
-                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(LinearDragState.space)) } action: {
-                        drag.viewports[column.key] = $0
-                    }
+                .padding(.leading, Self.lane)
+            Group {
+                if drawsScrollsAsClips {
+                    cards
+                } else {
+                    // The bar runs in its own lane, to the column's edge, not over the cards.
+                    LaneScrollView(lane: Self.lane) { cards }
+                        .scrollContentBackground(.hidden)
+                        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(LinearDragState.space)) } action: {
+                            drag.viewports[column.key] = $0
+                        }
+                }
             }
+            .padding(.horizontal, Self.lane - Self.padding)
         }
         .padding(Self.padding)
         .background(
