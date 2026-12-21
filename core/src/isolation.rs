@@ -94,6 +94,9 @@ pub struct IsolatedCopy {
     pub torn_down: bool,
     /// Why its `teardown` failed, the copy being kept.
     pub teardown_failed: Option<String>,
+    /// The commands its removal runs: the project's `teardown` as it was when the copy was
+    /// prepared, confirmed then with its `setup`.
+    pub teardown: Vec<String>,
 }
 
 impl IsolatedCopy {
@@ -134,6 +137,8 @@ struct Record {
     torn_down: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     teardown_failed: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    teardown: Vec<String>,
 }
 
 fn record_path(folder: &Path) -> PathBuf {
@@ -154,6 +159,7 @@ fn write_record(copy: &IsolatedCopy) -> std::io::Result<()> {
         preparation: copy.preparation.clone(),
         torn_down: copy.torn_down,
         teardown_failed: copy.teardown_failed.clone(),
+        teardown: copy.teardown.clone(),
     };
     let path = record_path(&copy.folder);
     let fresh = path.with_extension("json.new");
@@ -175,6 +181,7 @@ fn read_record(path: &Path) -> Option<IsolatedCopy> {
         preparation: record.preparation,
         torn_down: record.torn_down,
         teardown_failed: record.teardown_failed,
+        teardown: record.teardown,
     })
 }
 
@@ -369,6 +376,8 @@ pub enum IsolationError {
     Git(String),
     #[error("{}", tr!("Le script de fin de la copie a échoué : {0} La copie est gardée.", .0))]
     TeardownFailed(String),
+    #[error("{}", tr!("Les commandes des copies de ce projet sont à confirmer avant de les lancer."))]
+    CommandsNotConfirmed,
 }
 
 type Result<T> = std::result::Result<T, IsolationError>;
@@ -625,6 +634,7 @@ pub fn create_with_ports(
         preparation: None,
         torn_down: false,
         teardown_failed: None,
+        teardown: Vec::new(),
     };
     if let Err(error) = write_record(&copy) {
         // Nobody would find it again.
@@ -866,6 +876,27 @@ fn personal_folder(root: &Path, repository: &Path) -> Option<PathBuf> {
             std::fs::read_to_string(folder.join(COPIES_MARKER))
                 .is_ok_and(|owner| owner.lines().next().map(Path::new) == Some(repository))
         })
+}
+
+/// The commands of a project the user confirmed last, in its folder of copies: a name with a dot,
+/// which no copy's record has.
+const CONFIRMED_FILE: &str = "confirmed.commands.json";
+
+/// The commands of `repository` the user confirmed last; `None` before any.
+fn confirmed_commands(root: &Path, repository: &Path) -> Option<config::ProjectCommands> {
+    let file = personal_folder(root, repository)?.join(CONFIRMED_FILE);
+    serde_json::from_str(&std::fs::read_to_string(file).ok()?).ok()
+}
+
+/// What of `settings` the user is still to confirm: the commands a file of `repository` asks,
+/// unless they are those confirmed last. With the file they come from.
+fn commands_to_confirm(
+    root: &Path,
+    repository: &Path,
+    settings: &config::CopySettings,
+) -> Option<(config::ProjectCommands, PathBuf)> {
+    let (commands, file) = settings.repository_commands(repository)?;
+    (confirmed_commands(root, repository).as_ref() != Some(&commands)).then_some((commands, file))
 }
 
 /// [`prepare::environment`] of the copy holding `folder`; nothing outside the copies.
@@ -1322,6 +1353,9 @@ impl ServerHandle {
             .ok_or_else(|| IsolationError::NotARepository(folder_name(repository)).to_string())?;
         let root = crate::paths::copies_dir();
         let settings = self.copy_settings(repository).map_err(|e| e.to_string())?;
+        if commands_to_confirm(&root, repository, &settings).is_some() {
+            return Err(IsolationError::CommandsNotConfirmed.to_string());
+        }
         let copy = create_with_ports(&root, &source, base, task, now_ms(), settings.ports)
             .map_err(|e| e.to_string())?;
         let handle = self.clone();
@@ -1368,8 +1402,47 @@ impl ServerHandle {
                 std::fs::create_dir_all(parent).map_err(failed)?;
             }
             std::fs::write(&file, config::template(repository, personal)).map_err(failed)?;
+            // The install command Mirador wrote there, on the user's click, is not asked about.
+            if !personal && let Ok(Some((commands, _))) = self.copy_commands_to_confirm(repository)
+            {
+                self.confirm_copy_commands(repository, &commands)?;
+            }
         }
         Ok(file)
+    }
+
+    /// The commands a file of `repository` asks its copies to run, while the user has not
+    /// confirmed them as they are (first time, or changed since): with the file they come
+    /// from. `None`: nothing to ask.
+    pub fn copy_commands_to_confirm(
+        &self,
+        repository: &Path,
+    ) -> std::result::Result<Option<(config::ProjectCommands, PathBuf)>, config::SettingsError>
+    {
+        let settings = self.copy_settings(repository)?;
+        Ok(commands_to_confirm(
+            &crate::paths::copies_dir(),
+            repository,
+            &settings,
+        ))
+    }
+
+    /// « Lancer les commandes » : the commands the user read for `repository`, remembered in its
+    /// folder of copies. A copy runs them from then on, until they change. On the user's click.
+    pub fn confirm_copy_commands(
+        &self,
+        repository: &Path,
+        commands: &config::ProjectCommands,
+    ) -> std::result::Result<(), String> {
+        if repository_root(repository).as_deref() != Some(repository) {
+            return Err(IsolationError::NotARepository(folder_name(repository)).to_string());
+        }
+        let _alone = one_at_a_time();
+        let folder =
+            project_folder(&crate::paths::copies_dir(), repository).map_err(|e| e.to_string())?;
+        let text = serde_json::to_string_pretty(commands).map_err(|e| e.to_string())?;
+        std::fs::write(folder.join(CONFIRMED_FILE), text)
+            .map_err(|e| IsolationError::Folder(e.to_string()).to_string())
     }
 
     /// Why a new task in this workspace starts in a copy unless the user says otherwise: its
@@ -1428,6 +1501,9 @@ impl ServerHandle {
         let settings = self
             .copy_settings(&copy.repository)
             .map_err(|e| e.to_string())?;
+        if commands_to_confirm(&crate::paths::copies_dir(), &copy.repository, &settings).is_some() {
+            return Err(IsolationError::CommandsNotConfirmed.to_string());
+        }
         let handle = self.clone();
         prepare::start(
             &copy,
@@ -1492,11 +1568,8 @@ impl ServerHandle {
             if !loss.is_empty() && accepted != Some(loss) {
                 return Err(IsolationError::WouldLose(loss, copy.base.clone()).to_string());
             }
-            let settings = self
-                .copy_settings(&copy.repository)
-                .map_err(|e| e.to_string())?;
-            if !settings.teardown.is_empty() {
-                let done = prepare::teardown(&copy, &settings);
+            if !copy.teardown.is_empty() {
+                let done = prepare::teardown(&copy);
                 update_record(&copy.folder, |record| {
                     record.torn_down = done.is_ok();
                     record.teardown_failed = done.clone().err();

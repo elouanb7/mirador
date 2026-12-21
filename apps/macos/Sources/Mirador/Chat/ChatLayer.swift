@@ -181,6 +181,8 @@ struct ChatHost<Model: WindowModel>: View {
     @State private var copySettings: [String: CopySettingsView] = [:]
     /// « Lancer »'s editors for the project picked (the core's `launch_editors`), as last read.
     @State private var launchEditorList: [EditorView] = []
+    /// A launch in a copy held while the user reads the project's commands.
+    @State private var pendingCommands: PendingCopyCommands?
 
     private var chat: ChatState { state.chat }
     private var store: ChatStore { state.chat.store }
@@ -345,6 +347,7 @@ struct ChatHost<Model: WindowModel>: View {
         .task(id: infoTarget) { await readComposerInfo() }
         .task(id: state.picksNoWorkspace) { noWorkspace = model.oneOffSettings() }
         .task(id: copySourcesKey) { await readCopySources() }
+        .copyCommandsQuestion($pendingCommands, model: isolation) { show(WindowToast(message: $0)) }
         .task(id: launchEditorsKey) {
             guard let key = launchEditorsKey else { return }
             launchEditorList = model.launchEditors(for: key.noWorkspace ? nil : key.workspaceId)
@@ -1285,7 +1288,7 @@ struct ChatHost<Model: WindowModel>: View {
     /// ↩ on a new conversation: Cursor opens in the project (or the scratch folder of « Sans
     /// workspace ») with the request pre-filled (its files as `@path`); the user sends it there.
     /// The chat waits for its session, then shows it.
-    private func launch() {
+    private func launch(commandsConfirmed: Bool = false) {
         let text = state.trimmedCommand
         let key = chat.newDraftKey
         let (mentions, files) = parts(of: key)
@@ -1299,6 +1302,9 @@ struct ChatHost<Model: WindowModel>: View {
         let scratch = noWorkspace ? model.oneOffSettings() : nil
         guard folderPick?.isReady != false else { return }
         let copy = folderPick?.copy
+        if let copy, !commandsConfirmed {
+            return askCommands(repository: copy.repository) { launch(commandsConfirmed: true) }
+        }
         // Picked in « Lancer »'s list; nil: the project's editor, as the core chooses it.
         let editor = store.launchEditorId == nil ? nil : chosenEditor
         let editorName = launchEditor
@@ -1396,7 +1402,7 @@ struct ChatHost<Model: WindowModel>: View {
     /// ↩ on a new conversation, « Lancer dans Mirador »: the core starts Claude Code in the
     /// project (or the scratch folder) with the request as its first message, in a terminal it
     /// owns; the chat shows the session at once. On failure the request stays in the composer.
-    private func launchInMirador() {
+    private func launchInMirador(commandsConfirmed: Bool = false) {
         let text = state.trimmedCommand
         let key = chat.newDraftKey
         let (mentions, files) = parts(of: key)
@@ -1410,6 +1416,9 @@ struct ChatHost<Model: WindowModel>: View {
         let choice = store.choices[key] ?? .unchanged
         guard folderPick?.isReady != false else { return }
         let copy = folderPick?.copy
+        if let copy, !commandsConfirmed {
+            return askCommands(repository: copy.repository) { launchInMirador(commandsConfirmed: true) }
+        }
         state.isLaunching = true
         store.composeErrors[key] = nil
         Task {
@@ -1549,8 +1558,34 @@ struct ChatHost<Model: WindowModel>: View {
         )
     }
 
+    /// The project's commands, asked about before a copy runs them the first time or once they
+    /// changed; `go` at once otherwise. `repository` for a new copy, `copy` for one prepared again.
+    private func askCommands(repository: String? = nil, copy: String? = nil, then go: @escaping () -> Void) {
+        guard let isolation else { return go() }
+        Task {
+            let asked: CopyCommandsView? =
+                if let repository {
+                    await isolation.copyCommandsToConfirm(repository: repository)
+                } else if let copy {
+                    await isolation.copyCommandsToConfirm(copy: copy)
+                } else {
+                    nil
+                }
+            if let asked {
+                pendingCommands = PendingCopyCommands(commands: asked, then: go)
+            } else {
+                go()
+            }
+        }
+    }
+
     /// « Préparer à nouveau » : the project's commands run again, then the request goes.
     private func prepareCopyAgain() {
+        guard let copy = chat.launched?.copy, !copy.isBusy else { return }
+        askCommands(copy: copy.made.folder) { prepareCopyAgainConfirmed() }
+    }
+
+    private func prepareCopyAgainConfirmed() {
         guard let isolation, let copy = chat.launched?.copy, !copy.isBusy else { return }
         chat.launched?.copy?.isBusy = true
         Task {

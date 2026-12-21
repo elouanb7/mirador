@@ -16,6 +16,13 @@ protocol IsolationModel: AnyObject {
     /// « Réglage du projet » / « Réglage personnel » : made when missing, opened in the editor.
     /// Nil, or why it did not open.
     func openCopySettings(_ repository: String, in workspaceId: Int64, personal: Bool) async -> String?
+    /// The commands a file of the repository asks its copies to run, while the user has not
+    /// confirmed them as they are; nil: nothing to ask.
+    func copyCommandsToConfirm(repository: String) async -> CopyCommandsView?
+    /// The same for « Préparer à nouveau » on a copy: its repository's.
+    func copyCommandsToConfirm(copy folder: String) async -> CopyCommandsView?
+    /// « Lancer les commandes » : remembered for the repository. Nil, or why it was not.
+    func confirmCopyCommands(_ commands: CopyCommandsView) async -> String?
     /// « Lancer » in a copy, first half: the copy, its request, its preparation started.
     func makeCopy(
         for task: CopyTask, in workspaceId: Int64, copy: CopyChoice, suggested: Int64?, place: CopyPlace
@@ -73,6 +80,25 @@ extension AppModel: IsolationModel {
             try $0.openCopySettings(workspaceId: workspaceId, repository: repository, personal: personal)
         }
         guard case .failure(let error) = opened else { return nil }
+        return error.message
+    }
+
+    func copyCommandsToConfirm(repository: String) async -> CopyCommandsView? {
+        guard let core else { return nil }
+        return await Task.detached { core.copyCommandsToConfirm(repository: repository) }.value
+    }
+
+    func copyCommandsToConfirm(copy folder: String) async -> CopyCommandsView? {
+        guard let core else { return nil }
+        return await Task.detached { core.copyCommandsToConfirmForCopy(folder: folder) }.value
+    }
+
+    func confirmCopyCommands(_ commands: CopyCommandsView) async -> String? {
+        let confirmed = await ask {
+            try $0.confirmCopyCommands(
+                repository: commands.repository, setup: commands.setup, teardown: commands.teardown)
+        }
+        guard case .failure(let error) = confirmed else { return nil }
         return error.message
     }
 

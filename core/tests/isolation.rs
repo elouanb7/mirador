@@ -192,10 +192,31 @@ fn a_task_lives_and_goes_in_its_copy() {
             .unwrap()
             .contains("[copies]")
     );
+    // The repository's commands run once the user has confirmed them as they are.
+    let refused = handle
+        .create_copy(id, &sources[0].repository, None, "Serveur")
+        .unwrap_err();
+    assert!(refused.contains("à confirmer"), "{refused}");
+    let (commands, from) = handle.copy_commands_to_confirm(&project).unwrap().unwrap();
+    assert_eq!(from, file);
+    assert_eq!(commands.setup, ["echo $PORT > port.txt"]);
+    assert_eq!(commands.teardown, ["test ! -e garde.txt"]);
+    handle.confirm_copy_commands(&project, &commands).unwrap();
+    assert_eq!(handle.copy_commands_to_confirm(&project).unwrap(), None);
     let copy = handle
         .create_copy(id, &sources[0].repository, None, "Serveur")
         .unwrap();
     let ready = handle.wait_for_copy(&copy.folder).unwrap();
+    assert_eq!(ready.teardown, ["test ! -e garde.txt"]);
+    // Changed since: asked again; the copy keeps the teardown it was prepared with.
+    std::fs::write(
+        &file,
+        "[copies]\nsetup = \"echo $PORT > port.txt\"\nteardown = \"echo autre\"\nports = 2\nby_default = \"never\"\n",
+    )
+    .unwrap();
+    let (changed, _) = handle.copy_commands_to_confirm(&project).unwrap().unwrap();
+    assert_eq!(changed.teardown, ["echo autre"]);
+    assert!(handle.prepare_copy_again(&copy.folder).is_err());
     let ports = ready.ports.unwrap();
     assert_eq!(ports.count, 2);
     assert_eq!(

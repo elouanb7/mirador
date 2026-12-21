@@ -9,7 +9,7 @@ use super::editor_windows::EditorWindowInfo;
 use super::{CoreError, MiradorCore, SessionState, failed, session_names, state};
 use mirador_core::chat_tools::compose;
 use mirador_core::editor_windows::{WindowTarget, macos_bundle_id};
-use mirador_core::isolation::config::{ByDefault, CopySettings, PROJECT_FILE};
+use mirador_core::isolation::config::{ByDefault, CopySettings, PROJECT_FILE, ProjectCommands};
 use mirador_core::isolation::prepare::{self, Status};
 use mirador_core::isolation::{
     self, CopyState, IsolatedCopy, ListedCopy, Loss, Removed, Source, uncommitted_files,
@@ -129,6 +129,18 @@ pub struct CopySettingsView {
     pub error: Option<String>,
     pub has_project_file: bool,
     pub has_personal_file: bool,
+}
+
+/// The commands a file of the repository asks its copies to run, asked about before the first
+/// copy runs them, and again once they change.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct CopyCommandsView {
+    pub repository: String,
+    /// What runs, where it comes from, and when Mirador asks again: one item a line.
+    pub sentence: String,
+    /// Handed back as they are to [`MiradorCore::confirm_copy_commands`].
+    pub setup: Vec<String>,
+    pub teardown: Vec<String>,
 }
 
 /// What removing a copy would destroy. Handed back as it is to confirm.
@@ -314,6 +326,32 @@ impl MiradorCore {
     pub fn prepare_copy_again(&self, folder: String) -> Result<(), CoreError> {
         self.handle
             .prepare_copy_again(Path::new(&folder))
+            .map_err(failed)
+    }
+
+    /// The commands `repository`'s files ask its copies to run, while the user has not confirmed
+    /// them as they are; `None`: nothing to ask (no command, the user's own, or confirmed).
+    pub fn copy_commands_to_confirm(&self, repository: String) -> Option<CopyCommandsView> {
+        let path = Path::new(&repository);
+        let (commands, file) = self.handle.copy_commands_to_confirm(path).ok()??;
+        Some(commands_view(&repository, path, &commands, &file))
+    }
+
+    /// The same, for « Préparer à nouveau » on the copy in `folder`: its repository's.
+    pub fn copy_commands_to_confirm_for_copy(&self, folder: String) -> Option<CopyCommandsView> {
+        let copy = self.handle.copy_holding(Path::new(&folder))?;
+        self.copy_commands_to_confirm(copy.repository.to_string_lossy().into_owned())
+    }
+
+    /// « Lancer les commandes » : the commands the user read, remembered for the repository.
+    pub fn confirm_copy_commands(
+        &self,
+        repository: String,
+        setup: Vec<String>,
+        teardown: Vec<String>,
+    ) -> Result<(), CoreError> {
+        self.handle
+            .confirm_copy_commands(Path::new(&repository), &ProjectCommands { setup, teardown })
             .map_err(failed)
     }
 
@@ -666,6 +704,47 @@ fn settings_summary(settings: &CopySettings) -> String {
     }
 }
 
+/// What the question before a project's commands says, one item a line.
+fn commands_view(
+    repository: &str,
+    path: &Path,
+    commands: &ProjectCommands,
+    file: &Path,
+) -> CopyCommandsView {
+    let file = file
+        .strip_prefix(path)
+        .map(|relative| relative.to_string_lossy().into_owned())
+        .unwrap_or_else(|_| present::tilde(&file.to_string_lossy()));
+    let mut lines = vec![tr!(
+        "{0}, dans {1}, demande de lancer ces commandes dans chaque copie, avec vos droits :",
+        file,
+        folder_label(path)
+    )];
+    if !commands.setup.is_empty() {
+        lines.push(tr!("À la création : {0}", commands.setup.join(" · ")));
+    }
+    if !commands.teardown.is_empty() {
+        lines.push(tr!("À la suppression : {0}", commands.teardown.join(" · ")));
+    }
+    lines.push(
+        tr!("Mirador les lance seulement avec votre accord, demandé de nouveau si elles changent.")
+            .to_string(),
+    );
+    CopyCommandsView {
+        repository: repository.to_string(),
+        sentence: lines.join("\n"),
+        setup: commands.setup.clone(),
+        teardown: commands.teardown.clone(),
+    }
+}
+
+/// The folder's own name, as the project's lines say it.
+fn folder_label(path: &Path) -> String {
+    path.file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| present::tilde(&path.to_string_lossy()))
+}
+
 /// One item a line, for the help of the copy's line.
 fn settings_detail(settings: &CopySettings) -> String {
     let mut lines = vec![tr!(
@@ -775,6 +854,7 @@ mod tests {
             preparation: None,
             torn_down: false,
             teardown_failed: None,
+            teardown: Vec::new(),
         }
     }
 

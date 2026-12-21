@@ -250,7 +250,7 @@ A copy lives in `~/.mirador/copies/<project>/<task>`, outside your repository, o
 2. It reserves ten free ports, from 41000 up, and passes the first one as `PORT` and `MIRADOR_PORT` to the setup commands and to a session started in Mirador.
 3. It runs the project's setup commands in the copy and writes their output to a log beside it. Your request waits in the chat meanwhile. If a command fails, you can read the log, prepare the copy again, launch anyway or delete the copy.
 
-Deleting a copy runs its teardown commands first. If one fails, the copy is kept, and you choose whether to delete it without them.
+Deleting a copy runs its teardown commands first, as they were when the copy was prepared. If one fails, the copy is kept, and you choose whether to delete it without them.
 
 A project describes its copies in `.mirador/config.toml`, committed with it. Every key is optional:
 
@@ -263,7 +263,7 @@ ports = 10                                # ports reserved for each copy, 0 for 
 by_default = "busy"                       # start new tasks in a copy: "busy", "always" or "never"
 ```
 
-`"busy"` starts a new task in a copy when another session is working or waiting in the project. `.mirador/config.local.toml`, which you don't commit, overrides the project's file on your machine, and so does a personal file kept outside the repository. On the Mac, the **Settings** menu of the copy line, under the Launch field, opens or creates either file. Setup and teardown commands also receive `MIRADOR_PROJECT_PATH`, `MIRADOR_COPY_PATH`, `MIRADOR_TASK`, `MIRADOR_BRANCH`, `MIRADOR_BASE_BRANCH` and `MIRADOR_PORT_COUNT`.
+`"busy"` starts a new task in a copy when another session is working or waiting in the project. Commands written in a file of the repository come with every clone, so Mirador asks before running them, the first time and whenever they change. `.mirador/config.local.toml`, which you don't commit, overrides the project's file on your machine, and so does a personal file kept outside the repository. On the Mac, the **Settings** menu of the copy line, under the Launch field, opens or creates either file. Setup and teardown commands also receive `MIRADOR_PROJECT_PATH`, `MIRADOR_COPY_PATH`, `MIRADOR_TASK`, `MIRADOR_BRANCH`, `MIRADOR_BASE_BRANCH` and `MIRADOR_PORT_COUNT`.
 
 ## Privacy and safety
 
@@ -271,7 +271,7 @@ by_default = "busy"                       # start new tasks in a copy: "busy", "
 - **No message is sent to your sessions without you.** Suggestions and dictated text wait in the field until you press Enter.
 - **Your data stays on your machine.** Mirador has no server, no account and no telemetry. Its history is a SQLite file in `~/Library/Application Support/Mirador` (`%APPDATA%\Mirador` on Windows, `~/.local/share/mirador` on Linux).
 - **Your Claude Code files are only changed on request**, with a backup first for `settings.json` and `CLAUDE.md`.
-- **A project's setup commands only run when you start a task in a copy of it.** The copy line shows them before you launch: check them in a repository you don't trust.
+- **A repository's own commands never run unasked.** Before a copy runs the setup or teardown commands of a project's `.mirador/config.toml`, Mirador shows them and asks, the first time and again whenever they change.
 - **API keys live in the system keychain**, never in a file.
 
 Two features use Claude Code in the background, on your plan. You can turn both off in Settings:

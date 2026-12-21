@@ -781,23 +781,24 @@ fn a_preparation_whose_mirador_quit_is_stopped() {
 #[test]
 fn the_teardown_runs_in_the_copy_and_says_when_it_fails() {
     let f = fixture();
-    let copy = f.copy("Tâche");
+    let mut copy = f.copy("Tâche");
     let done = f.project.parent().unwrap().join("nettoyée.txt");
+    // The copy keeps the teardown it was prepared with.
     let settings = config::CopySettings {
         teardown: vec![format!("pwd > '{}'", done.display())],
         ..config::CopySettings::default()
     };
-    prepare::teardown(&copy, &settings).unwrap();
+    prepared(&copy, settings).unwrap();
+    copy = fresh(&copy);
+    assert_eq!(copy.teardown.len(), 1);
+    prepare::teardown(&copy).unwrap();
     assert_eq!(
         fs::read_to_string(&done).unwrap().trim(),
         copy.folder.to_string_lossy()
     );
-    let failing = config::CopySettings {
-        teardown: vec!["false".into()],
-        ..config::CopySettings::default()
-    };
+    copy.teardown = vec!["false".into()];
     assert_eq!(
-        prepare::teardown(&copy, &failing).unwrap_err(),
+        prepare::teardown(&copy).unwrap_err(),
         "« false » a échoué (code 1)."
     );
 }

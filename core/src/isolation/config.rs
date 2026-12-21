@@ -17,7 +17,7 @@
 //!
 //! Nothing here runs anything: [`super::prepare`] does, on the user's click.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::path::{Component, Path, PathBuf};
 
 /// The project's file, from the repository's top folder.
@@ -68,6 +68,47 @@ pub struct CopySettings {
     pub by_default: ByDefault,
     /// The files that were there, in the order read.
     pub read_from: Vec<PathBuf>,
+    /// The file `setup` comes from; `None` when no file names it.
+    pub setup_from: Option<PathBuf>,
+    /// The file `teardown` comes from.
+    pub teardown_from: Option<PathBuf>,
+}
+
+/// The commands a project's copies run, as the user confirms them.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectCommands {
+    #[serde(default)]
+    pub setup: Vec<String>,
+    #[serde(default)]
+    pub teardown: Vec<String>,
+}
+
+impl CopySettings {
+    /// The commands written in a file of `repository`, which a clone brings with it: the user
+    /// confirms them before a copy runs them. Those of the personal file, outside the
+    /// repository, are the user's own. `None`: nothing to confirm.
+    pub fn repository_commands(&self, repository: &Path) -> Option<(ProjectCommands, PathBuf)> {
+        let in_repository = |from: &Option<PathBuf>, commands: &[String]| {
+            !commands.is_empty()
+                && from
+                    .as_ref()
+                    .is_some_and(|file| file.starts_with(repository))
+        };
+        let setup = in_repository(&self.setup_from, &self.setup);
+        let teardown = in_repository(&self.teardown_from, &self.teardown);
+        let file = match (setup, teardown) {
+            (true, _) => self.setup_from.clone()?,
+            (false, true) => self.teardown_from.clone()?,
+            (false, false) => return None,
+        };
+        Some((
+            ProjectCommands {
+                setup: self.setup.clone(),
+                teardown: self.teardown.clone(),
+            },
+            file,
+        ))
+    }
 }
 
 impl Default for CopySettings {
@@ -80,6 +121,8 @@ impl Default for CopySettings {
             ports: DEFAULT_PORTS,
             by_default: ByDefault::Busy,
             read_from: Vec::new(),
+            setup_from: None,
+            teardown_from: None,
         }
     }
 }
@@ -166,9 +209,11 @@ pub fn read(
         }
         if let Some(setup) = layer.setup {
             settings.setup = setup.into_list();
+            settings.setup_from = Some(file.clone());
         }
         if let Some(teardown) = layer.teardown {
             settings.teardown = teardown.into_list();
+            settings.teardown_from = Some(file.clone());
         }
         if let Some(ports) = layer.ports {
             if ports > MAX_PORTS {
@@ -446,6 +491,21 @@ mod tests {
         assert_eq!(settings.read_from.len(), 3);
         // Without its personal folder, the project's own files only.
         assert_eq!(read(&repository, None).unwrap().ports, 3);
+
+        // The repository's commands are to confirm; the local file named the last `setup`.
+        let (commands, file) = settings.repository_commands(&repository).unwrap();
+        assert_eq!(commands.setup, ["pnpm install", "pnpm db:migrate"]);
+        assert_eq!(commands.teardown, ["docker compose down"]);
+        assert_eq!(file, repository.join(LOCAL_FILE));
+        // Those of the personal file are the user's own.
+        fs::write(
+            personal.join(PERSONAL_FILE),
+            "[copies]\nsetup = [\"make\"]\nteardown = []\n",
+        )
+        .unwrap();
+        let own = read(&repository, Some(&personal)).unwrap();
+        assert_eq!(own.repository_commands(&repository), None);
+        assert_eq!(none.repository_commands(&repository), None);
     }
 
     #[test]
@@ -486,6 +546,7 @@ mod tests {
             CopySettings {
                 setup: vec!["pnpm install".into()],
                 read_from: vec![repository.join(PROJECT_FILE)],
+                setup_from: Some(repository.join(PROJECT_FILE)),
                 ..CopySettings::default()
             }
         );

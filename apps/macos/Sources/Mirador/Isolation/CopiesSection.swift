@@ -17,6 +17,8 @@ struct CopiesSection: View {
     @Environment(\.isolationModel) private var model
     @State private var copies: [CopyView] = []
     @State private var state = CopiesListState()
+    /// « Préparer à nouveau » held while the user reads the project's commands.
+    @State private var pendingCommands: PendingCopyCommands?
 
     /// Between two reads while the page shows: an agent commits without telling.
     private static let readInterval: Duration = .seconds(15)
@@ -36,7 +38,7 @@ struct CopiesSection: View {
                         confirm: { copy in run(copy) { await remove(copy, accepted: copy.loss) } },
                         cancel: { state.confirming = nil },
                         openSession: onOpenSession,
-                        prepareAgain: { copy in run(copy) { await prepareAgain(copy) } },
+                        prepareAgain: prepareAgainAsking,
                         openLog: { copy in run(copy) { await openLog(copy) } },
                         removeWithoutTeardown: { copy in
                             run(copy) { await remove(copy, accepted: copy.loss, skipTeardown: true) }
@@ -48,6 +50,7 @@ struct CopiesSection: View {
                 Color.clear.frame(height: 0)
             }
         }
+        .copyCommandsQuestion($pendingCommands, model: model) { state.notice = $0 }
         .task(id: ReadKey(workspaceId: workspaceId, states: sessions.map(\.state))) {
             while !Task.isCancelled {
                 await read()
@@ -102,6 +105,19 @@ struct CopiesSection: View {
         } else {
             state.errors[copy.folder] = nil
             state.confirming = copy.folder
+        }
+    }
+
+    /// The project's commands are asked about first when they changed since the user confirmed
+    /// them.
+    private func prepareAgainAsking(_ copy: CopyView) {
+        Task {
+            let go = { run(copy) { await prepareAgain(copy) } }
+            if let asked = await model?.copyCommandsToConfirm(copy: copy.folder) {
+                pendingCommands = PendingCopyCommands(commands: asked, then: go)
+            } else {
+                go()
+            }
         }
     }
 

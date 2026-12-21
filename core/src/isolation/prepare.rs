@@ -204,6 +204,8 @@ pub fn start(
             started_at: now,
             owner: std::process::id(),
         });
+        // Confirmed with `setup`: the removal runs these, whatever the file says by then.
+        record.teardown = settings.teardown.clone();
     });
     let copy = copy.clone();
     std::thread::spawn(move || {
@@ -324,8 +326,8 @@ pub fn stop_all() {
 
 /// Runs the copy's `teardown` commands, before it goes. `Err`: the sentence of the command that
 /// failed; the copy is then kept.
-pub fn teardown(copy: &IsolatedCopy, settings: &CopySettings) -> Result<(), String> {
-    if settings.teardown.is_empty() || !copy.folder.is_dir() {
+pub fn teardown(copy: &IsolatedCopy) -> Result<(), String> {
+    if copy.teardown.is_empty() || !copy.folder.is_dir() {
         return Ok(());
     }
     let mut log = Log::open(copy).map_err(|e| e.sentence())?;
@@ -333,7 +335,7 @@ pub fn teardown(copy: &IsolatedCopy, settings: &CopySettings) -> Result<(), Stri
     let run = Run::default();
     let deadline = Instant::now() + TEARDOWN_TIMEOUT;
     let env = command_environment(copy);
-    for command in &settings.teardown {
+    for command in &copy.teardown {
         run.step(command);
         run_command(&copy.folder, command, &env, &run, &mut log, deadline)
             .map_err(|failure| failure.reason())?;
