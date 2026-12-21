@@ -9,6 +9,7 @@ import Foundation
 enum MiradorMain {
     @MainActor
     static func main() {
+        ScrollBars.useThin()
         let arguments = CommandLine.arguments
         let renderers: [(flag: String, render: @MainActor (URL) throws -> Void)] = [
             ("--render-previews", NotchPreviews.render(to:)),

@@ -932,3 +932,9 @@ Mirador est une surcouche à Claude Code : son chat doit offrir les mêmes geste
 - **La ligne est cherchée dans le fichier d'aujourd'hui** : une conversation garde les lignes du moment. Mirador prend la ligne identique la plus proche de l'endroit attendu, sinon l'endroit lui-même. Les éditeurs dont on connaît l'option s'ouvrent sur la ligne ; les autres ouvrent le fichier.
 - **Vérification** : `MIRADOR_CHECK_TERMINAL=1 Mirador --bench-chat-switch <dossier>` ouvre un vrai shell dans une vraie fenêtre hors de l'écran, tape, replie, rouvre, et prend les images (`MIRADOR_CHECK_DARK=1` pour le sombre). `hook/tests/terminals.rs` passe par le vrai gardien.
 - **Limites** : l'écran du terminal n'existe que sur Mac (le cœur et le pont sont prêts) ; pas encore de bouton vers l'éditeur dans le panneau des modifications du chat.
+
+## Des barres de défilement fines, souris branchée ou non (21 décembre, pour la 0.3.2)
+
+- **Le problème** : « Afficher les barres de défilement » vaut par défaut « Selon la souris ou le trackpad ». Une souris branchée, macOS donne à chaque liste l'ancienne barre large, toujours visible, qui prend 17 points au contenu : dans une colonne de Linear, les cartes se serraient à côté d'elle.
+- **Mirador demande les barres fines**, qui apparaissent en défilant (`System/ScrollBars.swift`) : la préférence est posée pour l'app seule, le temps qu'elle tourne, sans rien écrire. « Toujours », choisi dans les réglages du système, reste respecté.
+- **Dans une colonne de Linear**, la barre passe dans la marge de la colonne (`LaneScrollView`), pas sur les cartes.

@@ -70,6 +70,8 @@ private struct LinearBoardColumn: View {
     @Environment(\.drawsScrollsAsClips) private var drawsScrollsAsClips
     @Environment(\.colorScheme) private var colorScheme
 
+    private static let padding: CGFloat = 6
+
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             LinearColumnHeader(column: column) { actions.hideColumn(column.key) }
@@ -77,15 +79,15 @@ private struct LinearBoardColumn: View {
             if drawsScrollsAsClips {
                 cards
             } else {
-                ScrollView(.vertical) { cards }
-                    .scrollIndicators(.automatic)
+                // The bar runs in the column's padding, not over the cards.
+                LaneScrollView(lane: Self.padding) { cards }
                     .scrollContentBackground(.hidden)
                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(LinearDragState.space)) } action: {
                         drag.viewports[column.key] = $0
                     }
             }
         }
-        .padding(6)
+        .padding(Self.padding)
         .background(
             RoundedRectangle(cornerRadius: Theme.Radius.lg, style: .continuous)
                 .fill(Color(tint: column.color).opacity(colorScheme == .dark ? 0.09 : 0.07))
