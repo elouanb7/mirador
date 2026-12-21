@@ -441,7 +441,7 @@ mod tests {
         let found = |pattern| -> Vec<String> {
             matching(base, pattern)
                 .iter()
-                .map(|p| p.to_string_lossy().into_owned())
+                .map(|p| p.to_string_lossy().replace('\\', "/"))
                 .collect()
         };
         assert_eq!(found(".env"), [".env"]);

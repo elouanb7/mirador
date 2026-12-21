@@ -634,6 +634,7 @@ enum WindowPreviews {
             // The renderer cannot draw text fields: plain text instead.
             .environment(\.drawsFieldsAsText, true)
             .environment(\.drawsScrollsAsClips, true)
+            .environment(\.terminalModel, NoTerminals.shared)
         let renderer = ImageRenderer(content: view)
         renderer.scale = 2
         // Palette colors are AppKit dynamic colors: resolve them in the right appearance.

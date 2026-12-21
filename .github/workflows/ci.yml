@@ -47,7 +47,7 @@ jobs:
       - name: Lint
         run: cargo clippy --all-targets -- -D warnings
       - name: Test
-        run: cargo test --all
+        run: cargo test --all --no-fail-fast
       # The release build (LTO, slow) is checked once merged; the packages build it again.
       - name: Build release binaries
         if: github.event_name != 'pull_request'
