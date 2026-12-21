@@ -17,6 +17,15 @@ extension WindowPreviews {
                 ).pageBody
             }
         }
+        // One merged from here, its copy to delete; one GitHub refused to merge.
+        try write("wrapup-merged-\(suffix).png", scheme: scheme, to: directory) {
+            WindowReplica(data: data, selection: .wrapUp, title: "Suivi", height: 640) {
+                WrapUpPage(
+                    validations: [], work: [], pullRequests: WrapUpSamples.pullRequests, merged: WrapUpSamples.merged,
+                    mergeErrors: WrapUpSamples.mergeErrors, now: now
+                ).pageBody
+            }
+        }
         try write("wrapup-empty-\(suffix).png", scheme: scheme, to: directory) {
             WindowReplica(data: data, selection: .wrapUp, title: "Suivi", height: 420) {
                 WrapUpPage(
@@ -64,17 +73,29 @@ private enum WrapUpSamples {
 
     static let pullRequests = PullRequestsView(isAvailable: true, items: [
         pull(1, "Atelier · portail", 48, "Formulaire de contact et messages d’erreur", "Vérifications en échec", true, minutes: 35),
-        pull(2, "Vitrine", 12, "Page d’accueil en anglais", "Approuvée", false, minutes: 300),
+        pull(2, "Vitrine", 12, "Page d’accueil en anglais", "Approuvée", false, minutes: 300, canMerge: true),
         pull(3, "Studio · api", 7, "Essai de cache", "Brouillon", false, minutes: 90_000),
     ])
 
+    static let merged = [
+        MergedPullRequest(item: pull(1, "Atelier · portail", 46, "Export des montants", "Ouverte", false, minutes: 20)),
+    ]
+
+    static let mergeErrors = [
+        "https://github.com/exemple/projet/pull/12": "GitHub a refusé la fusion : Head branch was modified. Review and try the merge again.",
+    ]
+
     private static func pull(
-        _ id: Int64, _ project: String, _ number: UInt64, _ title: String, _ state: String, _ isBlocked: Bool, minutes: Int64
+        _ id: Int64, _ project: String, _ number: UInt64, _ title: String, _ state: String, _ isBlocked: Bool,
+        minutes: Int64, canMerge: Bool = false
     ) -> PullRequestView {
         PullRequestView(
             workspaceId: id, project: project, number: number, title: title,
             url: "https://github.com/exemple/projet/pull/\(number)", stateLabel: state, isBlocked: isBlocked,
-            at: now - minutes * minute)
+            at: now - minutes * minute,
+            merge: canMerge
+                ? MergeView(repository: "exemple/projet", number: number, head: "abc", method: .merge, question: "", detail: "") : nil,
+            copyFolder: "/copies/projet")
     }
 
     private static func group(

@@ -43,7 +43,8 @@ struct ReviewNote: Identifiable, Equatable {
 final class ReviewState {
     /// The task shown; nil: the first of the list.
     var selected: String?
-    var scope: ReviewScope = .lastRequest
+    /// The part of the work picked; nil: a copy's whole work, else the last request's.
+    var scope: ReviewScope?
     /// The comments not sent yet, by session.
     var notes: [String: [ReviewNote]] = [:]
     /// The line of each task in the list, by session.
@@ -53,6 +54,13 @@ final class ReviewState {
     var shown: ReviewKey?
     /// Why the sheet could not be read, in the core's words.
     var error: String?
+    /// « Publier », by session working in a copy (Window/PublishModel.swift).
+    var publishing: [String: CopyPublishing] = [:]
+
+    func scope(of session: SessionView) -> ReviewScope {
+        guard session.inCopy else { return scope == .conversation ? .conversation : .lastRequest }
+        return scope ?? .copy
+    }
 }
 
 /// What a sheet is read for: it is read again when the session goes on.
@@ -77,10 +85,13 @@ protocol ReviewModel: AnyObject {
 }
 
 extension ReviewModel {
-    /// What is to review, and what the user started to comment: a comment never disappears
-    /// with its task.
+    /// What is to review, and what the user started there: a comment never disappears with its
+    /// task, nor a publication under way.
     var sessionsToReview: [SessionView] {
-        snapshot.sessions.filter { $0.state == .review || review.notes[$0.sessionId]?.isEmpty == false }
+        snapshot.sessions.filter {
+            $0.state == .review || review.notes[$0.sessionId]?.isEmpty == false
+                || review.publishing[$0.sessionId]?.holdsTask == true
+        }
     }
 }
 

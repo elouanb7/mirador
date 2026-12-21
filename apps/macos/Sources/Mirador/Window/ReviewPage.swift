@@ -7,19 +7,25 @@ import SwiftUI
 
 /// The page with its model.
 struct ReviewScreen: View {
-    let model: any ReviewModel
+    let model: any ReviewModel & PublishModel
     let now: Int64
     /// Whether the conversation can take a message from Mirador.
     var takesMessages: (String) -> Bool = { _ in false }
     /// The comments as a draft in the chat: the user reads it again and sends it.
     var onWriteMessage: ([ReviewCommentView], SessionView, _ request: String?) -> Void = { _, _, _ in }
+    /// The message asking for the text to publish, as a draft in the chat, for a session Mirador
+    /// does not run.
+    var onAskText: (_ message: String, SessionView) -> Void = { _, _ in }
     var onOpenConversation: (String) -> Void = { _ in }
+
+    /// Between two readings of the copy, then of its pull request (every fourth).
+    private static let readInterval: Duration = .seconds(15)
 
     var body: some View {
         let sessions = model.sessionsToReview
         let selected = sessions.first { $0.sessionId == model.review.selected } ?? sessions.first
         let key = selected.map {
-            ReviewKey(sessionId: $0.sessionId, scope: model.review.scope, lastActivityAt: $0.lastActivityAt)
+            ReviewKey(sessionId: $0.sessionId, scope: model.review.scope(of: $0), lastActivityAt: $0.lastActivityAt)
         }
         ReviewPage(
             sessions: sessions,
@@ -28,7 +34,8 @@ struct ReviewScreen: View {
             sheet: model.review.shown?.sessionId == key?.sessionId && model.review.shown?.scope == key?.scope
                 ? model.review.sheet : nil,
             error: model.review.error,
-            scope: model.review.scope,
+            scope: key?.scope ?? .lastRequest,
+            publishing: selected.flatMap { model.review.publishing[$0.sessionId] },
             notes: selected.flatMap { model.review.notes[$0.sessionId] } ?? [],
             now: now,
             takesMessages: selected.map { takesMessages($0.sessionId) } ?? false,
@@ -49,14 +56,50 @@ struct ReviewScreen: View {
                 // They are in the composer now.
                 model.review.notes[selected.sessionId] = nil
             },
-            onOpenConversation: { if let selected { onOpenConversation(selected.sessionId) } }
+            onOpenConversation: { if let selected { onOpenConversation(selected.sessionId) } },
+            publishActions: selected.map(publishActions) ?? PublishActions()
         )
         // The task being read stays, whatever arrives above it in the list.
         .onChange(of: selected?.sessionId, initial: true) { _, id in
             if model.review.selected != id { model.review.selected = id }
         }
-        .task(id: key) { if let key { await model.readReview(key) } }
+        .task(id: key) {
+            guard let key, let selected else { return }
+            await model.readReview(key)
+            model.receivePublishText(selected)
+        }
+        // Another scope changes nothing here.
+        .task(id: selected.map { "\($0.sessionId) \($0.lastActivityAt) \($0.inCopy)" }) {
+            guard let selected, selected.inCopy else { return }
+            var round = 0
+            while !Task.isCancelled {
+                await model.readPublication(selected.sessionId)
+                model.receivePublishText(selected)
+                if round % 4 == 0 { await model.readCopyPullRequest(selected.sessionId) }
+                round += 1
+                try? await Task.sleep(for: Self.readInterval)
+            }
+        }
         .task(id: sessions.map { "\($0.sessionId) \($0.lastActivityAt)" }) { await model.readReviewSummaries(sessions) }
+    }
+
+    private func publishActions(for session: SessionView) -> PublishActions {
+        let id = session.sessionId
+        return PublishActions(
+            edit: { model.review.publishing[id]?.draft = $0 },
+            publish: { choice in Task { await model.publish(choice, for: id) } },
+            cancel: { model.cancelPublish(id) },
+            askText: session.readOnly ? nil : {
+                guard let base = model.review.publishing[id]?.copy?.base else { return }
+                if session.hosted {
+                    Task { await model.askPublishText(session, base: base) }
+                } else {
+                    onAskText(publishTextRequest(base: base), session)
+                }
+            },
+            openConversation: { onOpenConversation(id) },
+            merge: { merge in Task { await model.mergeCopyPullRequest(merge, for: id) } },
+            removeCopy: { Task { await model.removeMergedCopy(id, stopping: session.hosted) } })
     }
 
     private func next(after session: SessionView, in sessions: [SessionView]) -> String? {
@@ -73,6 +116,8 @@ struct ReviewPage: View {
     let sheet: ReviewSheetView?
     var error: String?
     var scope: ReviewScope = .lastRequest
+    /// The copy the task was done in, on its way to GitHub; nil for the others.
+    var publishing: CopyPublishing?
     var notes: [ReviewNote] = []
     /// Milliseconds since 1970, for « il y a 5 min ».
     let now: Int64
@@ -87,6 +132,7 @@ struct ReviewPage: View {
     var onMarkRead: () -> Void = {}
     var onWriteMessage: () -> Void = {}
     var onOpenConversation: () -> Void = {}
+    var publishActions = PublishActions()
 
     private static let listWidth: CGFloat = 264
     /// Under this, the list and the task do not fit side by side: a menu replaces the list.
@@ -111,11 +157,15 @@ struct ReviewPage: View {
                         .frame(width: Self.listWidth)
                     separator
                 }
-                ScrollView { detail }
+                ScrollViewReader { reader in
+                    ScrollView {
+                        detail { withAnimation(.easeOut(duration: 0.25)) { reader.scrollTo(Self.publishId, anchor: .top) } }
+                    }
                     .scrollContentBackground(.hidden)
-                    // Another task is read from its start.
-                    .id(selected?.sessionId)
-                    .safeAreaInset(edge: .bottom, spacing: 0) { notesBar }
+                }
+                // Another task is read from its start.
+                .id(selected?.sessionId)
+                .safeAreaInset(edge: .bottom, spacing: 0) { notesBar }
             }
             .frame(maxWidth: .infinity)
             .onGeometryChange(for: Bool.self) { $0.size.width < Self.narrowWidth } action: { measuredNarrow = $0 }
@@ -146,7 +196,7 @@ struct ReviewPage: View {
                     separator
                 }
                 VStack(spacing: 0) {
-                    detail
+                    detail {}
                     notesBar
                 }
             }
@@ -216,17 +266,28 @@ struct ReviewPage: View {
         }
     }
 
+    private static let publishId = "publish"
+
+    /// `onPublish`: goes down to « Publier », under the files.
     @ViewBuilder
-    private var detail: some View {
+    private func detail(onPublish: @escaping () -> Void) -> some View {
         if let selected {
             VStack(alignment: .leading, spacing: Theme.Space.s6) {
-                ReviewHeader(session: selected, now: now, onOpenConversation: onOpenConversation, onMarkRead: onMarkRead)
+                ReviewHeader(
+                    session: selected, now: now, onOpenConversation: onOpenConversation,
+                    onPublish: publishing?.copy == nil ? nil : onPublish, onMarkRead: onMarkRead)
                 if let sheet {
-                    ReviewSheetBody(sheet: sheet, scope: scope, notes: notes, draft: draft, onScope: onScope, onNotes: onNotes)
+                    ReviewSheetBody(
+                        sheet: sheet, scope: scope, isInCopy: selected.inCopy, notes: notes, draft: draft,
+                        onScope: onScope, onNotes: onNotes)
                 } else {
                     Text(error ?? tr("Lecture de la conversation…"))
                         .font(.bodyText)
                         .foregroundStyle(Palette.ink3)
+                }
+                if let publishing {
+                    PublishSection(state: publishing, isHosted: selected.hosted, actions: publishActions)
+                        .id(Self.publishId)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -344,6 +405,8 @@ private struct ReviewHeader: View {
     let session: SessionView
     let now: Int64
     let onOpenConversation: () -> Void
+    /// nil: the task was not done in a copy.
+    var onPublish: (() -> Void)?
     let onMarkRead: () -> Void
 
     var body: some View {
@@ -380,6 +443,11 @@ private struct ReviewHeader: View {
         HStack(spacing: Theme.Space.s2) {
             Button(tr("Ouvrir la conversation"), action: onOpenConversation)
                 .buttonStyle(.window(.secondary, size: .sm))
+            if let onPublish {
+                Button(tr("Publier"), action: onPublish)
+                    .buttonStyle(.window(.secondary, size: .sm))
+                    .help(tr("Aller au commit et à la pull request, sous les fichiers"))
+            }
             if session.state == .review {
                 Button(tr("Marquer comme relu"), action: onMarkRead)
                     .buttonStyle(.window(.accent, size: .sm))
@@ -392,6 +460,8 @@ private struct ReviewHeader: View {
 private struct ReviewSheetBody: View {
     let sheet: ReviewSheetView
     let scope: ReviewScope
+    /// Its changes can be read from git.
+    var isInCopy = false
     let notes: [ReviewNote]
     let draft: ReviewNote?
     let onScope: (ReviewScope) -> Void
@@ -401,12 +471,9 @@ private struct ReviewSheetBody: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Space.s6) {
-            if sheet.firstRequest != nil {
+            if scopes.count > 1 {
                 SegmentedControl(
-                    label: tr("Étendue de la relecture"),
-                    options: [(.lastRequest, tr("Dernière demande")), (.conversation, tr("Toute la conversation"))],
-                    selection: scope,
-                    onSelect: onScope)
+                    label: tr("Étendue de la relecture"), options: scopes, selection: scope, onSelect: onScope)
             }
             request
             report
@@ -414,6 +481,14 @@ private struct ReviewSheetBody: View {
             files
             ForEach(sheet.notes, id: \.self) { HelpText($0) }
         }
+    }
+
+    /// The copy's whole work first: what would be published.
+    private var scopes: [(value: ReviewScope, title: String)] {
+        var scopes: [(value: ReviewScope, title: String)] = [(.lastRequest, tr("Dernière demande"))]
+        if sheet.firstRequest != nil { scopes.append((.conversation, tr("Toute la conversation"))) }
+        if isInCopy { scopes.insert((.copy, tr("Toute la copie")), at: 0) }
+        return scopes
     }
 
     @ViewBuilder
@@ -487,7 +562,8 @@ private struct ReviewSheetBody: View {
             DiffCounts(added: sheet.added, removed: sheet.removed)
         } content: {
             if !sheet.files.isEmpty {
-                ReviewFileList(files: sheet.files, notes: notes, draft: draft, onNotes: onNotes)
+                ReviewFileList(
+                    files: sheet.files, isFromGit: scope == .copy, notes: notes, draft: draft, onNotes: onNotes)
             }
         }
     }
@@ -593,6 +669,7 @@ private struct ReviewCheckRow: View {
 /// The files, each opened on its changes. Short ones are open from the start.
 private struct ReviewFileList: View {
     let files: [ReviewFileView]
+    let isFromGit: Bool
     let notes: [ReviewNote]
     let onNotes: ([ReviewNote]) -> Void
 
@@ -601,8 +678,12 @@ private struct ReviewFileList: View {
     /// The comment being written.
     @State private var draft: ReviewNote?
 
-    init(files: [ReviewFileView], notes: [ReviewNote], draft: ReviewNote?, onNotes: @escaping ([ReviewNote]) -> Void) {
+    init(
+        files: [ReviewFileView], isFromGit: Bool, notes: [ReviewNote], draft: ReviewNote?,
+        onNotes: @escaping ([ReviewNote]) -> Void
+    ) {
         self.files = files
+        self.isFromGit = isFromGit
         self.notes = notes
         self.onNotes = onNotes
         _draft = State(initialValue: draft)
@@ -628,6 +709,7 @@ private struct ReviewFileList: View {
             ForEach(files, id: \.path) { file in
                 ReviewFilePanel(
                     file: file,
+                    isFromGit: isFromGit,
                     isOpen: opened[file.path] ?? first.contains(file.path),
                     notes: notes.filter { $0.file == file.name },
                     draft: draft?.file == file.name ? draft : nil,
@@ -651,6 +733,8 @@ private struct ReviewFileList: View {
 
 private struct ReviewFilePanel: View {
     let file: ReviewFileView
+    /// Its changes are git's, not the conversation's.
+    let isFromGit: Bool
     let isOpen: Bool
     let notes: [ReviewNote]
     let draft: ReviewNote?
@@ -731,7 +815,9 @@ private struct ReviewFilePanel: View {
     }
 
     private var missingLines: some View {
-        Text(tr("La conversation ne garde pas le détail de toutes les modifications de ce fichier."))
+        Text(isFromGit
+            ? tr("Fichier trop long ou qui n’est pas du texte : tout n’est pas montré.")
+            : tr("La conversation ne garde pas le détail de toutes les modifications de ce fichier."))
             .font(.calloutText)
             .foregroundStyle(Palette.ink3)
             .fixedSize(horizontal: false, vertical: true)

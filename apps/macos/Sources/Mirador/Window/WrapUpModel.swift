@@ -14,9 +14,23 @@ final class WrapUpState {
     var workError: String?
     /// nil until GitHub has answered once.
     var pullRequests: PullRequestsView?
+    /// « Fusionner » under way, by the page of the pull request.
+    var merging: Set<String> = []
+    var mergeErrors: [String: String] = [:]
+    /// Those merged from here, which GitHub no longer lists: their copy is offered to go.
+    var merged: [MergedPullRequest] = []
     @ObservationIgnored fileprivate var isReadingWork = false
 
     var leftCount: Int { validations.reduce(0) { $0 + Int($1.leftCount) } }
+}
+
+/// A pull request merged from « Suivi ».
+struct MergedPullRequest: Equatable, Identifiable {
+    let item: PullRequestView
+    /// What became of its copy, once deleted.
+    var removed: String?
+
+    var id: String { item.url }
 }
 
 /// What « Suivi » reads and calls. `AppModel` provides it; the previews draw `WrapUpPage`
@@ -28,10 +42,52 @@ protocol WrapUpModel: AnyObject {
     func readWorkLeft() async
     /// Asks GitHub through `gh`, off the main thread.
     func readPullRequests() async
+    /// « Fusionner », once confirmed. Asks GitHub, off the main thread.
+    func mergePullRequest(_ item: PullRequestView, _ merge: MergeView) async
+    /// « Supprimer la copie » of a pull request merged.
+    func removeCopy(of merged: MergedPullRequest) async
     func setValidated(_ item: ValidationItemView, in group: ValidationGroupView, _ validated: Bool)
 }
 
 extension AppModel: WrapUpModel {
+    func mergePullRequest(_ item: PullRequestView, _ merge: MergeView) async {
+        guard let core else { return }
+        let done = await gitHubCall(item.url) { try core.mergePullRequest(merge: merge) }
+        await readPullRequests()
+        // Still there: its repository waits for something more before it merges it.
+        if done != nil, wrapUp.pullRequests?.items.contains(where: { $0.url == item.url }) == false {
+            wrapUp.merged.append(MergedPullRequest(item: item))
+        }
+    }
+
+    func removeCopy(of merged: MergedPullRequest) async {
+        guard let core, let folder = merged.item.copyFolder else { return }
+        let removed = await gitHubCall(merged.id) { try core.removeMergedCopy(folder: folder) }
+        if let removed, let index = wrapUp.merged.firstIndex(where: { $0.id == merged.id }) {
+            wrapUp.merged[index].removed = removed
+        }
+    }
+
+    /// A call about a pull request, off the main thread; why it failed shows under it.
+    private func gitHubCall<Answer: Sendable>(
+        _ url: String, _ call: @escaping @Sendable () throws -> Answer
+    ) async -> Answer? {
+        guard !wrapUp.merging.contains(url) else { return nil }
+        wrapUp.merging.insert(url)
+        wrapUp.mergeErrors[url] = nil
+        let (answer, error): (Answer?, String?) = await Task.detached {
+            do {
+                return (try call(), nil)
+            } catch {
+                return (nil, coreErrorMessage(error))
+            }
+        }.value
+        wrapUp.merging.remove(url)
+        wrapUp.mergeErrors[url] = error
+        refresh()
+        return answer
+    }
+
     func readWorkLeft() async {
         guard let core, !wrapUp.isReadingWork else { return }
         wrapUp.isReadingWork = true
