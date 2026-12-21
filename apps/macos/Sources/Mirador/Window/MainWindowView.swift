@@ -146,13 +146,14 @@ struct MainWindowView<Model: WindowModel>: View {
                 overview
             }
         case .review:
-            if let reviewModel = model as? any ReviewModel {
+            if let reviewModel = model as? any ReviewModel & PublishModel {
                 TimelineView(.periodic(from: .now, by: 30)) { context in
                     ReviewScreen(
                         model: reviewModel,
                         now: Int64(context.date.timeIntervalSince1970 * 1000),
                         takesMessages: canReceiveMessage,
                         onWriteMessage: writeReviewMessage,
+                        onAskText: { write($0, in: $1.sessionId) },
                         onOpenConversation: openConversation)
                 }
             } else {
@@ -288,7 +289,7 @@ struct MainWindowView<Model: WindowModel>: View {
         if state.chat.hosted[sessionId]?.running == true { return true }
         guard let session = model.snapshot.sessions.first(where: { $0.sessionId == sessionId }), !session.readOnly
         else { return false }
-        return session.inEditor && (model as? any ChatModel)?.followUpEnabled == true
+        return session.hosted || (session.inEditor && (model as? any ChatModel)?.followUpEnabled == true)
     }
 
     /// Only while « Vignettes en direct » is off.

@@ -166,7 +166,7 @@ pub fn environment(copy: &IsolatedCopy) -> Vec<(String, String)> {
 
 /// The commands' whole environment: the user's login one (as their terminal has it), the
 /// copy's own over it, no colors.
-fn command_environment(copy: &IsolatedCopy) -> Vec<(String, String)> {
+pub(super) fn command_environment(copy: &IsolatedCopy) -> Vec<(String, String)> {
     let ours = environment(copy);
     let mut env: Vec<(String, String)> =
         crate::hosted::command::session_env(crate::hosted::login_env::login_environment())
@@ -535,7 +535,7 @@ fn shell(command: &str) -> Command {
 }
 
 /// The polite request to stop, then the hard way, to the command and what it started.
-fn stop(child: &mut Child) {
+pub(super) fn stop(child: &mut Child) {
     #[cfg(unix)]
     {
         let group = -(child.id() as i32);
@@ -648,7 +648,7 @@ fn shown(line: &[u8]) -> String {
 }
 
 /// `text` without its terminal escapes (colors, cursor moves, titles).
-fn without_escapes(text: &str) -> String {
+pub(super) fn without_escapes(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut chars = text.chars().peekable();
     while let Some(c) = chars.next() {

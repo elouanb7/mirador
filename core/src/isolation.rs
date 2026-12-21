@@ -29,6 +29,7 @@
 use crate::detect::COPIES_MARKER;
 use crate::git_state;
 use crate::model::{PermissionMode, Session, SessionState};
+use crate::pull_requests::{self, BranchPullRequest, PullRequest};
 use crate::server::ServerHandle;
 use crate::util::{first_line, fold, now_ms};
 use serde::{Deserialize, Serialize};
@@ -42,6 +43,7 @@ use std::time::{Duration, Instant};
 pub mod config;
 pub mod ports;
 pub mod prepare;
+pub mod publish;
 
 use ports::Ports;
 use prepare::Preparation;
@@ -370,6 +372,12 @@ pub enum IsolationError {
     SessionAtWork,
     #[error("{}", tr!("Une session est ouverte dans cette copie : l’arrêter avant de supprimer la copie."))]
     SessionOpen,
+    #[error("{}", tr!("Une publication est en cours dans cette copie : attendre sa fin."))]
+    Publishing,
+    #[error("{}", tr!(
+        "La pull request n’a pas fusionné tout ce que la copie contient : la supprimer depuis la page du projet, qui dit ce qui serait perdu."
+    ))]
+    NotAllMerged,
     #[error("{}", tr!("Le dossier des copies ne peut pas être créé : {0}", .0))]
     Folder(String),
     #[error("{}", tr!("Git a refusé : {0}", .0))]
@@ -1551,6 +1559,9 @@ impl ServerHandle {
         if is_at_work(&self.snapshot()?.sessions, &copy) {
             return Err(IsolationError::SessionAtWork.to_string());
         }
+        if publish::is_running(folder) {
+            return Err(IsolationError::Publishing.to_string());
+        }
         let integrated = integrate(&copy).map_err(|e| e.to_string())?;
         self.notify_change();
         Ok(integrated)
@@ -1580,6 +1591,9 @@ impl ServerHandle {
         if open_here {
             return Err(IsolationError::SessionOpen.to_string());
         }
+        if publish::is_running(folder) {
+            return Err(IsolationError::Publishing.to_string());
+        }
         prepare::cancel_and_wait(&copy);
         if !skip_teardown && !copy.torn_down {
             // What would be lost is asked first: the teardown never runs for a copy then kept.
@@ -1604,12 +1618,108 @@ impl ServerHandle {
         Ok(removed)
     }
 
+    /// The copy a session works in, whatever the state of the session.
+    pub fn copy_of_session(&self, session_id: &str) -> Option<IsolatedCopy> {
+        self.copy_holding(&self.session_folder(session_id)?)
+    }
+
+    /// The copy whose branch a pull request comes from; `None` for a branch made elsewhere. Runs
+    /// git: off the main thread.
+    pub fn copy_of_pull_request(&self, pull_request: &PullRequest) -> Option<IsolatedCopy> {
+        self.isolated_copies().into_iter().find(|copy| {
+            publish::is_branch_of(copy, &pull_request.repository, &pull_request.branch)
+        })
+    }
+
+    /// What the copy changes since it left its base branch ([`publish::changes`]). Off the main
+    /// thread.
+    pub fn copy_changes(&self, folder: &Path) -> std::result::Result<publish::CopyChanges, String> {
+        publish::changes(&self.known_copy(folder)?).map_err(|e| e.to_string())
+    }
+
+    /// Where the copy stands on its way to GitHub, without asking the network. Off the main
+    /// thread.
+    pub fn copy_publication(
+        &self,
+        folder: &Path,
+    ) -> std::result::Result<publish::Publication, String> {
+        let copy = self.known_copy(folder)?;
+        let at_work = is_at_work(&self.snapshot()?.sessions, &copy);
+        publish::publication(&copy)
+            .map(|now| publish::Publication { at_work, ..now })
+            .map_err(|e| e.to_string())
+    }
+
+    /// The last pull request of the copy's branch, open or not; `None` when it has none. Asks
+    /// GitHub: off the main thread.
+    pub fn copy_pull_request(
+        &self,
+        folder: &Path,
+    ) -> std::result::Result<Option<BranchPullRequest>, String> {
+        let now = self.copy_publication(folder)?;
+        match (now.github, now.branch) {
+            (Some(repository), Some(branch)) => pull_requests::of_branch(&repository, &branch),
+            _ => Ok(None),
+        }
+    }
+
+    /// « Committer », « Pousser », « Ouvrir la pull request » : see [`publish::publish`]. On the
+    /// user's click, off the main thread (a hook may take minutes).
+    pub fn publish_copy(
+        &self,
+        folder: &Path,
+        request: &publish::PublishRequest,
+    ) -> std::result::Result<Option<String>, String> {
+        let copy = self.known_copy(folder)?;
+        // What the agent is writing would go half done.
+        if is_at_work(&self.snapshot()?.sessions, &copy) {
+            return Err(IsolationError::SessionAtWork.to_string());
+        }
+        let gh = request
+            .pull_request
+            .is_some()
+            .then(pull_requests::program)
+            .flatten();
+        let published = publish::publish(&copy, request, gh.as_deref());
+        self.notify_change();
+        published
+    }
+
+    /// « Supprimer la copie », once its pull request is merged: nothing is lost then, though its
+    /// base branch here does not have the commits yet. Checked with GitHub again, on the user's
+    /// click, off the main thread.
+    pub fn remove_merged_copy(&self, folder: &Path) -> std::result::Result<Removed, String> {
+        let copy = self.known_copy(folder)?;
+        let merged = self
+            .copy_pull_request(folder)?
+            .filter(|p| p.stage == pull_requests::Stage::Merged)
+            .ok_or_else(|| IsolationError::NotAllMerged.to_string())?;
+        let accepted = merged_loss(&copy, &merged.pull_request.head).map_err(|e| e.to_string())?;
+        self.remove_copy(folder, Some(accepted), false)
+    }
+
     fn known_copy(&self, folder: &Path) -> std::result::Result<IsolatedCopy, String> {
         self.isolated_copies()
             .into_iter()
             .find(|copy| copy.folder == folder)
             .ok_or_else(|| tr!("Copie introuvable.").to_string())
     }
+}
+
+/// What git says removing the copy would lose, all of it being in the commit `merged` that its
+/// pull request merged; refused when the copy holds anything more.
+fn merged_loss(copy: &IsolatedCopy, merged: &str) -> Result<Loss> {
+    let loss = loss(copy)?;
+    let mut tips = vec![branch_commit(&copy.repository, &copy.branch)];
+    if copy.folder.is_dir() {
+        let head = read(&copy.folder, &["rev-parse", "HEAD"])?;
+        tips.push(Some(head.trim().to_string()));
+    }
+    let all_merged = tips.iter().flatten().all(|tip| tip == merged);
+    if loss.uncommitted > 0 || !all_merged {
+        return Err(IsolationError::NotAllMerged);
+    }
+    Ok(loss)
 }
 
 fn listed(copy: IsolatedCopy, sessions: &[Session]) -> ListedCopy {
@@ -1636,6 +1746,11 @@ fn listed(copy: IsolatedCopy, sessions: &[Session]) -> ListedCopy {
         cannot_integrate: cannot_integrate.map(|e| e.to_string()),
         copy,
     }
+}
+
+/// Whether `folder` is where Mirador keeps its copies, by its path alone.
+pub fn is_in_copies(folder: &Path) -> bool {
+    folder.starts_with(crate::paths::copies_dir())
 }
 
 // Not on Windows, which has no screen for the copies yet: git refuses the `\\?\C:\…` paths that

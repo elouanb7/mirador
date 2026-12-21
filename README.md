@@ -49,13 +49,15 @@ Mirador watches every Claude Code session on your machine. When one needs you, t
   <img src="docs/images/review-light.webp" alt="The To review page: three finished tasks on the left, then the request, the agent's report and three checks, one of which failed">
 </picture>
 
-**Run several agents on the same project.** Start a task in an isolated copy of the project (a git worktree) with its own branch, so two agents never edit the same files. On the Mac, turn it on in the Launch button's menu; it is already ticked when another session is working in the project. Each copy is ready to work in: it takes your `.env` files, gets its own ports, and runs your setup commands before the agent starts (see [Isolated copies](#isolated-copies)). When it's done, merge it into your branch or delete it. Both take a click, and Mirador tells you first what would be lost.
+**Run several agents on the same project.** Start a task in an isolated copy of the project (a git worktree) with its own branch, so two agents never edit the same files. On the Mac, turn it on in the Launch button's menu; it is already ticked when another session is working in the project. Each copy is ready to work in: it takes your `.env` files, gets its own ports, and runs your setup commands before the agent starts (see [Isolated copies](#isolated-copies)). When it's done, open a pull request from it, merge it into your branch or delete it. Each takes a click, and Mirador tells you first what would be lost.
+
+**Go from the copy to the merged pull request.** On the Mac, "To review" shows everything the copy changed since it left its branch, as git sees it, including what a script or another agent wrote. Below the files, write the commit message and the pull request, or ask the session's agent to suggest them, then commit, push and open the pull request in one click, or stop at the commit or the push. The output of your git hooks shows as they run. Once GitHub's checks pass, merge from there or from "Open work", then delete the copy.
 
 **Decide how freely each agent works.** On the Mac, the Launch button's menu also sets the permissions of a session started in Mirador: Claude Code's own setting, Supervised, Edits accepted, Auto or Full access. The choice is for that session only, and the next one starts from Claude Code's setting again. Full access starts in an isolated copy unless you say otherwise, and stays marked wherever the session is listed. You can change the mode later, between two turns, under the message field.
 
 **Line up the next tasks.** Write them down per project while an agent works. When it finishes, Mirador offers the next one, and starts it when you click. It also points out an agent that looks stuck: the same command failing again and again, the same edit going back and forth, a conversation that is almost full.
 
-**Finish what was started.** "Open work" gathers, for all your projects, what still needs checking by you, your open pull requests, the files nobody committed and the branches nobody pushed. Pull requests are read with [`gh`](https://cli.github.com), GitHub's command line, if you are signed in to it: Mirador keeps no GitHub key.
+**Finish what was started.** "Open work" gathers, for all your projects, what still needs checking by you, your open pull requests, the files nobody committed and the branches nobody pushed. Pull requests are read with [`gh`](https://cli.github.com), GitHub's command line, if you are signed in to it: Mirador keeps no GitHub key. On the Mac, a pull request that nothing holds back can be merged from its line, after a confirmation.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/open-work-dark.webp">
@@ -252,6 +254,8 @@ A copy lives in `~/.mirador/copies/<project>/<task>`, outside your repository, o
 2. It reserves ten free ports, from 41000 up, and passes the first one as `PORT` and `MIRADOR_PORT` to the setup commands and to a session started in Mirador.
 3. It runs the project's setup commands in the copy and writes their output to a log beside it. Your request waits in the chat meanwhile. If a command fails, you can read the log, prepare the copy again, launch anyway or delete the copy.
 
+**Publish**, on "To review", works on the copy's own branch. It commits every file git doesn't ignore, and warns you about a new file whose name suggests a secret. It runs your git hooks, never forces a push, and never publishes the branch the copy started from. The pull request opens with `gh` on the repository's own GitHub remote: opening one from a fork isn't supported yet. With another host, Mirador stops at the push.
+
 Deleting a copy runs its teardown commands first, as they were when the copy was prepared. If one fails, the copy is kept, and you choose whether to delete it without them.
 
 A project describes its copies in `.mirador/config.toml`, committed with it. Every key is optional:
@@ -270,7 +274,8 @@ by_default = "busy"                       # start new tasks in a copy: "busy", "
 ## Privacy and safety
 
 - **Nothing is approved without your click.** Mirador's code contains no automatic approval. How much Claude Code asks is the permission mode you pick for a session, passed on to it as is: Mirador never widens it, and never remembers Full access for the next one.
-- **No message is sent to your sessions without you.** Suggestions and dictated text wait in the field until you press Enter.
+- **No message is sent to your sessions without you.** Suggestions and dictated text wait in the field until you press Enter. One button sends a message of its own, **Ask the agent for the text**, and you can read that message in the conversation.
+- **Nothing is committed, pushed or merged without your click.** Mirador uses your own git and `gh`, with your settings and hooks.
 - **Your data stays on your machine.** Mirador has no server, no account and no telemetry. Its history is a SQLite file in `~/Library/Application Support/Mirador` (`%APPDATA%\Mirador` on Windows, `~/.local/share/mirador` on Linux).
 - **Your Claude Code files are only changed on request**, with a backup first for `settings.json` and `CLAUDE.md`.
 - **A repository's own commands never run unasked.** Before a copy runs the setup or teardown commands of a project's `.mirador/config.toml`, Mirador shows them and asks, the first time and again whenever they change.

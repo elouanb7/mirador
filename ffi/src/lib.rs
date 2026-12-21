@@ -21,6 +21,7 @@ mod linear;
 mod one_off;
 mod overview;
 mod paging;
+mod publish;
 mod recap;
 mod reply_suggestion;
 mod request_context;
@@ -266,6 +267,9 @@ pub struct SessionView {
     /// Mirador only shows it: no message, no name goes back to its tool.
     #[uniffi(default = false)]
     pub read_only: bool,
+    /// It works in one of Mirador's isolated copies.
+    #[uniffi(default = false)]
+    pub in_copy: bool,
 }
 
 /// An editor or app Mirador knows (Réglages › Éditeurs, first setup).
@@ -1938,6 +1942,7 @@ fn session_view(snapshot: &Snapshot, session: &Session) -> SessionView {
         bookmarked: snapshot.is_bookmarked(&session.session_id),
         agent_label: agent_label(session.agent),
         read_only: session.agent.is_read_only(),
+        in_copy: mirador_core::isolation::is_in_copies(&session.cwd),
     }
 }
 

@@ -7,15 +7,15 @@ use std::fs;
 
 const NOW: i64 = 1_796_745_600_000;
 
-struct Fixture {
+pub(super) struct Fixture {
     _dir: tempfile::TempDir,
     /// Where the copies go.
-    root: PathBuf,
+    pub(super) root: PathBuf,
     /// `<temp>/code/atelier`, on `main`, with `README.md` and `src/app.txt` committed.
-    project: PathBuf,
+    pub(super) project: PathBuf,
 }
 
-fn git(folder: &Path, args: &[&str]) -> String {
+pub(super) fn git(folder: &Path, args: &[&str]) -> String {
     let output = Command::new("git")
         .arg("-C")
         .arg(folder)
@@ -48,7 +48,7 @@ fn new_repository(folder: &Path) {
     }
 }
 
-fn commit(folder: &Path, file: &str, text: &str, message: &str) {
+pub(super) fn commit(folder: &Path, file: &str, text: &str, message: &str) {
     let path = folder.join(file);
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(path, text).unwrap();
@@ -56,7 +56,7 @@ fn commit(folder: &Path, file: &str, text: &str, message: &str) {
     git(folder, &["commit", "--message", message]);
 }
 
-fn fixture() -> Fixture {
+pub(super) fn fixture() -> Fixture {
     let dir = tempfile::tempdir().unwrap();
     let home = fs::canonicalize(dir.path()).unwrap();
     let project = home.join("code/atelier");
@@ -75,7 +75,7 @@ impl Fixture {
         sources(std::slice::from_ref(&self.project)).remove(0)
     }
 
-    fn copy(&self, task: &str) -> IsolatedCopy {
+    pub(super) fn copy(&self, task: &str) -> IsolatedCopy {
         create(&self.root, &self.source(), None, task, NOW).unwrap()
     }
 

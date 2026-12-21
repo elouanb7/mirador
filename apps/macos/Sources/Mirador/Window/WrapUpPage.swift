@@ -18,10 +18,15 @@ struct WrapUpScreen: View {
             work: model.wrapUp.work,
             workError: model.wrapUp.workError,
             pullRequests: model.wrapUp.pullRequests,
+            merged: model.wrapUp.merged,
+            merging: model.wrapUp.merging,
+            mergeErrors: model.wrapUp.mergeErrors,
             now: now,
             onValidate: { model.setValidated($0, in: $1, $2) },
             onReply: onReply,
-            onOpenWorkspace: onOpenWorkspace
+            onOpenWorkspace: onOpenWorkspace,
+            onMerge: { item, merge in Task { await model.mergePullRequest(item, merge) } },
+            onRemoveCopy: { merged in Task { await model.removeCopy(of: merged) } }
         )
         .task {
             while !Task.isCancelled {
@@ -45,13 +50,23 @@ struct WrapUpPage: View {
     var workError: String?
     /// nil: GitHub has not answered yet.
     var pullRequests: PullRequestsView?
+    /// Merged from here.
+    var merged: [MergedPullRequest] = []
+    /// By the page of the pull request: a merge under way, why the last one failed.
+    var merging: Set<String> = []
+    var mergeErrors: [String: String] = [:]
     /// Milliseconds since 1970, for « il y a 5 min ».
     let now: Int64
     var onValidate: (ValidationItemView, ValidationGroupView, Bool) -> Void = { _, _, _ in }
     /// « Répondre »: a message to write about the item; nothing is sent from here.
     var onReply: (ValidationItemView, ValidationGroupView) -> Void = { _, _ in }
     var onOpenWorkspace: (Int64) -> Void = { _ in }
+    /// « Fusionner », once confirmed.
+    var onMerge: (PullRequestView, MergeView) -> Void = { _, _ in }
+    var onRemoveCopy: (MergedPullRequest) -> Void = { _ in }
 
+    /// « Fusionner » waiting for a yes.
+    @State private var asked: MergeAsked?
     @State private var showsOlderWork = false
     @State private var showsOlderPullRequests = false
 
@@ -84,10 +99,14 @@ struct WrapUpPage: View {
                         }
                     }
                 }
-                if let items = pullRequests?.items, !items.isEmpty {
-                    ControlSection(title: tr("Pull requests"), count: items.count) {
+                let items = pullRequests?.items ?? []
+                if !items.isEmpty || !merged.isEmpty {
+                    ControlSection(title: tr("Pull requests"), count: items.isEmpty ? nil : items.count) {
                         pullRequestPanel(items)
                     }
+                    .mergeQuestion(
+                        Binding(get: { asked?.merge }, set: { if $0 == nil { asked = nil } }),
+                        onConfirm: { merge in if let item = asked?.item { onMerge(item, merge) } })
                 }
                 ControlSection(title: tr("Non publié"), count: work.flatMap { $0.isEmpty ? nil : $0.count }) {
                     if let work, !work.isEmpty {
@@ -135,9 +154,16 @@ extension WrapUpPage {
         let recent = items.filter { now - ($0.at ?? 0) <= Self.recentMs }
         let older = items.filter { now - ($0.at ?? 0) > Self.recentMs }
         return VStack(spacing: 0) {
+            ForEach(Array(merged.enumerated()), id: \.element.id) { index, done in
+                if index > 0 { WrapUpRule() }
+                PullRequestRow(
+                    item: done.item, now: now, isBusy: merging.contains(done.id), error: mergeErrors[done.id],
+                    merged: done, onRemoveCopy: { onRemoveCopy(done) })
+            }
+            if !merged.isEmpty, !recent.isEmpty { WrapUpRule() }
             rows(recent)
             if !older.isEmpty {
-                if !recent.isEmpty { WrapUpRule() }
+                if !recent.isEmpty || !merged.isEmpty { WrapUpRule() }
                 WrapUpFoldLine(
                     title: tr(
                         older.count, one: "\(older.count) pull request sans activité depuis plus de 2 semaines",
@@ -155,7 +181,9 @@ extension WrapUpPage {
     private func rows(_ items: [PullRequestView]) -> some View {
         ForEach(Array(items.enumerated()), id: \.element.url) { index, item in
             if index > 0 { WrapUpRule() }
-            PullRequestRow(item: item, now: now)
+            PullRequestRow(
+                item: item, now: now, isBusy: merging.contains(item.url), error: mergeErrors[item.url],
+                onMerge: { asked = MergeAsked(item: item, merge: $0) })
         }
     }
 
@@ -337,15 +365,69 @@ private struct WorkLeftBlock: View {
     }
 }
 
-/// A pull request: a click opens its page on GitHub.
+/// The pull request « Fusionner » was clicked on.
+private struct MergeAsked {
+    let item: PullRequestView
+    let merge: MergeView
+}
+
+/// A pull request: a click opens its page on GitHub; « Fusionner » when nothing holds it back,
+/// then the copy it came from, to delete.
 private struct PullRequestRow: View {
     let item: PullRequestView
     let now: Int64
+    var isBusy = false
+    var error: String?
+    /// Merged from here.
+    var merged: MergedPullRequest?
+    var onMerge: (MergeView) -> Void = { _ in }
+    var onRemoveCopy: () -> Void = {}
 
     @Environment(\.openURL) private var openURL
     @State private var isHovered = false
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 0) {
+                page
+                if isBusy {
+                    BusyIndicator().padding(.trailing, Theme.Space.s4)
+                } else {
+                    action.padding(.trailing, Theme.Space.s3)
+                }
+            }
+            if let words = error ?? merged?.removed {
+                Text(words)
+                    .font(.calloutText)
+                    .foregroundStyle(error == nil ? Palette.ink3 : Palette.danger)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+                    .padding(.leading, Theme.Space.s4 + 26)
+                    .padding(.trailing, Theme.Space.s4)
+                    .padding(.bottom, 10)
+            }
+        }
+        .background(isHovered ? Palette.hover : .clear)
+        .onHover { isHovered = $0 }
+    }
+
+    @ViewBuilder
+    private var action: some View {
+        if let merged {
+            if merged.item.copyFolder != nil, merged.removed == nil {
+                Button(tr("Supprimer la copie"), action: onRemoveCopy)
+                    .buttonStyle(.window(.secondary, size: .sm))
+                    .fixedSize()
+                    .help(tr("Le dossier de la copie et sa branche ici : tout est déjà fusionné sur GitHub."))
+            }
+        } else if let merge = item.merge {
+            Button(tr("Fusionner")) { onMerge(merge) }
+                .buttonStyle(.window(.secondary, size: .sm))
+                .fixedSize()
+        }
+    }
+
+    private var page: some View {
         Button {
             if let url = URL(string: item.url) { openURL(url) }
         } label: {
@@ -364,12 +446,12 @@ private struct PullRequestRow: View {
                     .foregroundStyle(Palette.ink3)
                     .lineLimit(1)
                 Spacer(minLength: Theme.Space.s2)
-                Text(item.stateLabel)
+                Text(merged == nil ? item.stateLabel : tr("Fusionnée"))
                     .font(.calloutText)
-                    .foregroundStyle(item.isBlocked ? Palette.danger : Palette.ink2)
+                    .foregroundStyle(merged != nil ? Palette.done : item.isBlocked ? Palette.danger : Palette.ink2)
                     .lineLimit(1)
                     .layoutPriority(1)
-                if let at = item.at {
+                if merged == nil, let at = item.at {
                     Text(timeAgo(nowMs: now, atMs: at))
                         .font(.calloutText)
                         .foregroundStyle(Palette.ink3)
@@ -379,11 +461,9 @@ private struct PullRequestRow: View {
             }
             .padding(.horizontal, Theme.Space.s4)
             .frame(minHeight: 40)
-            .background(isHovered ? Palette.hover : .clear)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .onHover { isHovered = $0 }
         .help(tr("Ouvrir sur GitHub"))
         .accessibilityElement(children: .combine)
     }

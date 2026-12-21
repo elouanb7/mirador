@@ -3,6 +3,7 @@
 //! bridge.
 
 use super::conversation::{DiffLineView, diff_line_view};
+use super::publish::PublishTextView;
 use super::{CoreError, MiradorCore, failed};
 use mirador_core::{checks, conversation, present, review_sheet};
 
@@ -11,6 +12,8 @@ use mirador_core::{checks, conversation, present, review_sheet};
 pub enum ReviewScope {
     LastRequest,
     Conversation,
+    /// The conversation, with the files as git has them in the session's isolated copy.
+    Copy,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
@@ -47,6 +50,9 @@ pub struct ReviewSheetView {
     /// What the sheet does not show, in sentences.
     #[uniffi(default = [])]
     pub notes: Vec<String>,
+    /// The text the agent proposed to publish the work, once asked.
+    #[uniffi(default = None)]
+    pub proposed: Option<PublishTextView>,
 }
 
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
@@ -122,6 +128,7 @@ impl MiradorCore {
         let scope = match scope {
             ReviewScope::LastRequest => review_sheet::ReviewScope::LastRequest,
             ReviewScope::Conversation => review_sheet::ReviewScope::Conversation,
+            ReviewScope::Copy => review_sheet::ReviewScope::Copy,
         };
         self.handle
             .review_sheet(&session_id, scope)
@@ -174,6 +181,7 @@ fn sheet_view(sheet: review_sheet::ReviewSheet) -> ReviewSheetView {
         older_checks: older.into_iter().map(check_view).collect(),
         files_label,
         notes,
+        proposed: sheet.proposed.map(Into::into),
         request: sheet.request,
         first_request: sheet.first_request,
         report: sheet.report,

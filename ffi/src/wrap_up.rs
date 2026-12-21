@@ -2,6 +2,7 @@
 //! git still holds. The reading is in `mirador_core::wrap_up` and `mirador_core::git_state`;
 //! this file words it.
 
+use super::publish::{MergeView, merge_view};
 use super::{CoreError, MiradorCore, failed};
 use mirador_core::git_state::{CheckoutState, RepositoryState, UnpushedBranch};
 use mirador_core::model::Workspace;
@@ -81,6 +82,12 @@ pub struct PullRequestView {
     pub is_blocked: bool,
     /// When it was last updated (milliseconds).
     pub at: Option<i64>,
+    /// « Fusionner », when nothing known holds it back.
+    #[uniffi(default = None)]
+    pub merge: Option<MergeView>,
+    /// The isolated copy its branch was made in: offered to go once it is merged.
+    #[uniffi(default = None)]
+    pub copy_folder: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -91,20 +98,21 @@ pub struct PullRequestsView {
     pub items: Vec<PullRequestView>,
 }
 
-fn pull_request_state_label(state: PullRequestState) -> String {
+pub(crate) fn pull_request_state_label(state: PullRequestState) -> String {
     match state {
         PullRequestState::ChecksFailed => tr!("Vérifications en échec"),
         PullRequestState::Conflict => tr!("Conflit à résoudre"),
         PullRequestState::ChangesRequested => tr!("Corrections demandées"),
         PullRequestState::ChecksRunning => tr!("Vérifications en cours"),
         PullRequestState::Draft => tr!("Brouillon"),
+        PullRequestState::ReviewRequired => tr!("Attend une relecture"),
         PullRequestState::Approved => tr!("Approuvée"),
         PullRequestState::Open => tr!("Ouverte"),
     }
     .to_string()
 }
 
-fn is_blocked(state: PullRequestState) -> bool {
+pub(crate) fn is_blocked(state: PullRequestState) -> bool {
     matches!(
         state,
         PullRequestState::ChecksFailed
@@ -130,6 +138,11 @@ impl MiradorCore {
             items: open
                 .into_iter()
                 .map(|open| PullRequestView {
+                    merge: merge_view(&open.pull_request),
+                    copy_folder: self
+                        .handle
+                        .copy_of_pull_request(&open.pull_request)
+                        .map(|copy| copy.folder.to_string_lossy().into_owned()),
                     project: title(&workspaces, open.workspace_id, &open.folder),
                     workspace_id: open.workspace_id,
                     number: open.pull_request.number,

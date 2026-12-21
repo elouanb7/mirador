@@ -9,6 +9,7 @@
 use crate::chat_tools::changes::is_temporary;
 use crate::checks::{self, CheckKind, CheckLine, CheckResult, Doubt, Outcome};
 use crate::conversation::short_path;
+use crate::isolation::publish::{self, CopyChanges, ProposedText};
 use crate::reply_suggestion::{ClosingLines, closing_lines};
 use crate::util::truncate;
 use std::path::Path;
@@ -71,6 +72,10 @@ pub struct Work {
     tasks: Vec<Task>,
     /// Steps taken: what came before what.
     steps: u64,
+    /// The last request was Mirador's « Demander à l'agent » ([`publish::text_request`]): what
+    /// is said next answers it, and is no part of the work.
+    asked_text: bool,
+    proposed: Option<ProposedText>,
 }
 
 /// What followed one request.
@@ -100,6 +105,9 @@ pub enum ReviewScope {
     LastRequest,
     /// Everything since the conversation started.
     Conversation,
+    /// The conversation, with the changes as git has them in the session's isolated copy
+    /// ([`ReviewSheet::with_copy`]).
+    Copy,
 }
 
 impl Work {
@@ -107,10 +115,16 @@ impl Work {
         self.steps += 1;
         let step = self.steps;
         match event {
-            WorkEvent::Request { text } => self.tasks.push(Task {
-                request: truncate(text.trim(), REQUEST_CHARS),
-                ..Task::default()
-            }),
+            WorkEvent::Request { text } => {
+                self.asked_text = publish::is_text_request(&text);
+                self.proposed = None;
+                if !self.asked_text {
+                    self.tasks.push(Task {
+                        request: truncate(text.trim(), REQUEST_CHARS),
+                        ..Task::default()
+                    });
+                }
+            }
             WorkEvent::Addition { text } => {
                 let task = self.task();
                 let request = if task.request.is_empty() {
@@ -119,6 +133,9 @@ impl Work {
                     format!("{}\n\n{}", task.request, text.trim())
                 };
                 task.request = truncate(&request, REQUEST_CHARS);
+            }
+            WorkEvent::Said { text } if self.asked_text => {
+                self.proposed = publish::proposed_text(&text).or(self.proposed.take());
             }
             WorkEvent::Said { text } => {
                 self.task().report = Some(truncate(text.trim(), REPORT_CHARS));
@@ -176,7 +193,7 @@ impl Work {
     pub fn sheet(&self, scope: ReviewScope, folder: Option<&Path>) -> ReviewSheet {
         let tasks = match scope {
             ReviewScope::LastRequest => &self.tasks[self.tasks.len().saturating_sub(1)..],
-            ReviewScope::Conversation => &self.tasks[..],
+            ReviewScope::Conversation | ReviewScope::Copy => &self.tasks[..],
         };
         let Some(last) = tasks.last() else {
             return ReviewSheet::default();
@@ -203,6 +220,9 @@ impl Work {
             files_in_conversation: distinct_files(&self.tasks),
             files,
             complete: true,
+            more_files: 0,
+            copy_unread: None,
+            proposed: self.proposed.clone(),
         }
     }
 }
@@ -246,6 +266,12 @@ pub struct ReviewSheet {
     pub delegated: bool,
     /// `false` when the history was too long to be read from its start.
     pub complete: bool,
+    /// Files changed in the copy that are not in `files`: too many.
+    pub more_files: usize,
+    /// Why git could not read the copy: `files` are the conversation's.
+    pub copy_unread: Option<String>,
+    /// The text the agent proposed to publish the work, when the last request asked for it.
+    pub proposed: Option<ProposedText>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -342,6 +368,18 @@ impl ReviewedCheck {
 }
 
 impl ReviewSheet {
+    /// The sheet with the changes git has in the session's copy, whoever made them, in place of
+    /// those of the conversation.
+    pub fn with_copy(mut self, changes: CopyChanges) -> Self {
+        self.added = changes.files.iter().map(|f| f.added).sum();
+        self.removed = changes.files.iter().map(|f| f.removed).sum();
+        self.files_in_conversation = 0;
+        self.delegated = false;
+        self.more_files = changes.more;
+        self.files = changes.files;
+        self
+    }
+
     /// « 12 fichiers modifiés ».
     pub fn files_label(&self) -> String {
         match self.files.len() {
@@ -359,6 +397,19 @@ impl ReviewSheet {
                 earlier,
                 "{0} autre fichier modifié plus tôt dans la conversation.",
                 "{0} autres fichiers modifiés plus tôt dans la conversation."
+            ));
+        }
+        if let Some(reason) = &self.copy_unread {
+            notes.push(tr!(
+                "Les fichiers de la copie n’ont pas pu être lus ; ceux de la conversation sont montrés. {0}",
+                reason
+            ));
+        }
+        if self.more_files > 0 {
+            notes.push(trn!(
+                self.more_files,
+                "{0} autre fichier modifié dans la copie n’est pas montré.",
+                "{0} autres fichiers modifiés dans la copie ne sont pas montrés."
             ));
         }
         if self.delegated {
@@ -726,6 +777,61 @@ mod tests {
     }
 
     const SMALL_EDIT: &str = "@@ -1,2 +1,2 @@\n a\n-b\n+c";
+
+    #[test]
+    fn asking_for_the_text_to_publish_is_no_part_of_the_work() {
+        let mut work = Work::default();
+        for event in [
+            request("Ajoute l'export"),
+            edit("/w/a.rs", "+a"),
+            said("Fait."),
+            request(&publish::text_request("main")),
+            said("Je regarde les derniers commits."),
+            said("<commit>Ajoute l'export</commit><pull-request-title>Export</pull-request-title>"),
+        ] {
+            work.take(event);
+        }
+        let sheet = work.sheet(ReviewScope::LastRequest, None);
+        assert_eq!(sheet.request.as_deref(), Some("Ajoute l'export"));
+        assert_eq!(sheet.report.as_deref(), Some("Fait."));
+        assert_eq!(sheet.files.len(), 1);
+        assert_eq!(sheet.proposed.unwrap().title, "Export");
+
+        // The work goes on: the text was about what came before.
+        work.take(request("Ajoute aussi les tests"));
+        let sheet = work.sheet(ReviewScope::LastRequest, None);
+        assert_eq!((sheet.proposed, sheet.files.len()), (None, 0));
+    }
+
+    #[test]
+    fn a_copy_s_changes_take_the_place_of_the_conversation_s() {
+        let mut work = Work::default();
+        for event in [
+            request("Génère"),
+            edit("/w/a.rs", "+a"),
+            WorkEvent::Delegated,
+        ] {
+            work.take(event);
+        }
+        let generated = ReviewedFile {
+            name: "généré.rs".into(),
+            path: "/w/généré.rs".into(),
+            created: true,
+            deleted: false,
+            label: String::new(),
+            added: 12,
+            removed: 3,
+            lines: Vec::new(),
+            partial: false,
+        };
+        let sheet = work.sheet(ReviewScope::Copy, None).with_copy(CopyChanges {
+            files: vec![generated],
+            more: 2,
+        });
+        assert_eq!((sheet.files.len(), sheet.added, sheet.removed), (1, 12, 3));
+        assert_eq!(sheet.notes().len(), 1);
+        assert_eq!(sheet.request.as_deref(), Some("Génère"));
+    }
 
     #[test]
     fn gathers_the_last_request_and_the_first_one() {

@@ -1692,9 +1692,24 @@ impl ServerHandle {
         scope: crate::review_sheet::ReviewScope,
     ) -> Result<crate::review_sheet::ReviewSheet, String> {
         let (path, cwd) = self.transcript_of(session_id)?;
-        lock(&self.shared.work)
+        let sheet = lock(&self.shared.work)
             .sheet(&path, cwd.as_deref(), scope)
-            .map_err(|e| tr!("Conversation illisible : {0}", e))
+            .map_err(|e| tr!("Conversation illisible : {0}", e))?;
+        if scope != crate::review_sheet::ReviewScope::Copy {
+            return Ok(sheet);
+        }
+        // The conversation is still worth reading once the copy is gone.
+        let changes = self
+            .copy_of_session(session_id)
+            .ok_or_else(|| tr!("Copie introuvable.").to_string())
+            .and_then(|copy| self.copy_changes(&copy.folder));
+        Ok(match changes {
+            Ok(changes) => sheet.with_copy(changes),
+            Err(reason) => crate::review_sheet::ReviewSheet {
+                copy_unread: Some(reason),
+                ..sheet
+            },
+        })
     }
 
     /// « Rechercher dans la conversation » : the messages of a session holding `query`, over

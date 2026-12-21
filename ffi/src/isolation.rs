@@ -830,7 +830,7 @@ fn copy_state_label(state: &CopyState, base: &str) -> String {
     parts.join(" · ")
 }
 
-fn removed_sentence(removed: &Removed) -> String {
+pub(crate) fn removed_sentence(removed: &Removed) -> String {
     if let Some(branch) = &removed.branch_kept {
         return tr!(
             "Copie supprimée. Sa branche {0}, ouverte ailleurs, est conservée.",
