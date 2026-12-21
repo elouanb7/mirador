@@ -181,6 +181,10 @@ struct ChatHost<Model: WindowModel>: View {
     @State private var copySettings: [String: CopySettingsView] = [:]
     /// « Lancer »'s editors for the project picked (the core's `launch_editors`), as last read.
     @State private var launchEditorList: [EditorView] = []
+    /// The permission modes offered (Claude Code's settings may turn some off), as last read.
+    @State private var permissionModes: [PermissionModeOption] = []
+    /// « Accès complet » asked for a session already open.
+    @State private var fullAccessQuestion: FullAccessQuestion?
     /// A launch in a copy held while the user reads the project's commands.
     @State private var pendingCommands: PendingCopyCommands?
 
@@ -307,6 +311,7 @@ struct ChatHost<Model: WindowModel>: View {
                 dictation: chatModel == nil ? nil : chat.dictation,
                 canContinueInMirador: chatModel != nil,
                 isContinuing: chat.selection.sessionId.map { store.hostedBusy.contains($0) } ?? false,
+                permissionModes: permissionModes,
                 window: window.map(style),
                 list: listTools
             )
@@ -348,6 +353,11 @@ struct ChatHost<Model: WindowModel>: View {
         .task(id: state.picksNoWorkspace) { noWorkspace = model.oneOffSettings() }
         .task(id: copySourcesKey) { await readCopySources() }
         .copyCommandsQuestion($pendingCommands, model: isolation) { show(WindowToast(message: $0)) }
+        .fullAccessQuestion($fullAccessQuestion) { changeMode($0, to: .fullAccess) }
+        .task(id: chat.isOpen ? chat.selection : nil) {
+            guard chat.isOpen else { return }
+            permissionModes = await Task.detached { permissionModeOptions() }.value
+        }
         .task(id: launchEditorsKey) {
             guard let key = launchEditorsKey else { return }
             launchEditorList = model.launchEditors(for: key.noWorkspace ? nil : key.workspaceId)
@@ -481,6 +491,8 @@ struct ChatHost<Model: WindowModel>: View {
         pick.editors = launchEditorList
         pick.editorId = chosenEditor?.id
         pick.folder = folderPick
+        pick.modes = permissionModes
+        pick.mode = store.launchModes[chat.newDraftKey]
         return pick
     }
 
@@ -488,12 +500,17 @@ struct ChatHost<Model: WindowModel>: View {
         let workspaceId: Int64
         /// Read again when a copy is asked for: the branch, the files not committed.
         let isIsolated: Bool
+        /// « Accès complet » starts in a copy unless the user says otherwise.
+        let mode: PermissionModeKind?
     }
+
+    /// The mode picked, when it applies: the editor's sessions go by the editor's setting.
+    private var launchMode: PermissionModeKind? { launchesInMirador ? store.launchModes[chat.newDraftKey] : nil }
 
     /// The project whose repositories « Dossier » offers: the one picked for a new conversation.
     private var copySourcesKey: CopySourcesKey? {
         guard chat.isOpen, chat.selection == .new, let id = state.selectedWorkspace else { return nil }
-        return CopySourcesKey(workspaceId: id, isIsolated: folderChoice.isIsolated)
+        return CopySourcesKey(workspaceId: id, isIsolated: folderChoice.isIsolated, mode: launchMode)
     }
 
     /// The user's choice; until there is one, a copy when another session works in the project.
@@ -524,7 +541,7 @@ struct ChatHost<Model: WindowModel>: View {
         let sources = await isolation.copySources(id)
         guard !Task.isCancelled else { return }
         copySources[id] = sources
-        copyDefaults[id] = await isolation.copyByDefault(id)
+        copyDefaults[id] = await isolation.copyByDefault(id, mode: launchMode)
         while !Task.isCancelled, copySourcesKey?.isIsolated == true {
             for source in sources {
                 if let settings = await isolation.copySettings(source.repository), copySettings[source.repository] != settings {
@@ -929,6 +946,11 @@ struct ChatHost<Model: WindowModel>: View {
                 store.composeErrors[chat.newDraftKey] = nil
                 chat.focusComposer()
             },
+            chooseMode: { mode in
+                store.launchModes[chat.newDraftKey] = mode
+                store.composeErrors[chat.newDraftKey] = nil
+                chat.focusComposer()
+            },
             openCopySettings: openCopySettings,
             copyLaunch: copyLaunchActions,
             hosted: hostedActions
@@ -1124,8 +1146,23 @@ struct ChatHost<Model: WindowModel>: View {
             },
             answer: { id, dialogId, index in
                 hostedAction(id) { await $0.answerHostedDialog(id, dialogId: dialogId, action: index) }
+            },
+            changeMode: { id, mode in
+                guard mode == .fullAccess, let chatModel else { return changeMode(id, to: mode) }
+                Task {
+                    fullAccessQuestion = FullAccessQuestion(
+                        sessionId: id, notice: await chatModel.hostedFullAccessNotice(id))
+                }
             }
         )
+    }
+
+    /// Another permission mode for a session running in Mirador, asked by the user.
+    private func changeMode(_ id: String, to mode: PermissionModeKind) {
+        let label = permissionModes.first { $0.mode == mode }?.label ?? ""
+        hostedAction(id, success: tr("La session continue : \(label).")) {
+            await $0.changeHostedMode(id, to: mode)
+        }
     }
 
     /// Runs a hosted session's action off the main thread, then reads again; its error in a
@@ -1356,6 +1393,7 @@ struct ChatHost<Model: WindowModel>: View {
                     // The next task starts in Mirador again.
                     store.launchPlace = .mirador
                     store.launchEditorId = nil
+                    store.launchModes[key] = nil
                     state.isLaunching = false
                     goOnInCopy(wait: true)
                     return
@@ -1387,6 +1425,7 @@ struct ChatHost<Model: WindowModel>: View {
                 // The next task starts in Mirador again.
                 store.launchPlace = .mirador
                 store.launchEditorId = nil
+                store.launchModes[key] = nil
                 show(WindowToast(message: tr("\(editorName) s’ouvre avec la demande pré-remplie, prête à être envoyée.")))
             } else {
                 // The editor did not open (the toast says why): the request goes back to the composer.
@@ -1413,7 +1452,8 @@ struct ChatHost<Model: WindowModel>: View {
         else { return }
         let target: ChatTarget = noWorkspace ? .scratch : workspace.map { .workspace(workspaceId: $0) } ?? .scratch
         let suggested = state.suggestion?.chosen
-        let choice = store.choices[key] ?? .unchanged
+        var choice = store.choices[key] ?? .unchanged
+        choice.permissionMode = launchMode
         guard folderPick?.isReady != false else { return }
         let copy = folderPick?.copy
         if let copy, !commandsConfirmed {
@@ -1611,6 +1651,7 @@ struct ChatHost<Model: WindowModel>: View {
             state.pickedWorkspace = copy.workspaceId
             store.attachments[chat.newDraftKey] = copy.attachments
             store.folderChoices[chat.newDraftKey] = copy.folderChoice
+            store.launchModes[chat.newDraftKey] = copy.choice.permissionMode
         }
         Task { await isolation.discardCopy(copy.made.folder) }
     }

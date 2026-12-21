@@ -553,6 +553,7 @@ private struct QueueRow: View {
                         .foregroundStyle(Palette.notchInk)
                         .lineLimit(1)
                         .truncationMode(.tail)
+                    if request.fullAccess { FullAccessMark(inNotch: true) }
                     Spacer(minLength: 0)
                     Text(detail)
                         .font(.system(size: 12))

@@ -7,7 +7,7 @@
 use mirador_core::answer::Answer;
 use mirador_core::detect::DetectConfig;
 use mirador_core::hosted::{self, DialogKind, Spawn};
-use mirador_core::model::{Channel, RequestKind, SessionState, Snapshot};
+use mirador_core::model::{Channel, PermissionMode, RequestKind, SessionState, Snapshot};
 use mirador_core::protocol::{ClientMessage, write_message};
 use mirador_core::server::{ChangeListener, Server, ServerConfig, ServerHandle};
 use mirador_core::transport::{self, LocalStream};
@@ -134,6 +134,44 @@ fn a_hosted_session_is_listed_then_closed() {
         handle.hosted_history().contains(id),
         "still Mirador's once stopped"
     );
+}
+
+#[test]
+fn a_session_changes_mode_without_ending() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = start(&dir);
+    let id = "0b1c2d3e-0000-4000-8000-000000000031";
+    let mut spawn = stand_in(id, dir.path().to_path_buf());
+    let session = || handle.snapshot().unwrap().session(id).cloned().unwrap();
+    handle.host(spawn.clone(), "Corrige le panier").unwrap();
+    assert_eq!(session().mode, None, "none picked, none told yet");
+    // Claude works: not now.
+    let refused = handle
+        .change_hosted_mode(id, PermissionMode::Supervised)
+        .unwrap_err();
+    assert!(refused.contains("tour"), "{refused}");
+
+    let before = handle.hosted().running_pids();
+    spawn.args.extend([
+        "--permission-mode".to_string(),
+        "bypassPermissions".to_string(),
+    ]);
+    handle
+        .restart_hosted(spawn, PermissionMode::FullAccess)
+        .unwrap();
+    assert!(handle.hosted().is_running(id));
+    assert_ne!(handle.hosted().running_pids(), before, "another process");
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(
+        session().ended_at,
+        None,
+        "the first one's end closed nothing"
+    );
+    assert_eq!(session().mode, Some(PermissionMode::FullAccess));
+
+    // The next end is the session's own.
+    handle.hosted().stop(id, hosted::STOP_GRACE).unwrap();
+    assert!(eventually(|| session().ended_at.is_some()));
 }
 
 #[test]

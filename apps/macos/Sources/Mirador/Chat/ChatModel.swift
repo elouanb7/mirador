@@ -112,6 +112,11 @@ protocol ChatModel: DictationServices {
     /// « Continuer dans Mirador »: the editor's conversation goes on in a terminal Mirador owns
     /// (its idle tab in the editor is asked to leave first). Nil, or why not.
     func continueInMirador(_ sessionId: String) async -> String?
+    /// Another permission mode for a session running in Mirador, between two turns: Claude Code
+    /// stops and takes the same conversation up again. Nil, or why not.
+    func changeHostedMode(_ sessionId: String, to mode: PermissionModeKind) async -> String?
+    /// What « Accès complet » would mean for the session, where it works.
+    func hostedFullAccessNotice(_ sessionId: String) async -> String
 }
 
 extension ChatModel {
@@ -142,6 +147,8 @@ extension ChatModel {
     func stopHosted(_ sessionId: String) async -> String? { nil }
     func resumeHostedInEditor(_ sessionId: String) async -> String? { nil }
     func continueInMirador(_ sessionId: String) async -> String? { nil }
+    func changeHostedMode(_ sessionId: String, to mode: PermissionModeKind) async -> String? { nil }
+    func hostedFullAccessNotice(_ sessionId: String) async -> String { fullAccessNotice(inCopy: false) }
 }
 
 /// Why a message could not be put together (a joined file vanished, is too large…).
@@ -368,6 +375,15 @@ extension AppModel: ChatModel {
 
     func continueInMirador(_ sessionId: String) async -> String? {
         await hostedCall { try $0.continueInMirador(sessionId: sessionId) }
+    }
+
+    func changeHostedMode(_ sessionId: String, to mode: PermissionModeKind) async -> String? {
+        await hostedCall { try $0.changeHostedMode(sessionId: sessionId, mode: mode) }
+    }
+
+    func hostedFullAccessNotice(_ sessionId: String) async -> String {
+        guard let core else { return fullAccessNotice(inCopy: false) }
+        return await Task.detached { core.fullAccessNoticeFor(sessionId: sessionId) }.value
     }
 
     /// Mirador quits: the sessions it runs go on in their keepers, those in its own process

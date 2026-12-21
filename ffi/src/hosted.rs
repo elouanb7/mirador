@@ -3,10 +3,10 @@
 //! the bridge. Every call below follows the user's click or ↩: nothing is written into a
 //! session on its own.
 
-use super::chat_tools::{ChatSessionChoice, ChatTarget, sends_command};
+use super::chat_tools::{ChatSessionChoice, ChatTarget, PermissionModeKind, sends_command};
 use super::{CoreError, MiradorCore, RequestKind, RequestView, failed, open_then_link};
 use mirador_core::hosted::{self, DialogKind, ShownDialog};
-use mirador_core::model::{Snapshot, TerminalDialog};
+use mirador_core::model::{PermissionMode, Snapshot, TerminalDialog};
 use mirador_core::{editors, follow_up, launcher, present, tr};
 use std::path::PathBuf;
 
@@ -152,6 +152,25 @@ impl MiradorCore {
         // The chat shows « En cours » at once; the hooks and the transcript follow.
         self.handle.scan_transcripts();
         Ok(())
+    }
+
+    /// Another permission mode for a session running in Mirador, picked by the user in the
+    /// chat: between two turns, its process stops then resumes the same conversation in that
+    /// mode. Off the main thread (a few seconds at most).
+    pub fn change_hosted_mode(
+        &self,
+        session_id: String,
+        mode: PermissionModeKind,
+    ) -> Result<(), CoreError> {
+        self.handle
+            .change_hosted_mode(&session_id, mode.into())
+            .map_err(failed)
+    }
+
+    /// What « Accès complet » would mean for this session, before it changes to it. Reads the
+    /// copies' records: off the main thread.
+    pub fn full_access_notice_for(&self, session_id: String) -> String {
+        self.handle.full_access_notice(&session_id)
     }
 
     /// « Interrompre » : Échap in the session's terminal (Claude stops its turn).
@@ -327,6 +346,7 @@ pub(crate) fn terminal_request_view(snapshot: &Snapshot, dialog: &TerminalDialog
         hosted: true,
         editor_prompt: None,
         terminal: Some(dialog_view(shown, dialog.prompt.clone())),
+        full_access: session.and_then(|s| s.mode) == Some(PermissionMode::FullAccess),
     }
 }
 
@@ -412,6 +432,7 @@ mod tests {
                 ended_at: None,
                 last_prompt_at: None,
                 agent: Default::default(),
+                mode: None,
             }],
             ..Snapshot::default()
         };

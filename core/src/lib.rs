@@ -86,6 +86,7 @@ pub mod one_off;
 pub mod paging;
 pub mod palette;
 pub mod paths;
+pub mod permission_modes;
 pub mod picker;
 pub mod pins;
 pub mod present;

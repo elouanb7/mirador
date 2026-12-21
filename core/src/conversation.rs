@@ -72,6 +72,8 @@ pub struct Conversation {
     pub pinned: bool,
     /// An answer of it is bookmarked, in Mirador or in Claude Code (`bookmarks`).
     pub bookmarked: bool,
+    /// How freely it works, as Claude Code last told.
+    pub mode: Option<crate::model::PermissionMode>,
     /// The tool it is held with.
     pub agent: AgentKind,
 }
@@ -172,6 +174,7 @@ pub fn list(snapshot: &Snapshot, preview: impl Fn(&str) -> Option<String>) -> Ve
                 },
                 pinned: snapshot.is_pinned(&session.session_id),
                 bookmarked: snapshot.is_bookmarked(&session.session_id),
+                mode: session.mode,
                 agent: session.agent,
             }
         })
@@ -1390,6 +1393,7 @@ mod tests {
             // The user's last message: the order of the list.
             last_prompt_at: Some(at),
             agent: Default::default(),
+            mode: None,
         };
         let snapshot = Snapshot {
             workspaces: vec![Workspace {

@@ -128,6 +128,9 @@ struct State {
 
 struct Shared {
     state: Mutex<State>,
+    /// The sessions whose process stops to start again in another mode
+    /// (`ServerHandle::change_hosted_mode`): that end closes nothing.
+    changing_mode: Mutex<BTreeSet<String>>,
     detect: DetectConfig,
     detecting: AtomicBool,
     on_change: Option<ChangeListener>,
@@ -295,6 +298,7 @@ impl Server {
             editor_raises: Mutex::new(Vec::new()),
             recap_syncing: AtomicBool::new(false),
             recap_shown_syncing: AtomicBool::new(false),
+            changing_mode: Mutex::default(),
             detect: config.detect,
             detecting: AtomicBool::new(false),
             on_change: config.on_change,
@@ -304,7 +308,9 @@ impl Server {
         shared
             .hosted
             .set_exit_listener(Arc::new(move |session_id: &str, exit: &hosted::Exit| {
-                if let Some(shared) = weak.upgrade() {
+                if let Some(shared) = weak.upgrade()
+                    && !lock(&shared.changing_mode).remove(session_id)
+                {
                     shared.close_hosted_session(session_id, exit.taken_elsewhere);
                 }
             }));
@@ -1366,7 +1372,7 @@ impl ServerHandle {
         let held = self.shared.holders_elsewhere(session_id);
         let leaving = hosted::takeover::to_release(&held).map_err(|e| e.to_string())?;
         // Everything that can fail is checked before the editor's tab is asked to leave.
-        let spawn = hosted::command::claude_resume_spawn(&session.cwd, session_id)
+        let spawn = hosted::command::claude_resume_spawn(&session.cwd, session_id, session.mode)
             .map_err(|e| e.to_string())?;
         for pid in leaving {
             if !live_sessions::ask_to_leave(pid, hosted::STOP_GRACE) {
@@ -1377,9 +1383,79 @@ impl ServerHandle {
             return Err(hosted::takeover::TakeoverError::NotReleased.to_string());
         }
         self.shared.hosted.start(spawn).map_err(|e| e.to_string())?;
-        self.shared.reopen_session(session_id);
+        self.shared.reopen_session(session_id, None);
         self.shared.notify();
         Ok(())
+    }
+
+    /// Another permission mode for a session running in Mirador, on the user's click: Claude
+    /// Code has no command for it, so its process stops between two turns, then resumes the
+    /// same conversation in `mode`. Refused while Claude works or waits. A few seconds at most:
+    /// off the interface's thread. Errors are sentences.
+    pub fn change_hosted_mode(
+        &self,
+        session_id: &str,
+        mode: crate::model::PermissionMode,
+    ) -> Result<(), String> {
+        if !self.shared.hosted.is_running(session_id) {
+            return Err(tr!("La session ne tourne pas dans Mirador.").to_string());
+        }
+        let session = self
+            .shared
+            .lock()
+            .engine
+            .store()
+            .session(session_id)
+            .map_err(internal)?
+            .ok_or_else(|| tr!("Session introuvable.").to_string())?;
+        let has_dialog = self
+            .shared
+            .hosted
+            .status(session_id)
+            .is_some_and(|status| status.dialog.is_some());
+        if has_dialog || matches!(session.state, SessionState::Running | SessionState::Waiting) {
+            return Err(
+                tr!("Claude travaille : le mode se change une fois son tour fini.").to_string(),
+            );
+        }
+        // Everything that can fail is checked before the process stops.
+        let spawn = hosted::command::claude_resume_spawn(&session.cwd, session_id, Some(mode))
+            .map_err(|e| e.to_string())?;
+        self.restart_hosted(spawn, mode)
+    }
+
+    /// What « Accès complet » would mean for this session, where it works (a copy or not).
+    pub fn full_access_notice(&self, session_id: &str) -> String {
+        let folder = self.shared.lock().engine.store().session(session_id);
+        let folder = folder.ok().flatten().map(|session| session.cwd);
+        crate::permission_modes::full_access_notice(
+            folder.is_some_and(|folder| self.copy_holding(&folder).is_some()),
+        )
+    }
+
+    /// Stops the hosted session of `spawn`, then starts `spawn` in its place (its conversation
+    /// resumed in `mode`; a harmless stand-in in the tests): the session never shows as ended.
+    pub fn restart_hosted(
+        &self,
+        spawn: hosted::Spawn,
+        mode: crate::model::PermissionMode,
+    ) -> Result<(), String> {
+        let session_id = &spawn.session_id.clone();
+        lock(&self.shared.changing_mode).insert(session_id.to_string());
+        let stopped = self.shared.hosted.stop(session_id, hosted::STOP_GRACE);
+        if let Err(error) = stopped {
+            // Its end, when it comes, is one like any other.
+            lock(&self.shared.changing_mode).remove(session_id);
+            return Err(error.to_string());
+        }
+        let started = self.shared.hosted.start(spawn);
+        match &started {
+            Ok(()) => self.shared.reopen_session(session_id, Some(mode)),
+            // Stopped and not back: « Continuer dans Mirador » takes it up again.
+            Err(_) => self.shared.close_hosted_session(session_id, false),
+        }
+        self.shared.notify();
+        started.map_err(|e| e.to_string())
     }
 
     /// Starts `spawn` as a hosted session (Claude Code; a harmless stand-in in the tests),
@@ -1387,8 +1463,10 @@ impl ServerHandle {
     pub fn host(&self, spawn: hosted::Spawn, prompt: &str) -> Result<String, String> {
         let session_id = spawn.session_id.clone();
         let cwd = spawn.cwd.clone();
+        let mode = hosted::command::mode_in(&spawn.args);
         self.shared.hosted.start(spawn).map_err(|e| e.to_string())?;
-        self.shared.record_hosted_start(&session_id, &cwd, prompt);
+        self.shared
+            .record_hosted_start(&session_id, &cwd, prompt, mode);
         self.shared.notify();
         Ok(session_id)
     }
@@ -2227,7 +2305,14 @@ impl Shared {
 
     /// A hosted session just started: listed as running at once, its title from the first
     /// message, and remembered as Mirador's. Its transcript and its hooks take over from here.
-    fn record_hosted_start(&self, session_id: &str, cwd: &Path, prompt: &str) {
+    /// `mode`: the one picked, shown before the first hook says it.
+    fn record_hosted_start(
+        &self,
+        session_id: &str,
+        cwd: &Path,
+        prompt: &str,
+        mode: Option<crate::model::PermissionMode>,
+    ) {
         let now = now_ms();
         let state = self.lock();
         let session = crate::model::Session {
@@ -2248,6 +2333,7 @@ impl Shared {
             ended_at: None,
             last_prompt_at: Some(now),
             agent: Default::default(),
+            mode,
         };
         let store = state.engine.store();
         if let Err(error) = store.insert_transcript_session(&session) {
@@ -2309,7 +2395,8 @@ impl Shared {
 
     /// A session goes on (« Continuer dans Mirador », or another process took it from
     /// Mirador): no longer « ended », whatever the process that left reported.
-    fn reopen_session(&self, session_id: &str) {
+    /// In `mode` when it changed (the next hook says it too).
+    fn reopen_session(&self, session_id: &str, mode: Option<crate::model::PermissionMode>) {
         let state = self.lock();
         let store = state.engine.store();
         let Ok(Some(mut session)) = store.session(session_id) else {
@@ -2317,6 +2404,7 @@ impl Shared {
         };
         session.ended_at = None;
         session.last_activity_at = now_ms();
+        session.mode = mode.or(session.mode);
         if let Err(error) = store.save_session(&session) {
             eprintln!("mirador: cannot reopen a session: {error}");
         }
@@ -2328,7 +2416,7 @@ impl Shared {
     /// took the conversation: it goes on there.
     fn close_hosted_session(&self, session_id: &str, taken_elsewhere: bool) {
         if taken_elsewhere {
-            self.reopen_session(session_id);
+            self.reopen_session(session_id, None);
             self.notify();
             return;
         }

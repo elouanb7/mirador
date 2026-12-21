@@ -108,6 +108,7 @@ fn session(id: &str, cwd: &Path, state: SessionState) -> Session {
         ended_at: None,
         last_prompt_at: None,
         agent: Default::default(),
+        mode: None,
     }
 }
 

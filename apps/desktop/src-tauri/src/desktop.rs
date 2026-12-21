@@ -749,6 +749,7 @@ mod tests {
             hosted,
             editor_prompt: None,
             terminal: None,
+            full_access: false,
         }
     }
 

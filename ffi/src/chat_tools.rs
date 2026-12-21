@@ -3,7 +3,8 @@
 
 use super::{CoreError, MiradorCore, failed};
 use mirador_core::chat_tools::{self, Route, commands, compose, files, links};
-use mirador_core::{conversation, tr};
+use mirador_core::model::PermissionMode;
+use mirador_core::{conversation, permission_modes, tr};
 use std::path::{Path, PathBuf};
 
 /// Where a chat message goes.
@@ -203,6 +204,74 @@ pub struct ChatComposerInfo {
     pub folder: Option<String>,
 }
 
+/// How freely a session works: Claude Code's permission modes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, uniffi::Enum)]
+pub enum PermissionModeKind {
+    Supervised,
+    AcceptEdits,
+    Plan,
+    Auto,
+    DontAsk,
+    FullAccess,
+}
+
+impl From<PermissionMode> for PermissionModeKind {
+    fn from(mode: PermissionMode) -> Self {
+        match mode {
+            PermissionMode::Supervised => Self::Supervised,
+            PermissionMode::AcceptEdits => Self::AcceptEdits,
+            PermissionMode::Plan => Self::Plan,
+            PermissionMode::Auto => Self::Auto,
+            PermissionMode::DontAsk => Self::DontAsk,
+            PermissionMode::FullAccess => Self::FullAccess,
+        }
+    }
+}
+
+impl From<PermissionModeKind> for PermissionMode {
+    fn from(mode: PermissionModeKind) -> Self {
+        match mode {
+            PermissionModeKind::Supervised => Self::Supervised,
+            PermissionModeKind::AcceptEdits => Self::AcceptEdits,
+            PermissionModeKind::Plan => Self::Plan,
+            PermissionModeKind::Auto => Self::Auto,
+            PermissionModeKind::DontAsk => Self::DontAsk,
+            PermissionModeKind::FullAccess => Self::FullAccess,
+        }
+    }
+}
+
+/// A line of « Autorisations », in « Lancer »'s list.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct PermissionModeOption {
+    /// `None`: Claude Code's own setting, the first line.
+    pub mode: Option<PermissionModeKind>,
+    pub label: String,
+    pub detail: String,
+    /// Why it cannot be picked.
+    pub unavailable: Option<String>,
+}
+
+/// What « Lancer dans Mirador » offers, Claude Code's setting first. Reads two small files.
+#[uniffi::export]
+pub fn permission_mode_options() -> Vec<PermissionModeOption> {
+    permission_modes::launch_options(&mirador_core::paths::home())
+        .into_iter()
+        .map(|option| PermissionModeOption {
+            mode: option.mode.map(Into::into),
+            label: option.label,
+            detail: option.detail,
+            unavailable: option.unavailable,
+        })
+        .collect()
+}
+
+/// What « Accès complet » means, in a copy or in the project itself.
+#[uniffi::export]
+pub fn full_access_notice(in_copy: bool) -> String {
+    permission_modes::full_access_notice(in_copy)
+}
+
 /// The model, the effort and Ultracode picked in the composer; `None`: left as they are.
 #[derive(Debug, Clone, Default, PartialEq, Eq, uniffi::Record)]
 pub struct ChatSessionChoice {
@@ -211,6 +280,10 @@ pub struct ChatSessionChoice {
     /// `xhigh`.
     pub effort: Option<String>,
     pub ultracode: Option<bool>,
+    /// How freely a session started in Mirador works; `None`: Claude Code's own setting. Not
+    /// for a conversation already open.
+    #[uniffi(default = None)]
+    pub permission_mode: Option<PermissionModeKind>,
 }
 
 impl From<ChatSessionChoice> for compose::SessionChoice {
@@ -219,6 +292,7 @@ impl From<ChatSessionChoice> for compose::SessionChoice {
             model: choice.model,
             effort: choice.effort,
             ultracode: choice.ultracode,
+            permission_mode: choice.permission_mode.map(Into::into),
         }
     }
 }

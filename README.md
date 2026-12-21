@@ -51,6 +51,8 @@ Mirador watches every Claude Code session on your machine. When one needs you, t
 
 **Run several agents on the same project.** Start a task in an isolated copy of the project (a git worktree) with its own branch, so two agents never edit the same files. On the Mac, turn it on in the Launch button's menu; it is already ticked when another session is working in the project. Each copy is ready to work in: it takes your `.env` files, gets its own ports, and runs your setup commands before the agent starts (see [Isolated copies](#isolated-copies)). When it's done, merge it into your branch or delete it. Both take a click, and Mirador tells you first what would be lost.
 
+**Decide how freely each agent works.** On the Mac, the Launch button's menu also sets the permissions of a session started in Mirador: Claude Code's own setting, Supervised, Edits accepted, Auto or Full access. The choice is for that session only, and the next one starts from Claude Code's setting again. Full access starts in an isolated copy unless you say otherwise, and stays marked wherever the session is listed. You can change the mode later, between two turns, under the message field.
+
 **Line up the next tasks.** Write them down per project while an agent works. When it finishes, Mirador offers the next one, and starts it when you click. It also points out an agent that looks stuck: the same command failing again and again, the same edit going back and forth, a conversation that is almost full.
 
 **Finish what was started.** "Open work" gathers, for all your projects, what still needs checking by you, your open pull requests, the files nobody committed and the branches nobody pushed. Pull requests are read with [`gh`](https://cli.github.com), GitHub's command line, if you are signed in to it: Mirador keeps no GitHub key.
@@ -263,11 +265,11 @@ ports = 10                                # ports reserved for each copy, 0 for 
 by_default = "busy"                       # start new tasks in a copy: "busy", "always" or "never"
 ```
 
-`"busy"` starts a new task in a copy when another session is working or waiting in the project. Commands written in a file of the repository come with every clone, so Mirador asks before running them, the first time and whenever they change. `.mirador/config.local.toml`, which you don't commit, overrides the project's file on your machine, and so does a personal file kept outside the repository. On the Mac, the **Settings** menu of the copy line, under the Launch field, opens or creates either file. Setup and teardown commands also receive `MIRADOR_PROJECT_PATH`, `MIRADOR_COPY_PATH`, `MIRADOR_TASK`, `MIRADOR_BRANCH`, `MIRADOR_BASE_BRANCH` and `MIRADOR_PORT_COUNT`.
+`"busy"` starts a new task in a copy when another session is working or waiting in the project, or when the task gets Full access. Commands written in a file of the repository come with every clone, so Mirador asks before running them, the first time and whenever they change. `.mirador/config.local.toml`, which you don't commit, overrides the project's file on your machine, and so does a personal file kept outside the repository. On the Mac, the **Settings** menu of the copy line, under the Launch field, opens or creates either file. Setup and teardown commands also receive `MIRADOR_PROJECT_PATH`, `MIRADOR_COPY_PATH`, `MIRADOR_TASK`, `MIRADOR_BRANCH`, `MIRADOR_BASE_BRANCH` and `MIRADOR_PORT_COUNT`.
 
 ## Privacy and safety
 
-- **Nothing is approved without your click.** Mirador's code contains no automatic approval.
+- **Nothing is approved without your click.** Mirador's code contains no automatic approval. How much Claude Code asks is the permission mode you pick for a session, passed on to it as is: Mirador never widens it, and never remembers Full access for the next one.
 - **No message is sent to your sessions without you.** Suggestions and dictated text wait in the field until you press Enter.
 - **Your data stays on your machine.** Mirador has no server, no account and no telemetry. Its history is a SQLite file in `~/Library/Application Support/Mirador` (`%APPDATA%\Mirador` on Windows, `~/.local/share/mirador` on Linux).
 - **Your Claude Code files are only changed on request**, with a backup first for `settings.json` and `CLAUDE.md`.
@@ -303,7 +305,7 @@ No. It sits next to them. Claude Code does the work, your editor shows the code,
 No. Your sessions run in Claude Code, on your plan. The amounts in Mirador only show what the same tokens would cost through the API.
 
 **A command ran without showing up in the notch. Why?**
-Claude Code only asks when it needs to. Commands that your rules or auto mode already allow never reach Mirador.
+Claude Code only asks when it needs to. Commands that your rules or the session's permission mode (Auto, Full access) already allow never reach Mirador.
 
 **Requests no longer reach the notch.**
 The app was probably moved or rebuilt elsewhere. Open **Settings › AI tools** (**Settings › Integrations** on Windows and Linux) and reconnect Claude Code.

@@ -140,6 +140,9 @@ final class ChatStore {
     var choices: [String: ChatSessionChoice] = [:]
     /// Where each new conversation works; none: in the project.
     var folderChoices: [String: ChatFolderChoice] = [:]
+    /// The permission mode picked in « Lancer »'s menu, by draft; none: Claude Code's own
+    /// setting. Gone once launched: « Accès complet » never carries over to the next task.
+    var launchModes: [String: PermissionModeKind] = [:]
 
     // MARK: Under way
 
@@ -173,7 +176,6 @@ final class ChatStore {
     /// The editor picked in that menu (`EditorView.id`); nil: the project's, or the one of
     /// Réglages. Back to nil once launched.
     var launchEditorId: String?
-
     /// « Images et liens » at the right of the thread, over the main window.
     var isLinksPanelOpen: Bool = UserDefaults.standard.object(forKey: ChatStore.linksPanelKey) as? Bool ?? true {
         didSet { UserDefaults.standard.set(isLinksPanelOpen, forKey: Self.linksPanelKey) }
@@ -191,5 +193,5 @@ extension ChatSessionChoice {
     static let unchanged = ChatSessionChoice(model: nil, effort: nil, ultracode: nil)
 
     /// Nothing picked: the session keeps what it has.
-    var isEmpty: Bool { model == nil && effort == nil && ultracode == nil }
+    var isEmpty: Bool { model == nil && effort == nil && ultracode == nil && permissionMode == nil }
 }

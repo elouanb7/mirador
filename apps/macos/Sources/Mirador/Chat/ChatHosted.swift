@@ -50,6 +50,8 @@ struct ChatHostedActions {
     var continueHere: (String) -> Void = { _ in }
     /// A dialog's button: the session, the dialog it answers (its number), the button's index.
     var answer: (String, UInt64, Int) -> Void = { _, _, _ in }
+    /// Another permission mode, between two turns.
+    var changeMode: (String, PermissionModeKind) -> Void = { _, _ in }
 }
 
 // MARK: - A dialog of Claude Code's
@@ -107,9 +109,11 @@ struct ChatTerminalDialogCard: View {
 
 // MARK: - Under the composer
 
-/// Where the session stands, and « Interrompre » / « Arrêter ».
+/// Where the session stands, its permission mode, and « Interrompre » / « Arrêter ».
 struct ChatHostedControls: View {
     let state: ChatHostedState
+    /// Nil in the previews without one.
+    var mode: HostedModeMenu? = nil
     let onInterrupt: () -> Void
     let onStop: () -> Void
 
@@ -124,6 +128,7 @@ struct ChatHostedControls: View {
                 .foregroundStyle(Palette.ink3)
                 .lineLimit(1)
                 .truncationMode(.tail)
+            mode
             Spacer(minLength: Theme.Space.s2)
             if state.isBusy {
                 BusyIndicator(size: 10)

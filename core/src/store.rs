@@ -2,8 +2,8 @@
 
 use crate::detect::Candidate;
 use crate::model::{
-    AgentKind, Channel, Request, RequestKind, RequestStatus, Session, SessionState, Snapshot,
-    Workspace, WorkspaceStatus,
+    AgentKind, Channel, PermissionMode, Request, RequestKind, RequestStatus, Session, SessionState,
+    Snapshot, Workspace, WorkspaceStatus,
 };
 use crate::recap::history::{DayMinutes, DayUsage, HourTokens, SessionRead, Signature};
 use crate::recap::quota::QuotaReading;
@@ -241,6 +241,8 @@ CREATE TABLE dismissed_alerts (
     PRIMARY KEY (session_id, kind, since)
 );
 "#,
+    // 20: the permission mode a session's last event told (`model::PermissionMode`).
+    "ALTER TABLE sessions ADD COLUMN permission_mode TEXT;",
 ];
 
 pub struct Store {
@@ -618,12 +620,12 @@ impl Store {
         self.conn.execute(
             "INSERT INTO sessions (session_id, workspace_id, title, state, cwd, transcript_path,
                 entrypoint, started_at, last_activity_at, summary, ended_at, last_prompt_at,
-                agent)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
+                agent, permission_mode)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
              ON CONFLICT(session_id) DO UPDATE SET workspace_id = ?2, title = ?3, state = ?4,
                 cwd = ?5, transcript_path = ?6, entrypoint = ?7, started_at = ?8,
                 last_activity_at = ?9, summary = ?10, ended_at = ?11, last_prompt_at = ?12,
-                agent = ?13",
+                agent = ?13, permission_mode = ?14",
             params![
                 s.session_id,
                 s.workspace_id,
@@ -639,7 +641,8 @@ impl Store {
                 s.summary,
                 s.ended_at,
                 s.last_prompt_at,
-                s.agent.as_str()
+                s.agent.as_str(),
+                s.mode.map(|mode| mode.as_str())
             ],
         )?;
         Ok(())
@@ -1296,7 +1299,8 @@ fn workspace_from_row(row: &Row) -> rusqlite::Result<Workspace> {
 }
 
 const SESSION_SELECT: &str = "SELECT session_id, workspace_id, title, state, cwd, transcript_path,
-    entrypoint, started_at, last_activity_at, summary, ended_at, last_prompt_at, agent
+    entrypoint, started_at, last_activity_at, summary, ended_at, last_prompt_at, agent,
+    permission_mode
     FROM sessions";
 
 fn session_from_row(row: &Row) -> rusqlite::Result<Session> {
@@ -1314,6 +1318,9 @@ fn session_from_row(row: &Row) -> rusqlite::Result<Session> {
         ended_at: row.get(10)?,
         last_prompt_at: row.get(11)?,
         agent: AgentKind::parse(&row.get::<_, String>(12)?).unwrap_or_default(),
+        mode: row
+            .get::<_, Option<String>>(13)?
+            .and_then(|mode| PermissionMode::parse(&mode)),
     })
 }
 
@@ -1518,11 +1525,11 @@ impl Store {
             .query_row(
                 "SELECT session_id, workspace_id, title, state, cwd, transcript_path, entrypoint,
                     started_at, last_activity_at, summary, ended_at, last_prompt_at, agent,
-                    source
+                    permission_mode, source
                  FROM sessions WHERE session_id = ?1",
                 [session_id],
                 |row| {
-                    let source: String = row.get(13)?;
+                    let source: String = row.get(14)?;
                     Ok((
                         session_from_row(row)?,
                         crate::model::SessionSource::parse(&source)
@@ -1547,8 +1554,8 @@ impl Store {
         let added = self.conn.execute(
             "INSERT INTO sessions (session_id, workspace_id, title, state, cwd, transcript_path,
                 entrypoint, started_at, last_activity_at, summary, ended_at, last_prompt_at,
-                agent, source)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, 'transcript')
+                agent, permission_mode, source)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, 'transcript')
              ON CONFLICT(session_id) DO NOTHING",
             params![
                 s.session_id,
@@ -1565,7 +1572,8 @@ impl Store {
                 s.summary,
                 s.ended_at,
                 s.last_prompt_at,
-                s.agent.as_str()
+                s.agent.as_str(),
+                s.mode.map(|mode| mode.as_str())
             ],
         )?;
         Ok(added > 0)
@@ -2019,6 +2027,7 @@ mod tests {
             ended_at: None,
             last_prompt_at: None,
             agent: Default::default(),
+            mode: None,
         };
         store.save_session(&session).unwrap();
 
@@ -2062,6 +2071,7 @@ mod tests {
             ended_at: None,
             last_prompt_at: None,
             agent: Default::default(),
+            mode: None,
         };
         store.save_session(&session).unwrap();
         let request = Request {

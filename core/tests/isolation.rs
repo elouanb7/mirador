@@ -4,8 +4,8 @@
 #![cfg(not(windows))]
 
 use mirador_core::detect::{Candidate, DetectConfig};
-use mirador_core::isolation::config::ByDefault;
-use mirador_core::model::SessionState;
+use mirador_core::isolation::CopyReason;
+use mirador_core::model::{PermissionMode, SessionState};
 use mirador_core::protocol::{ClientMessage, write_message};
 use mirador_core::server::{Server, ServerConfig};
 use mirador_core::store::Store;
@@ -165,13 +165,18 @@ fn a_task_lives_and_goes_in_its_copy() {
     assert_eq!(session.workspace_id, Some(id));
 
     // A session works in the project itself: the next task starts in a copy.
-    assert_eq!(handle.copy_by_default(id), None);
+    assert_eq!(handle.copy_by_default(id, None), None);
+    let full_access = Some(PermissionMode::FullAccess);
+    assert_eq!(
+        handle.copy_by_default(id, full_access),
+        Some(CopyReason::FullAccess)
+    );
     send(
         json!({"session_id": "s2", "cwd": project, "hook_event_name": "UserPromptSubmit",
                 "prompt": "Ailleurs"}),
     );
     let deadline = Instant::now() + Duration::from_secs(5);
-    while handle.copy_by_default(id) != Some(ByDefault::Busy) {
+    while handle.copy_by_default(id, None) != Some(CopyReason::Busy) {
         assert!(Instant::now() < deadline, "never busy");
         std::thread::sleep(Duration::from_millis(20));
     }
@@ -184,7 +189,9 @@ fn a_task_lives_and_goes_in_its_copy() {
         "[copies]\nsetup = \"echo $PORT > port.txt\"\nteardown = \"test ! -e garde.txt\"\nports = 2\nby_default = \"never\"\n",
     )
     .unwrap();
-    assert_eq!(handle.copy_by_default(id), None, "never, whoever works");
+    for mode in [None, full_access] {
+        assert_eq!(handle.copy_by_default(id, mode), None, "never, for no task");
+    }
     let personal = handle.copy_settings_file(&project, true).unwrap();
     assert!(personal.starts_with(home.join("copies")), "{personal:?}");
     assert!(

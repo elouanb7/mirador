@@ -199,6 +199,43 @@ pub struct Session {
     /// The tool it belongs to.
     #[serde(default)]
     pub agent: AgentKind,
+    /// How freely it works, as its last event said; `None` until one does.
+    #[serde(default)]
+    pub mode: Option<PermissionMode>,
+}
+
+string_enum!(
+    /// How freely a session works: Claude Code's permission modes, by its own names (in its
+    /// hooks and its options). The user picks one when launching (`--permission-mode`), or in
+    /// Claude Code; Mirador only shows it afterwards, and never widens it. Whatever the mode, a
+    /// request that reaches Mirador waits for a click.
+    PermissionMode {
+        /// « Supervisé » : each command or change not already allowed is asked.
+        Supervised => "default",
+        /// Files change without asking, commands ask.
+        AcceptEdits => "acceptEdits",
+        /// Claude Code plans without changing anything.
+        Plan => "plan",
+        /// Claude Code judges each action itself, and asks only about those it finds risky.
+        Auto => "auto",
+        /// What would ask is refused.
+        DontAsk => "dontAsk",
+        /// « Accès complet » : nothing is asked, but what the user's own rules ask or refuse.
+        FullAccess => "bypassPermissions",
+    }
+);
+
+impl PermissionMode {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Supervised => tr!("Supervisé"),
+            Self::AcceptEdits => tr!("Modifications acceptées"),
+            Self::Plan => tr!("Plan"),
+            Self::Auto => tr!("Auto"),
+            Self::DontAsk => tr!("Refus d’office"),
+            Self::FullAccess => tr!("Accès complet"),
+        }
+    }
 }
 
 impl Session {

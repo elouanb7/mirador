@@ -228,6 +228,7 @@ struct OverviewView: View {
             titleLine(session)
             if !showsWideColumns {
                 if let agent = session.agentLabel { AgentMark(name: agent) }
+                if session.mode == .fullAccess { FullAccessMark() }
                 if session.oneOff { OneOffMark() }
             }
         }
@@ -236,6 +237,7 @@ struct OverviewView: View {
         if showsWideColumns {
             HStack(spacing: Theme.Space.s2) {
                 if let agent = session.agentLabel { AgentMark(name: agent) }
+                if session.mode == .fullAccess { FullAccessMark() }
                 if session.oneOff { OneOffMark() }
                 Text(session.summary ?? "")
                     .font(.system(size: 12))
@@ -663,6 +665,7 @@ struct OverviewView: View {
                             .foregroundStyle(Palette.ink)
                             .lineLimit(1)
                         if let agent = session.agentLabel { AgentMark(name: agent) }
+                        if session.mode == .fullAccess { FullAccessMark() }
                     }
                     Text(unsortedLine(session))
                         .font(.system(size: 12))

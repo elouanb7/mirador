@@ -404,6 +404,7 @@ struct WorkspacePage: View {
                     .foregroundStyle(Palette.ink)
                     .lineLimit(1)
                 if let agent = session.agentLabel { AgentMark(name: agent) }
+                if session.mode == .fullAccess { FullAccessMark() }
                 SessionMarks(pinned: session.pinned, bookmarked: session.bookmarked)
             }
         }
