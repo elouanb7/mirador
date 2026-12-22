@@ -129,3 +129,57 @@ fn live_alerts_of_this_machine() {
         bytes / 1_000_000
     );
 }
+
+/// The agents and the background tasks of the ten biggest transcripts of this machine: how many
+/// in each state, and the time a first reading takes, then the next one. Prints counts only.
+#[test]
+#[ignore]
+fn live_tasks_of_this_machine() {
+    use mirador_core::live_sessions;
+    use mirador_core::transcript::tasks::{Moment, TaskReader};
+    use std::collections::BTreeMap;
+
+    let folders = std::fs::read_dir(paths::claude_home().join("projects")).unwrap();
+    let mut transcripts: Vec<(u64, std::path::PathBuf)> = folders
+        .flatten()
+        .filter_map(|folder| std::fs::read_dir(folder.path()).ok())
+        .flat_map(|files| files.flatten())
+        .map(|file| (file.metadata().map_or(0, |m| m.len()), file.path()))
+        .filter(|(_, path)| path.extension().is_some_and(|e| e == "jsonl"))
+        .collect();
+    transcripts.sort_by_key(|(size, _)| std::cmp::Reverse(*size));
+    let listed = live_sessions::read_dir(&live_sessions::sessions_dir());
+    let mut reader = TaskReader::default();
+    for (size, path) in transcripts.iter().take(10) {
+        let session_id = path.file_stem().unwrap().to_string_lossy();
+        let moment = Moment {
+            now: util::now_ms(),
+            process_started_at: live_sessions::held_since(
+                &listed,
+                &session_id,
+                live_sessions::is_alive,
+            ),
+        };
+        let started = Instant::now();
+        let tasks = reader.read(path, None, moment).unwrap();
+        let first = started.elapsed();
+        let started = Instant::now();
+        reader.read(path, None, moment).unwrap();
+        let again = started.elapsed();
+        let mut states: BTreeMap<String, usize> = BTreeMap::new();
+        for task in &tasks {
+            let nested = if task.parent_id.is_some() {
+                "nested "
+            } else {
+                ""
+            };
+            let key = format!("{nested}{:?} {:?}", task.kind, task.state);
+            *states.entry(key).or_default() += 1;
+        }
+        println!(
+            "{} MB, process: {}, first reading {first:?}, again {again:?}: {states:?}",
+            size / 1_000_000,
+            moment.process_started_at.is_some(),
+        );
+    }
+}

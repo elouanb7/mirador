@@ -57,6 +57,14 @@ fn note(id: &str, status: &str, summary: &str) -> String {
     )
 }
 
+/// The result of a command left running, as an agent's file keeps it.
+fn left_running(id: &str) -> String {
+    format!(
+        "Command running in background with ID: {id}. Output is being written to: \
+         /tmp/claude-0/-w-app/{SESSION}/tasks/{id}.output. You will be notified when it completes."
+    )
+}
+
 /// A note as Claude Code writes it: queued, then given to Claude a little later.
 fn told(text: &str, minutes: f64) -> [Value; 2] {
     [
@@ -410,7 +418,8 @@ fn an_agent_ends_fails_is_stopped_and_goes_back_to_work() {
     assert_eq!(texts, ["Search", "Found.", "Look further", "On it."]);
 }
 
-/// The agent Claude waits for: its report is the result of its call.
+/// The agent Claude waits for: its report is the result of its call, and what it left running
+/// stops with it.
 #[test]
 fn an_agent_whose_report_came_back_is_done() {
     let mut f = Fixture::new(&[
@@ -430,11 +439,17 @@ fn an_agent_whose_report_came_back_is_done() {
     f.agent(
         "a1",
         json!({"agentType": "web-fetch", "description": "Fetch"}),
-        &[prompt("Fetch", 1.0), says("Report", 100, 5.0)],
+        &[
+            prompt("Fetch", 1.0),
+            of_agent(call("t5", "Bash", json!({"command": "npm run dev"}), 2.0)),
+            of_agent(result("t5", &left_running("b5"), Value::Null, 2.0)),
+            says("Report", 100, 5.0),
+        ],
     );
-    let task = f.task("a1");
-    assert_eq!(task.state, TaskState::Done);
-    assert_eq!(f.tasks().len(), 1);
+    assert_eq!(f.task("a1").state, TaskState::Done);
+    let command = f.task("b5");
+    assert_eq!(command.state, TaskState::Stopped);
+    assert_eq!(minutes(command.ended_at.unwrap()), 5);
 }
 
 #[test]
@@ -488,6 +503,9 @@ fn nested_agents_and_the_commands_of_an_agent() {
         lead.activity.as_deref(),
         Some("Attend la fin de ses tâches en arrière-plan")
     );
+    f.process_started = None;
+    assert_eq!(f.task("b5").state, TaskState::Lost);
+    f.process_started = Some(0.0);
     // Both ended, it is done.
     f.append(&told(
         &note(

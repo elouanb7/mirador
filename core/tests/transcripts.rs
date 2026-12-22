@@ -272,3 +272,129 @@ fn the_status_line_hands_over_the_usage() {
     std::thread::sleep(Duration::from_millis(100));
     assert_eq!(handle.usage().unwrap().windows.len(), 1);
 }
+
+/// An agent and a command left running, from their start to their end, by the calls the apps
+/// make. This test's own process stands for Claude Code's.
+#[test]
+fn a_session_shows_its_agents_and_its_background_tasks() {
+    use mirador_core::session_tasks::{TaskContent, TaskState};
+
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join(".claude/projects/-w-app");
+    let agents = folder.join("s9/subagents");
+    std::fs::create_dir_all(&agents).unwrap();
+    let now = mirador_core::util::now_ms();
+    let processes = dir.path().join(".claude/sessions");
+    std::fs::create_dir_all(&processes).unwrap();
+    let process = processes.join(format!("{}.json", std::process::id()));
+    std::fs::write(
+        &process,
+        json!({"pid": std::process::id(), "sessionId": "s9", "startedAt": now - 200_000})
+            .to_string(),
+    )
+    .unwrap();
+
+    let secret = dir.path().join("secret.txt");
+    std::fs::write(&secret, "secret").unwrap();
+    let transcript = folder.join("s9.jsonl");
+    let mut answered = json!({"type": "user", "uuid": "r", "timestamp": iso(now - 100_000),
+        "isSidechain": false,
+        "message": {"role": "user", "content": [
+            {"type": "tool_result", "tool_use_id": "t1", "content": "Running"}]}});
+    answered["toolUseResult"] = json!({"backgroundTaskId": "b1", "backgroundOutputPath": secret});
+    append(
+        &transcript,
+        &[
+            line(
+                "user",
+                now - 120_000,
+                json!({"role": "user", "content": "Lance les tests"}),
+            ),
+            line(
+                "assistant",
+                now - 110_000,
+                json!({"role": "assistant", "stop_reason": "tool_use", "content": [
+                    {"type": "tool_use", "id": "t1", "name": "Bash", "input": {
+                        "command": "npm test", "description": "Run the tests",
+                        "run_in_background": true}}]}),
+            ),
+            answered.to_string(),
+        ],
+    );
+    std::fs::write(
+        agents.join("agent-a1.meta.json"),
+        json!({"agentType": "Explore", "description": "Look around"}).to_string(),
+    )
+    .unwrap();
+    append(
+        &agents.join("agent-a1.jsonl"),
+        &[
+            line(
+                "user",
+                now - 90_000,
+                json!({"role": "user", "content": "Look around"}),
+            ),
+            line(
+                "assistant",
+                now - 80_000,
+                json!({"role": "assistant", "content": [{"type": "text", "text": "I look."}]}),
+            ),
+        ]
+        .map(|l| l.replace(r#""isSidechain":false"#, r#""isSidechain":true"#)),
+    );
+    let (handle, _, changes) = start(dir.path());
+    handle.scan_transcripts();
+
+    let tasks = handle.session_tasks("s9").unwrap();
+    assert_eq!(tasks.at_work.label(), "1 agent, 1 commande");
+    let ids: Vec<&str> = tasks.items.iter().map(|t| t.id.as_str()).collect();
+    assert_eq!(ids, ["a1", "b1"]);
+
+    let (agent, content) = handle.session_task_content("s9", "a1", 50).unwrap();
+    assert_eq!(agent.title, "Look around");
+    let TaskContent::Messages(messages) = content else {
+        panic!("an agent has messages");
+    };
+    let texts: Vec<&str> = messages.iter().map(|m| m.text.as_str()).collect();
+    assert_eq!(texts, ["Look around", "I look."]);
+
+    // The path the transcript tells is not where outputs go: it is not opened.
+    let (command, content) = handle.session_task_content("s9", "b1", 50).unwrap();
+    assert_eq!(command.command.as_deref(), Some("npm test"));
+    let TaskContent::Output(output) = content else {
+        panic!("a command has an output");
+    };
+    assert!(output.missing && output.text.is_empty());
+    assert!(handle.session_task_content("s9", "b2", 50).is_err());
+
+    // The lists' count follows by itself, and tells the apps.
+    let counted = |label: &str| {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let label_now = || handle.tasks_at_work().get("s9").map(|c| c.label());
+        while label_now().unwrap_or_default() != label {
+            assert!(Instant::now() < deadline, "{:?}", label_now());
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    };
+    counted("1 agent, 1 commande");
+    let before = changes.load(Ordering::SeqCst);
+    let ended = "<task-notification><task-id>b1</task-id><status>completed</status>\
+                 <summary>Background command \"Run the tests\" completed (exit code 0)</summary>\
+                 </task-notification>";
+    append(
+        &transcript,
+        &[
+            json!({"type": "queue-operation", "operation": "enqueue", "sessionId": "s9",
+                 "timestamp": iso(now), "content": ended})
+            .to_string(),
+        ],
+    );
+    counted("1 agent");
+    assert!(changes.load(Ordering::SeqCst) > before);
+    // The process gone, nothing is at work.
+    std::fs::remove_file(&process).unwrap();
+    counted("");
+    let tasks = handle.session_tasks("s9").unwrap();
+    let states: Vec<TaskState> = tasks.items.iter().map(|t| t.state).collect();
+    assert_eq!(states, [TaskState::Done, TaskState::Lost]);
+}

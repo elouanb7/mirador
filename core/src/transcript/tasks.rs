@@ -315,6 +315,11 @@ impl SessionFiles {
         self.files().find_map(|file| file.stopped.get(id).copied())
     }
 
+    /// When the report of an agent came back as its call's result: Claude waited for it.
+    fn reported_at(&self, agent: &str) -> Option<i64> {
+        self.files().find_map(|f| f.reported.get(agent).copied())
+    }
+
     /// The commands and the monitors.
     fn background_tasks(&self, moment: Moment) -> Vec<SessionTask> {
         let mut tasks = Vec::new();
@@ -371,6 +376,9 @@ impl SessionFiles {
         let (state, ended_at, exit_code) = if let Some(end) = self.ends_of(id).first() {
             (end.outcome.state(), Some(end.at), end.exit_code)
         } else if let Some(at) = self.stopped_at(id) {
+            (TaskState::Stopped, Some(at), None)
+        } else if let Some(at) = starter.and_then(|agent| self.reported_at(agent)) {
+            // The agent Claude waited for: Claude Code stops what it left running with it.
             (TaskState::Stopped, Some(at), None)
         } else if let Some(at) = expired {
             (TaskState::Done, Some(at), None)
@@ -430,14 +438,15 @@ impl SessionFiles {
         let runs = moment
             .process_started_at
             .is_some_and(|since| latest_sign >= since);
-        let reported = self
-            .files()
-            .find_map(|file| file.reported.get(id).copied())
-            .filter(|at| still(*at));
+        let reported = self.reported_at(id).filter(|at| still(*at));
         let stopped = self.stopped_at(id).filter(|at| still(*at));
         let last_at = (says.last_at > 0).then_some(says.last_at);
         let finished = agent.about.finished == Some(true);
         let (state, ended_at) = match end {
+            // The session ended while it waited.
+            Some(end) if end.outcome == Outcome::Waiting && !runs && !finished => {
+                (TaskState::Lost, Some(end.at))
+            }
             Some(end) => (end.outcome.state(), Some(end.at)),
             None if finished && says.failed => (TaskState::Failed, last_at),
             None if finished => (TaskState::Done, last_at),
