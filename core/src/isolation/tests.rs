@@ -61,7 +61,7 @@ pub(super) fn commit(folder: &Path, file: &str, text: &str, message: &str) {
 pub(super) fn fixture() -> Fixture {
     let dir = tempfile::tempdir().unwrap();
     let home = crate::paths::canonical(dir.path()).unwrap();
-    let project = home.join("code/atelier");
+    let project = home.join("code").join("atelier");
     new_repository(&project);
     commit(&project, "README.md", "Atelier\n", "Premier commit");
     commit(&project, "src/app.txt", "un\n", "Ajoute l'app");

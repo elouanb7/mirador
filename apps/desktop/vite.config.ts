@@ -13,6 +13,8 @@ const bench = process.env.MIRADOR_BENCH_PORT;
 export default defineConfig({
   plugins: [react()],
   clearScreen: false,
+  // Each run of the bench keeps its own cache: several can run side by side.
+  cacheDir: process.env.MIRADOR_BENCH_CACHE,
   resolve: {
     alias: { "@charter": charter, "@locales": locales },
   },

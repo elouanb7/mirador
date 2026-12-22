@@ -67,9 +67,10 @@ try {
   const world = buildWorld(join(work, "w"), short, hook);
   const ports = { MIRADOR_BENCH_PORT: String(corePort), MIRADOR_BENCH_PAGE: String(pagePort) };
   const core = start(server, [], { env: { ...world.env, ...ports } });
+  // Its own cache (Vite allows one server a cache), so several runs can go side by side.
   const page = start(process.execPath, [join(app, "node_modules/vite/bin/vite.js")], {
     cwd: app,
-    env: { ...process.env, ...ports },
+    env: { ...process.env, ...ports, MIRADOR_BENCH_CACHE: join(work, "vite") },
   });
   await Promise.all([says(core, "ready"), says(page, String(pagePort))]);
 

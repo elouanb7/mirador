@@ -1162,13 +1162,20 @@ fn checkout_of(repository: &Path, branch: &str) -> Result<Option<PathBuf>> {
 /// Those of `paths` (from the repository's top folder) git ignores there: not followed, and
 /// named by a `.gitignore`, `.git/info/exclude` or the user's own excludes.
 /// A path git would have to quote (a line break, a quote in its name) is taken as not ignored:
-/// it stays out of the copy.
+/// it stays out of the copy. On Windows git quotes `\` too: it is given `/`, which names the same
+/// path.
 fn ignored(repository: &Path, paths: &[PathBuf]) -> Result<HashSet<PathBuf>> {
     let mut args: Vec<std::ffi::OsString> = ["-c", "core.quotePath=false", "check-ignore", "--"]
         .iter()
         .map(Into::into)
         .collect();
-    args.extend(paths.iter().map(|path| path.as_os_str().to_os_string()));
+    args.extend(paths.iter().map(|path| {
+        if cfg!(windows) {
+            path.to_string_lossy().replace('\\', "/").into()
+        } else {
+            path.as_os_str().to_os_string()
+        }
+    }));
     let output = run(repository, &args, READ_TIMEOUT, Access::Read)?;
     // 1: none of them is ignored.
     if !matches!(output.code, Some(0 | 1)) {
