@@ -8,6 +8,11 @@
 - [x] Brouillon vérifié (image disque et app notarisées, signature de mise à jour), pull request #15 fusionnée, 0.3.0 publiée le 17 décembre
 - [ ] Mise à jour depuis l'app, de la 0.2.2 d'Applications à la 0.3.1
 - [ ] Trier les branches et les worktrees : liste prête (18 branches déjà dans `main`, 4 worktrees d'agents déjà dans la 0.3), à décider avec Elouan
+## En cours : voir les agents et les tâches de fond d'une session (demande d'Elouan du 22 décembre)
+- [ ] Cœur : agents et commandes en arrière-plan lus dans ce que Claude Code écrit, leur état, leur sortie (branche `agents-and-tasks`)
+- [ ] Mac : la liste à côté de la conversation, le fil d'un agent, la sortie d'une commande
+- [ ] Windows et Linux : la même chose
+- [ ] Contrôles, `docs/decisions.md`, README, fusion dans `version-0.3.2`, Mirador Dev
 ## Fait récemment
 - 22 décembre, dans `version-0.3.2` (non publiée) : **mode, modèle, effort et Ultracode changés pendant que Claude travaille**, dans une session lancée dans Mirador, sans jamais accorder une autorisation au passage (demande d'Elouan) ; l'effort gardé quand une session reprend ; pointeur texte sur les dernières lignes du champ ; page active en gris dans la barre latérale ; « Autorisations : Auto » à la place du cadenas ; majuscules aux descriptions des modes.
 - 22 décembre : **Windows et Linux rattrapent le Mac** : nouvelle tâche, copies isolées, « À relire » et « Publier », « Suivi », file et alertes, Linear, Outils d'IA, mode API ; chemins Windows, consoles qui clignotaient, `.env` d'un sous-dossier oublié dans une copie. Un banc d'aperçus (`npm run bench`) vérifie ces écrans.
