@@ -147,7 +147,7 @@ Mirador also shows your Codex sessions next to the Claude Code ones, marked "Cod
 
 **Settings › AI tools** lists the tools Mirador works with, and whether each one is on your Mac. OpenCode, Gemini CLI, Cursor Agent, Mistral Vibe, Kimi Code, Grok CLI, Hermes, Muse Code, Devin, fx, Antigravity and GitHub Copilot CLI are listed as coming soon.
 
-**Tool updates.** The same tab shows the version of each of these tools and the latest one, with **Update** next to it (Muse Code and fx excepted). A blue dot on **Settings** tells you when one is waiting. Turn on **Update the tools automatically** to skip the click; it is off by default. This matters most for Claude Code: when nobody opens `claude` in a terminal anymore, it no longer updates itself. Mac only for now.
+**Tool updates.** The same tab shows the version of each of these tools and the latest one, with **Update** next to it (Muse Code and fx excepted). A blue dot on **Settings** tells you when one is waiting. Turn on **Automatic** next to a tool to skip the click for that one; it is off by default. This matters most for Claude Code: when nobody opens `claude` in a terminal anymore, it no longer updates itself. Mac only for now.
 
 ## Install
 
@@ -293,7 +293,7 @@ Two features use Claude Code in the background, on your plan. You can turn both 
 
 If costs show in another currency than the US dollar, Mirador also downloads the European Central Bank's public exchange rates, when it starts and every few hours. The request says nothing about you. With US dollars chosen in Settings, it is never made.
 
-On the Mac, Mirador also looks up the latest version of the AI tools it finds on your machine, every 6 hours and when you open **Settings › AI tools**: on the npm registry, on PyPI or on GitHub, wherever the tool is published. The request says nothing about you. A tool is only updated when you click **Update**, or by itself if you turn on **Update the tools automatically**, and always with the tool's own command or the package manager that installed it.
+On the Mac, Mirador also looks up the latest version of the AI tools it finds on your machine, every 6 hours and when you open **Settings › AI tools**: on the npm registry, on PyPI or on GitHub, wherever the tool is published. The request says nothing about you. A tool is only updated when you click **Update**, or by itself if you turn on **Automatic** for it, and always with the tool's own command or the package manager that installed it.
 
 To find updates, Mirador reads a small file on GitHub at launch and every hour: `appcast.xml` on the Mac, `latest.json` on Windows and Linux. GitHub sees your IP address, as with any download, and Mirador sends no system profile. To stop these checks, turn off **Automatic updates** in Settings.
 

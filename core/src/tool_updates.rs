@@ -12,7 +12,7 @@
 //!   command has « Mettre à jour » all the time.
 //! - The update: the tool's own command (`claude update`, `opencode upgrade`), which knows how it
 //!   was installed and goes the same way; else the package manager it came from. It runs on the
-//!   user's click, or alone when « Mettre à jour les outils tout seul » is on.
+//!   user's click, or alone for the tools set to « Automatique ».
 //!
 //! What only an editor brings (Claude Code's extension) is the editor's to update.
 
@@ -287,6 +287,8 @@ pub struct ToolVersion {
     pub error: Option<String>,
     /// « Mettre à jour » has something to do.
     pub can_update: bool,
+    /// Mirador knows how to update this copy: « Automatique » means something.
+    pub updatable: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -395,6 +397,7 @@ impl Known {
             note,
             error: error.map(|outcome| outcome.sentence(tool)),
             can_update: self.can_update(),
+            updatable: copy.updatable,
         })
     }
 }
@@ -452,11 +455,12 @@ impl ToolUpdates {
         self.versions() != before
     }
 
-    /// The tools « tout seul » updates now: a newer version, or a tool that alone can tell and
-    /// was not asked for a while; not one whose update just came to nothing.
-    pub fn due(&self, now: i64) -> Vec<&'static Tool> {
+    /// Those of the `chosen` tools (their ids) to update now: a newer version, or a tool that
+    /// alone can tell and was not asked for a while; not one whose update just came to nothing.
+    pub fn due(&self, chosen: &[String], now: i64) -> Vec<&'static Tool> {
         TOOLS
             .iter()
+            .filter(|tool| chosen.iter().any(|id| id == tool.id))
             .filter(|tool| {
                 self.with(tool, |known| {
                     let just_tried = known.outcome.as_ref().is_some_and(|outcome| {
@@ -921,6 +925,26 @@ mod tests {
     const NOW: i64 = 1_800_000_000_000;
     const HOUR: i64 = 60 * 60 * 1000;
 
+    /// The tools due with all of them set to « Automatique ».
+    fn due(updates: &ToolUpdates, now: i64) -> Vec<&'static Tool> {
+        let all: Vec<String> = TOOLS.iter().map(|tool| tool.id.to_string()).collect();
+        updates.due(&all, now)
+    }
+
+    #[test]
+    fn only_the_tools_the_user_chose_are_updated_alone() {
+        let updates = ToolUpdates::default();
+        let machine = Fake::new("2.1.336", "2.1.355");
+        updates.check(&machine, NOW, LATEST_MAX_AGE_MS, false);
+        assert!(updates.due(&[], NOW).is_empty());
+        assert!(updates.due(&[CURSOR.id.into()], NOW).is_empty());
+        assert_eq!(
+            updates.due(&[CURSOR.id.into(), CLAUDE.id.into()], NOW),
+            [CLAUDE]
+        );
+        assert!(only(&updates).can_update, "a click still does it");
+    }
+
     #[test]
     fn a_newer_version_is_offered_then_installed() {
         let updates = ToolUpdates::default();
@@ -933,20 +957,20 @@ mod tests {
             only(&updates).label,
             "Version 2.1.336, la 2.1.355 est disponible"
         );
-        assert_eq!(updates.due(NOW), [CLAUDE]);
+        assert_eq!(due(&updates, NOW), [CLAUDE]);
 
         assert!(only(&updates).can_update);
         assert!(updates.begin(CLAUDE));
         assert!(!only(&updates).can_update);
         assert!(!updates.begin(CLAUDE), "one at a time");
-        assert!(updates.due(NOW).is_empty());
+        assert!(due(&updates, NOW).is_empty());
         assert_eq!(only(&updates).state, State::Updating);
         updates.update(&machine, CLAUDE, NOW);
         assert_eq!(only(&updates).state, State::UpToDate);
         assert_eq!(only(&updates).label, "Version 2.1.355, à jour");
         assert_eq!(only(&updates).note, None);
         assert!(!only(&updates).can_update);
-        assert!(updates.due(NOW).is_empty());
+        assert!(due(&updates, NOW).is_empty());
     }
 
     #[test]
@@ -1000,8 +1024,8 @@ mod tests {
             only(&updates).error.as_deref(),
             Some("La mise à jour a échoué : No write permission")
         );
-        assert!(updates.due(NOW + HOUR).is_empty(), "the same version");
-        assert_eq!(updates.due(NOW + 6 * HOUR), [CLAUDE]);
+        assert!(due(&updates, NOW + HOUR).is_empty(), "the same version");
+        assert_eq!(due(&updates, NOW + 6 * HOUR), [CLAUDE]);
         assert!(updates.begin(CLAUDE), "a click tries again at once");
 
         // Said to be done, still behind.
@@ -1013,11 +1037,11 @@ mod tests {
             only(&updates).note.as_deref(),
             Some("La version n’a pas changé. Claude Code répond : It is at 2.1.336")
         );
-        assert!(updates.due(NOW + HOUR).is_empty());
+        assert!(due(&updates, NOW + HOUR).is_empty());
         // The next version gets its chance.
         machine.latest = Ok(Some(version("2.1.356")));
         updates.check(&machine, NOW + HOUR, HOUR, false);
-        assert_eq!(updates.due(NOW + HOUR), [CLAUDE]);
+        assert_eq!(due(&updates, NOW + HOUR), [CLAUDE]);
         // Updated by the user meanwhile: nothing to say any more.
         machine.install("2.1.356");
         updates.check(&machine, NOW + HOUR, HOUR, false);
@@ -1035,12 +1059,12 @@ mod tests {
         assert_eq!(only(&updates).state, State::Unknown);
         assert_eq!(only(&updates).label, "Version 2025.09.18");
         assert!(only(&updates).can_update);
-        assert_eq!(updates.due(NOW), [CURSOR]);
+        assert_eq!(due(&updates, NOW), [CURSOR]);
         assert!(updates.begin(CURSOR));
         updates.update(&machine, CURSOR, NOW);
         assert_eq!(only(&updates).label, "Version 2026.12.15, à jour");
-        assert!(updates.due(NOW + HOUR).is_empty(), "just asked");
-        assert_eq!(updates.due(NOW + 6 * HOUR), [CURSOR]);
+        assert!(due(&updates, NOW + HOUR).is_empty(), "just asked");
+        assert_eq!(due(&updates, NOW + 6 * HOUR), [CURSOR]);
         // Nothing newer: its own words, not an error.
         assert!(updates.begin(CURSOR));
         updates.update(&machine, CURSOR, NOW + 6 * HOUR);
@@ -1049,7 +1073,7 @@ mod tests {
             only(&updates).note.as_deref(),
             Some("La version n’a pas changé. Cursor Agent répond : It is at 2026.12.15")
         );
-        assert!(updates.due(NOW + 7 * HOUR).is_empty());
+        assert!(due(&updates, NOW + 7 * HOUR).is_empty());
     }
 
     #[test]
@@ -1063,7 +1087,7 @@ mod tests {
         assert!(shown.note.is_some());
         assert!(!shown.can_update);
         assert!(!updates.begin(CLAUDE));
-        assert!(updates.due(NOW).is_empty());
+        assert!(due(&updates, NOW).is_empty());
     }
 
     #[test]

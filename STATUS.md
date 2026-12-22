@@ -15,6 +15,13 @@
 - [ ] Terminal à côté de l'agent
 - [ ] Copies d'un projet, onglet « Outils d'IA », encadré de mise à jour refait
 - [ ] Copies sous Windows (chemins `\\?\`), README, `docs/decisions.md`, contrôles sur les trois systèmes
+## En cours : réglages par outil, moins de textes, mode API (demandes d'Elouan du 22 décembre)
+- [x] « Suivi » : bouton Linear et « Répondre » alignés ; logo de Linear à la taille des autres icônes de la barre latérale
+- [x] Mise à jour automatique choisie outil par outil
+- [x] Textes d'explication de toute l'app : retirer les inutiles, mettre les utiles dans une aide au survol
+- [ ] Mode API : ce que chaque fournisseur permet (documentation), puis le choix écrit dans `docs/decisions.md`
+- [ ] Mode API : clés des fournisseurs, session lancée avec une clé, affichage clair de ce qui est facturé
+- [ ] README et captures, contrôles, poussé dans `version-0.3.2`, Mirador Dev
 ## Fait récemment
 - 22 décembre, poussé dans `version-0.3.2` (903 tests Rust) : **les outils d'IA mis à jour depuis Mirador** (Réglages › Outils d'IA : version, « Mettre à jour », tout seul en option, douze outils) ; **listes déroulantes à nous** (sans bulle), propriétés d'une issue alignées, logo de Linear, textes des boutons qui ne bougent plus entre Tableau et Liste sur un écran non Retina, un workspace du nom de l'équipe ou du projet Linear prend ses issues. Plus tôt le même jour : **« Nouvelle issue » Linear** refaite, à droite comme une issue ouverte et non plus au milieu, listes de choix dessinées par Mirador (plus de première ligne vide), brouillon gardé ; **tarifs d'Opus 5.6 et de Sonnet 5.6** (le « + ? » de l'équivalent API) ; « Lancer » d'une carte ne change qu'à son propre survol, sans bouger.
 - 21 décembre, poussé dans `version-0.3.2` : **barres de défilement fines** sur Mac même avec une souris branchée (l'app force le style « au défilement », sauf si « Toujours » est choisi dans Réglages Système), et page Linear : la barre passe dans une marge de 12 pt, plus sur les cartes ; sur une carte, le workspace en select sur toute la largeur et « Lancer » à la même hauteur (28 pt).

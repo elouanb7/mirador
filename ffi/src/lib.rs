@@ -1570,10 +1570,10 @@ pub struct SettingsView {
     /// beside Claude Code's, read only. On by default.
     #[uniffi(default = true)]
     pub show_codex_sessions: bool,
-    /// « Mettre à jour les outils tout seul » (Réglages › Outils d'IA) : new versions of the AI
-    /// tools installed as soon as they are seen. Off by default.
-    #[uniffi(default = false)]
-    pub update_tools: bool,
+    /// « Automatique » (Réglages › Outils d'IA), tool by tool, by their ids: new versions of these
+    /// are installed as soon as they are seen. None by default.
+    #[uniffi(default = [])]
+    pub auto_updated_tools: Vec<String>,
     /// « Réponse proposée » : a short reply in the chat's field when Claude ends with « Fait / À
     /// valider / Suite » (Jev, then Claude Haiku; `reply_suggestion`). Off by default.
     #[uniffi(default = false)]
@@ -1792,7 +1792,7 @@ fn settings_view(s: AppSettings) -> SettingsView {
         picker_ollama: s.picker_ollama,
         usage_from_claude_code: s.usage_from_claude_code,
         show_codex_sessions: s.show_codex_sessions,
-        update_tools: s.update_tools,
+        auto_updated_tools: s.auto_updated_tools,
         suggest_replies: s.suggest_replies,
         sidebar_hide_idle: s.sidebar_hide_idle,
         dictation_engine: dictation::engine_view(s.dictation_engine),
@@ -1852,7 +1852,7 @@ fn app_settings(v: SettingsView) -> AppSettings {
         picker_ollama: v.picker_ollama,
         usage_from_claude_code: v.usage_from_claude_code,
         show_codex_sessions: v.show_codex_sessions,
-        update_tools: v.update_tools,
+        auto_updated_tools: v.auto_updated_tools,
         suggest_replies: v.suggest_replies,
         sidebar_hide_idle: v.sidebar_hide_idle,
         dictation_engine: dictation::engine(v.dictation_engine),
@@ -2661,7 +2661,7 @@ mod tests {
             raise_editor_for_prompts: true,
             notch_sound_name: "Glass".into(),
             sidebar_hide_idle: true,
-            update_tools: true,
+            auto_updated_tools: vec!["cursor-agent".into(), "codex".into()],
             suggest_replies: true,
             dictation_engine: mirador_core::dictation::Engine::WisprFlow,
             dictation_review: false,
@@ -2676,7 +2676,7 @@ mod tests {
         assert_eq!(view.notch_sound_name, "Glass");
         assert!(view.raise_editor_for_prompts);
         assert!(view.sidebar_hide_idle);
-        assert!(view.update_tools);
+        assert_eq!(view.auto_updated_tools, ["cursor-agent", "codex"]);
         assert!(view.suggest_replies);
         assert!(!view.check_for_updates);
         assert_eq!(view.signal_color.as_deref(), Some("#3f9a5c"));
@@ -2696,7 +2696,7 @@ mod tests {
         assert!(!defaults.sidebar_hide_idle);
         assert!(!defaults.raise_editor_for_prompts);
         assert!(!defaults.follow_system_accent);
-        assert!(!defaults.update_tools);
+        assert!(defaults.auto_updated_tools.is_empty());
         assert!(!defaults.suggest_replies);
         assert_eq!(defaults.dictation_engine, DictationEngine::Apple);
         assert!(defaults.dictation_review);

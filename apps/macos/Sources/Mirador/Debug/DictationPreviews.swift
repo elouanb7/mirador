@@ -71,14 +71,17 @@ enum DictationSamples {
         engines: [
             DictationEngineView(
                 engine: .apple, name: "Apple sur le Mac",
+                summary: "Gratuit, rien ne quitte le Mac",
                 detail: "La reconnaissance vocale de macOS, sur l'appareil : gratuite, sans clé, rien ne quitte le Mac. Le texte s'écrit pendant la dictée.",
                 available: true, key: nil),
             DictationEngineView(
                 engine: .elevenLabs, name: "ElevenLabs Scribe",
+                summary: "En ligne, l'audio part chez ElevenLabs",
                 detail: "En ligne, le meilleur sur le français mêlé d'anglais. L'audio de chaque dictée part chez ElevenLabs ; le texte arrive à la fin. Clé ElevenLabs à enregistrer dans Clés API.",
                 available: false, key: .elevenLabs),
             DictationEngineView(
                 engine: .wisprFlow, name: "Wispr Flow",
+                summary: "En ligne, l'audio part chez Wispr",
                 detail: "En ligne. L'audio de chaque dictée part chez Wispr ; le texte arrive à la fin. Clé fournie par Wispr sur demande (accès entreprise). Clé Wispr Flow à enregistrer dans Clés API.",
                 available: false, key: .wisprFlow),
         ],
@@ -93,13 +96,15 @@ enum DictationSamples {
     static let keys: [ApiKeyView] = [
         ApiKeyView(
             kind: .elevenLabs, name: "ElevenLabs",
-            purpose: "Dictée avec ElevenLabs Scribe, quand ce moteur est choisi dans Réglages › Dictée. L'audio de chaque dictée part chez ElevenLabs.",
-            saved: false, locked: false, status: "Aucune clé.",
+            usage: "Dictée",
+            purpose: "L'audio de chaque dictée part chez ElevenLabs quand ce moteur est choisi.",
+            saved: false, locked: false, status: "Aucune clé.", isAbsent: true,
             whereToGet: "https://elevenlabs.io/app/settings/api-keys"),
         ApiKeyView(
             kind: .wisprFlow, name: "Wispr Flow",
-            purpose: "Dictée avec Wispr Flow, quand ce moteur est choisi dans Réglages › Dictée. L'audio de chaque dictée part chez Wispr. Clé fournie par Wispr sur demande (accès entreprise).",
-            saved: false, locked: false, status: "Aucune clé.",
+            usage: "Dictée",
+            purpose: "L'audio de chaque dictée part chez Wispr quand ce moteur est choisi. Wispr donne la clé sur demande (accès entreprise).",
+            saved: false, locked: false, status: "Aucune clé.", isAbsent: true,
             whereToGet: "https://api-docs.wisprflow.ai", getKeyLabel: "Demander l'accès"),
     ]
 }

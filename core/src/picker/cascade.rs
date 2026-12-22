@@ -396,6 +396,8 @@ pub struct StepView {
     pub available: bool,
     /// What it sends where, or why it is unavailable.
     pub detail: String,
+    /// `detail` says what is wrong.
+    pub is_problem: bool,
 }
 
 /// Results kept so that a pause on the same text does not ask the models again.
@@ -617,6 +619,7 @@ impl PickerService {
                     enabled,
                     available,
                     detail,
+                    is_problem: !available || state.failures.contains_key(&step),
                 }
             })
             .collect()

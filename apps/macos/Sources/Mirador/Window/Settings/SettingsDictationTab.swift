@@ -15,7 +15,7 @@ struct DictationTab: View {
     @State private var microphoneDenied = Microphone.isDenied
 
     var body: some View {
-        ControlSection(title: tr("Dictée")) {
+        ControlSection(title: tr("Dictée"), hint: setting?.superwhisperNote) {
             Text(tr("Le micro du chat, \(DictationButton.shortcut)"))
         } content: {
             VStack(alignment: .leading, spacing: Theme.Space.s3) {
@@ -37,7 +37,6 @@ struct DictationTab: View {
                 if microphoneDenied {
                     PermissionWarning(text: DictationIssue.microphoneDenied.message) { Microphone.openSettings() }
                 }
-                HelpText(tr("Le texte dicté s’écrit dans le champ du chat, au curseur ; rien ne part sans ↩. \(setting?.superwhisperNote ?? "")"))
             }
         }
         ControlSection(title: tr("Relecture")) {
@@ -60,8 +59,7 @@ struct DictationTab: View {
         SettingsRow {
             SettingsRowText(
                 title: reviewTitle,
-                subtitle: setting?.reviewDetail ?? SettingsIndex.dictationReview.subtitle,
-                subtitleLines: 4
+                hint: setting?.reviewDetail ?? SettingsIndex.dictationReview.hint
             )
             if !reviewAvailable {
                 Button { onOpenKey(.anthropic) } label: {
@@ -99,20 +97,22 @@ private struct DictationEngineRow: View {
 
     var body: some View {
         SettingsRow(alignment: .top) {
-            Button(action: onChoose) {
-                HStack(alignment: .top, spacing: Theme.Space.s3) {
+            HStack(alignment: .top, spacing: Theme.Space.s3) {
+                Button(action: onChoose) {
                     RadioMark(isOn: isChosen)
                         .padding(.top, 1)
-                    SettingsRowText(title: engine.name, subtitle: engine.detail, subtitleLines: 4)
+                        .contentShape(Rectangle())
                 }
-                .contentShape(Rectangle())
+                .buttonStyle(.plain)
+                .accessibilityLabel(engine.name)
+                .accessibilityValue(isChosen ? tr("Choisi") : "")
+                .accessibilityHint(engine.detail)
+                .accessibilityAddTraits(isChosen ? .isSelected : [])
+                // Not inside the button: its « ? » is one too.
+                SettingsRowText(title: engine.name, subtitle: engine.summary, hint: engine.detail)
             }
-            .buttonStyle(.plain)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(engine.name)
-            .accessibilityValue(isChosen ? tr("Choisi") : "")
-            .accessibilityHint(engine.detail)
-            .accessibilityAddTraits(isChosen ? .isSelected : [])
+            .contentShape(Rectangle())
+            .onTapGesture(perform: onChoose)
             if !engine.available, let onOpenKey {
                 Button(action: onOpenKey) {
                     Label(tr("Enregistrer la clé"), systemImage: "key")

@@ -636,7 +636,8 @@ enum WindowPreviews {
             .environment(\.drawsScrollsAsClips, true)
             .environment(\.terminalModel, NoTerminals.shared)
         let renderer = ImageRenderer(content: view)
-        renderer.scale = 2
+        // `MIRADOR_PREVIEWS_SCALE=1`: as on a screen that is not Retina.
+        renderer.scale = ProcessInfo.processInfo.environment["MIRADOR_PREVIEWS_SCALE"].flatMap(Double.init) ?? 2
         // Palette colors are AppKit dynamic colors: resolve them in the right appearance.
         let appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)!
         var image: CGImage?
@@ -1132,6 +1133,7 @@ final class SampleSettingsModel: SettingsModel {
             showInMenuBar: true,
             fallbackPicker: fallbackPicker,
             ollamaModel: "llama3.2:3b",
+            autoUpdatedTools: ["claude-code", "opencode"],
             dictationEngine: .apple
         )
     }
@@ -2235,33 +2237,36 @@ enum SettingsSamples {
     static let keys: [ApiKeyView] = [
         ApiKeyView(
             kind: .linear, name: "Linear",
-            purpose: "Les issues de la page Linear. Une clé ouvre un seul workspace Linear : une clé pour chacun.",
-            saved: true, locked: false, status: "Connecté à Atelier Nord et Elouan.",
+            usage: "La page Linear",
+            purpose: "Une clé ouvre un seul workspace Linear : une clé pour chacun.",
+            saved: true, locked: false, status: "Connecté à Atelier Nord et Elouan.", isAbsent: false,
             whereToGet: "https://linear.app/settings/account/security"),
         ApiKeyView(
             kind: .anthropic, name: "Anthropic",
-            purpose: "Claude Haiku pour le choix du projet. La demande et la liste des workspaces partent chez Anthropic ; avec « Réponse proposée », aussi la fin du message de Claude et les derniers messages envoyés à Claude ; avec « Relecture par Haiku », le texte dicté.",
-            saved: false, locked: false, status: "Aucune clé.", whereToGet: "https://platform.claude.com/settings/keys"),
+            usage: "Choix du projet, réponse proposée, relecture de la dictée",
+            purpose: "Claude Haiku reçoit la demande et la liste des workspaces ; avec « Réponse proposée », la fin du message de Claude et les derniers messages envoyés ; avec « Relecture par Haiku », le texte dicté.",
+            saved: false, locked: false, status: "Aucune clé.", isAbsent: true, whereToGet: "https://platform.claude.com/settings/keys"),
         ApiKeyView(
             kind: .typeSafe, name: "TypeSafe",
-            purpose: "Jev pour le choix du projet. La demande et la liste des workspaces partent chez TypeSafe ; avec « Réponse proposée », aussi la fin du message de Claude.",
+            usage: "Choix du projet, réponse proposée",
+            purpose: "Jev reçoit la demande et la liste des workspaces ; avec « Réponse proposée », la fin du message de Claude.",
             saved: false, locked: true,
-            status: "Clé dans le trousseau, accès refusé par macOS. « Réessayer » repose la question ; « Toujours autoriser » évite qu'elle revienne.",
+            status: "Clé dans le trousseau, accès refusé par macOS. « Réessayer » repose la question ; « Toujours autoriser » évite qu'elle revienne.", isAbsent: false,
             whereToGet: "https://console.typesafe.ai/keys"),
     ] + DictationSamples.keys
 
     /// The core's defaults, without a TypeSafe or Anthropic key, Claude Code installed.
     static let steps: [PickerStepView] = [
         PickerStepView(kind: .keywords, name: "Mots-clés", enabled: true, available: true,
-                       detail: "Toujours en premier, sans réseau : nom, client, mots-clés et dossiers de chaque workspace."),
+                       detail: "Toujours en premier, sans réseau : nom, client, mots-clés et dossiers de chaque workspace.", isProblem: false),
         PickerStepView(kind: .apple, name: "Modèle d'Apple", enabled: false, available: true,
-                       detail: "Sur le Mac, hors ligne : rien ne sort du Mac. Présélection quand il rejoint les mots-clés."),
+                       detail: "Sur le Mac, hors ligne : rien ne sort du Mac. Présélection quand il rejoint les mots-clés.", isProblem: false),
         PickerStepView(kind: .jev, name: "Jev (TypeSafe)", enabled: true, available: false,
-                       detail: "Clé TypeSafe à enregistrer dans Clés API. Sans clé, rien n'est envoyé."),
+                       detail: "Clé TypeSafe à enregistrer dans Clés API. Sans clé, rien n'est envoyé.", isProblem: true),
         PickerStepView(kind: .haiku, name: "Claude Haiku", enabled: true, available: true,
-                       detail: "Sans clé Anthropic : par Claude Code (claude -p), quelques centaines de tokens sur l'abonnement. Présélection quand il rejoint les mots-clés ou Jev."),
+                       detail: "Sans clé Anthropic : par Claude Code (claude -p), quelques centaines de tokens sur l'abonnement. Présélection quand il rejoint les mots-clés ou Jev.", isProblem: false),
         PickerStepView(kind: .ollama, name: "Ollama", enabled: false, available: true,
-                       detail: "Modèle local llama3.2:3b, servi par Ollama : rien ne sort de la machine. Présélection quand il rejoint une autre étape."),
+                       detail: "Modèle local llama3.2:3b, servi par Ollama : rien ne sort de la machine. Présélection quand il rejoint une autre étape.", isProblem: false),
     ]
 
     /// « Dossiers ponctuels »: two folders, the default folder for « Sans workspace ».
@@ -2369,16 +2374,20 @@ enum SettingsSamples {
     static let toolVersions: [ToolVersionView] = [
         ToolVersionView(
             id: "claude-code", state: .available, label: "Version 2.1.336, la 2.1.355 est disponible",
-            note: nil, error: nil, canUpdate: true),
+            note: nil, error: nil, canUpdate: true, updatable: true),
         ToolVersionView(
             id: "cursor-agent", state: .unknown, label: "Version 2025.09.18",
-            note: "La version n’a pas changé. Cursor Agent répond : Already up to date", error: nil, canUpdate: true),
+            note: "La version n’a pas changé. Cursor Agent répond : Already up to date", error: nil, canUpdate: true, updatable: true),
         ToolVersionView(
             id: "opencode", state: .updating, label: "Version 1.18.2, mise à jour vers la 1.19.6…",
-            note: nil, error: nil, canUpdate: false),
+            note: nil, error: nil, canUpdate: false, updatable: true),
         ToolVersionView(
             id: "copilot-cli", state: .failed, label: "Version 1.0.116, la 1.0.129 est disponible",
-            note: nil, error: "La mise à jour a échoué : EACCES: permission denied", canUpdate: true),
+            note: nil, error: "La mise à jour a échoué : EACCES: permission denied", canUpdate: true, updatable: true),
+        ToolVersionView(
+            id: "gemini-cli", state: .available, label: "Version 0.21.0, la 0.22.4 est disponible",
+            note: "Mirador ne sait pas mettre à jour cette copie de Gemini CLI : reprenez ce qui l’a installée.",
+            error: nil, canUpdate: false, updatable: false),
     ]
 
     static var state: SettingsPreviewState {

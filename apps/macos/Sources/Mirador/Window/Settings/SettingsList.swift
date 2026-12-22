@@ -49,14 +49,21 @@ struct SettingsRowText: View {
     var subtitleLines: Int? = nil
     /// Mono title: a callsign, a command.
     var isCode = false
+    /// What is worth knowing about it, under a « ? » beside the title.
+    var hint: String? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(title)
-                .font(isCode ? .system(size: 12, design: .monospaced) : .system(size: 13))
-                .foregroundStyle(Palette.ink)
-                .lineLimit(1)
-                .truncationMode(.tail)
+            HStack(spacing: 5) {
+                Text(title)
+                    .font(isCode ? .system(size: 12, design: .monospaced) : .system(size: 13))
+                    .foregroundStyle(Palette.ink)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                if let hint {
+                    Hint(hint)
+                }
+            }
             if let subtitle, !subtitle.isEmpty {
                 Text(subtitle)
                     .font(.system(size: 12))

@@ -957,7 +957,7 @@ Mirador est une surcouche à Claude Code : son chat doit offrir les mêmes geste
 ## Les outils d'IA mis à jour par Mirador (22 décembre, pour la 0.3.2)
 
 - **Le problème** : Mirador lance le `claude` de l'utilisateur, que plus personne n'ouvre dans un terminal. Il ne se mettait donc plus à jour, et restait derrière celui que l'extension de l'éditeur apporte.
-- **Réglages › Outils d'IA** donne la version de chaque outil installé et la dernière sortie, avec « Mettre à jour ». Un point bleu sur Réglages dit qu'une version attend. **« Mettre à jour les outils tout seul »** le fait sans clic ; désactivé d'office, parce que cela change ce que l'utilisateur a installé.
+- **Réglages › Outils d'IA** donne la version de chaque outil installé et la dernière sortie, avec « Mettre à jour ». Un point bleu sur Réglages dit qu'une version attend. **« Automatique »**, sur la ligne de chaque outil, le fait sans clic pour celui-là (demande d'Elouan : par outil, pas pour toute la liste) ; désactivé d'office, parce que cela change ce que l'utilisateur a installé. Un outil que Mirador ne sait pas mettre à jour n'a pas d'interrupteur.
 - **Mirador n'installe rien lui-même** (`core/src/tool_updates.rs`) : il lance la commande de l'outil, qui sait comment il a été installé. Douze outils : Claude Code, Codex, Cursor Agent, Grok CLI, Devin, Antigravity et Copilot CLI (`update`), OpenCode (`upgrade`), Kimi Code (`upgrade --yes`), Hermes (`update --yes`) ; Gemini CLI par npm et Mistral Vibe par uv, seulement si c'est par là qu'ils sont arrivés. Muse Code et fx n'y sont pas : aucune commande trouvée dans leur documentation.
 - **La sous-commande doit figurer dans l'aide de l'outil** avant d'être lancée. Un autre programme peut porter le même nom et prendre « update » pour un message à son modèle.
 - **La dernière version se lit là où l'outil est publié** : npm, PyPI ou GitHub, toutes les 6 h et à l'ouverture de l'onglet (au plus toutes les 5 min). Cursor Agent, Grok, Devin et Antigravity ne la publient pas ailleurs que dans leur propre commande : « Mettre à jour » y est toujours proposé.
@@ -965,3 +965,9 @@ Mirador est une surcouche à Claude Code : son chat doit offrir les mêmes geste
 - **Après la commande, la version est relue.** Si elle n'a pas changé, la dernière ligne de l'outil s'affiche, et l'automatique attend 6 h ou la version suivante.
 - **Vérifié** : lecture des versions sur ce Mac (Claude Code et Cursor Agent) et sur les trois registres. Aucune vraie mise à jour n'a été lancée par Mirador ; les dix autres outils ne sont pas installés ici.
 - **Mac seulement pour l'écran**, le reste est dans le cœur ; Windows et Linux ne demandent aucune version tant que leur écran n'existe pas.
+
+## Moins de textes dans l'app (22 décembre, pour la 0.3.2)
+
+- **Pas de paragraphe sous un réglage ou un titre.** Un nom de réglage qui se comprend seul n'a rien dessous ; ce qui mérite une explication la met dans un « ? » à côté du nom (`Components/Hint.swift`), au survol ou au clic. La recherche des réglages trouve aussi ces mots-là.
+- **Restent visibles** : un état, une erreur, à qui part un contenu (l'audio de la dictée, la fin d'une réponse), une commande à lancer et les questions de confirmation.
+- **« Sans éditeur » a quitté les réglages** : la section n'avait rien à régler.

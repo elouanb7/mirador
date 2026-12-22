@@ -51,7 +51,10 @@ struct StorageTab: View {
         if let report {
             let claude = report.items.filter { !$0.isMirador }
             if !claude.isEmpty {
-                ControlSection(title: "Claude Code") {
+                ControlSection(
+                    title: "Claude Code",
+                    hint: tr("Mirador ne fait que lire ces conversations. Leur durée de conservation est un réglage de Claude Code : cleanupPeriodDays, dans ~/.claude/settings.json.")
+                ) {
                     VStack(alignment: .leading, spacing: Theme.Space.s3) {
                         SettingsPanel {
                             ForEach(claude, id: \.kind) { item in
@@ -59,7 +62,6 @@ struct StorageTab: View {
                                     .settingsAnchor(.storage(item.kind))
                             }
                         }
-                        HelpText(tr("Mirador ne fait que lire ces conversations. Leur durée de conservation est un réglage de Claude Code : cleanupPeriodDays, dans ~/.claude/settings.json."))
                     }
                 }
             }
@@ -135,14 +137,7 @@ private struct StorageRow<Control: View>: View {
     }
 
     private var words: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            SettingsRowText(title: item.name, subtitle: item.detail)
-            Text(item.purge)
-                .font(.system(size: 12))
-                .lineSpacing(Theme.LineSpacing.small)
-                .foregroundStyle(Palette.ink3)
-                .fixedSize(horizontal: false, vertical: true)
-        }
+        SettingsRowText(title: item.name, subtitle: item.purge, hint: item.detail)
     }
 
     private var size: some View {

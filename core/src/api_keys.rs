@@ -59,32 +59,38 @@ impl Provider {
         }
     }
 
-    /// What the key is used for, and what leaves the machine with it.
+    /// What the key is used for, in a few words.
+    pub fn usage(self) -> &'static str {
+        match self {
+            Provider::Linear => tr!("La page Linear"),
+            Provider::Anthropic => tr!("Choix du projet, réponse proposée, relecture de la dictée"),
+            Provider::TypeSafe => tr!("Choix du projet, réponse proposée"),
+            Provider::ElevenLabs | Provider::WisprFlow => tr!("Dictée"),
+        }
+    }
+
+    /// What leaves the machine with the key, or what to know before getting one.
     pub fn purpose(self) -> &'static str {
         match self {
             Provider::Linear => {
-                tr!(
-                    "Les issues de la page Linear. Une clé ouvre un seul workspace Linear : une clé pour chacun."
-                )
+                tr!("Une clé ouvre un seul workspace Linear : une clé pour chacun.")
             }
             Provider::Anthropic => {
                 tr!(
-                    "Claude Haiku pour le choix du projet. La demande et la liste des workspaces partent chez Anthropic ; avec « Réponse proposée », aussi la fin du message de Claude et les derniers messages envoyés à Claude ; avec « Relecture par Haiku », le texte dicté."
+                    "Claude Haiku reçoit la demande et la liste des workspaces ; avec « Réponse proposée », la fin du message de Claude et les derniers messages envoyés ; avec « Relecture par Haiku », le texte dicté."
                 )
             }
             Provider::TypeSafe => {
                 tr!(
-                    "Jev pour le choix du projet. La demande et la liste des workspaces partent chez TypeSafe ; avec « Réponse proposée », aussi la fin du message de Claude."
+                    "Jev reçoit la demande et la liste des workspaces ; avec « Réponse proposée », la fin du message de Claude."
                 )
             }
             Provider::ElevenLabs => {
-                tr!(
-                    "Dictée avec ElevenLabs Scribe, quand ce moteur est choisi dans Réglages › Dictée. L'audio de chaque dictée part chez ElevenLabs."
-                )
+                tr!("L'audio de chaque dictée part chez ElevenLabs quand ce moteur est choisi.")
             }
             Provider::WisprFlow => {
                 tr!(
-                    "Dictée avec Wispr Flow, quand ce moteur est choisi dans Réglages › Dictée. L'audio de chaque dictée part chez Wispr. Clé fournie par Wispr sur demande (accès entreprise)."
+                    "L'audio de chaque dictée part chez Wispr quand ce moteur est choisi. Wispr donne la clé sur demande (accès entreprise)."
                 )
             }
         }
@@ -480,21 +486,11 @@ mod tests {
         assert_eq!(Provider::Linear.account(), "linear");
         assert_eq!(Provider::Anthropic.account(), "anthropic");
         assert_eq!(Provider::TypeSafe.account(), "typesafe");
-        assert!(
-            Provider::Linear
-                .purpose()
-                .starts_with("Les issues de la page Linear.")
-        );
-        assert!(
-            Provider::TypeSafe
-                .purpose()
-                .starts_with("Jev pour le choix du projet.")
-        );
-        assert!(
-            Provider::Anthropic
-                .purpose()
-                .starts_with("Claude Haiku pour le choix du projet.")
-        );
+        assert_eq!(Provider::Linear.usage(), "La page Linear");
+        for picker in [Provider::TypeSafe, Provider::Anthropic] {
+            assert!(picker.usage().starts_with("Choix du projet"));
+            assert!(picker.purpose().contains("la liste des workspaces"));
+        }
         for p in Provider::ALL {
             assert!(p.where_to_get().starts_with("https://"));
         }

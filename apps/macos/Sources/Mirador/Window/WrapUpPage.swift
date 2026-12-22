@@ -314,17 +314,19 @@ private struct ValidationRow: View {
                 .onTapGesture { isUnfolded.toggle() }
                 .accessibilityHidden(true)
             if let onReply {
-                if let onWriteIssue {
-                    ToolbarIconButton(label: tr("Créer une issue Linear avec ce point"), size: 24, action: onWriteIssue) {
-                        LinearLogo(size: 12)
-                            .foregroundStyle(isHovered ? Palette.ink2 : Palette.ink3)
+                // Together, so that one is never a pixel above the other; the row's baseline is
+                // the words' one.
+                HStack(alignment: .center, spacing: 6) {
+                    if let onWriteIssue {
+                        Button(action: onWriteIssue) { LinearLogo(size: 12) }
+                            .buttonStyle(ChipButtonStyle(isOn: false, isIcon: true))
+                            .help(tr("Créer une issue Linear avec ce point"))
+                            .accessibilityLabel(tr("Créer une issue Linear avec ce point"))
                     }
-                    // A shape has no baseline of its own: centered on the words' capitals.
-                    .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 4.5 }
+                    Button(tr("Répondre"), action: onReply)
+                        .buttonStyle(ChipButtonStyle(isOn: false))
+                        .help(tr("Écrire à Claude à propos de ce point"))
                 }
-                Button(tr("Répondre"), action: onReply)
-                    .buttonStyle(ChipButtonStyle(isOn: false))
-                    .help(tr("Écrire à Claude à propos de ce point"))
             }
         }
         .padding(.horizontal, Theme.Space.s4)

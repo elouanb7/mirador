@@ -30,6 +30,8 @@ pub struct DictationEngineView {
     pub engine: DictationEngine,
     /// « Apple sur le Mac », « ElevenLabs Scribe », « Wispr Flow ».
     pub name: String,
+    /// Where the voice goes: « Gratuit, rien ne quitte le Mac ».
+    pub summary: String,
     /// What it is, what leaves the machine, and the key when it is missing.
     pub detail: String,
     /// Usable now (a cloud engine: its key saved).
@@ -78,6 +80,7 @@ impl MiradorCore {
                 .map(|choice| DictationEngineView {
                     engine: engine_view(choice.engine),
                     name: choice.name,
+                    summary: choice.summary,
                     detail: choice.detail,
                     available: choice.available,
                     key: choice.provider.map(super::keys::kind),

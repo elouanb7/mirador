@@ -213,6 +213,7 @@ struct MetaBoxes: View {
 /// The title of a section: 15 medium, its count in mono, a quiet line at the right.
 struct ControlSectionHeader<Trailing: View>: View {
     let title: String
+    var hint: String?
     var count: Int?
     @ViewBuilder var trailing: Trailing
 
@@ -222,6 +223,10 @@ struct ControlSectionHeader<Trailing: View>: View {
                 .font(.system(size: 15, weight: .medium))
                 .foregroundStyle(Palette.ink)
                 .accessibilityAddTraits(.isHeader)
+            if let hint {
+                Hint(hint)
+                    .padding(.leading, -2)
+            }
             if let count {
                 Text("\(count)")
                     .font(.system(size: 12, design: .monospaced))
@@ -236,29 +241,31 @@ struct ControlSectionHeader<Trailing: View>: View {
 }
 
 extension ControlSectionHeader where Trailing == EmptyView {
-    init(title: String, count: Int? = nil) {
-        self.init(title: title, count: count, trailing: { EmptyView() })
+    init(title: String, hint: String? = nil, count: Int? = nil) {
+        self.init(title: title, hint: hint, count: count, trailing: { EmptyView() })
     }
 }
 
 /// A section of the control pages: its header, 12 pt, its content.
 struct ControlSection<Trailing: View, Content: View>: View {
     let title: String
+    /// What is worth knowing about the section, under a « ? ».
+    var hint: String?
     var count: Int?
     @ViewBuilder var trailing: Trailing
     @ViewBuilder var content: Content
 
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Space.s3) {
-            ControlSectionHeader(title: title, count: count) { trailing }
+            ControlSectionHeader(title: title, hint: hint, count: count) { trailing }
             content
         }
     }
 }
 
 extension ControlSection where Trailing == EmptyView {
-    init(title: String, count: Int? = nil, @ViewBuilder content: () -> Content) {
-        self.init(title: title, count: count, trailing: { EmptyView() }, content: content)
+    init(title: String, hint: String? = nil, count: Int? = nil, @ViewBuilder content: () -> Content) {
+        self.init(title: title, hint: hint, count: count, trailing: { EmptyView() }, content: content)
     }
 }
 

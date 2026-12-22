@@ -43,7 +43,7 @@ struct LinearKeySheet: View {
                 Text(tr("Ajouter un workspace Linear"))
                     .font(.system(size: 17, weight: .semibold))
                     .foregroundStyle(Palette.ink)
-                Text(tr("Une clé personnelle Linear ouvre un seul workspace Linear : ses issues s’ajoutent à cette page, avec celles des autres clés. Mirador la vérifie auprès de Linear, puis la garde dans le trousseau."))
+                Text(tr("Une clé personnelle par workspace Linear. Elle reste dans le trousseau du Mac."))
                     .font(.system(size: 13))
                     .lineSpacing(Theme.LineSpacing.body)
                     .foregroundStyle(Palette.ink2)

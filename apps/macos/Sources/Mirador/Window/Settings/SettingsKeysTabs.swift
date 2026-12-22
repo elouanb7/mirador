@@ -23,7 +23,10 @@ struct ApiKeysTab: View {
     var previewEditors: [ApiKeyKind: ApiKeyEditorPreview] = [:]
 
     var body: some View {
-        ControlSection(title: tr("Clés API")) {
+        ControlSection(
+            title: tr("Clés API"),
+            hint: tr("Les clés restent dans le trousseau du Mac, jamais dans un fichier. Chacune est vérifiée auprès de son service avant d’être enregistrée.")
+        ) {
             VStack(alignment: .leading, spacing: Theme.Space.s3) {
                 SettingsPanel {
                     if let keys {
@@ -44,7 +47,6 @@ struct ApiKeysTab: View {
                         SettingsPanelNote(text: tr("Lecture du trousseau…"), isBusy: true)
                     }
                 }
-                HelpText(tr("Les clés restent dans le trousseau du Mac, jamais dans un fichier. Chacune est vérifiée auprès de son service avant d’être enregistrée."))
             }
         }
     }
@@ -120,7 +122,9 @@ struct ApiKeyRow: View {
             if connections.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
                     words
-                    status
+                    if !key.isAbsent {
+                        status
+                    }
                     editorAndError
                 }
                 trailing
@@ -161,7 +165,7 @@ struct ApiKeyRow: View {
     }
 
     private var words: some View {
-        SettingsRowText(title: key.name, subtitle: key.purpose, subtitleLines: 3)
+        SettingsRowText(title: key.name, subtitle: key.usage, hint: key.purpose)
     }
 
     @ViewBuilder
@@ -462,7 +466,10 @@ struct PickerTab: View {
     let onOpenKey: (ApiKeyKind) -> Void
 
     var body: some View {
-        ControlSection(title: tr("Choix du projet")) {
+        ControlSection(
+            title: tr("Choix du projet"),
+            hint: tr("Chaque étape ne sert que si les précédentes n’ont pas tranché. La demande et la liste des workspaces ne quittent le Mac que vers les services activés ici.")
+        ) {
             Text(tr("Dans l’ordre, jusqu’à une réponse nette"))
         } content: {
             VStack(alignment: .leading, spacing: Theme.Space.s3) {
@@ -485,7 +492,6 @@ struct PickerTab: View {
                         SettingsPanelNote(text: tr("Lecture des réglages…"), isBusy: true)
                     }
                 }
-                HelpText(tr("Chaque étape ne sert que si les précédentes n’ont pas tranché. La demande et la liste des workspaces ne quittent le Mac que vers les services activés ici."))
             }
         }
     }
@@ -513,7 +519,8 @@ struct ReplySuggestionSection: View {
                 SettingsRow {
                     SettingsRowText(
                         title: setting?.title ?? SettingsIndex.replySuggestion.title,
-                        subtitle: setting?.detail ?? SettingsIndex.replySuggestion.subtitle
+                        subtitle: SettingsIndex.replySuggestion.subtitle,
+                        hint: setting?.detail
                     )
                     if !available {
                         Button(action: onOpenKeys) {
@@ -531,7 +538,8 @@ struct ReplySuggestionSection: View {
     }
 }
 
-/// A step: its place in the cascade, name and detail (or why it cannot run), then its switch.
+/// A step: its place in the cascade, its name with what it sends under a « ? » (or why it cannot
+/// run, in full), then its switch.
 private struct PickerStepRow: View {
     let number: Int
     let step: PickerStepView
@@ -551,7 +559,7 @@ private struct PickerStepRow: View {
                 .background(SunkenFill().clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous)))
                 .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(Palette.line, lineWidth: 1))
                 .accessibilityLabel(tr("Étape \(number)"))
-            SettingsRowText(title: step.name, subtitle: step.detail, subtitleLines: 3)
+            SettingsRowText(title: step.name, subtitle: step.isProblem ? step.detail : nil, hint: step.isProblem ? nil : step.detail)
             if !step.available, let onOpenKey {
                 Button(action: onOpenKey) {
                     Label(tr("Enregistrer la clé"), systemImage: "key")

@@ -62,6 +62,15 @@ impl Engine {
         }
     }
 
+    /// Where the voice goes, in a few words.
+    pub fn summary(self) -> &'static str {
+        match self {
+            Engine::Apple => tr!("Gratuit, rien ne quitte le Mac"),
+            Engine::ElevenLabs => tr!("En ligne, l'audio part chez ElevenLabs"),
+            Engine::WisprFlow => tr!("En ligne, l'audio part chez Wispr"),
+        }
+    }
+
     /// What it is, and what leaves the machine.
     pub fn about(self) -> &'static str {
         match self {
@@ -232,6 +241,8 @@ pub struct Reviewed {
 pub struct EngineChoice {
     pub engine: Engine,
     pub name: String,
+    /// Where the voice goes, in a few words.
+    pub summary: String,
     /// What it is, what leaves the machine, and the key when it is missing.
     pub detail: String,
     /// Usable now: Apple's always (the app knows whether this Mac runs it), a cloud engine
@@ -379,6 +390,7 @@ impl Dictation {
                 EngineChoice {
                     engine,
                     name: engine.name().to_string(),
+                    summary: engine.summary().to_string(),
                     detail,
                     available,
                     provider: engine.provider(),

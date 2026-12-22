@@ -123,17 +123,20 @@ private struct WindowButtonLabelStyle: LabelStyle {
     }
 }
 
-/// A project pill of the command bar (`.mi-chip`): 24 pt capsule, accent when chosen.
+/// A project pill of the command bar (`.mi-chip`): 24 pt capsule, accent when chosen. With only
+/// an icon: a disc of the same height.
 struct ChipButtonStyle: ButtonStyle {
     var isOn: Bool
+    var isIcon = false
 
     func makeBody(configuration: Configuration) -> some View {
-        Chip(configuration: configuration, isOn: isOn)
+        Chip(configuration: configuration, isOn: isOn, isIcon: isIcon)
     }
 
     private struct Chip: View {
         let configuration: ButtonStyleConfiguration
         let isOn: Bool
+        let isIcon: Bool
         @State private var isHovered = false
 
         var body: some View {
@@ -141,9 +144,9 @@ struct ChipButtonStyle: ButtonStyle {
                 .font(.system(size: 12, weight: .medium))
                 .lineLimit(1)
                 .foregroundStyle(isOn ? Palette.onRun : Palette.ink)
-                .padding(.horizontal, 10)
-                .settlesSmallText()
-                .frame(height: 24)
+                .padding(.horizontal, isIcon ? 0 : 10)
+                .settlesSmallText(!isIcon)
+                .frame(width: isIcon ? 24 : nil, height: 24)
                 .background(
                     Capsule().fill(isOn ? Palette.run : (isHovered ? Palette.controlFillHover : Palette.controlFill))
                 )

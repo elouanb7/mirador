@@ -5,7 +5,7 @@
 
 use super::linear::LinearKeyState;
 use super::{CoreError, MiradorCore, ProjectSuggestion, failed};
-use mirador_core::api_keys::{ApiKeys, Provider};
+use mirador_core::api_keys::{ABSENT, ApiKeys, Provider};
 use mirador_core::http::UreqClient;
 use mirador_core::model::Workspace;
 use mirador_core::picker::cascade::{
@@ -36,13 +36,17 @@ pub struct ApiKeyView {
     pub kind: ApiKeyKind,
     /// « Linear », « Anthropic », « TypeSafe ».
     pub name: String,
-    /// What it is for, and what leaves the machine with it: « Les issues de la page Linear. »…
+    /// What it is for, in a few words: « La page Linear », « Dictée ».
+    pub usage: String,
+    /// What leaves the machine with it, or what to know before getting one.
     pub purpose: String,
     pub saved: bool,
     /// In the keychain, but macOS refused to hand it over: « Réessayer » rather than a new key.
     pub locked: bool,
     /// « Enregistrée dans le trousseau. », « Aucune clé. », or the last failure with it.
     pub status: String,
+    /// No key, and nothing else to say: « Ajouter la clé » says it.
+    pub is_absent: bool,
     /// The provider's page where a key is created.
     pub where_to_get: String,
     /// The button that opens it: « Créer une clé », « Demander l'accès » (Wispr Flow).
@@ -72,6 +76,8 @@ pub struct PickerStepView {
     pub available: bool,
     /// What it sends where, or why it is unavailable: « Jev indisponible : clé refusée. »
     pub detail: String,
+    /// `detail` says what is wrong: to show, where the rest can wait under a « ? ».
+    pub is_problem: bool,
 }
 
 #[uniffi::export]
@@ -102,8 +108,10 @@ impl MiradorCore {
                     }
                 };
                 ApiKeyView {
+                    is_absent: !saved && status == mirador_core::i18n::translate(ABSENT),
                     kind: kind(provider),
                     name: provider.name().to_string(),
+                    usage: provider.usage().to_string(),
                     purpose: provider.purpose().to_string(),
                     saved,
                     locked,
@@ -172,6 +180,7 @@ impl MiradorCore {
                 enabled: s.enabled,
                 available: s.available,
                 detail: s.detail,
+                is_problem: s.is_problem,
             })
             .collect()
     }

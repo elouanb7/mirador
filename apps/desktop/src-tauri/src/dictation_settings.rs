@@ -106,6 +106,7 @@ mod tests {
         let choice = |engine, name: &str, key| ffi::DictationEngineView {
             engine,
             name: name.into(),
+            summary: String::new(),
             detail: format!("{name}."),
             available: false,
             key,

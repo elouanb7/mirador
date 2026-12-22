@@ -49,7 +49,7 @@ struct GeneralTab: View {
                 SettingsRow {
                     SettingText(
                         SettingsIndex.currency,
-                        subtitle: [SettingsIndex.currency.subtitle, currency.status].compactMap { $0 }.joined(separator: " "))
+                        subtitle: currency.status)
                     CurrencyPicker(menu: currency, selection: settings.currency) { code in edit { $0.currency = code } }
                 }
                 .settingsAnchor(.currency)
@@ -164,6 +164,7 @@ struct GeneralTab: View {
                 SettingsRow {
                     SettingText(
                         title: DevBuild.isRunning ? "Mirador Dev \(updater.version)" : tr("Mirador \(updater.version)"), subtitle: updateSubtitle,
+                        hint: SettingsIndex.updateCheck.hint,
                         error: updater.phase == .failed ? tr("La mise à jour a échoué. Réessayer dans un moment.") : nil)
                         .help(updater.failure ?? "")
                     UpdateButton(updater: updater)
@@ -188,7 +189,7 @@ struct GeneralTab: View {
         }
         return switch updater.phase {
         case .idle, .failed:
-            SettingsIndex.updateCheck.subtitle
+            nil
         case .checking:
             tr("Recherche d’une nouvelle version…")
         case .upToDate:
@@ -231,7 +232,7 @@ struct GeneralTab: View {
     }
 
     private var uninstallSubtitle: String? {
-        guard let uninstall, uninstall.items.isEmpty else { return SettingsIndex.uninstall.subtitle }
+        guard let uninstall, uninstall.items.isEmpty else { return nil }
         return tr("Rien de Mirador ne reste dans les fichiers de Claude Code.")
     }
 
@@ -542,7 +543,6 @@ struct NotchTab: View {
                     }
                     .settingsAnchor(.notchRaiseEditor)
                 }
-                HelpText(tr("En mode auto, Claude Code reprend parfois une autorisation et l’affiche dans l’éditeur : Mirador ne peut plus la donner. Sa carte montre alors la commande et « Ouvrir dans Cursor », sans Autoriser ni Refuser. Activé, ce réglage fait aussi passer devant la fenêtre de l’éditeur de la session dès que la carte arrive ; il ne répond jamais à sa place."))
             }
         }
     }
@@ -578,7 +578,10 @@ struct CursorTab: View {
     @State private var accessibilityAllowed = WindowRaiser.isTrusted
 
     var body: some View {
-        ControlSection(title: tr("Éditeurs")) {
+        ControlSection(
+            title: tr("Éditeurs"),
+            hint: tr("Les fenêtres des éditeurs cochés ont leur vignette et passent devant sur « Ouvrir ». Un workspace s’ouvre dans l’éditeur de sa dernière session.")
+        ) {
             Button(tr("Relancer la configuration")) {
                 change(settings, onChange) { $0.setupDone = false }
             }
@@ -597,7 +600,6 @@ struct CursorTab: View {
                         $0.editor = main
                     }
                 }
-                HelpText(tr("Les fenêtres des éditeurs cochés ont leur vignette et passent devant sur « Ouvrir ». Un workspace s’ouvre dans l’éditeur de sa dernière session."))
             }
         }
         ControlSection(title: tr("Fenêtres")) {
@@ -620,18 +622,6 @@ struct CursorTab: View {
                 if let followUpError {
                     PermissionWarning(text: followUpError, action: WindowRaiser.openSystemSettings)
                 }
-                HelpText(tr("Les vignettes se rafraîchissent toutes les 2 s tant que Mirador est à l’écran, jamais sinon ; elles demandent l’autorisation d’enregistrer l’écran. Le message de suivi ajoute un champ « Message à Claude » sous chaque session lancée dans un éditeur de la famille VS Code : le texte est collé dans la conversation, puis envoyé, seulement sur un clic sur « Envoyer ». Il demande l’autorisation « \(WindowRaiser.permissionName) »."))
-            }
-        }
-        ControlSection(title: tr("Sans éditeur")) {
-            VStack(alignment: .leading, spacing: Theme.Space.s3) {
-                SettingsPanel {
-                    SettingsRow {
-                        SettingText(SettingsIndex.hostedSessions)
-                    }
-                    .settingsAnchor(.hostedSessions)
-                }
-                HelpText(tr("« Lancer » démarre Claude Code, celui installé sur ce Mac, dans le projet, dans un terminal que Mirador garde pour lui ; la conversation se suit et se poursuit dans le chat. Le menu ⌄ du bouton ouvre l’éditeur à la place, la demande pré-remplie. Mirador n’écrit dans ce terminal que les messages envoyés depuis le chat, et les touches des boutons cliqués. Ces sessions continuent quand Mirador quitte ou se met à jour, et reviennent à son ouverture ; « Quitter et arrêter les sessions » (⌥⌘Q) les arrête, après une question si Claude y travaille. Leur conversation se reprend aussi dans l’éditeur avec « Reprendre dans Cursor »."))
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
@@ -693,7 +683,11 @@ struct WorkspacesTab: View {
     var body: some View {
         let shown = pages.slice(sortedWorkspaces, list: Self.shownList, size: Self.pageSize)
         let hidden = pages.slice(setAside, list: Self.hiddenList, size: Self.pageSize)
-        ControlSection(title: tr("Affichés"), count: workspaces.isEmpty ? nil : workspaces.count) {
+        ControlSection(
+            title: tr("Affichés"),
+            hint: tr("Trouvés dans les dossiers récents de Cursor et de Claude Code, et dans les fichiers .code-workspace. Les sessions d’un workspace masqué vont à celui qui le contient."),
+            count: workspaces.isEmpty ? nil : workspaces.count
+        ) {
             HStack(spacing: Theme.Space.s3) {
                 pageControl(shown.slice, list: Self.shownList)
                 SettingsDetectButton(isDetecting: isDetecting, action: onDetect)
@@ -711,12 +705,15 @@ struct WorkspacesTab: View {
                     }
                 }
                 .settingsAnchor(.workspacesShown, isList: true)
-                HelpText(tr("Mirador lit les dossiers récents de Cursor et de Claude Code, et les fichiers .code-workspace. Un workspace épinglé reste en tête de la barre latérale ; un workspace masqué disparaît des listes et ses sessions vont au workspace qui le contient."))
             }
         }
         .onAppear { showPage(of: revealing) }
         .onChange(of: revealID) { showPage(of: revealing) }
-        ControlSection(title: tr("Masqués"), count: setAside.isEmpty ? nil : setAside.count) {
+        ControlSection(
+            title: tr("Masqués"),
+            hint: tr("Un workspace affiché de nouveau reprend les sessions de ses dossiers."),
+            count: setAside.isEmpty ? nil : setAside.count
+        ) {
             pageControl(hidden.slice, list: Self.hiddenList)
         } content: {
             VStack(alignment: .leading, spacing: Theme.Space.s3) {
@@ -735,7 +732,6 @@ struct WorkspacesTab: View {
                     }
                 }
                 .settingsAnchor(.workspacesHidden, isList: true)
-                HelpText(SettingsIndex.hiddenWorkspaces.subtitle.map { $0 + "." } ?? "")
             }
         }
         WorkspaceTagsSection(workspaces: workspaces)
@@ -829,7 +825,11 @@ private struct OneOffFoldersSection: View {
     let actions: OneOffSettingsActions
 
     var body: some View {
-        ControlSection(title: tr("Dossiers ponctuels"), count: settings.folders.isEmpty ? nil : settings.folders.count) {
+        ControlSection(
+            title: tr("Dossiers ponctuels"),
+            hint: tr("Une session lancée dans un de ces dossiers, sans compter leurs sous-dossiers, ne se range dans aucun workspace. Ses demandes arrivent toujours dans l’encoche."),
+            count: settings.folders.isEmpty ? nil : settings.folders.count
+        ) {
             VStack(alignment: .leading, spacing: Theme.Space.s3) {
                 SettingsPanel {
                     scratchRow
@@ -850,7 +850,6 @@ private struct OneOffFoldersSection: View {
                         .foregroundStyle(Palette.danger)
                         .padding(.horizontal, 4)
                 }
-                HelpText(tr("Une session lancée dans un de ces dossiers, pas dans ses sous-dossiers, est ponctuelle : elle quitte « Non classé » sans workspace, et ses demandes arrivent toujours dans l’encoche. Un workspace qui couvre le dossier l’emporte."))
             }
         }
     }
@@ -986,7 +985,11 @@ struct AllowRulesTab: View {
     private static let pageSize = 60
 
     var body: some View {
-        ControlSection(title: SettingsIndex.allowRules.title, count: rules.flatMap { $0.isEmpty ? nil : $0.count }) {
+        ControlSection(
+            title: SettingsIndex.allowRules.title,
+            hint: tr("Les commandes que Claude Code ne fait plus valider. Tous les projets : ~/.claude/settings.json ; un projet : son .claude/settings.local.json."),
+            count: rules.flatMap { $0.isEmpty ? nil : $0.count }
+        ) {
             HStack(spacing: Theme.Space.s3) {
                 if let rules, !rules.isEmpty {
                     let files = Set(rules.map(\.file)).count
@@ -1052,7 +1055,6 @@ struct AllowRulesTab: View {
                         SettingsPanelNote(text: tr("Lecture des règles…"), isBusy: true)
                     }
                 }
-                HelpText(tr("Claude Code ne demande plus d’autorisation pour ces commandes.\nTous les projets : ~/.claude/settings.json ; un projet : son .claude/settings.local.json."))
             }
         }
     }

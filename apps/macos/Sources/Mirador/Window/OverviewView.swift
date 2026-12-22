@@ -639,14 +639,17 @@ struct OverviewView: View {
     private var unsortedSection: some View {
         if !unsortedSessions.isEmpty {
             let page = listPages.wrappedValue.slice(unsortedSessions, list: "unsorted", size: PageSize.unsorted)
-            ControlSection(title: tr("Non classé"), count: unsortedSessions.count) {
+            ControlSection(
+                title: tr("Non classé"),
+                hint: tr("Ces sessions tournent dans un dossier qu’aucun workspace ne couvre. « Ponctuelle » en retire une de la liste ; ses demandes arrivent toujours dans l’encoche."),
+                count: unsortedSessions.count
+            ) {
                 pageControl(page.slice, list: "unsorted")
             } content: {
                 VStack(alignment: .leading, spacing: Theme.Space.s3) {
                     ForEach(page.items, id: \.sessionId) { session in
                         unsortedStrip(session)
                     }
-                    HelpText(tr("Ces sessions tournent dans un dossier qu’aucun workspace ne couvre. Le nouveau workspace prend le dépôt git du dossier. Une session ponctuelle quitte cette liste sans workspace ; ses demandes arrivent toujours dans l’encoche."))
                 }
             }
         }
