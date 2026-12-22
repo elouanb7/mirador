@@ -8,6 +8,9 @@ import SwiftUI
 struct AiToolsTab: View {
     /// nil while the core looks for them.
     let tools: [AiToolView]?
+    /// The tools with a command line on this Mac (ToolUpdates.swift).
+    var versions: [ToolVersionView] = []
+    var onUpdateTool: (String) -> Void = { _ in }
     let status: IntegrationStatus?
     /// Where the plan's usage comes from, in the core's words.
     var usageLabel: String?
@@ -25,6 +28,7 @@ struct AiToolsTab: View {
     var onStatusRule: (SettingsConfirmation) -> Void = { _ in }
 
     var body: some View {
+        ToolUpdatesSection(settings: settings, onChange: onChange)
         claudeCodeSection
         StatusRuleSection(rule: statusRule, error: statusRuleError, showsText: showsRuleText, onAction: onStatusRule)
         codexSection
@@ -35,6 +39,14 @@ struct AiToolsTab: View {
         tools?.first { $0.id == id }
     }
 
+    private func row(_ tool: AiToolView) -> AiToolRow {
+        AiToolRow(tool: tool, version: version(tool), onUpdate: { onUpdateTool(tool.id) })
+    }
+
+    private func version(_ tool: AiToolView) -> ToolVersionView? {
+        versions.first { $0.id == tool.id }
+    }
+
     // MARK: Claude Code
 
     private var claudeCodeSection: some View {
@@ -42,7 +54,7 @@ struct AiToolsTab: View {
             VStack(alignment: .leading, spacing: Theme.Space.s3) {
                 SettingsPanel {
                     if let claude = tool("claude-code") {
-                        AiToolRow(tool: claude)
+                        row(claude)
                             .settingsAnchor(.aiTool(claude.id))
                     }
                     if let status {
@@ -172,7 +184,7 @@ struct AiToolsTab: View {
             VStack(alignment: .leading, spacing: Theme.Space.s3) {
                 SettingsPanel {
                     if let codex = tool("codex") {
-                        AiToolRow(tool: codex)
+                        row(codex)
                             .settingsAnchor(.aiTool(codex.id))
                     }
                     SettingsRow {
@@ -188,7 +200,7 @@ struct AiToolsTab: View {
                     }
                     .settingsAnchor(.codexSessions)
                 }
-                HelpText(tr("Mirador lit les sessions de Codex dans son dossier, sans jamais y écrire ni lancer Codex. Codex n’écrit pas qu’il attend une approbation : une session qui attend paraît en cours."))
+                HelpText(tr("Mirador lit les sessions de Codex dans son dossier, sans jamais y écrire ni en lancer une. Codex n’écrit pas qu’il attend une approbation : une session qui attend paraît en cours."))
             }
         }
     }
@@ -198,28 +210,33 @@ struct AiToolsTab: View {
     @ViewBuilder
     private var upcomingSection: some View {
         let upcoming = (tools ?? []).filter(\.upcoming)
+        // Those of this Mac first.
+        let ordered = upcoming.filter { version($0) != nil } + upcoming.filter { version($0) == nil }
         ControlSection(title: tr("Autres outils")) {
             VStack(alignment: .leading, spacing: Theme.Space.s3) {
                 SettingsPanel {
                     if tools == nil {
                         SettingsPanelNote(text: tr("Recherche des outils…"), isBusy: true)
                     } else {
-                        ForEach(upcoming, id: \.id) { tool in
-                            AiToolRow(tool: tool)
+                        ForEach(ordered, id: \.id) { tool in
+                            row(tool)
                         }
                     }
                 }
                 .settingsAnchor(.upcomingTools, isList: true)
-                HelpText(tr("Mirador suivra leurs sessions dans une prochaine version."))
+                HelpText(tr("Mirador suivra leurs sessions dans une prochaine version. Il sait déjà mettre à jour ceux qui sont installés ici, sauf Muse Code et fx."))
             }
         }
     }
 }
 
 /// One AI tool: its app's icon (its initials without the app), its name, whether it is on this
-/// Mac, its folder and what Mirador does with it. Greyed when it is missing or to come.
+/// Mac and its version, its folder and what Mirador does with it, « Mettre à jour » when there is
+/// something newer. Greyed when it is missing or to come.
 struct AiToolRow: View {
     let tool: AiToolView
+    var version: ToolVersionView?
+    var onUpdate: () -> Void = {}
 
     var body: some View {
         SettingsRow(alignment: .top) {
@@ -232,9 +249,13 @@ struct AiToolRow: View {
                     Text(tool.name)
                         .font(.system(size: 13))
                         .foregroundStyle(Palette.ink)
-                    Text(tool.state)
-                        .font(.system(size: 12))
-                        .foregroundStyle(Palette.ink3)
+                    if let version {
+                        ToolVersionLines(version: version)
+                    } else {
+                        Text(tool.state)
+                            .font(.system(size: 12))
+                            .foregroundStyle(Palette.ink3)
+                    }
                     if let role = tool.role {
                         Text(role)
                             .font(.system(size: 12))
@@ -246,13 +267,20 @@ struct AiToolRow: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            if let folder = tool.folder {
-                PathChip(path: folder)
-                    .fixedSize()
+            .accessibilityElement(children: .combine)
+            HStack(spacing: Theme.Space.s3) {
+                if let folder = tool.folder {
+                    PathChip(path: folder)
+                }
+                if let version, version.canUpdate {
+                    Button(tr("Mettre à jour"), action: onUpdate)
+                        .buttonStyle(.window(version.state == .available ? .ink : .secondary, size: .sm))
+                        .accessibilityLabel(tr("Mettre à jour \(tool.name)"))
+                }
             }
+            .fixedSize()
         }
-        .opacity(tool.installed ? 1 : 0.6)
-        .accessibilityElement(children: .combine)
+        .opacity(tool.installed || version != nil ? 1 : 0.6)
     }
 }
 

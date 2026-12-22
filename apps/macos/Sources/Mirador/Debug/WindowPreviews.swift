@@ -2022,7 +2022,7 @@ extension WindowPreviews {
         data: WindowSample, scheme: ColorScheme, suffix: String, to directory: URL
     ) throws {
         let heights: [SettingsTab: CGFloat] = [
-            .general: 1400, .notch: 1240, .workspaces: 1320, .cursor: 1120, .aiTools: 1680,
+            .general: 1400, .notch: 1240, .workspaces: 1320, .cursor: 1120, .aiTools: 1900,
             .integrations: 760, .apiKeys: 1100, .picker: 760, .dictation: 820, .storage: 760, .rules: 640,
         ]
         for tab in SettingsTab.allCases {
@@ -2364,9 +2364,26 @@ enum SettingsSamples {
             role: nil, folder: nil, appPath: nil, bundleIdentifier: nil),
     ]
 
+    /// The versions as `tool_updates` words them: one waiting, one updating, one that failed,
+    /// one only the tool can tell.
+    static let toolVersions: [ToolVersionView] = [
+        ToolVersionView(
+            id: "claude-code", state: .available, label: "Version 2.1.336, la 2.1.355 est disponible",
+            note: nil, error: nil, canUpdate: true),
+        ToolVersionView(
+            id: "cursor-agent", state: .unknown, label: "Version 2025.09.18",
+            note: "La version n’a pas changé. Cursor Agent répond : Already up to date", error: nil, canUpdate: true),
+        ToolVersionView(
+            id: "opencode", state: .updating, label: "Version 1.18.2, mise à jour vers la 1.19.6…",
+            note: nil, error: nil, canUpdate: false),
+        ToolVersionView(
+            id: "copilot-cli", state: .failed, label: "Version 1.0.116, la 1.0.129 est disponible",
+            note: nil, error: "La mise à jour a échoué : EACCES: permission denied", canUpdate: true),
+    ]
+
     static var state: SettingsPreviewState {
         SettingsPreviewState(
             keys: keys, steps: steps, replySuggestion: replySuggestion, dictation: DictationSamples.setting,
-            editors: WindowPreviews.sampleEditors, aiTools: aiTools, oneOff: oneOff, storage: storage)
+            editors: WindowPreviews.sampleEditors, aiTools: aiTools, toolVersions: toolVersions, oneOff: oneOff, storage: storage)
     }
 }

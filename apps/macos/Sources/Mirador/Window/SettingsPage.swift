@@ -70,6 +70,10 @@ protocol SettingsModel: AnyObject {
     /// Réglages › Outils d’IA: Claude Code and Codex, found on this Mac or not, then the tools to
     /// come (a few `stat` calls: off the main thread).
     func loadAiTools() async -> [AiToolView]
+    /// The versions of those with a command line here, read again by `checkToolUpdates`.
+    var toolVersions: [ToolVersionView] { get }
+    func checkToolUpdates() async
+    func updateTool(_ id: String)
     /// Réglages › Choix du projet, in the cascade's order (`PickerStepKind`).
     func pickerSteps() async -> [PickerStepView]
     func setPickerStep(_ step: PickerStepKind, enabled: Bool)
@@ -114,6 +118,9 @@ extension SettingsModel {
     func removeLinearKey(_ id: String) async -> String? { nil }
     func loadEditors() async -> [EditorView] { [] }
     func loadAiTools() async -> [AiToolView] { [] }
+    var toolVersions: [ToolVersionView] { [] }
+    func checkToolUpdates() async {}
+    func updateTool(_ id: String) {}
     func replySuggestionSetting() async -> ReplySuggestionSettingView? { nil }
     func dictationSetting() async -> DictationSettingView? { nil }
     func storageReport() async -> StorageReport? { nil }
@@ -133,6 +140,7 @@ struct SettingsPreviewState {
     var editors: [EditorView]?
     /// « Outils d’IA ».
     var aiTools: [AiToolView]?
+    var toolVersions: [ToolVersionView]?
     var highlight: SettingsRowID?
     var keyErrors: [ApiKeyKind: String] = [:]
     /// « Clés API » : editors already open.
@@ -455,6 +463,8 @@ private struct SettingsContent: View {
             case .aiTools:
                 AiToolsTab(
                     tools: aiTools,
+                    versions: page.preview?.toolVersions ?? model.toolVersions,
+                    onUpdateTool: { model.updateTool($0) },
                     status: integration ?? model.claudeIntegration(),
                     usageLabel: usageLabel,
                     removeOtherApps: $removeOtherApps,
@@ -470,7 +480,9 @@ private struct SettingsContent: View {
                 )
                 .task {
                     // The previews hand their tools over; the app asks the core each time.
-                    if page.preview?.aiTools == nil { aiTools = await model.loadAiTools() }
+                    guard page.preview?.aiTools == nil else { return }
+                    aiTools = await model.loadAiTools()
+                    await model.checkToolUpdates()
                 }
             case .integrations:
                 IntegrationsTab(

@@ -72,7 +72,7 @@ enum SettingsRowID: Hashable {
     case claudeCode, usageFromClaudeCode, statusRule, closingLinesRule, linearConnection
     /// One tool of « Outils d’IA », by its core id (`codex`), and the list of those to come.
     case aiTool(String)
-    case codexSessions, upcomingTools
+    case codexSessions, upcomingTools, updateTools
     case apiKey(ApiKeyKind)
     case pickerStep(PickerStepKind)
     case replySuggestion
@@ -291,6 +291,10 @@ enum SettingsIndex {
         anchor: .codexSessions, tab: .aiTools, title: tr("Afficher les sessions Codex"),
         subtitle: tr("Dans la vue d’ensemble, les workspaces et le chat ; rien n’est envoyé à Codex"),
         keywords: ["codex", "openai", tr("masquer, cacher, lecture seule, sessions")]) }
+    static var updateTools: SettingsEntry { SettingsEntry(
+        anchor: .updateTools, tab: .aiTools, title: tr("Mettre à jour les outils tout seul"),
+        subtitle: tr("Claude Code, Codex et les autres outils d’IA de ce Mac, dès qu’une nouvelle version sort"),
+        keywords: ["claude", "codex", "opencode", "gemini", "cursor agent", tr("mise à jour, version, automatique, outil, agent, ia")]) }
     static var upcomingTools: SettingsEntry { SettingsEntry(
         anchor: .upcomingTools, tab: .aiTools, title: tr("Autres outils"),
         subtitle: tr("OpenCode, Gemini CLI, Cursor Agent, Mistral Vibe et d’autres : à venir"),
@@ -424,7 +428,7 @@ enum SettingsIndex {
         ]
         let lastTabs: [SettingsEntry] = [
             editorList, defaultEditor, setupAgain, liveThumbnails, followUp, hostedSessions,
-            claudeCode, usageFromClaudeCode, statusRule, closingLinesRule, codex, codexSessions, upcomingTools,
+            updateTools, claudeCode, usageFromClaudeCode, statusRule, closingLinesRule, codex, codexSessions, upcomingTools,
             linearConnection,
         ]
         return firstTabs + workspacesTab + lastTabs + keyEntries + stepEntries

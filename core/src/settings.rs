@@ -149,6 +149,10 @@ pub struct AppSettings {
     /// from its folder and listed beside Claude Code's, read only. Off: the core stops reading
     /// them and leaves them out of what it lists. On by default.
     pub show_codex_sessions: bool,
+    /// « Mettre à jour les outils tout seul » (Réglages › Outils d'IA) : a new version of Claude
+    /// Code or of another tool is installed as soon as it is seen
+    /// (`tool_updates`). Off by default: it changes what the user installed.
+    pub update_tools: bool,
     /// « Réponse proposée » : when Claude ends its turn with « Fait / À valider / Suite », Jev
     /// and Claude Haiku suggest a short reply, shown in the chat's field (`reply_suggestion`).
     /// Sends Claude's closing lines out: off by default.
@@ -207,6 +211,7 @@ impl Default for AppSettings {
             follow_up_messages: false,
             usage_from_claude_code: true,
             show_codex_sessions: true,
+            update_tools: false,
             suggest_replies: false,
             dictation_engine: dictation::Engine::Apple,
             dictation_review: true,
@@ -453,6 +458,7 @@ mod tests {
         assert!(!s.follow_up_messages, "V2: fragile, off by default");
         assert!(s.usage_from_claude_code, "the quotas, asked of Claude Code");
         assert!(s.show_codex_sessions, "read only: shown when found");
+        assert!(!s.update_tools, "changes the user's tools: asked for");
         assert!(!s.suggest_replies, "sends Claude's lines out: asked for");
         assert_eq!(s.dictation_engine, dictation::Engine::Apple, "on the Mac");
         assert!(s.dictation_review, "runs once an Anthropic key is saved");

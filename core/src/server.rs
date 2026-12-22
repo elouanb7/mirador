@@ -24,6 +24,9 @@ use crate::protocol::{ClientMessage, ServerMessage, read_message, write_message}
 use crate::settings::{self, AppSettings};
 use crate::store::{Store, StoreError};
 use crate::task_queue::{self, Proposal, QueueError, QueuedTask};
+use crate::tool_updates::{
+    self, LATEST_MAX_AGE_MS, LATEST_SHOWN_MAX_AGE_MS, Machine as _, Tool, ToolUpdates, ToolVersion,
+};
 use crate::transcript::tokens::{ActivityMinute, SessionTokens, TokenMeter};
 use crate::transcript::{feed, scan::Scanner, work::WorkReader};
 use crate::transport::{self, ListenError, LocalStream};
@@ -65,6 +68,10 @@ const USAGE_FIRST_DELAY: Duration = Duration::from_secs(5);
 const USAGE_TICK: Duration = Duration::from_secs(20);
 /// How often the exchange rates' age is looked at (`currency`).
 const RATES_TICK: Duration = Duration::from_secs(10 * 60);
+/// The AI tools' versions (`tool_updates`): once the start is over, then at each round when what
+/// is known got old.
+const TOOLS_FIRST_DELAY: Duration = Duration::from_secs(30);
+const TOOLS_TICK: Duration = Duration::from_secs(10 * 60);
 const USAGE_ACTIVE_EVERY_MS: i64 = 2 * 60 * 1000;
 const USAGE_IDLE_EVERY_MS: i64 = 20 * 60 * 1000;
 /// A session active this recently keeps the requests frequent.
@@ -193,6 +200,10 @@ struct Shared {
     recap_syncing: AtomicBool,
     /// A recap was read while a sync ran: the apps are told when it ends.
     recap_shown_syncing: AtomicBool,
+    /// The versions of the AI tools' command lines.
+    tool_updates: ToolUpdates,
+    /// The thread of [`ServerHandle::follow_tool_updates`] runs.
+    following_tools: AtomicBool,
 }
 
 #[derive(Default)]
@@ -300,6 +311,8 @@ impl Server {
             editor_raises: Mutex::new(Vec::new()),
             recap_syncing: AtomicBool::new(false),
             recap_shown_syncing: AtomicBool::new(false),
+            tool_updates: ToolUpdates::default(),
+            following_tools: AtomicBool::new(false),
             changing_mode: Mutex::default(),
             detect: config.detect,
             detecting: AtomicBool::new(false),
@@ -1169,8 +1182,43 @@ impl ServerHandle {
         self.shared
             .show_codex
             .store(new.show_codex_sessions, Ordering::Relaxed);
+        if new.update_tools {
+            // Switched on with a version already waiting: at once.
+            let shared = Arc::clone(&self.shared);
+            thread::spawn(move || shared.update_tools_alone());
+        }
         self.shared.notify();
         Ok(new)
+    }
+
+    /// Follows the versions of the AI tools (`tool_updates`) in a thread of its own, once: the
+    /// last ones published every 6 h, and « Mettre à jour les outils tout seul ». For the app
+    /// that shows them.
+    pub fn follow_tool_updates(&self) {
+        if !self.shared.following_tools.swap(true, Ordering::AcqRel) {
+            self.shared.watch_tools();
+        }
+    }
+
+    pub fn tool_versions(&self) -> Vec<ToolVersion> {
+        self.shared.tool_updates.versions()
+    }
+
+    /// Reads the versions again, the user looking. Blocks: off the interface's thread.
+    pub fn check_tool_updates(&self) {
+        self.shared.check_tools(LATEST_SHOWN_MAX_AGE_MS, true);
+    }
+
+    /// « Mettre à jour » : the tool's own update, in a thread of its own. The listener is told
+    /// when it starts and when it ends.
+    pub fn update_tool(&self, id: &str) -> Result<(), String> {
+        let tool = tool_updates::tool(id).ok_or(tr!("Cet outil est inconnu."))?;
+        let shared = Arc::clone(&self.shared);
+        thread::Builder::new()
+            .name("mirador-tool-update".into())
+            .spawn(move || shared.update_tool(tool))
+            .map(|_| ())
+            .map_err(|error| error.to_string())
     }
 
     /// Tells the listener that something it shows changed outside the server's own state (a
@@ -2214,6 +2262,70 @@ impl Shared {
         if changed {
             self.notify();
         }
+    }
+
+    fn watch_tools(self: &Arc<Self>) {
+        let shared = Arc::downgrade(self);
+        let spawned = thread::Builder::new()
+            .name("mirador-tools".into())
+            .spawn(move || {
+                thread::sleep(TOOLS_FIRST_DELAY);
+                while let Some(shared) = shared.upgrade() {
+                    shared.check_tools(LATEST_MAX_AGE_MS, false);
+                    shared.update_tools_alone();
+                    drop(shared);
+                    thread::sleep(TOOLS_TICK);
+                }
+            });
+        if let Err(error) = spawned {
+            eprintln!("mirador: cannot follow the tools' versions: {error}");
+        }
+    }
+
+    fn check_tools(&self, max_age: i64, read_again: bool) {
+        let here = tool_updates::Here::default();
+        if self
+            .tool_updates
+            .check(&here, now_ms(), max_age, read_again)
+        {
+            self.notify();
+        }
+    }
+
+    /// Updates `tool` and tells the listener before and after; nothing when it already runs.
+    fn update_tool(&self, tool: &Tool) {
+        if self.tool_updates.begin(tool) {
+            self.notify();
+            let here = tool_updates::Here::default();
+            self.tool_updates.update(&here, tool, now_ms());
+            self.notify();
+        }
+    }
+
+    /// « Mettre à jour les outils tout seul » : the tools with a newer version, one after the
+    /// other. A tool whose update replaces the files its sessions run on waits until none works.
+    fn update_tools_alone(&self) {
+        if !settings::load(self.lock().engine.store()).is_ok_and(|s| s.update_tools) {
+            return;
+        }
+        let here = tool_updates::Here::default();
+        for tool in self.tool_updates.due(now_ms()) {
+            let at_work = tool.agent.is_some_and(|agent| self.is_at_work(agent));
+            if !at_work || here.keeps_versions(tool) {
+                self.update_tool(tool);
+            }
+        }
+    }
+
+    /// Whether a session of `agent` works or waits for the user.
+    fn is_at_work(&self, agent: AgentKind) -> bool {
+        // Unreadable: taken as at work, nothing is replaced under a session.
+        self.lock().engine.snapshot(now_ms()).map_or(true, |s| {
+            s.sessions.iter().any(|session| {
+                session.agent == agent
+                    && matches!(session.state, SessionState::Running | SessionState::Waiting)
+            })
+        })
     }
 
     /// Reads the day's exchange rates when Mirador starts, then when they are 6 h old, in its own

@@ -401,8 +401,8 @@ private struct DetachedNotchButton: View {
     }
 }
 
-/// « Réglages », with a dot on its gear while a new version waits there (found, downloading or
-/// downloaded), « Plus tard » or not.
+/// « Réglages », with a dot on its gear while a new version waits there: Mirador's (found,
+/// downloading or downloaded), « Plus tard » or not, or an AI tool's.
 struct SidebarSettingsButton: View {
     let isSelected: Bool
     let action: () -> Void
@@ -411,7 +411,8 @@ struct SidebarSettingsButton: View {
     @State private var isHovered = false
 
     var body: some View {
-        let waits = updater.incoming != nil
+        let hasUpdate = updater.incoming != nil
+        let waits = hasUpdate || ToolVersionsState.shared.isWaiting
         Button(action: action) {
             Label {
                 Text(tr("Réglages"))
@@ -434,7 +435,11 @@ struct SidebarSettingsButton: View {
         }
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }
-        .help(waits ? tr("Une mise à jour de Mirador attend dans Réglages") : "")
+        .help(
+            hasUpdate
+                ? tr("Une mise à jour de Mirador attend dans Réglages")
+                : waits ? tr("Une nouvelle version d’un outil d’IA attend dans Réglages › Outils d’IA") : ""
+        )
         .accessibilityValue(waits ? tr("Une mise à jour attend") : "")
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
