@@ -163,7 +163,6 @@ const ALERTS = `(() => {
       if (alert.sessionId === null) plan = [];
       return null;
     },
-    launch_queued_task: ({ id }) => server("remove_queued_task", { id }).then(() => null),
   };
 })()`;
 
@@ -348,17 +347,6 @@ export const SCENES = [
     },
   },
   {
-    name: "wrapup-launch-editor",
-    height: 900,
-    answers: ALERTS,
-    play: async (view, bench) => {
-      await fresh(view, bench);
-      await view.click("Lancer");
-      await shows(view, "prête à être envoyée");
-      same((await bench.invoke("queued_tasks")).length, 2, "left in the queue");
-    },
-  },
-  {
     name: "wrapup-alert-opens",
     play: async (view, bench) => {
       await fresh(view, bench);
@@ -387,8 +375,6 @@ export const SCENES = [
     play: async (view, bench) => {
       const { invoke } = bench;
       await fresh(view, bench);
-      const { settings } = await invoke("get_state");
-      await invoke("update_settings", { settings: { ...settings, hostedSessions: true } });
       try {
         await view.until("document.querySelector('.mi-note .mi-btn')", "the next task");
         await view.sleep(200);
@@ -400,7 +386,6 @@ export const SCENES = [
         const { snapshot } = await invoke("get_state");
         const started = snapshot.sessions.filter((s) => !Object.values(SESSIONS).includes(s.sessionId));
         for (const session of started) await invoke("stop_hosted", { sessionId: session.sessionId }).catch(() => {});
-        await invoke("update_settings", { settings });
       }
     },
   },

@@ -78,6 +78,18 @@ pub use linear_edit::{LinearAgentTools, linear_agent_tools};
 pub use status_rule::{
     ClaudeRule, ClaudeRuleView, StatusRuleState, StatusRuleView, status_rule_at,
 };
+// « À relire » and « Publier »: the Tauri shell hands their views to the interface as they are.
+pub use conversation::DiffLineView;
+pub use linear_edit::{LinearIssueDraft, linear_draft_from_review};
+pub use publish::{
+    CopyPublicationView, CopyPullRequestView, MergeMethodKind, MergeView, PublishChoiceView,
+    PublishOrder, PublishProgressView, PublishStepState, PublishStepView, PublishTextView,
+    PullRequestStage, publish_choices, publish_text_request,
+};
+pub use review_sheet::{
+    CheckResult, ReviewCheckView, ReviewCommentView, ReviewFileView, ReviewScope, ReviewSheetView,
+    ReviewSummaryView, review_comments_message,
+};
 // Tags: the Tauri shell lays the tag views out as JSON.
 pub use tags::{TagChoiceView, TagQueryView, TagView, TagWorkspaceView, tag_query};
 // « Désinstaller Mirador ».
@@ -85,8 +97,7 @@ pub use task_progress::{FolderStatusView, TaskProgressView, TaskStepView, tasks_
 pub use uninstall::UninstallView;
 // « Suivi », the queue of tasks and the alerts: the Tauri shell hands these views on as they are.
 pub use alerts::AlertView;
-pub use linear_edit::{LinearIssueDraft, linear_draft_from_alert, linear_draft_from_validation};
-pub use publish::{MergeMethodKind, MergeView};
+pub use linear_edit::{linear_draft_from_alert, linear_draft_from_validation};
 pub use task_queue::{QueuedTaskView, TaskProposalView};
 pub use wrap_up::{
     PullRequestView, PullRequestsView, ValidationGroupView, ValidationItemView, WorkLeftView,

@@ -119,22 +119,11 @@ pub async fn remove_queued_task(mirador: State<'_, Mirador>, id: i64) -> Command
     off_main(&mirador, move |core| core.remove_queued_task(id)).await
 }
 
-/// « Lancer », on the user's click: a session starts in Mirador with the task as its first message
-/// (its id comes back), or, while « Sessions sans éditeur » is off, the editor opens with the task
-/// filled in for the user to send (`None`). Then it leaves the queue; it stays if that failed.
+/// « Lancer », on the user's click: a session starts in Mirador with the task as its first message;
+/// its id comes back. Then the task leaves the queue; it stays if that failed.
 #[tauri::command]
-pub async fn launch_queued_task(
-    mirador: State<'_, Mirador>,
-    id: i64,
-) -> CommandResult<Option<String>> {
-    off_main(&mirador, move |core| {
-        if core.settings()?.hosted_sessions {
-            core.launch_queued_task_hosted(id).map(Some)
-        } else {
-            core.launch_queued_task(id).map(|()| None)
-        }
-    })
-    .await
+pub async fn launch_queued_task(mirador: State<'_, Mirador>, id: i64) -> CommandResult<String> {
+    off_main(&mirador, move |core| core.launch_queued_task_hosted(id)).await
 }
 
 // The alerts

@@ -16,6 +16,7 @@ const PATHS: Record<string, string[]> = {
   folder: ["M2 4.5h4l1.5 1.5H14v6.5H2Z"],
   chevron: ["M6 4l4 4-4 4"],
   down: ["M3.5 6 8 10.5 12.5 6"],
+  up: ["M3.5 10 8 5.5 12.5 10"],
   // « Lancer » : in Mirador, or in another app.
   send: ["M8 13V3", "M3.5 7.5 8 3l4.5 4.5"],
   open: ["M5 11 11 5", "M6 5h5v5"],
@@ -72,26 +73,23 @@ const PATHS: Record<string, string[]> = {
   more: ["M4 8h.01", "M8 8h.01", "M12 8h.01"],
   search: ["M7 2.75a4.25 4.25 0 1 1 0 8.5a4.25 4.25 0 1 1 0-8.5Z", "M10.2 10.2 13.5 13.5"],
   close: ["M4 4l8 8", "M12 4l-8 8"],
+  // « À relire » : a comment, a check nothing proves, a step to come.
+  comment: [
+    "M3.5 3h9a1.5 1.5 0 0 1 1.5 1.5v5a1.5 1.5 0 0 1-1.5 1.5H8l-3 2.5V11H3.5A1.5 1.5 0 0 1 2 9.5v-5A1.5 1.5 0 0 1 3.5 3Z",
+  ],
+  question: ["M5.6 5.8a2.4 2.4 0 1 1 3.6 2.1C8.4 8.4 8 8.8 8 9.7", "M8 12.4h.01"],
+  circle: ["M8 4.5a3.5 3.5 0 1 1 0 7a3.5 3.5 0 1 1 0-7Z"],
   // An editor's window, when its own icon is not at hand.
   editor: [
     "M2.5 3h11a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1Z",
     "M6.5 6.2 4.8 8l1.7 1.8",
     "M9.5 6.2 11.2 8l-1.7 1.8",
   ],
-  up: ["M4 10l4-4 4 4"],
-  down: ["M4 6l4 4 4-4"],
   pencil: ["M10.7 2.9l2.4 2.4-7.4 7.4-3.1.7.7-3.1Z"],
   // An alert that asks for nothing; the next task.
   alert: ["M8 1.75a6.25 6.25 0 1 1 0 12.5a6.25 6.25 0 1 1 0-12.5Z", "M8 4.75v4", "M8 11.2h.01"],
   next: ["M8 1.75a6.25 6.25 0 1 1 0 12.5a6.25 6.25 0 1 1 0-12.5Z", "M5 8h6", "M8.6 5.6 11 8l-2.4 2.4"],
-  // Git: a branch, a pull request, a second checkout of the same repository.
-  branch: [
-    "M4.5 2.5a1.5 1.5 0 1 1 0 3a1.5 1.5 0 1 1 0-3Z",
-    "M4.5 10.5a1.5 1.5 0 1 1 0 3a1.5 1.5 0 1 1 0-3Z",
-    "M11.5 2.5a1.5 1.5 0 1 1 0 3a1.5 1.5 0 1 1 0-3Z",
-    "M4.5 5.5v5",
-    "M11.5 5.5v.5a2 2 0 0 1-2 2h-3a2 2 0 0 0-2 2",
-  ],
+  // Git: a pull request, a second checkout of the same repository.
   pull: [
     "M4.5 2.5a1.5 1.5 0 1 1 0 3a1.5 1.5 0 1 1 0-3Z",
     "M4.5 10.5a1.5 1.5 0 1 1 0 3a1.5 1.5 0 1 1 0-3Z",

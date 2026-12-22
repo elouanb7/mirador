@@ -46,9 +46,7 @@ export function TaskQueueSection(props: {
       destructive: true,
       run: () => void change(wrapUpApi.removeQueuedTask(task.id)),
     });
-  const launchHelp = shell.state.settings?.hostedSessions
-    ? t("Une session démarre dans Mirador, la tâche pour premier message")
-    : t("{0} s’ouvre avec la tâche pré-remplie", workspace.launchEditorName);
+  const launchHelp = t("Une session démarre dans Mirador, la tâche pour premier message");
 
   return (
     <ControlSection

@@ -36,8 +36,8 @@ export const wrapUpApi = {
   /** To `index` in its workspace's queue (0 is first). */
   moveQueuedTask: (id: number, index: number) => invoke<void>("move_queued_task", { id, index }),
   removeQueuedTask: (id: number) => invoke<void>("remove_queued_task", { id }),
-  /** « Lancer » : the id of the session Mirador started; null when the editor opened instead. */
-  launchQueuedTask: (id: number) => invoke<string | null>("launch_queued_task", { id }),
+  /** « Lancer » : the id of the session Mirador started. */
+  launchQueuedTask: (id: number) => invoke<string>("launch_queued_task", { id }),
 
   // The alerts
   alerts: () => invoke<AlertView[]>("alerts"),

@@ -194,7 +194,7 @@ export function search(clients: Client[], text: string): Client[] {
 `;
 
 /** A conversation's lines as Claude Code writes them, a minute apart. */
-function transcript(sessionId, cwd, start, lines) {
+export function transcript(sessionId, cwd, start, lines) {
   let parentUuid = null;
   return lines.map((line, i) => {
     const uuid = `${sessionId.slice(0, 24)}${String(i).padStart(12, "0")}`;
@@ -228,13 +228,16 @@ function transcript(sessionId, cwd, start, lines) {
   });
 }
 
-const user = (content) => ({ type: "user", message: { role: "user", content } });
-const says = (text) => ({ type: "assistant", message: { content: [{ type: "text", text }], stop_reason: "end_turn" } });
-const uses = (id, name, input) => ({
+export const user = (content) => ({ type: "user", message: { role: "user", content } });
+export const says = (text) => ({
+  type: "assistant",
+  message: { content: [{ type: "text", text }], stop_reason: "end_turn" },
+});
+export const uses = (id, name, input) => ({
   type: "assistant",
   message: { content: [{ type: "tool_use", id, name, input }], stop_reason: "tool_use" },
 });
-const result = (id, content, more = {}) => ({
+export const result = (id, content, more = {}) => ({
   ...user([{ type: "tool_result", tool_use_id: id, content }]),
   ...more,
 });

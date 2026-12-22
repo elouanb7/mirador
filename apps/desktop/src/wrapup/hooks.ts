@@ -2,7 +2,6 @@
 // core's lists, read again with every new state as on the Mac, once however many components show
 // them.
 import { useEffect, useSyncExternalStore } from "react";
-import { t } from "../i18n";
 import type { Shell } from "../shell";
 import type { AppState } from "../types";
 import { wrapUpApi } from "./api";
@@ -102,20 +101,13 @@ const launching = createStore<number[]>([]);
 export const useLaunchingTasks = launching.use;
 
 /**
- * « Lancer » on a queued task: its conversation shows when Mirador runs the session; else the
- * editor opened with the task filled in, and a line says so.
+ * « Lancer » on a queued task: Mirador runs its session, and its conversation shows.
  */
 export async function launchTask(shell: Shell, task: QueuedTaskView): Promise<void> {
   if (launching.get().includes(task.id)) return;
   launching.set([...launching.get(), task.id]);
   try {
-    const session = await wrapUpApi.launchQueuedTask(task.id);
-    if (session !== null) {
-      shell.openConversation(session);
-    } else {
-      const workspace = shell.state.workspaces.find((w) => w.id === task.workspaceId);
-      shell.toast(t("Tâche ouverte dans {0}, prête à être envoyée.", workspace?.launchEditorName ?? t("l’éditeur")));
-    }
+    shell.openConversation(await wrapUpApi.launchQueuedTask(task.id));
   } catch (error) {
     shell.fail(error);
   } finally {

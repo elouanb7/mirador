@@ -46,6 +46,7 @@ const LOCAL: Record<string, Answer> = {
   open_copy: () => null,
   open_copy_settings: () => null,
   open_copy_log: () => null,
+  open_session_file: () => null,
   show_main: () => null,
   hide_float: () => null,
   fit_float: () => null,
