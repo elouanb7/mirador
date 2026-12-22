@@ -1001,7 +1001,7 @@ mod tests {
             );
             assert_eq!(mixed.cost_short(), "≈ $0.00 + ?");
             assert_eq!(mixed.cost_note(), cost_note());
-            assert!(cost_note().contains("public prices of December 7, 2026."));
+            assert!(cost_note().contains("public prices of December 22, 2026."));
         });
     }
 }

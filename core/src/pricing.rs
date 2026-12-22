@@ -3,7 +3,7 @@
 //! [`crate::currency`] puts the amounts into words, in the currency of the settings.
 //!
 //! Prices in US dollars per million tokens, from platform.claude.com/docs/en/about-claude/pricing
-//! (read on 2026-12-07). To update when Anthropic changes them: [`PRICES_DATE`] and the table.
+//! (read on 2026-12-22). To update when Anthropic changes them: [`PRICES_DATE`] and the table.
 //!
 //! - Cache writes: 1.25× the input price for the 5-minute cache, 2× for the 1-hour one (Claude
 //!   Code uses the latter); cache reads have their own price per model.
@@ -13,7 +13,7 @@
 //!   search costs $0.01.
 
 /// When the prices were read (translated where it is shown: [`crate::i18n::translate`]).
-pub const PRICES_DATE: &str = tr_key!("7 décembre 2026");
+pub const PRICES_DATE: &str = tr_key!("22 décembre 2026");
 /// Claude Haiku 5.5's higher prices start past this prompt size.
 const HAIKU_5_5_LONG_PROMPT: u64 = 100_000;
 const WEB_SEARCH_USD: f64 = 0.01;
@@ -71,10 +71,10 @@ pub fn prices_of(model: &str, prompt_tokens: u64) -> Option<Prices> {
         "fable-5-2" | "mythos-5-2" => FABLE_5_2,
         "fable-5-1" | "mythos-5-1" => FABLE_5_1,
         "fable-5" | "mythos-5" => FABLE_5,
-        "opus-5-5" => OPUS_5_5,
+        "opus-5-6" | "opus-5-5" => OPUS_5_5,
         "opus-5" | "opus-4-8" | "opus-4-7" | "opus-4-6" | "opus-4-5" => OPUS_5,
         "opus-4-1" | "opus-4" => OPUS_4_1,
-        "sonnet-5-5" => SONNET_5_5,
+        "sonnet-5-6" | "sonnet-5-5" => SONNET_5_5,
         "sonnet-5" => SONNET_5,
         "sonnet-4-6" | "sonnet-4-5" | "sonnet-4" => SONNET_4,
         "haiku-5-5" if prompt_tokens > HAIKU_5_5_LONG_PROMPT => HAIKU_5_5_LONG,
@@ -149,7 +149,9 @@ mod tests {
 
     #[test]
     fn finds_each_model_whatever_its_suffix() {
+        assert_eq!(prices_of("claude-opus-5-6", 0), Some(OPUS_5_5));
         assert_eq!(prices_of("claude-opus-5-5", 0), Some(OPUS_5_5));
+        assert_eq!(prices_of("claude-sonnet-5-6[1m]", 0), Some(SONNET_5_5));
         assert_eq!(prices_of("claude-opus-5", 0), Some(OPUS_5));
         assert_eq!(prices_of("claude-opus-4-5-20251101", 0), Some(OPUS_5));
         assert_eq!(prices_of("claude-opus-4-1-20250805", 0), Some(OPUS_4_1));
