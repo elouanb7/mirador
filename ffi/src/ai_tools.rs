@@ -1,8 +1,9 @@
 //! Réglages › Outils d'IA, as Swift and the Tauri shell see it: Claude Code and Codex, found on
 //! this machine or not, then the tools to come. The work is in `mirador_core::ai_tools`.
 
-use super::MiradorCore;
+use super::{CoreError, MiradorCore, failed};
 use mirador_core::ai_tools::{self, AiTool, Places};
+use mirador_core::tool_updates::{State, ToolVersion};
 
 /// One tool of Réglages › Outils d'IA.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -45,8 +46,82 @@ impl From<AiTool> for AiToolView {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum ToolUpdateState {
+    /// The last version is not known: not read yet, or only the tool can tell.
+    Unknown,
+    UpToDate,
+    Available,
+    Updating,
+    Failed,
+}
+
+/// The version of a tool's command line, in Réglages › Outils d'IA.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ToolVersionView {
+    /// As in [`AiToolView`].
+    pub id: String,
+    pub state: ToolUpdateState,
+    /// « Version 2.1.336, la 2.1.355 est disponible ».
+    pub label: String,
+    /// What the last update said, when the version stayed the same; or why Mirador cannot
+    /// update this copy.
+    pub note: Option<String>,
+    /// Why the last update failed, in a sentence.
+    pub error: Option<String>,
+    /// « Mettre à jour » has something to do: a newer version is out, or may be.
+    pub can_update: bool,
+}
+
+impl From<ToolVersion> for ToolVersionView {
+    fn from(version: ToolVersion) -> Self {
+        Self {
+            can_update: version.can_update,
+            state: match version.state {
+                State::Unknown => ToolUpdateState::Unknown,
+                State::UpToDate => ToolUpdateState::UpToDate,
+                State::Available => ToolUpdateState::Available,
+                State::Updating => ToolUpdateState::Updating,
+                State::Failed => ToolUpdateState::Failed,
+            },
+            id: version.id,
+            label: version.label,
+            note: version.note,
+            error: version.error,
+        }
+    }
+}
+
 #[uniffi::export]
 impl MiradorCore {
+    /// Follows the versions of the AI tools from now on: the last ones published are
+    /// asked for every 6 h, and installed alone when the setting says so. For the app that shows
+    /// them, once at start.
+    pub fn follow_tool_updates(&self) {
+        self.handle.follow_tool_updates();
+    }
+
+    /// The versions as last read, for the tools with a command line here. Quick.
+    pub fn tool_versions(&self) -> Vec<ToolVersionView> {
+        self.handle
+            .tool_versions()
+            .into_iter()
+            .map(ToolVersionView::from)
+            .collect()
+    }
+
+    /// Reads the versions again (Réglages › Outils d'IA opens). Starts the tools with
+    /// `--version` and may ask where they are published: off the main thread.
+    pub fn check_tool_updates(&self) {
+        self.handle.check_tool_updates();
+    }
+
+    /// « Mettre à jour » : runs the tool's own update in the background; the listener is told
+    /// when it starts and when it ends. Nothing when it already runs.
+    pub fn update_tool(&self, id: String) -> Result<(), CoreError> {
+        self.handle.update_tool(&id).map_err(failed)
+    }
+
     /// Réglages › Outils d'IA: the tools Mirador follows, then those to come. A few `stat`
     /// calls (the `PATH`, the apps folders): off the main thread all the same.
     pub fn ai_tools(&self) -> Vec<AiToolView> {

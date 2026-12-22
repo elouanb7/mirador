@@ -61,6 +61,7 @@ final class AppModel {
             // The sessions Mirador runs go on when it quits; those kept meanwhile come back.
             if let core {
                 Task.detached { core.keepHostedSessions(keeperPath: Self.ownHookPath) }
+                core.followToolUpdates()
             }
             refresh()
             return nil
@@ -91,6 +92,7 @@ final class AppModel {
             reloadTaskQueue()
             reloadAlerts()
             reloadTerminals()
+            reloadToolVersions()
             onSnapshot?(next)
             if arrived { onNewRequest?() }
             for id in core.takeEditorRaises() { showEditor(forRequest: id) }

@@ -40,8 +40,9 @@ struct SettingsTabList: View {
                     Text(tab.title)
                         .font(.system(size: 13))
                         .lineLimit(1)
-                    // A new version waits in « Mises à jour ».
-                    if tab == .general, AppUpdater.shared.incoming != nil {
+                    // A new version of Mirador, or of an AI tool, waits in this tab.
+                    if tab == .general && AppUpdater.shared.incoming != nil
+                        || tab == .aiTools && ToolVersionsState.shared.isWaiting {
                         if !isCompact { Spacer(minLength: 0) }
                         UpdateDot()
                     }

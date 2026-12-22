@@ -111,6 +111,7 @@ pub mod task_owners;
 pub mod task_queue;
 pub mod terminals;
 pub mod timeline;
+pub mod tool_updates;
 pub mod transcript;
 pub mod transport;
 pub mod uninstall;
