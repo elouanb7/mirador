@@ -279,7 +279,7 @@ Demande d'Elouan : utiliser Jev et Claude Haiku pour le choix du projet, et un s
 ## Équivalent API d'une conversation
 
 - **Ce que c'est** : un clic sur « 1,2 M tokens · contexte 84 k » montre ce que les tokens coûteraient facturés par l'API d'Anthropic. Le détail est donné par modèle et par sorte de token : cache lu, cache écrit, produits, envoyés, recherches web. Un abonnement ne paie pas ce montant : c'est un repère.
-- **Tarifs** (`core/src/pricing.rs`) : ceux de platform.claude.com/docs/en/about-claude/pricing, lus le 7 décembre 2026. La date du relevé s'affiche avec le chiffre.
+- **Tarifs** (`core/src/pricing.rs`) : ceux de platform.claude.com/docs/en/about-claude/pricing, relus le 22 décembre 2026 (Opus 5.6 et Sonnet 5.6, aux prix des 5.5). La date du relevé s'affiche avec le chiffre. Un modèle absent de la table compte ses tokens mais pas son prix : « + ? » après le total.
 - **Règles de prix**, appliquées réponse par réponse :
   - Écriture du cache : 1,25 fois le prix d'entrée pour la durée de 5 min, 2 fois pour 1 h. Claude Code utilise 1 h, et les transcripts donnent la répartition (`cache_creation.ephemeral_1h_input_tokens`).
   - Lecture du cache : prix propre à chaque modèle (Opus 5.5 : 0,20 $).
@@ -938,3 +938,10 @@ Mirador est une surcouche à Claude Code : son chat doit offrir les mêmes geste
 - **Le problème** : « Afficher les barres de défilement » vaut par défaut « Selon la souris ou le trackpad ». Une souris branchée, macOS donne à chaque liste l'ancienne barre large, toujours visible, qui prend 17 points au contenu : dans une colonne de Linear, les cartes se serraient à côté d'elle.
 - **Mirador demande les barres fines**, qui apparaissent en défilant (`System/ScrollBars.swift`) : la préférence est posée pour l'app seule, le temps qu'elle tourne, sans rien écrire. « Toujours », choisi dans les réglages du système, reste respecté.
 - **Dans une colonne de Linear**, la barre passe dans la marge de la colonne (`LaneScrollView`), pas sur les cartes.
+
+## « Nouvelle issue » à droite, des listes de choix dessinées par Mirador (22 décembre, pour la 0.3.2)
+
+- **« Nouvelle issue » n'est plus une fenêtre au milieu.** Elle s'ouvre à droite, à la place et à la taille d'une issue ouverte : le tableau, la relecture ou le suivi restent lisibles et utilisables à côté. L'équipe en haut, un titre et une description écrits comme sur une page, puis la priorité, l'assignation et le projet en boutons. ↩ passe du titre à la description, ⌘↩ crée, Échap ferme.
+- **Rien n'est perdu en fermant** : le titre et la description d'une issue commencée depuis la page Linear reviennent à la prochaine ouverture, jusqu'à sa création ou l'arrêt de l'app. Les boutons (priorité, assignation, projet) reprennent leur valeur de départ.
+- **Une liste de choix commune** (`Components/ChoiceMenu.swift`) remplace les menus natifs de cette fenêtre, et ceux de l'état, de la priorité et de l'assignation dans le détail d'une issue : couleur, initiales ou barres de priorité devant chaque valeur, ✓ sur l'actuelle, un champ à partir de huit valeurs, ↑↓ ↩ Échap. La première ligne vide des anciens menus était le titre, vide, de leur section.
+- **Vérification** : `MIRADOR_CHECK_LINEAR=issue Mirador --bench-chat-switch <dossier>` tape, choisit, ferme, rouvre et crée au clavier, dans une vraie fenêtre hors de l'écran.

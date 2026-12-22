@@ -6,7 +6,8 @@ import SwiftUI
 /// far from the screens, with made-up issues: a card carried to another state, one let go
 /// nowhere, the board scrolled by its edge, the detail, the search and a click beside it, a
 /// column hidden, then the list. Says what each step gives and takes its picture. Neither the
-/// core nor Linear is called.
+/// core nor Linear is called. `MIRADOR_CHECK_LINEAR=issue`: « Nouvelle issue » alone, typed,
+/// closed, found again and created with the keys.
 @MainActor
 enum LinearCheck {
     static func run(to directory: URL) {
@@ -19,13 +20,19 @@ enum LinearCheck {
         let kept = LinearShownPreference.read()
         defer { LinearShownPreference.write(kept) }
         let model = CheckLinearModel()
+        let page = WindowState()
+        page.destination = .linear
         let window = CheckWindow(
             contentRect: CGRect(x: -30_000, y: -30_000, width: 1240, height: 820),
             styleMask: [.titled, .resizable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentViewController = NSHostingController(
             rootView: LinearScreen(model: model, onOpenSettings: {}, onToast: { print("Toast: \($0.message)") })
-                .background(Palette.paper))
+                .background(Palette.paper)
+                .overlay {
+                    LinearNewIssueLayer(linear: model, state: page) { id, _ in print("Launched: \(id)") }
+                }
+                .environment(\.writeLinearIssue) { page.write($0) })
         window.setFrame(CGRect(x: -30_000, y: -30_000, width: 1240, height: 820), display: true)
         window.orderFrontRegardless()
         wait(1)
@@ -36,6 +43,11 @@ enum LinearCheck {
         func columns() -> String {
             state.board?.columns.map { "\($0.title) \($0.issues.map(\.identifier).joined(separator: ","))" }
                 .joined(separator: " | ") ?? "none"
+        }
+        if ProcessInfo.processInfo.environment["MIRADOR_CHECK_LINEAR"] == "issue" {
+            newIssue(page, model, in: window, to: directory, picture: picture)
+            window.orderOut(nil)
+            return
         }
         picture("1-board")
         print("Board: \(columns())")
@@ -134,6 +146,85 @@ enum LinearCheck {
         window.orderOut(nil)
     }
 
+    private static func newIssue(
+        _ page: WindowState, _ model: CheckLinearModel, in window: NSWindow, to directory: URL, picture: (String) -> Void
+    ) {
+        let typing = { () -> String in
+            (window.firstResponder as? NSTextView).map { "typing in « \($0.string.prefix(24)) »" } ?? "not typing"
+        }
+        let lists = { NSApplication.shared.windows.filter { $0 !== window && $0.isVisible && $0.parent === window } }
+        click(CGPoint(x: 600, y: 50), in: window)
+        page.write(LinearNewIssueSeed())
+        wait(0.7)
+        print("Opened: \(typing())")
+        picture("8-issue-empty")
+        for character in "Export coupé" { type(String(character), in: window) }
+        type("\r", in: window, keyCode: 36)
+        wait(0.2)
+        for character in "Sur A4." { type(String(character), in: window) }
+        for line in 1...3 {
+            type("\r", in: window, keyCode: 36)
+            for character in "ligne \(line)" { type(String(character), in: window) }
+        }
+        wait(0.3)
+        print("Title, ↩, four lines: \(typing())")
+        picture("8-issue-typed")
+
+        // The priority, the first of the row under the text.
+        let left = window.frame.width - 10 - LinearDetailPanel.width
+        let top = titleBar(window) + LinearHeader.height + 10
+        click(CGPoint(x: left + 60, y: top + 49 + 20 + 22 + 10 + 150 + 20 + 14), in: window)
+        wait(0.6)
+        print("Click on the priority: \(lists().count) list open")
+        if let list = lists().first {
+            ChatReadingCheck.capture(list, to: directory.appendingPathComponent("linear-8-issue-list.png"))
+            type("\u{F701}", in: list, keyCode: 125)
+            type("\u{F701}", in: list, keyCode: 125)
+            wait(0.1)
+            type("\r", in: list, keyCode: 36)
+            wait(0.5)
+            print("↓ ↓ ↩: \(lists().count) list open")
+        }
+        picture("8-issue-priority")
+
+        // Échap, wherever the caret is: closed; the words come back.
+        type("\u{1B}", in: window, keyCode: 53)
+        wait(0.6)
+        print("Échap: panel \(page.newIssue == nil ? "closed" : "open")")
+        page.newIssue = nil
+        wait(0.5)
+        page.write(LinearNewIssueSeed())
+        wait(0.6)
+        print("Opened again: \(typing()), « \(page.newIssue?.title ?? "") » and \(page.newIssue?.description.count ?? 0) characters")
+        press("\r", modifiers: .command, keyCode: 36, in: window)
+        wait(0.8)
+        print("⌘↩: \(model.created), panel \(page.newIssue == nil ? "closed" : "open"), \(page.toast?.message ?? "no toast")")
+        page.write(LinearNewIssueSeed())
+        wait(0.5)
+        print("The next one: « \(page.newIssue?.title ?? "?") »")
+
+        // More words than the window has room for: the panel stays in it.
+        page.newIssue = nil
+        wait(0.4)
+        page.write(LinearNewIssueSeed(
+            title: String(repeating: "Un titre qui prend plusieurs lignes ", count: 4),
+            description: (1...80).map { "Ligne \($0)" }.joined(separator: "\n"), workspaceId: 1))
+        wait(0.7)
+        picture("8-issue-long")
+    }
+
+    /// A key with ⌘, as the application hands it to the window.
+    private static func press(
+        _ character: String, modifiers: NSEvent.ModifierFlags, keyCode: UInt16, in window: NSWindow
+    ) {
+        guard let event = NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: modifiers,
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+            characters: character, charactersIgnoringModifiers: character, isARepeat: false, keyCode: keyCode)
+        else { return }
+        print("⌘↩ \(window.performKeyEquivalent(with: event) ? "taken" : "not taken")")
+    }
+
     /// Where things stand in a window of that size, from the top: the bar, the first card, the
     /// first row.
     private static func titleBar(_ window: NSWindow) -> CGFloat { window.frame.height - window.contentLayoutRect.height }
@@ -221,6 +312,7 @@ private final class CheckLinearModel: LinearModel {
     let workspaces = WindowSample().workspaces
     private(set) var moves: [String] = []
     private(set) var searches: [String] = []
+    private(set) var created: [String] = []
     private var full: LinearBoardView
 
     init() {
@@ -284,9 +376,16 @@ private final class CheckLinearModel: LinearModel {
     func readLinearAgentTools() async -> LinearAgentTools { LinearSamples.missingTools }
     func setLinearPriority(_ issueId: String, to priority: String) async -> String? { nil }
     func assignLinearIssue(_ issueId: String, to assignee: String) async -> String? { nil }
-    func linearNewIssueChoices(workspaceId: Int64?, team: String?) -> LinearNewIssueChoices? { nil }
-    func linearNewIssueProjects(team: String, workspaceId: Int64?) async -> [LinearFacetOption] { [] }
-    func createLinearIssue(_ issue: LinearNewIssue) async -> LinearCreation { .refused("") }
+    func linearNewIssueChoices(workspaceId: Int64?, team: String?) -> LinearNewIssueChoices? {
+        LinearSamples.newIssueChoices
+    }
+    func linearNewIssueProjects(team: String, workspaceId: Int64?) async -> [LinearFacetOption] {
+        LinearSamples.newIssueProjects
+    }
+    func createLinearIssue(_ issue: LinearNewIssue) async -> LinearCreation {
+        created.append("\(issue.title), priority \(issue.priority), \(issue.description.split(separator: "\n").count) lines")
+        return .created(full.columns[1].issues[0])
+    }
     func linearIssue(address: String) async -> LinearIssueView? { nil }
     func linearWorkspaceSettings(_ workspaceId: Int64) -> LinearWorkspaceSettings? { nil }
     func setLinearWorkspaceSettings(_ settings: LinearWorkspaceSettings) {}
