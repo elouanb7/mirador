@@ -76,7 +76,7 @@ impl IntegrationStatus {
             )
         } else {
             tr!(
-                "Quotas non relevés : « Connecter Claude Code » (Réglages › Outils d’IA) installe la ligne d'état qui les lit."
+                "Quotas non relevés : « Connecter Claude Code » (Réglages › Outils d’IA) installe la ligne d'état qui les lit."
             )
         }
     }

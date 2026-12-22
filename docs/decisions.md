@@ -964,7 +964,7 @@ Mirador est une surcouche à Claude Code : son chat doit offrir les mêmes geste
 - **Sous une session en cours** : l'installation native de Claude Code et Cursor Agent gardent chaque version dans son dossier, la mise à jour ne gêne rien. Les autres copies de Claude Code et Codex attendent, pour la mise à jour automatique, qu'aucune de leurs sessions ne travaille. Les sessions des autres outils, Mirador ne les voit pas.
 - **Après la commande, la version est relue.** Si elle n'a pas changé, la dernière ligne de l'outil s'affiche, et l'automatique attend 6 h ou la version suivante.
 - **Vérifié** : lecture des versions sur ce Mac (Claude Code et Cursor Agent) et sur les trois registres. Aucune vraie mise à jour n'a été lancée par Mirador ; les dix autres outils ne sont pas installés ici.
-- **Mac seulement pour l'écran**, le reste est dans le cœur ; Windows et Linux ne demandent aucune version tant que leur écran n'existe pas.
+- **Le même écran sous Windows et Linux** (22 décembre) ; tout le reste est dans le cœur. Limite sous Windows : un outil installé par npm n'est pas encore reconnu, il n'a que sa version.
 
 ## Moins de textes dans l'app (22 décembre, pour la 0.3.2)
 
@@ -988,5 +988,21 @@ Demande d'Elouan : les clés servaient à aider Mirador ; certains voudront trav
   - Les autres : `ANTHROPIC_BASE_URL` et `ANTHROPIC_AUTH_TOKEN`, avec `CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST`. Sans cette dernière, l'`apiKeyHelper` ou le jeton des réglages de l'utilisateur partait chez le fournisseur choisi.
 - **OpenRouter** a plus de 400 modèles qui savent se servir d'outils : l'utilisateur en choisit jusqu'à 12 dans sa liste publique, avec leur prix. Mirador dit à Claude Code la taille de leur fenêtre, qu'il ne connaît pas.
 - **Vérifié le 22 décembre** avec `claude` 2.1.355, un dossier de réglages jetable, de fausses clés et un serveur local qui note ce qu'il reçoit, les réglages de l'utilisateur essayant de passer devant : les six répondent, sans question à l'écran, et seule la clé choisie part. Une fausse clé est refusée par chacun des cinq nouveaux services.
-- **Limites** : aucune session payante n'a été lancée, avec aucun fournisseur. Les tarifs des modèles qui ne sont pas de Claude ne sont pas dans Mirador (« tarif inconnu »). La clé Anthropic sous Windows passe par PowerShell, jamais essayé. L'écran n'existe que sur Mac ; le cœur et le pont sont communs.
+- **Limites** : aucune session payante n'a été lancée, avec aucun fournisseur. Les tarifs des modèles qui ne sont pas de Claude ne sont pas dans Mirador (« tarif inconnu »). La clé Anthropic sous Windows passe par PowerShell, jamais essayé. Le même écran existe sous Windows et Linux ; seule différence, le modèle d'une session déjà lancée s'y lit sans s'y changer.
 - **Réglages › Clés API** a deux groupes : « Modèles d'IA » (leurs clés paient des sessions), « Autres services ».
+
+## Windows et Linux rattrapent le Mac (22 décembre, pour la 0.3.2)
+
+- **Les écrans qui manquaient** : champ de la nouvelle tâche (« Lancer dans Mirador » d'office, copie isolée, modes d'autorisation), « À relire » et « Publier », « Suivi », file de tâches et alertes, Linear, copies d'un projet, Outils d'IA, mode API. Même cœur, mêmes textes. Restent au Mac : le terminal à côté de l'agent (arrêté par Elouan), les fenêtres détachées, la recherche entre conversations, les signets, les miniatures et l'envoi dans une session ouverte dans l'éditeur.
+- **Un banc d'aperçus** (`apps/desktop`, `npm run bench -- <dossier> [scène…]`) : le vrai cœur sur des données inventées, l'interface dans un Chrome sans fenêtre, une image par scène en clair et en sombre. Il échoue si un geste attendu ne marche pas. Il n'ouvre pas Mirador, ne lit ni le trousseau ni les données de l'utilisateur, n'appelle ni Linear ni GitHub. Plusieurs passages peuvent tourner côte à côte.
+- **Des chemins écrits comme Windows les montre** (`paths::canonical`). Rust rend `\\?\C:\…`, que `git`, `cmd` et les éditeurs prennent mal, et qui ne se compare pas à ce que Claude Code écrit. La migration 21 réécrit ceux déjà gardés.
+- **Aucune console qui clignote** (`util::command`) : chaque `git`, `gh` ou `claude` lancé en fond par l'app en aurait ouvert une. La version publiée (0.3.1) a ce défaut.
+- **Les commandes d'un projet** passent par `sh`, et par `cmd` sous Windows : `%PORT%` y remplace `$PORT`. Une seule sortie pour ce qu'une commande écrit et ses erreurs, dans l'ordre (`std::io::pipe`, d'où Rust 1.87). Arrêter une préparation arrête aussi ce qu'elle a lancé (`taskkill /T`).
+- **Git reçoit des `/`** quand Mirador lui demande ce qu'il ignore : avec `\`, il répond entre guillemets, et un `.env` rangé dans un sous-dossier restait hors de la copie sans rien dire. Trouvé par les tests, qui tournent maintenant sous Windows aussi (copies, git, publication sauf la partie `gh`).
+- **Vérifié** : tests du cœur sur les trois systèmes chez GitHub, écrans sur le banc. **Jamais essayé** : l'app sur une vraie machine Windows ou Linux.
+
+## La page active reste grise dans la barre latérale (22 décembre, pour la 0.3.2)
+
+- Une liste de macOS peint sa ligne choisie en gris, puis en bleu dès que le clavier est dans la liste, donc après chaque clic dans la barre. L'icône et le compteur s'y lisaient mal, et « Réglages », en bas, restait gris (question d'Elouan).
+- Mirador dessine lui-même cette ligne, du gris de « Réglages », clavier dans la barre ou non. La ligne reste choisie pour macOS : ↑↓ changent toujours de page. `MIRADOR_CHECK_SIDEBAR=1` le vérifie.
+- **Pas de cadenas fermé sur le mode d'autorisation** : il se lisait « verrouillé » (question d'Elouan). Le bouton dit « Autorisations : Auto » ; un cadenas ouvert ne marque que l'accès complet.

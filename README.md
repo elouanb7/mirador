@@ -40,22 +40,22 @@ Mirador watches every Claude Code session on your machine. When one needs you, t
   <img src="docs/images/overview-light.webp" alt="The Overview page: two requests waiting, then the list of sessions with their state, tokens and API cost">
 </picture>
 
-**Start work in the right project.** Press <kbd>⌘K</kbd> (or <kbd>⌃⌥Space</kbd> from any app), describe the task, and Mirador suggests the workspace. Press Enter and Claude Code starts there, inside Mirador, with your request as its first message. It keeps running when you quit Mirador or it updates, and comes back when Mirador opens; <kbd>⌥⌘Q</kbd> quits and stops these sessions. The Launch button's menu lets you pick an editor instead: any of the editors checked in Settings that can take the request, shown with its icon. It opens in the project with the prompt filled in. Attach files and images before you pick the project, if you like. On Windows and Linux, the project's editor is still the default.
+**Start work in the right project.** Press <kbd>⌘K</kbd> (or <kbd>⌃⌥Space</kbd> from any app), describe the task, and Mirador suggests the workspace. Press Enter and Claude Code starts there, inside Mirador, with your request as its first message. It keeps running when you quit Mirador or it updates, and comes back when Mirador opens; <kbd>⌥⌘Q</kbd> quits and stops these sessions. On Linux, that is in the tray menu; on Windows, quitting stops them, and Mirador asks first if one is working. The Launch button's menu lets you pick an editor instead: any of the editors checked in Settings that can take the request, shown with its icon. It opens in the project with the prompt filled in. Attach files and images before you pick the project, if you like.
 
-**Review what an agent did.** A finished task opens as one page: what you asked, what the agent says it did, the tests and builds it ran, then every file it changed. A check reads "Passed" only when its output or exit code proves it, never because the agent said so. Comment on a line, and Mirador gathers your comments into one message for the conversation, which you send yourself. On the Mac, a file opens in your editor from its header, or at the exact line from the diff.
+**Review what an agent did.** A finished task opens as one page: what you asked, what the agent says it did, the tests and builds it ran, then every file it changed. A check reads "Passed" only when its output or exit code proves it, never because the agent said so. Comment on a line, and Mirador gathers your comments into one message for the conversation, which you send yourself. A file opens in your editor from its header, or at the exact line from the diff.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/review-dark.webp">
   <img src="docs/images/review-light.webp" alt="The To review page: three finished tasks on the left, then the request, the agent's report and three checks, one of which failed">
 </picture>
 
-**Run several agents on the same project.** Start a task in an isolated copy of the project (a git worktree) with its own branch, so two agents never edit the same files. On the Mac, turn it on in the Launch button's menu; it is already ticked when another session is working in the project. Each copy is ready to work in: it takes your `.env` files, gets its own ports, and runs your setup commands before the agent starts (see [Isolated copies](#isolated-copies)). When it's done, open a pull request from it, merge it into your branch or delete it. Each takes a click, and Mirador tells you first what would be lost.
+**Run several agents on the same project.** Start a task in an isolated copy of the project (a git worktree) with its own branch, so two agents never edit the same files. Turn it on in the Launch button's menu; it is already ticked when another session is working in the project. Each copy is ready to work in: it takes your `.env` files, gets its own ports, and runs your setup commands before the agent starts (see [Isolated copies](#isolated-copies)). When it's done, open a pull request from it, merge it into your branch or delete it. Each takes a click, and Mirador tells you first what would be lost.
 
-**Go from the copy to the merged pull request.** On the Mac, "To review" shows everything the copy changed since it left its branch, as git sees it, including what a script or another agent wrote. Below the files, write the commit message and the pull request, or ask the session's agent to suggest them, then commit, push and open the pull request in one click, or stop at the commit or the push. The output of your git hooks shows as they run. Once GitHub's checks pass, merge from there or from "Open work", then delete the copy.
+**Go from the copy to the merged pull request.** "To review" shows everything the copy changed since it left its branch, as git sees it, including what a script or another agent wrote. Below the files, write the commit message and the pull request, or ask the session's agent to suggest them, then commit, push and open the pull request in one click, or stop at the commit or the push. The output of your git hooks shows as they run. Once GitHub's checks pass, merge from there or from "Open work", then delete the copy.
 
-**Decide how freely each agent works.** On the Mac, the Launch button's menu also sets the permissions of a session started in Mirador: Claude Code's own setting, Supervised, Edits accepted, Auto or Full access. The choice is for that session only, and the next one starts from Claude Code's setting again. Full access starts in an isolated copy unless you say otherwise, and stays marked wherever the session is listed. You can change the mode later, between two turns, under the message field.
+**Decide how freely each agent works.** The Launch button's menu also sets the permissions of a session started in Mirador: Claude Code's own setting, Supervised, Edits accepted, Auto or Full access. The choice is for that session only, and the next one starts from Claude Code's setting again. Full access starts in an isolated copy unless you say otherwise, and stays marked wherever the session is listed. You can change the mode later, between two turns, under the message field.
 
-**Use your Claude plan, or an API key.** Your plan is the default. On the Mac, you can also save a key from Anthropic, DeepSeek, Kimi, Meta (Muse), Z.ai (GLM) or OpenRouter, which has GPT, Mistral, Grok, Gemini and most others behind one key. Their models then join the list when you launch a session in Mirador, each under the account that pays (see [API keys](#api-keys)).
+**Use your Claude plan, or an API key.** Your plan is the default. You can also save a key from Anthropic, DeepSeek, Kimi, Meta (Muse), Z.ai (GLM) or OpenRouter, which has GPT, Mistral, Grok, Gemini and most others behind one key. Their models then join the list when you launch a session in Mirador, each under the account that pays (see [API keys](#api-keys)).
 
 **Keep a terminal beside the agent.** On the Mac, <kbd>⌃⌥T</kbd> opens your own shell under a conversation, in its project or its isolated copy, to start a server or run the tests by hand while the agent works. Open several in tabs; the sessions of one copy share them. A server keeps running when you quit Mirador, <kbd>⌥⌘Q</kbd> stops it, and deleting a copy tells you first what would stop. The agent doesn't see these terminals, and Mirador types nothing in them.
 
@@ -105,11 +105,11 @@ Mirador watches every Claude Code session on your machine. When one needs you, t
 **And also:**
 
 - Task progress for each session, read from a `STATUS.md` that Claude keeps up to date (optional rule).
-- Your Linear issues inside Mirador, as a board or a list, in the colors they have in Linear: search them, choose which columns show, open one to read it in full, drag a card to change its state in Linear, change its priority or who it is assigned to. Link a workspace to a Linear workspace, team or project; filter by team, project, label or assignee (macOS).
-- From a Linear issue to its pull request: **Launch with Claude** opens a new task with the request written for you to send, in the right workspace. In an isolated copy, the task works on the branch Linear suggests, so Linear's GitHub integration links the pull request and moves the issue by itself. The issues assigned to you wait in their workspace's task queue, and a review comment, an alert or an item to validate can become an issue (macOS).
+- Your Linear issues inside Mirador, as a board or a list, in the colors they have in Linear: search them, choose which columns show, open one to read it in full, drag a card to change its state in Linear, change its priority or who it is assigned to. Link a workspace to a Linear workspace, team or project; filter by team, project, label or assignee.
+- From a Linear issue to its pull request: **Launch with Claude** opens a new task with the request written for you to send, in the right workspace. In an isolated copy, the task works on the branch Linear suggests, so Linear's GitHub integration links the pull request and moves the issue by itself. The issues assigned to you wait in their workspace's task queue, and a review comment, an alert or an item to validate can become an issue.
 - Live thumbnails of your editor windows (macOS, off by default).
 - Follow-up messages sent to an open session from Mirador, with the model, the effort and Ultracode you pick for that conversation only (macOS, off by default).
-- Sessions without an editor window on Windows and Linux too (trial, off by default). On Linux they keep running when Mirador quits; the tray menu has **Quit and stop sessions**.
+- On Windows and Linux, a tray icon that tells you how many requests wait. On Linux, its menu also has **Quit and stop sessions**.
 - Your "Always allow" rules in one place: filter them, remove them, or paste several at once.
 - English and French.
 
@@ -126,8 +126,9 @@ Mirador watches every Claude Code session on your machine. When one needs you, t
 | **Dictation** | Apple (on your Mac), ElevenLabs, Wispr Flow | ElevenLabs, Wispr Flow |
 | **Detached conversations (windows and tabs), detached notch** | Yes | No (requests already have their floating window) |
 | **Search across conversations, bookmarks** | Yes | No |
-| **Linear, thumbnails, follow-up messages** | Yes | No |
-| **Review page, isolated copies, task queue, alerts, open work** | Yes | No |
+| **Sessions started in Mirador** | Keep running when it quits | Linux: keep running. Windows: stop with it |
+| **Review page, isolated copies, pull requests, task queue, alerts, open work, Linear, API keys, tool updates** | Yes | Yes |
+| **Terminals beside the agent, thumbnails, follow-up messages to a session open in the editor** | Yes | No |
 
 Mirador is developed and tested on Apple silicon, on a MacBook Pro with a notch. Support for the island is built from its owners' published measurements and checked on a simulated screen; it has not been tried on the real machine yet. The package is built for Apple silicon; on an Intel Mac, build from source (untested).
 
@@ -145,7 +146,7 @@ Mirador works with the Claude Code you already use, on your existing Claude plan
 
 #### API keys
 
-To pay for some sessions by the token instead, save a key in **Settings › API keys** (Mac only for now). The session is still the real Claude Code, started with that key:
+To pay for some sessions by the token instead, save a key in **Settings › API keys**. The session is still the real Claude Code, started with that key:
 
 | Key | Models |
 | --- | --- |
@@ -166,7 +167,7 @@ Mirador also shows your Codex sessions next to the Claude Code ones, marked "Cod
 
 **Settings › AI tools** lists the tools Mirador works with, and whether each one is on your Mac. OpenCode, Gemini CLI, Cursor Agent, Mistral Vibe, Kimi Code, Grok CLI, Hermes, Muse Code, Devin, fx, Antigravity and GitHub Copilot CLI are listed as coming soon.
 
-**Tool updates.** The same tab shows the version of each of these tools and the latest one, with **Update** next to it (Muse Code and fx excepted). A blue dot on **Settings** tells you when one is waiting. Turn on **Automatic** next to a tool to skip the click for that one; it is off by default. This matters most for Claude Code: when nobody opens `claude` in a terminal anymore, it no longer updates itself. Mac only for now.
+**Tool updates.** The same tab shows the version of each of these tools and the latest one, with **Update** next to it (Muse Code and fx excepted). A blue dot on **Settings** tells you when one is waiting. Turn on **Automatic** next to a tool to skip the click for that one; it is off by default. This matters most for Claude Code: when nobody opens `claude` in a terminal anymore, it no longer updates itself.
 
 ## Install
 
@@ -293,7 +294,7 @@ ports = 10                                # ports reserved for each copy, 0 for 
 by_default = "busy"                       # start new tasks in a copy: "busy", "always" or "never"
 ```
 
-`"busy"` starts a new task in a copy when another session is working or waiting in the project, or when the task gets Full access. Commands written in a file of the repository come with every clone, so Mirador asks before running them, the first time and whenever they change. `.mirador/config.local.toml`, which you don't commit, overrides the project's file on your machine, and so does a personal file kept outside the repository. On the Mac, the **Settings** menu of the copy line, under the Launch field, opens or creates either file. Setup and teardown commands also receive `MIRADOR_PROJECT_PATH`, `MIRADOR_COPY_PATH`, `MIRADOR_TASK`, `MIRADOR_BRANCH`, `MIRADOR_BASE_BRANCH` and `MIRADOR_PORT_COUNT`.
+`"busy"` starts a new task in a copy when another session is working or waiting in the project, or when the task gets Full access. Commands written in a file of the repository come with every clone, so Mirador asks before running them, the first time and whenever they change. `.mirador/config.local.toml`, which you don't commit, overrides the project's file on your machine, and so does a personal file kept outside the repository. The **Settings** menu of the copy line, under the Launch field, opens or creates either file. Setup and teardown commands run in `sh`, and in `cmd` on Windows (so `%PORT%` there, not `$PORT`). They also receive `MIRADOR_PROJECT_PATH`, `MIRADOR_COPY_PATH`, `MIRADOR_TASK`, `MIRADOR_BRANCH`, `MIRADOR_BASE_BRANCH` and `MIRADOR_PORT_COUNT`.
 
 ## Privacy and safety
 
@@ -312,7 +313,7 @@ Two features use Claude Code in the background, on your plan. You can turn both 
 
 If costs show in another currency than the US dollar, Mirador also downloads the European Central Bank's public exchange rates, when it starts and every few hours. The request says nothing about you. With US dollars chosen in Settings, it is never made.
 
-On the Mac, Mirador also looks up the latest version of the AI tools it finds on your machine, every 6 hours and when you open **Settings › AI tools**: on the npm registry, on PyPI or on GitHub, wherever the tool is published. The request says nothing about you. A tool is only updated when you click **Update**, or by itself if you turn on **Automatic** for it, and always with the tool's own command or the package manager that installed it.
+Mirador also looks up the latest version of the AI tools it finds on your machine, every 6 hours and when you open **Settings › AI tools**: on the npm registry, on PyPI or on GitHub, wherever the tool is published. The request says nothing about you. A tool is only updated when you click **Update**, or by itself if you turn on **Automatic** for it, and always with the tool's own command or the package manager that installed it.
 
 To find updates, Mirador reads a small file on GitHub at launch and every hour: `appcast.xml` on the Mac, `latest.json` on Windows and Linux. GitHub sees your IP address, as with any download, and Mirador sends no system profile. To stop these checks, turn off **Automatic updates** in Settings.
 
@@ -342,7 +343,7 @@ No, unless you choose to. Your sessions run in Claude Code, on your plan, and th
 Claude Code only asks when it needs to. Commands that your rules or the session's permission mode (Auto, Full access) already allow never reach Mirador.
 
 **Requests no longer reach the notch.**
-The app was probably moved or rebuilt elsewhere. Open **Settings › AI tools** (**Settings › Integrations** on Windows and Linux) and reconnect Claude Code.
+The app was probably moved or rebuilt elsewhere. Open **Settings › AI tools** and reconnect Claude Code.
 
 **Accessibility is on, but Mirador says it isn't.**
 macOS ties the permission to the app's signature. Remove Mirador from the list with **−**, then add it again with **+**. Switching it off and on is not enough.

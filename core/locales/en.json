@@ -1332,7 +1332,7 @@
   "Quotas en attente : Claude Code les donne à la ligne d'état dans les sessions du terminal. L'extension de Cursor ne semble pas la lancer.": "Waiting for quotas: Claude Code gives them to the status line in terminal sessions. The Cursor extension does not seem to run it.",
   "Quotas en cours de relevé auprès de Claude Code…": "Reading quotas from Claude Code…",
   "Quotas non relevés : les réglages de Claude Code sont illisibles.": "Quotas not read: Claude Code’s settings are unreadable.",
-  "Quotas non relevés : « Connecter Claude Code » (Réglages › Outils d’IA) installe la ligne d'état qui les lit.": "Quotas not read: “Connect Claude Code” (Settings › AI tools) installs the status line that reads them.",
+  "Quotas non relevés : « Connecter Claude Code » (Réglages › Outils d’IA) installe la ligne d'état qui les lit.": "Quotas not read: “Connect Claude Code” (Settings › AI tools) installs the status line that reads them.",
   "Quotas non relevés. {0}": "Quotas not read. {0}",
   "Raccourci global": "Global shortcut",
   "Raccourci non reconnu. Exemples : Ctrl+Alt+Espace, Ctrl+Maj+K.": "Shortcut not recognized. Examples: Ctrl+Alt+Space, Ctrl+Shift+K.",
