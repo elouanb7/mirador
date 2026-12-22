@@ -1,4 +1,4 @@
-//! « Règles dans CLAUDE.md » (Réglages › Intégrations, first launch), as Swift and the Tauri
+//! « Règles dans CLAUDE.md » (Réglages › Outils d'IA, first launch), as Swift and the Tauri
 //! shell see them: the state of Mirador's two rules in `~/.claude/CLAUDE.md` (« Suivi des tâches
 //! dans STATUS.md », and « Lignes de fin des réponses » as an option), their exact text, and the
 //! writes, done only on a click. The work is in `mirador_core::claude_rules`.

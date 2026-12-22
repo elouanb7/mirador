@@ -57,7 +57,11 @@ pub use i18n::{
     LanguageOption, interface_catalog, interface_language, interface_languages,
     set_system_languages,
 };
-pub use keys::{ApiKeyKind, ApiKeyView, OpenRouterChoice, OpenRouterModelView};
+// Réglages › Outils d'IA: the Tauri shell hands these views over as they are.
+pub use ai_tools::{AiToolView, ToolUpdateState, ToolVersionView};
+pub use keys::{
+    ApiKeyKind, ApiKeyView, OpenRouterChoice, OpenRouterModelView, PickerStepKind, PickerStepView,
+};
 // The Linear page: the Tauri shell's commands hand these views over as they are.
 pub use linear::{
     LinearAttachment, LinearBoardView, LinearColumnOption, LinearColumnView, LinearComment,

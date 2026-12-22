@@ -5,7 +5,15 @@
 // core's words once it has sent them. A result opens its tab, scrolls to its row and lights it up
 // a moment.
 import { useState, type KeyboardEvent, type RefObject } from "react";
-import type { AllowRuleView, ApiKeyKind, ApiKeyView, DictationSettingView, StorageKind, WorkspaceView } from "../types";
+import type {
+  AllowRuleView,
+  ApiKeyKind,
+  ApiKeyView,
+  DictationSettingView,
+  PickerStepView,
+  StorageKind,
+  WorkspaceView,
+} from "../types";
 import { cx } from "../components/cx";
 import { Icon } from "../components/Icon";
 import { Group, Row, Section } from "../components/Layout";
@@ -24,6 +32,8 @@ export interface SettingsEntry {
   tab: SettingsTab;
   title: string;
   subtitle?: string | null;
+  /** The « ? » of its row: the line under the title in the results, searched too. */
+  hint?: string;
   /** Other words that find it. */
   keywords?: string[];
   anchor: SettingsAnchor;
@@ -81,41 +91,75 @@ function capitalized(text: string): string {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
-// MARK: - Clés API, Dictée, Sans éditeur
+/** The mark of a tool's row, in « Outils d’IA ». */
+export function aiToolAnchor(id: string): string {
+  return `tool-${id}`;
+}
 
-/** « Sans éditeur » (Éditeurs): the row reads its words from here. */
-export const HOSTED_SESSIONS_TITLE = tk("Sessions sans éditeur");
-export const HOSTED_SESSIONS_SUBTITLE = tk(
-  "« Lancer » démarre Claude Code dans Mirador ; son menu ouvre l’éditeur à la place",
-);
+/** The mark of a step's row, in « Choix du projet ». */
+export function pickerStepAnchor(kind: PickerStepView["kind"]): string {
+  return `picker-${kind}`;
+}
+
+export const TOOL_UPDATES_ANCHOR = "tool-updates";
+export const HOOKS_ANCHOR = "claude-hooks";
+export const OTHER_TOOLS_ANCHOR = "tools-other";
+export const OPENROUTER_MODELS_ANCHOR = "openrouter-models";
+export const ONE_OFF_FOLDERS_ANCHOR = "one-off-folders";
+
+// MARK: - Words the rows and the search share
 
 /** « Thème de la fenêtre flottante » (the Mac's « Thème de l’encoche »). */
 export const FLOAT_THEME_TITLE = tk("Thème de la fenêtre flottante");
-export const FLOAT_THEME_SUBTITLE = tk("Sombre par défaut ; « Comme l’app » suit le thème de Général");
+export const RAISE_EDITOR_TITLE = tk("Ramener l’éditeur quand une autorisation l’attend");
+export const RAISE_EDITOR_HINT = tk(
+  "Claude Code pose parfois une autorisation dans l’éditeur, où Mirador ne peut pas y répondre : sa fenêtre passe alors devant.",
+);
+export const SHORTCUT_TITLE = tk("Raccourci pour ouvrir les conversations");
+export const DEFAULT_EDITOR_TITLE = tk("Éditeur des nouvelles sessions");
+export const DEFAULT_EDITOR_HINT = tk("Un workspace déjà ouvert ailleurs garde son éditeur.");
 
-/** « Règles dans CLAUDE.md » (Intégrations): the section and its rows read their words from here. */
+/** « Outils d’IA ». */
+export const TOOL_UPDATES_TITLE = tk("Mises à jour des outils");
+export const USAGE_FROM_CLAUDE_TITLE = tk("Quotas demandés à Claude Code");
+export const USAGE_FROM_CLAUDE_HINT = tk("Comme « /usage » dans Claude Code : aucun token dépensé.");
+export const CODEX_SESSIONS_TITLE = tk("Afficher les sessions Codex");
+export const CODEX_SESSIONS_HINT = tk(
+  "En lecture seule. Une session qui attend une approbation paraît en cours : Codex ne l’écrit pas.",
+);
+export const OTHER_TOOLS_TITLE = tk("Autres outils");
+
+/** « Règles dans CLAUDE.md » (Outils d’IA): the section and its rows read their words from here. */
 export const CLAUDE_RULES_TITLE = tk("Règles dans CLAUDE.md");
 export const STATUS_RULE_TITLE = tk("Suivi des tâches dans STATUS.md");
 export const CLOSING_LINES_TITLE = tk("Lignes de fin des réponses");
 /** « Désinstaller Mirador » (Général). */
 export const UNINSTALL_TITLE = tk("Désinstaller Mirador");
-export const UNINSTALL_SUBTITLE = tk(
-  "Retire de Claude Code ce que Mirador y a ajouté (hooks, ligne d’état, règles de CLAUDE.md) et l’ouverture à la connexion, chaque fichier copié d’abord, puis quitte",
-);
-export const STATUS_RULE_SUBTITLE = tk(
-  "La règle de ~/.claude/CLAUDE.md qui fait tenir à Claude le STATUS.md de chaque repo et les étapes de la tâche en cours",
-);
+
+/** « Clés API » : who pays for the sessions, and the models of OpenRouter. */
+export const SESSION_ACCOUNT_TITLE = tk("Compte par défaut");
+export const OPENROUTER_MODELS_TITLE = tk("Modèles d’OpenRouter");
+export const OPENROUTER_MODELS_HINT = tk("Prix par million de tokens, envoyés puis produits.");
 
 /** « Relecture par Haiku », until the core has sent its words. */
 export const DICTATION_REVIEW_TITLE = tk("Relecture par Haiku");
-export const DICTATION_REVIEW_SUBTITLE = tk(
-  "Corrige les termes techniques, la ponctuation et les erreurs évidentes du texte dicté",
-);
+export const DICTATION_REVIEW_SUBTITLE = tk("Corrige le texte dicté, qui part chez Anthropic");
+
+// MARK: - Clés API, Choix du projet, Dictée
+
+/** What finds a key that can pay for a session, « Compte par défaut » and OpenRouter's models. */
+const SESSION_WORDS = tk("session, abonnement, compte, facturation, token, mode api, modèle");
+const OPENROUTER_WORDS = ["openrouter", "openai", "gpt", "mistral", "grok", "xai", "gemini"];
 
 /** The keys of « Clés API » in the core's order, with their name until the core has sent it. */
 const API_KEYS: Array<{ kind: ApiKeyKind; name: string; keywords: string[] }> = [
+  { kind: "anthropic", name: "Anthropic", keywords: [SESSION_WORDS, "anthropic", "claude", "haiku"] },
+  { kind: "deepseek", name: "DeepSeek", keywords: [SESSION_WORDS, "deepseek"] },
+  { kind: "kimi", name: "Kimi", keywords: [SESSION_WORDS, "kimi", "moonshot"] },
+  { kind: "meta", name: "Meta", keywords: [SESSION_WORDS, "meta", "muse"] },
+  { kind: "zai", name: "Z.ai", keywords: [SESSION_WORDS, "z.ai", "zai", "glm", "zhipu"] },
+  { kind: "openrouter", name: "OpenRouter", keywords: [SESSION_WORDS, ...OPENROUTER_WORDS] },
   { kind: "linear", name: "Linear", keywords: ["linear", "issues"] },
-  { kind: "anthropic", name: "Anthropic", keywords: ["anthropic", "claude", "haiku"] },
   { kind: "typesafe", name: "TypeSafe", keywords: ["typesafe", "jev"] },
   {
     kind: "elevenlabs",
@@ -129,19 +173,60 @@ const API_KEYS: Array<{ kind: ApiKeyKind; name: string; keywords: string[] }> = 
   },
 ];
 
-/** Each key, in the core's words when it has sent them. */
+/** « Compte par défaut » and OpenRouter's models once a key is saved, as their rows; then each
+ *  key, in the core's words when it has sent them. */
 function apiKeyEntries(keys: ApiKeyView[]): SettingsEntry[] {
   const common = [t("clé"), t("clés"), "api", "token", t("trousseau"), "secret"];
-  return API_KEYS.map((known) => {
-    const key = keys.find((k) => k.kind === known.kind);
-    return {
+  const saved = keys.filter((key) => key.runsSessions && key.saved);
+  const accounts: SettingsEntry[] = [];
+  if (saved.length > 0) {
+    accounts.push({
       tab: "keys",
-      title: t("Clé {0}", key?.name ?? known.name),
-      subtitle: key?.purpose ?? null,
-      keywords: [...common, ...known.keywords.map((word) => t(word))],
-      anchor: { id: apiKeyAnchor(known.kind) },
-    };
-  });
+      title: t(SESSION_ACCOUNT_TITLE),
+      keywords: [t(SESSION_WORDS)],
+      anchor: { row: t(SESSION_ACCOUNT_TITLE) },
+    });
+  }
+  if (saved.some((key) => key.kind === "openrouter")) {
+    accounts.push({
+      tab: "keys",
+      title: t(OPENROUTER_MODELS_TITLE),
+      hint: t(OPENROUTER_MODELS_HINT),
+      keywords: [t(SESSION_WORDS), ...OPENROUTER_WORDS],
+      anchor: { id: OPENROUTER_MODELS_ANCHOR },
+    });
+  }
+  return [
+    ...accounts,
+    ...API_KEYS.map((known): SettingsEntry => {
+      const key = keys.find((k) => k.kind === known.kind);
+      return {
+        tab: "keys",
+        title: t("Clé {0}", key?.name ?? known.name),
+        subtitle: key?.usage ?? null,
+        keywords: [...common, ...known.keywords.map((word) => t(word))],
+        anchor: { id: apiKeyAnchor(known.kind) },
+      };
+    }),
+  ];
+}
+
+const STEP_WORDS: Record<PickerStepView["kind"], string[]> = {
+  keywords: [tk("mots-clés")],
+  jev: ["jev", "typesafe"],
+  haiku: ["claude", "haiku", "anthropic"],
+  ollama: ["ollama", "local", "llama"],
+};
+
+/** « Choix du projet » : each step, in the core's words. */
+function pickerEntries(steps: PickerStepView[]): SettingsEntry[] {
+  return steps.map((step) => ({
+    tab: "picker",
+    title: step.name,
+    subtitle: step.detail,
+    keywords: [t("choix du projet"), "cascade", t("modèle"), ...STEP_WORDS[step.kind].map((word) => t(word))],
+    anchor: { id: pickerStepAnchor(step.kind) },
+  }));
 }
 
 /** « Dictée » : the engines, then the review in the core's words when it has sent them. */
@@ -170,7 +255,7 @@ function dictationEntries(setting: DictationSettingView | null): SettingsEntry[]
     {
       tab: "dictation",
       title: reviewTitle,
-      subtitle: setting?.reviewDetail ?? t(DICTATION_REVIEW_SUBTITLE),
+      subtitle: t(DICTATION_REVIEW_SUBTITLE),
       keywords: [
         t("dictée"),
         t("relecture"),
@@ -196,25 +281,18 @@ const SETTINGS: SettingsEntry[] = [
   {
     tab: "general",
     title: tk("Rechercher une mise à jour"),
-    subtitle: tk(
-      "Les nouvelles versions viennent de GitHub, vérifiées par la signature de Mirador avant l’installation",
-    ),
     keywords: [tk("version"), tk("installer"), tk("télécharger"), "github"],
     anchor: { id: UPDATES_ANCHOR },
   },
   {
     tab: "general",
     title: tk("Mises à jour automatiques"),
-    subtitle: tk(
-      "À l’ouverture puis toutes les heures, Mirador cherche une nouvelle version sur GitHub et la télécharge. Elle s’installe sur un clic",
-    ),
     keywords: [tk("version"), tk("automatique"), tk("télécharger"), "github"],
     anchor: { row: tk("Mises à jour automatiques") },
   },
   {
     tab: "general",
     title: tk("Langue de l’interface"),
-    subtitle: tk("Système : la langue du système, l’anglais si Mirador ne la parle pas."),
     // Kept as they are: whoever reads a language they do not know looks for it in their own.
     keywords: ["langue", "language", "francais", "english", "anglais", "traduction", "translation"],
     anchor: { row: tk("Langue de l’interface") },
@@ -222,7 +300,6 @@ const SETTINGS: SettingsEntry[] = [
   {
     tab: "general",
     title: tk("Monnaie"),
-    subtitle: tk("Pour l’équivalent API des tokens. Système : celle du pays du système."),
     // In both languages, as for « Langue ».
     keywords: ["monnaie", "devise", "currency", "euro", "dollar", "conversion", "taux", "change", "exchange", "prix"],
     anchor: { row: tk("Monnaie") },
@@ -230,21 +307,18 @@ const SETTINGS: SettingsEntry[] = [
   {
     tab: "general",
     title: tk("Thème"),
-    subtitle: tk("Auto suit le réglage du système"),
     keywords: [tk("apparence"), tk("clair"), tk("sombre"), "mode", tk("nuit"), "auto"],
     anchor: { row: tk("Thème") },
   },
   {
     tab: "general",
     title: tk("Verre"),
-    subtitle: tk("Sur le contenu, il donne de la profondeur"),
     keywords: [tk("transparence"), tk("flou"), tk("profondeur"), tk("matériau")],
     anchor: { row: tk("Verre") },
   },
   {
     tab: "general",
     title: tk("Couleur"),
-    subtitle: tk("Ce qui attend une réponse, « En cours », la sélection et les interrupteurs"),
     keywords: [
       "orange",
       tk("teinte"),
@@ -260,77 +334,67 @@ const SETTINGS: SettingsEntry[] = [
   {
     tab: "general",
     title: tk("Bouton Autoriser"),
-    subtitle: tk("En couleur, ou à l’encre pour une app plus sobre"),
     keywords: ["style", tk("encre"), tk("sobre")],
     anchor: { row: tk("Bouton Autoriser") },
   },
   {
     tab: "general",
     title: tk("Masquer les workspaces au repos"),
-    subtitle: tk("Dans la barre latérale ; les épinglés et celui ouvert restent visibles"),
     keywords: [tk("inactifs"), tk("barre latérale"), tk("liste"), tk("cacher"), tk("fenêtre"), tk("épinglés")],
     anchor: { row: tk("Masquer les workspaces au repos") },
   },
   {
     tab: "general",
     title: tk("Icône dans la barre des tâches"),
-    subtitle: tk("Mirador reste dans la barre des tâches quand sa fenêtre est fermée"),
     keywords: ["taskbar", "dock"],
     anchor: { row: tk("Icône dans la barre des tâches") },
   },
   {
     tab: "general",
     title: tk("Icône dans la zone de notification"),
-    subtitle: tk("Le nombre de demandes en attente, près de l’horloge"),
     keywords: [tk("compteur"), "tray", "systray", tk("barre des menus")],
     anchor: { row: tk("Icône dans la zone de notification") },
   },
   {
     tab: "general",
     title: tk("Ouvrir Mirador à la connexion"),
-    subtitle: tk("Dans la zone de notification, sans la fenêtre"),
     keywords: [tk("démarrage"), tk("démarrer"), tk("lancement"), "login", "session"],
     anchor: { row: tk("Ouvrir Mirador à la connexion") },
   },
   {
     tab: "general",
-    title: tk("Raccourci global"),
-    subtitle: tk("Ouvre les conversations depuis n’importe quelle app"),
-    keywords: [tk("clavier"), tk("touche"), tk("barre de commande"), "conversations", "chat"],
-    anchor: { row: tk("Raccourci global") },
+    title: SHORTCUT_TITLE,
+    keywords: [tk("raccourci global"), tk("clavier"), tk("touche"), tk("barre de commande"), "conversations", "chat"],
+    anchor: { row: SHORTCUT_TITLE },
   },
   {
     tab: "general",
     title: UNINSTALL_TITLE,
-    subtitle: UNINSTALL_SUBTITLE,
     keywords: [tk("supprimer"), tk("enlever"), tk("retirer"), tk("nettoyer"), tk("quitter"), "hooks", "claude.md"],
     anchor: { row: UNINSTALL_TITLE },
   },
   {
     tab: "float",
     title: FLOAT_THEME_TITLE,
-    subtitle: FLOAT_THEME_SUBTITLE,
     keywords: [tk("apparence"), tk("clair"), tk("sombre"), "mode", tk("nuit"), tk("encoche")],
     anchor: { row: FLOAT_THEME_TITLE },
   },
   {
     tab: "float",
     title: tk("Son à l’arrivée d’une demande"),
-    subtitle: tk("Joué une fois, quand la fenêtre flottante s’ouvre"),
     keywords: [tk("sonore"), tk("alerte"), "notification", tk("bruit"), tk("encoche")],
     anchor: { row: tk("Son à l’arrivée d’une demande") },
   },
   {
     tab: "float",
     title: tk("Cartes affichées"),
-    subtitle: tk("Les demandes suivantes restent dans la fenêtre"),
     keywords: [tk("nombre"), tk("aperçu"), tk("encoche")],
     anchor: { row: tk("Cartes affichées") },
   },
   {
     tab: "float",
-    title: tk("Ramener l’éditeur quand une autorisation l’attend"),
-    subtitle: tk("La fenêtre de la session passe devant, sans rien répondre"),
+    title: RAISE_EDITOR_TITLE,
+    hint: RAISE_EDITOR_HINT,
     keywords: [
       tk("mode auto"),
       tk("autorisation"),
@@ -342,7 +406,7 @@ const SETTINGS: SettingsEntry[] = [
       "focus",
       tk("encoche"),
     ],
-    anchor: { row: tk("Ramener l’éditeur quand une autorisation l’attend") },
+    anchor: { row: RAISE_EDITOR_TITLE },
   },
   {
     tab: "workspaces",
@@ -380,11 +444,18 @@ const SETTINGS: SettingsEntry[] = [
     anchor: { section: tk("Tags") },
   },
   {
+    tab: "workspaces",
+    title: tk("Dossiers ponctuels"),
+    subtitle: tk("Les sessions lancées dans ces dossiers quittent « Non classé » sans workspace"),
+    keywords: [tk("ponctuel, ponctuelle, ponctuelles, non classé, toujours, dossiers, exclure, ignorer, scripts")],
+    anchor: { id: ONE_OFF_FOLDERS_ANCHOR },
+  },
+  {
     tab: "editors",
-    title: tk("Éditeur des nouvelles sessions"),
-    subtitle: tk("Un workspace déjà ouvert ailleurs garde son éditeur"),
+    title: DEFAULT_EDITOR_TITLE,
+    hint: DEFAULT_EDITOR_HINT,
     keywords: [tk("lancer"), "session", tk("défaut"), tk("par défaut")],
-    anchor: { row: tk("Éditeur des nouvelles sessions") },
+    anchor: { row: DEFAULT_EDITOR_TITLE },
   },
   {
     tab: "editors",
@@ -401,14 +472,20 @@ const SETTINGS: SettingsEntry[] = [
     anchor: { section: tk("Éditeurs") },
   },
   {
-    tab: "editors",
-    title: HOSTED_SESSIONS_TITLE,
-    subtitle: HOSTED_SESSIONS_SUBTITLE,
-    keywords: ["terminal", tk("sans cursor"), tk("lancer dans mirador"), "pty", "claude code", tk("reprendre")],
-    anchor: { row: HOSTED_SESSIONS_TITLE },
+    tab: "tools",
+    title: TOOL_UPDATES_TITLE,
+    keywords: [
+      "claude",
+      "codex",
+      "opencode",
+      "gemini",
+      "cursor agent",
+      tk("mise à jour, version, automatique, outil, agent, ia"),
+    ],
+    anchor: { id: TOOL_UPDATES_ANCHOR },
   },
   {
-    tab: "integrations",
+    tab: "tools",
     title: "Claude Code",
     subtitle: tk(
       "Les hooks qui envoient à Mirador les demandes d’autorisation et les questions, et la ligne d’état qui relève l’usage du forfait",
@@ -424,12 +501,21 @@ const SETTINGS: SettingsEntry[] = [
       tk("ligne d’état"),
       "statusline",
     ],
-    anchor: { row: "Claude Code" },
+    anchor: { id: HOOKS_ANCHOR },
   },
   {
-    tab: "integrations",
+    tab: "tools",
+    title: USAGE_FROM_CLAUDE_TITLE,
+    hint: USAGE_FROM_CLAUDE_HINT,
+    keywords: ["quotas", "usage", tk("forfait"), tk("limites"), tk("5 heures"), tk("semaine"), tk("consommation")],
+    anchor: { row: USAGE_FROM_CLAUDE_TITLE },
+  },
+  {
+    tab: "tools",
     title: STATUS_RULE_TITLE,
-    subtitle: STATUS_RULE_SUBTITLE,
+    subtitle: tk(
+      "La règle de ~/.claude/CLAUDE.md qui fait tenir à Claude l’état du projet et les étapes de la tâche en cours",
+    ),
     keywords: [
       "status.md",
       "claude.md",
@@ -446,7 +532,7 @@ const SETTINGS: SettingsEntry[] = [
     anchor: { row: STATUS_RULE_TITLE },
   },
   {
-    tab: "integrations",
+    tab: "tools",
     title: CLOSING_LINES_TITLE,
     subtitle: tk(
       "En option : Claude finit ses réponses par « Fait — À valider — Suite », d’où viennent le résumé sous la session et « Réponse proposée »",
@@ -464,11 +550,41 @@ const SETTINGS: SettingsEntry[] = [
     anchor: { row: CLOSING_LINES_TITLE },
   },
   {
-    tab: "integrations",
-    title: tk("Quotas demandés à Claude Code"),
-    subtitle: tk("Claude Code lancé sans message, comme « /usage » : aucun token dépensé"),
-    keywords: ["quotas", "usage", tk("forfait"), tk("limites"), tk("5 heures"), tk("semaine"), tk("consommation")],
-    anchor: { row: tk("Quotas demandés à Claude Code") },
+    tab: "tools",
+    title: "Codex",
+    subtitle: tk("Ses sessions à côté de celles de Claude Code, en lecture seule"),
+    keywords: ["openai", "chatgpt", "~/.codex", tk("outil, agent, ia")],
+    anchor: { id: aiToolAnchor("codex") },
+  },
+  {
+    tab: "tools",
+    title: CODEX_SESSIONS_TITLE,
+    hint: CODEX_SESSIONS_HINT,
+    keywords: ["codex", "openai", tk("masquer, cacher, lecture seule, sessions")],
+    anchor: { row: CODEX_SESSIONS_TITLE },
+  },
+  {
+    tab: "tools",
+    title: OTHER_TOOLS_TITLE,
+    subtitle: tk("OpenCode, Gemini CLI, Cursor Agent, Mistral Vibe et d’autres : à venir"),
+    keywords: [
+      "opencode",
+      "gemini",
+      "cursor agent",
+      "mistral",
+      "vibe",
+      "kimi",
+      "grok",
+      "hermes",
+      "muse",
+      "devin",
+      "fx",
+      "antigravity",
+      "copilot",
+      "github",
+      tk("à venir, prochainement, outil, agent, ia"),
+    ],
+    anchor: { id: OTHER_TOOLS_ANCHOR },
   },
   {
     tab: "integrations",
@@ -476,23 +592,6 @@ const SETTINGS: SettingsEntry[] = [
     subtitle: tk("Les issues de Linear, une colonne par état, lancées avec Claude"),
     keywords: ["issues", "tickets", tk("clé"), "api"],
     anchor: { row: "Linear" },
-  },
-  {
-    tab: "picker",
-    title: tk("Modèle de secours"),
-    subtitle: tk("Quand les mots-clés ne suffisent pas à choisir le projet"),
-    keywords: [
-      tk("choix du projet"),
-      "cascade",
-      tk("modèle"),
-      tk("mots-clés"),
-      "ollama",
-      "local",
-      "llama",
-      "claude",
-      "haiku",
-    ],
-    anchor: { row: tk("Modèle de secours") },
   },
   // « Stockage » : the rows' names as the core words them (the Mac's `SettingsEntry.storage`).
   {
@@ -583,6 +682,7 @@ function translated(entry: SettingsEntry): SettingsEntry {
     ...entry,
     title: t(entry.title),
     subtitle: entry.subtitle ? t(entry.subtitle) : entry.subtitle,
+    hint: entry.hint ? t(entry.hint) : undefined,
     keywords: entry.keywords?.map((word) => t(word)),
     anchor: "row" in anchor ? { row: t(anchor.row) } : "section" in anchor ? { section: t(anchor.section) } : anchor,
   };
@@ -598,6 +698,7 @@ export function settingsEntries(
   rules: AllowRuleView[],
   keys: ApiKeyView[] = [],
   dictation: DictationSettingView | null = null,
+  pickerSteps: PickerStepView[] = [],
 ): SettingsEntry[] {
   const at = (tab: SettingsTab) => SETTINGS.filter((entry) => entry.tab === tab).map(translated);
   return [
@@ -607,9 +708,10 @@ export function settingsEntries(
     ...workspaceEntries(workspaces, false),
     ...workspaceEntries(hidden, true),
     ...at("editors"),
+    ...at("tools"),
     ...at("integrations"),
     ...apiKeyEntries(keys),
-    ...at("picker"),
+    ...pickerEntries(pickerSteps),
     ...dictationEntries(dictation),
     ...at("storage"),
     ...at("rules"),
@@ -647,7 +749,7 @@ export function searchSettings(
   if (needles.length === 0) return [];
   return entries.filter((entry) => {
     const names = words([entry.title, tabLabel(entry.tab), ...(entry.keywords ?? [])].join(" "));
-    const sentence = words(entry.subtitle ?? "");
+    const sentence = words([entry.subtitle, entry.hint].filter(Boolean).join(" "));
     return needles.every(
       (needle) =>
         names.some((word) => word.startsWith(needle)) ||
@@ -755,7 +857,9 @@ export function SettingsSearchResults(props: {
                   >
                     <span className="mi-group-main">
                       <span className="mi-group-title">{entry.title}</span>
-                      {entry.subtitle ? <span className="mi-group-sub mi-ellipsis">{entry.subtitle}</span> : null}
+                      {entry.subtitle || entry.hint ? (
+                        <span className="mi-group-sub mi-ellipsis">{entry.subtitle || entry.hint}</span>
+                      ) : null}
                     </span>
                     <Icon name="chevron" size={11} w={2} />
                   </button>

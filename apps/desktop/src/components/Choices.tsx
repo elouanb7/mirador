@@ -67,6 +67,8 @@ export function ChoicesButton(props: {
   /** « Tout afficher », at the right of the title: shown while it undoes something. */
   clear?: { label: string; enabled: boolean; run: () => void };
   sections: ChoiceSection[];
+  /** In place of the list: it is asked for, or did not come. */
+  notice?: ReactNode;
   /** Filters `sections` itself, instead of by their words. */
   find?: (words: string) => ChoiceSection[];
   /** The field's words; « Rechercher » by default, shown from eight choices. */
@@ -112,7 +114,7 @@ function Choices(
   const place = useAnchoredPopover(true, anchor, box, onClose, props.align);
 
   const total = props.sections.reduce((count, section) => count + section.choices.length, 0);
-  const searches = Boolean(props.find) || total >= SEARCHES_FROM;
+  const searches = !props.notice && (Boolean(props.find) || total >= SEARCHES_FROM);
   const sections = props.find ? props.find(words) : matching(props.sections, words);
   const flat = useMemo(() => sections.flatMap((section) => section.choices), [sections]);
   // At rest, the one chosen; nothing in a list of boxes, until ↓ or a search.
@@ -130,7 +132,8 @@ function Choices(
   const isPlaced = place !== null;
   useEffect(() => {
     if (isPlaced) (field.current ?? list.current)?.focus({ preventScroll: true });
-  }, [isPlaced]);
+    // Again once a list asked for has come, with its field.
+  }, [isPlaced, searches]);
   useEffect(() => {
     list.current?.querySelector(".is-active")?.scrollIntoView({ block: "nearest" });
   }, [active, isPlaced]);
@@ -212,7 +215,9 @@ function Choices(
         aria-activedescendant={active === null ? undefined : `${listId}-${active}`}
         tabIndex={searches ? undefined : -1}
       >
-        {flat.length === 0 ? (
+        {props.notice ? (
+          <div className="mi-choices-bubble-notice">{props.notice}</div>
+        ) : flat.length === 0 ? (
           <div className="mi-choices-bubble-nothing">{props.nothing?.(words) ?? t("Aucun résultat")}</div>
         ) : null}
         {sections.map((section, sectionIndex) => (

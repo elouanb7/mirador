@@ -3,6 +3,7 @@
 //! JSON for the web interface, and owns what only a desktop shell can do: the tray icon, the
 //! floating window that replaces the Mac's notch, the global shortcut, the login item.
 
+mod ai_tools;
 mod chat;
 mod commands;
 mod desktop;
@@ -59,8 +60,6 @@ macro_rules! commands {
             commands::open_workspace,
             commands::detect_workspaces,
             commands::suggest_project,
-            commands::settle_project,
-            commands::pick_with_fallback,
             commands::pick_project,
             commands::launch,
             commands::update_settings,
@@ -81,6 +80,11 @@ macro_rules! commands {
             keys::save_api_key,
             keys::remove_api_key,
             keys::retry_api_key,
+            keys::openrouter_models,
+            keys::openrouter_models_limit,
+            keys::picker_steps,
+            ai_tools::ai_tools,
+            ai_tools::tool_versions,
             dictation_settings::dictation_setting,
             chat::chat_conversations,
             chat::chat_messages,
@@ -248,6 +252,11 @@ pub fn run() {
             desktop::build_tray(&handle)?;
             desktop::spawn_refresher(handle.clone(), changes);
             updates::spawn_hourly_check(handle.clone());
+            // The versions of the AI tools, read in the background: a dot on « Réglages » says
+            // that a newer one waits.
+            if let Some(core) = &handle.state::<Mirador>().core {
+                core.follow_tool_updates();
+            }
             // « Couleur d'accent du système »: read now, then as it changes.
             system_accent::refresh(&handle);
             system_accent::watch(&handle);
@@ -292,6 +301,8 @@ pub fn run() {
             updates::update_status,
             updates::check_for_update,
             updates::install_update,
+            ai_tools::check_tool_updates,
+            ai_tools::update_tool,
         ])
         .build(tauri::generate_context!())
         .expect("Mirador could not run")

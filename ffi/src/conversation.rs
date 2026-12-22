@@ -316,7 +316,7 @@ impl MiradorCore {
         self.handle.usage().map(usage_view)
     }
 
-    /// Where the plan's usage comes from, one sentence for Réglages › Intégrations: « Usage du
+    /// Where the plan's usage comes from, one sentence for Réglages › Outils d'IA: « Usage du
     /// forfait : relevé par la ligne d'état. » (`hook_path`: as for `claude_integration`).
     pub fn claude_usage_label(&self, hook_path: String) -> String {
         let asks_claude_code = self

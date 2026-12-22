@@ -719,7 +719,7 @@ function ConversationList(props: Parameters<typeof ChatPanel>[0] & { naming: Ses
         <div className="mi-chat-usage is-missing">
           <p>{props.usageMissing}</p>
           <button type="button" className="mi-chat-usage-link" onClick={props.onOpenIntegrations}>
-            {t("Réglages › Intégrations")}
+            {t("Réglages › Outils d’IA")}
           </button>
         </div>
       ) : null}

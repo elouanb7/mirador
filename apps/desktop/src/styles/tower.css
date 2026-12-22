@@ -330,6 +330,7 @@
   outline-offset: -2px;
 }
 .mi-nav-lead {
+  position: relative;
   flex: none;
   width: 16px;
   display: flex;
@@ -364,27 +365,80 @@
 .mi-update-notice {
   margin-top: 12px;
   padding: 12px;
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-lg);
   background: var(--card);
   border: 1px solid var(--panel-edge);
   display: flex;
   flex-direction: column;
+  gap: 12px;
+}
+.mi-update-notice-head {
+  display: flex;
   align-items: flex-start;
-  gap: 8px;
+  gap: 10px;
+}
+.mi-update-notice-head > svg {
+  flex: none;
+}
+.mi-update-notice-words {
+  flex: 1;
+  min-width: 0;
 }
 .mi-update-notice-title {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font: 500 13px/18px var(--font-sans);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 600 13px/16px var(--font-sans);
   color: var(--ink);
 }
-.mi-update-notice-icon {
-  color: var(--run);
-}
-.mi-update-notice-sub {
-  font: 400 11px/15px var(--font-sans);
+.mi-update-notice-sub,
+.mi-update-notice-link {
+  font: 400 11px/14px var(--font-sans);
   color: var(--ink-3);
+}
+.mi-update-notice-link {
+  appearance: none;
+  border: 0;
+  padding: 0;
+  background: none;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--ink-2);
+}
+.mi-update-notice-link:hover {
+  color: var(--ink);
+}
+.mi-update-notice-close {
+  all: unset;
+  flex: none;
+  cursor: pointer;
+  width: 18px;
+  height: 18px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  color: var(--ink-3);
+}
+.mi-update-notice-close:hover {
+  background: var(--hover);
+  color: var(--ink-2);
+}
+.mi-update-notice-link:focus-visible,
+.mi-update-notice-close:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+.mi-update-notice > .mi-btn {
+  width: 100%;
+  justify-content: center;
+}
+/* On an icon of the sidebar (« Réglages »). */
+.mi-update-dot.is-corner {
+  position: absolute;
+  top: -2px;
+  right: -3px;
 }
 .mi-side-foot {
   margin-top: 12px;

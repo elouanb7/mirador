@@ -199,7 +199,7 @@ export function MainWindow(props: { state: AppState }) {
     setDestination({ page: "settings" });
     setSettingsTarget((t) => ({ tab, count: (t?.count ?? 0) + 1, anchor }));
   };
-  const openIntegrations = () => openSettings("integrations");
+  const openIntegrations = () => openSettings("tools");
 
   const openDictationSettings = (fix: DictationFix) => openSettings(DICTATION_TABS[fix]);
 

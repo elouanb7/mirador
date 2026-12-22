@@ -10,7 +10,7 @@ import { Button } from "../../components/Button";
 import { cx } from "../../components/cx";
 import type { Confirmation } from "../../components/Dialog";
 import { Icon } from "../../components/Icon";
-import { Group, Help, Row, Section } from "../../components/Layout";
+import { Group, Row, Section } from "../../components/Layout";
 import { hasTag, useAnchoredPopover, withoutTag } from "../../components/TagPicker";
 import { compareNames, t, tn } from "../../i18n";
 import type { AppState, TagView, TagWorkspaceView, WorkspaceView } from "../../types";
@@ -86,10 +86,6 @@ export function TagsSection(props: {
           )}
         </Group>
       )}
-      <Help>
-        {t("Les tags rangent les workspaces par usage (Freelance, Perso…) et filtrent la vue d’ensemble.")}{" "}
-        {t("Renommer un tag du nom d’un autre les fusionne ; supprimer un tag le retire des workspaces, qui restent.")}
-      </Help>
     </Section>
   );
 }

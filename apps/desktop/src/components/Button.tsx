@@ -13,6 +13,8 @@ export function Button(props: {
   selected?: boolean;
   title?: string;
   ariaLabel?: string;
+  /** What it opens is open. */
+  expanded?: boolean;
   className?: string;
   onClick?: (event: MouseEvent<HTMLButtonElement>) => void;
   children: ReactNode;
@@ -24,6 +26,7 @@ export function Button(props: {
       onClick={props.onClick}
       title={props.title}
       aria-label={props.ariaLabel}
+      aria-expanded={props.expanded}
       aria-pressed={props.selected === undefined ? undefined : props.selected}
       className={cx(
         "mi-btn",

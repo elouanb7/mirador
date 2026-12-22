@@ -3,16 +3,27 @@ import type { ReactNode } from "react";
 import { t } from "../i18n";
 import { cx } from "./cx";
 import { Button } from "./Button";
+import { Hint } from "./Hint";
 import { Icon } from "./Icon";
 
-export function Section(props: { title: string; signal?: boolean; trailing?: ReactNode; children: ReactNode }) {
+export function Section(props: {
+  title: string;
+  /** A « ? » beside the title (Hint.tsx). */
+  hint?: string;
+  signal?: boolean;
+  trailing?: ReactNode;
+  children: ReactNode;
+}) {
   return (
     <section className="mi-section">
       <div className="mi-section-head">
-        <h2 className={cx("mi-section-title", props.signal && "is-signal")}>
-          {props.signal ? <span className="mi-dot mi-dot--waiting" /> : null}
-          {props.title}
-        </h2>
+        <div className="mi-section-name">
+          <h2 className={cx("mi-section-title", props.signal && "is-signal")}>
+            {props.signal ? <span className="mi-dot mi-dot--waiting" /> : null}
+            {props.title}
+          </h2>
+          {props.hint ? <Hint text={props.hint} /> : null}
+        </div>
         {props.trailing}
       </div>
       {props.children}
@@ -41,10 +52,23 @@ export function Row(props: {
   );
 }
 
-export function RowText(props: { title: string; subtitle?: string | null; error?: string | null }) {
+export function RowText(props: {
+  title: string;
+  subtitle?: string | null;
+  /** A « ? » beside the title (Hint.tsx). */
+  hint?: string;
+  error?: string | null;
+}) {
   return (
     <div className="mi-group-main">
-      <div className="mi-group-title">{props.title}</div>
+      {props.hint ? (
+        <div className="mi-group-name">
+          <div className="mi-group-title">{props.title}</div>
+          <Hint text={props.hint} />
+        </div>
+      ) : (
+        <div className="mi-group-title">{props.title}</div>
+      )}
       {props.subtitle ? <div className="mi-group-sub">{props.subtitle}</div> : null}
       {props.error ? (
         <div className="mi-group-sub mi-error">

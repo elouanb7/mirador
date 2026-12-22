@@ -284,19 +284,6 @@ pub async fn suggest_project(
         .map(views::suggestion)
 }
 
-#[tauri::command]
-pub async fn settle_project(
-    mirador: State<'_, Mirador>,
-    text: String,
-    model_answer: Option<String>,
-) -> CommandResult<views::ProjectSuggestion> {
-    off_main(&mirador, move |core| {
-        core.settle_project(text, model_answer)
-    })
-    .await
-    .map(views::suggestion)
-}
-
 /// The cascade of « Choix du projet » (Jev, Claude Haiku, Ollama, as switched on): the
 /// preselected workspace when one answer is confident, otherwise three choices. Waits on the
 /// network.
@@ -308,15 +295,6 @@ pub async fn pick_project(
     off_main(&mirador, move |core| core.pick_project(text, None))
         .await
         .map(views::suggestion)
-}
-
-/// Before `pick_project`: the cascade's first pick, for `settle_project`.
-#[tauri::command]
-pub async fn pick_with_fallback(
-    mirador: State<'_, Mirador>,
-    text: String,
-) -> CommandResult<Option<String>> {
-    off_main(&mirador, move |core| Ok(core.pick_with_fallback(text))).await
 }
 
 /// « Lancer » : the workspace in the editor, the request filled in there (the user sends it).

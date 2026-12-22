@@ -1,10 +1,10 @@
 // « Réglages » : a column of tabs at the left (the mockup « Réglages »), one tab shown at a time,
 // the last one kept. Général, Fenêtre flottante, Éditeurs, Choix du projet and Dictée write the
-// core's settings; Workspaces pins, hides or shows again what detection found; Intégrations plugs
-// Mirador into Claude Code (after a confirmation, and a .bak copy made by the core), offers the
-// STATUS.md rule for ~/.claude/CLAUDE.md (`settings/StatusRuleSection`, same care) and says which
-// Linear workspaces are read; Clés API saves the keys in the system's keychain
-// (`settings/ApiKeysSection`); Stockage measures what each place takes and empties the images and
+// core's settings; Workspaces pins, hides or shows again what detection found; Outils d'IA
+// updates the tools and plugs Mirador into Claude Code (after a confirmation, and a .bak copy
+// made by the core: `settings/AiToolsSection`), offers the STATUS.md rule for ~/.claude/CLAUDE.md
+// (`settings/StatusRuleSection`, same care); Intégrations says which Linear workspaces are read;
+// Clés API saves the keys in the system's keychain (`settings/ApiKeysSection`); Stockage measures what each place takes and empties the images and
 // the cache (`settings/StorageSection`, after a confirmation); Règles lists what Claude Code no
 // longer asks about. « Rechercher »
 // (Ctrl F), above the tabs, finds a setting, a workspace or a project's rules, and leads to its
@@ -28,9 +28,7 @@ import type {
   UninstallView,
   WorkspaceView,
 } from "../types";
-import { sessionsOutliveMirador } from "../chat/ChatHosted";
 import { Button } from "../components/Button";
-import { Check } from "../components/Check";
 import { cx } from "../components/cx";
 import { DefaultEditorRow, EditorRows, followedEditors, useEditors, withDefault } from "../components/Editors";
 import { Icon } from "../components/Icon";
@@ -40,15 +38,18 @@ import { StateGlyph } from "../components/StatusBadge";
 import { Toggle } from "../components/Toggle";
 import { Callsign } from "../components/Tower";
 import type { Confirmation } from "../components/Dialog";
-import { DetectButton, Group, Help, Row, RowText, Section } from "../components/Layout";
+import { DetectButton, Group, Row, RowText, Section } from "../components/Layout";
+import { Hint } from "../components/Hint";
 import { Select } from "../components/Select";
 import { compareNames, currentLanguage, t, tk } from "../i18n";
 import { isCommandKey, shortcutText } from "../state";
 import {
-  FLOAT_THEME_SUBTITLE,
   FLOAT_THEME_TITLE,
   HIDDEN_WORKSPACES_ANCHOR,
-  UNINSTALL_SUBTITLE,
+  ONE_OFF_FOLDERS_ANCHOR,
+  RAISE_EDITOR_HINT,
+  RAISE_EDITOR_TITLE,
+  SHORTCUT_TITLE,
   UNINSTALL_TITLE,
   apiKeyAnchor,
   revealAnchor,
@@ -62,13 +63,14 @@ import {
   type SettingsAnchor,
   type SettingsEntry,
 } from "./SettingsSearch";
+import { toolWaits, useToolVersions } from "../tools";
 import { UPDATES_ANCHOR, useUpdateStatus } from "../updates";
 import { AddRulesForm } from "./settings/AddRulesForm";
 import { ApiKeysSection, type ApiKeyEditRequest } from "./settings/ApiKeysSection";
 import { LinearConnectionSection } from "../linear/Settings";
-import { DictationSection, KeyButton } from "./settings/DictationSection";
-import { HostedSessionsSection } from "./settings/HostedSessionsSection";
-import { StatusRuleSection } from "./settings/StatusRuleSection";
+import { AiToolsSection } from "./settings/AiToolsSection";
+import { DictationSection } from "./settings/DictationSection";
+import { PickerSection, ReplySuggestionSection, usePickerSteps } from "./settings/PickerSection";
 import { StorageSection } from "./settings/StorageSection";
 import { TagsSection } from "./settings/TagsSection";
 import { useKeysAndDictation } from "./settings/useKeysAndDictation";
@@ -78,6 +80,7 @@ export type SettingsTab =
   | "float"
   | "workspaces"
   | "editors"
+  | "tools"
   | "integrations"
   | "keys"
   | "picker"
@@ -90,6 +93,7 @@ const TABS: Array<{ id: SettingsTab; label: string }> = [
   { id: "float", label: tk("Fenêtre flottante") },
   { id: "workspaces", label: tk("Workspaces") },
   { id: "editors", label: tk("Éditeurs") },
+  { id: "tools", label: tk("Outils d’IA") },
   { id: "integrations", label: tk("Intégrations") },
   { id: "keys", label: tk("Clés API") },
   { id: "picker", label: tk("Choix du projet") },
@@ -138,6 +142,13 @@ export function SettingsPage(props: {
   const [oneOff, setOneOff] = useState<OneOffSettingsView | null>(null);
   const [replySuggestion, setReplySuggestion] = useState<ReplySuggestionSettingView | null>(null);
   const { keys, dictation, reload: reloadKeys } = useKeysAndDictation(state);
+  const pickerSteps = usePickerSteps(state);
+  const toolVersions = useToolVersions(state);
+  /** A dot on the tab where an update waits. */
+  const waits: Partial<Record<SettingsTab, boolean>> = {
+    general: Boolean(useUpdateStatus()?.ready),
+    tools: toolWaits(toolVersions),
+  };
   /** « Clés API » : the key a jump leads to, whose editor opens when it has no key. */
   const [keyEditRequest, setKeyEditRequest] = useState<ApiKeyEditRequest | null>(null);
   const keyEditSerial = useRef(0);
@@ -169,11 +180,11 @@ export function SettingsPage(props: {
   const language = currentLanguage();
   const results = useMemo(() => {
     if (!searching) return [];
-    const entries = settingsEntries(state.workspaces, hidden, rules ?? [], keys ?? [], dictation);
+    const entries = settingsEntries(state.workspaces, hidden, rules ?? [], keys ?? [], dictation, pickerSteps ?? []);
     const found = searchSettings(query, entries, tabLabel);
     // In the order shown: tab after tab.
     return TABS.flatMap((item) => found.filter((entry) => entry.tab === item.id));
-  }, [searching, query, state.workspaces, hidden, rules, keys, dictation, language]);
+  }, [searching, query, state.workspaces, hidden, rules, keys, dictation, pickerSteps, language]);
 
   const search = (text: string) => {
     setQuery(text);
@@ -330,46 +341,53 @@ export function SettingsPage(props: {
     content = <FloatSection settings={settings} change={change} />;
   } else if (tab === "editors") {
     content = (
-      <>
-        <EditorsSection
-          settings={settings}
-          editors={editors}
-          editorLabel={state.editorLabel}
-          change={change}
-          onSetup={props.onSetup}
-        />
-        <HostedSessionsSection editorLabel={state.editorLabel} outlive={sessionsOutliveMirador(state.platform)} />
-      </>
+      <EditorsSection
+        settings={settings}
+        editors={editors}
+        editorLabel={state.editorLabel}
+        change={change}
+        onSetup={props.onSetup}
+      />
+    );
+  } else if (tab === "tools") {
+    content = (
+      <AiToolsSection
+        versions={toolVersions}
+        status={integration}
+        settings={settings}
+        change={change}
+        onConfirm={props.onConfirm}
+        onError={props.onError}
+        onConnect={(replace, removeOthers) => run(api.connectClaudeCode(replace, removeOthers))}
+        onDisconnect={() => run(api.disconnectClaudeCode())}
+        statusRule={statusRule}
+        statusRuleError={statusRuleError}
+        onInstallRules={(rules) => writeStatusRule(api.installClaudeRules(rules))}
+        onRemoveRules={(rules) => writeStatusRule(api.removeClaudeRules(rules))}
+      />
     );
   } else if (tab === "integrations") {
-    content = (
-      <>
-        <IntegrationSection
-          status={integration}
-          settings={settings}
-          change={change}
-          onConfirm={props.onConfirm}
-          onConnect={(replace, removeOthers) => run(api.connectClaudeCode(replace, removeOthers))}
-          onDisconnect={() => run(api.disconnectClaudeCode())}
-        />
-        <StatusRuleSection
-          rule={statusRule}
-          error={statusRuleError}
-          onConfirm={props.onConfirm}
-          onInstall={(rules) => writeStatusRule(api.installClaudeRules(rules))}
-          onRemove={(rules) => writeStatusRule(api.removeClaudeRules(rules))}
-        />
-        <LinearConnectionSection onOpenKeys={() => openKey("linear")} />
-      </>
-    );
+    content = <LinearConnectionSection onOpenKeys={() => openKey("linear")} />;
   } else if (tab === "keys") {
     content = (
-      <ApiKeysSection keys={keys} editRequest={keyEditRequest} onConfirm={props.onConfirm} onChanged={reloadKeys} />
+      <ApiKeysSection
+        keys={keys}
+        settings={settings}
+        change={change}
+        editRequest={keyEditRequest}
+        onConfirm={props.onConfirm}
+        onChanged={reloadKeys}
+      />
     );
   } else if (tab === "picker") {
     content = (
       <>
-        <PickerSection settings={settings} change={change} />
+        <PickerSection
+          steps={pickerSteps}
+          hasKey={(kind) => keys?.some((key) => key.kind === kind && key.saved) ?? true}
+          change={change}
+          onOpenKey={openKey}
+        />
         <ReplySuggestionSection
           setting={replySuggestion}
           settings={settings}
@@ -440,6 +458,9 @@ export function SettingsPage(props: {
               onClick={() => selectTab(item.id)}
             >
               <span className="mi-nav-label">{t(item.label)}</span>
+              {waits[item.id] ? (
+                <span className="mi-update-dot" role="img" aria-label={t("Une mise à jour attend")} />
+              ) : null}
             </button>
           );
         })}
@@ -481,7 +502,7 @@ function GeneralSection(props: {
       <Section title={t("Apparence")}>
         <Group>
           <Row>
-            <RowText title={t("Thème")} subtitle={t("Auto suit le réglage du système")} />
+            <RowText title={t("Thème")} />
             <Segmented
               label={t("Thème")}
               value={settings.appearance}
@@ -494,12 +515,7 @@ function GeneralSection(props: {
             />
           </Row>
           <Row>
-            <RowText
-              title={t("Verre")}
-              subtitle={t(
-                "Sur le contenu, il donne de la profondeur. Sans les effets de transparence du système, les fonds restent pleins",
-              )}
-            />
+            <RowText title={t("Verre")} />
             <Segmented
               label={t("Verre")}
               value={settings.glassContent ? "content" : "bars"}
@@ -511,10 +527,7 @@ function GeneralSection(props: {
             />
           </Row>
           <Row>
-            <RowText
-              title={t("Couleur")}
-              subtitle={t("Ce qui attend une réponse, « En cours », la sélection et les interrupteurs")}
-            />
+            <RowText title={t("Couleur")} />
             <div className="mi-swatch-pick">
               <div className="mi-swatches" role="radiogroup" aria-label={t("Couleur")}>
                 {/* First, the system's accent: a multicolor disc (`.mi-swatch-system`). */}
@@ -551,7 +564,7 @@ function GeneralSection(props: {
             </div>
           </Row>
           <Row>
-            <RowText title={t("Bouton Autoriser")} subtitle={t("En couleur, ou à l’encre pour une app plus sobre")} />
+            <RowText title={t("Bouton Autoriser")} />
             <Segmented
               label={t("Bouton Autoriser")}
               value={settings.allowButtonStyle}
@@ -568,10 +581,7 @@ function GeneralSection(props: {
       <Section title={t("Fenêtre")}>
         <Group>
           <Row>
-            <RowText
-              title={t("Masquer les workspaces au repos")}
-              subtitle={t("Dans la barre latérale ; les épinglés et celui ouvert restent visibles")}
-            />
+            <RowText title={t("Masquer les workspaces au repos")} />
             <Toggle
               label={t("Masquer les workspaces au repos")}
               checked={settings.sidebarHideIdle}
@@ -583,10 +593,7 @@ function GeneralSection(props: {
       <Section title={t("Sur cet ordinateur")}>
         <Group>
           <Row>
-            <RowText
-              title={t("Icône dans la barre des tâches")}
-              subtitle={t("Mirador reste dans la barre des tâches quand sa fenêtre est fermée")}
-            />
+            <RowText title={t("Icône dans la barre des tâches")} />
             <Toggle
               label={t("Icône dans la barre des tâches")}
               checked={settings.showInDock}
@@ -594,12 +601,7 @@ function GeneralSection(props: {
             />
           </Row>
           <Row>
-            <RowText
-              title={t("Icône dans la zone de notification")}
-              subtitle={t(
-                "Le nombre de demandes en attente, près de l’horloge. Elle reste quand l’icône de la barre des tâches est coupée",
-              )}
-            />
+            <RowText title={t("Icône dans la zone de notification")} />
             <Toggle
               label={t("Icône dans la zone de notification")}
               checked={settings.showInMenuBar}
@@ -607,10 +609,7 @@ function GeneralSection(props: {
             />
           </Row>
           <Row>
-            <RowText
-              title={t("Ouvrir Mirador à la connexion")}
-              subtitle={t("Dans la zone de notification, sans la fenêtre")}
-            />
+            <RowText title={t("Ouvrir Mirador à la connexion")} />
             <Toggle
               label={t("Ouvrir Mirador à la connexion")}
               checked={settings.launchAtLogin}
@@ -636,9 +635,7 @@ function GeneralSection(props: {
 function UpdatesSection(props: { settings: SettingsView; change: (edit: Partial<SettingsView>) => void }) {
   const status = useUpdateStatus();
   const busy = !status || status.checking || status.downloading !== null || status.installing;
-  let subtitle = t(
-    "Les nouvelles versions viennent de GitHub, vérifiées par la signature de Mirador avant l’installation",
-  );
+  let subtitle: string | null = null;
   if (status?.installing) subtitle = t("Installation…");
   else if (status?.ready)
     subtitle = t("La version {0} est téléchargée : un clic l’installe et relance Mirador", status.ready);
@@ -661,12 +658,7 @@ function UpdatesSection(props: { settings: SettingsView; change: (edit: Partial<
           )}
         </Row>
         <Row>
-          <RowText
-            title={t("Mises à jour automatiques")}
-            subtitle={t(
-              "À l’ouverture puis toutes les heures, Mirador cherche une nouvelle version sur GitHub et la télécharge. Elle s’installe sur un clic",
-            )}
-          />
+          <RowText title={t("Mises à jour automatiques")} />
           <Toggle
             label={t("Mises à jour automatiques")}
             checked={props.settings.checkForUpdates}
@@ -698,17 +690,16 @@ function UninstallSection(props: { view: UninstallView | null; onConfirm: (confi
     });
   };
   const subtitle =
-    view && view.items.length === 0
-      ? t("Rien de Mirador ne reste dans les fichiers de Claude Code.")
-      : t(UNINSTALL_SUBTITLE);
+    view && view.items.length === 0 ? t("Rien de Mirador ne reste dans les fichiers de Claude Code.") : null;
+  const problems = [...(view?.unreadable ?? []), ...(error ? [error] : [])];
   return (
     <Section title={t("Désinstaller")}>
       <Group>
-        <Row align="start">
+        <Row align={problems.length > 0 ? "start" : "center"}>
           <div className="mi-group-main">
             <div className="mi-group-title">{t(UNINSTALL_TITLE)}</div>
-            <div className="mi-group-sub">{subtitle}</div>
-            {[...(view?.unreadable ?? []), ...(error ? [error] : [])].map((line) => (
+            {subtitle ? <div className="mi-group-sub">{subtitle}</div> : null}
+            {problems.map((line) => (
               <div key={line} className="mi-group-sub mi-error">
                 <Icon name="triangle" size={11} />
                 {line}
@@ -771,10 +762,7 @@ function LanguageSection(props: {
     <Section title={t("Langue et monnaie")}>
       <Group>
         <Row>
-          <RowText
-            title={t("Langue de l’interface")}
-            subtitle={t("Système : la langue du système, l’anglais si Mirador ne la parle pas.")}
-          />
+          <RowText title={t("Langue de l’interface")} />
           <Select
             label={t("Langue de l’interface")}
             value={value}
@@ -783,12 +771,7 @@ function LanguageSection(props: {
           />
         </Row>
         <Row>
-          <RowText
-            title={t("Monnaie")}
-            subtitle={[t("Pour l’équivalent API des tokens. Système : celle du pays du système."), currencies?.status]
-              .filter(Boolean)
-              .join(" ")}
-          />
+          <RowText title={t("Monnaie")} subtitle={currencies?.status} />
           <Select
             label={t("Monnaie")}
             value={currency}
@@ -866,11 +849,7 @@ function ShortcutRow(props: {
 
   return (
     <Row>
-      <RowText
-        title={t("Raccourci global")}
-        subtitle={t("Ouvre les conversations depuis n’importe quelle app")}
-        error={error ?? props.state.shortcutError}
-      />
+      <RowText title={t(SHORTCUT_TITLE)} error={error ?? props.state.shortcutError} />
       {editing ? (
         <span className="mi-row mi-row--nowrap">
           <input
@@ -878,7 +857,7 @@ function ShortcutRow(props: {
             autoFocus
             value={text}
             placeholder={t("Ctrl+Alt+Espace")}
-            aria-label={t("Raccourci global")}
+            aria-label={t(SHORTCUT_TITLE)}
             onChange={(event) => setText(event.target.value)}
             onKeyDown={(event) => {
               if (event.key === "Enter") void save();
@@ -967,11 +946,6 @@ function EditorsSection(props: {
       <Group>
         <EditorRows editors={props.editors} checked={followed} defaultId={settings.editor} onToggle={toggle} />
       </Group>
-      <Help>
-        {t(
-          "Sans choix enregistré, Mirador suit chaque éditeur installé avec l’extension Claude Code. L’éditeur des nouvelles sessions reste toujours suivi.",
-        )}
-      </Help>
     </Section>
   );
 }
@@ -981,138 +955,69 @@ function EditorsSection(props: {
 function FloatSection(props: { settings: SettingsView; change: (edit: Partial<SettingsView>) => void }) {
   const cards = Math.min(Math.max(props.settings.notchCards, 1), 5);
   return (
-    <Section title={t("Fenêtre flottante")}>
-      <Group>
-        <Row>
-          <RowText title={t(FLOAT_THEME_TITLE)} subtitle={t(FLOAT_THEME_SUBTITLE)} />
-          <Segmented
-            label={t(FLOAT_THEME_TITLE)}
-            value={props.settings.notchAppearance}
-            options={[
-              { value: "dark", label: t("Sombre") },
-              { value: "light", label: t("Clair") },
-              { value: "app", label: t("Comme l’app") },
-            ]}
-            onChange={(notchAppearance) => props.change({ notchAppearance })}
-          />
-        </Row>
-        <Row>
-          <RowText title={t("Son à l’arrivée d’une demande")} />
-          <Toggle
-            label={t("Son à l’arrivée d’une demande")}
-            checked={props.settings.notchSound}
-            onChange={(notchSound) => props.change({ notchSound })}
-          />
-        </Row>
-        <Row>
-          <RowText title={t("Cartes affichées")} subtitle={t("Les demandes suivantes restent dans la fenêtre.")} />
-          <span className="mi-stepper" role="group" aria-label={t("Cartes affichées")}>
-            <button
-              type="button"
-              className="mi-stepper-btn"
-              aria-label={t("Moins")}
-              disabled={cards <= 1}
-              onClick={() => props.change({ notchCards: cards - 1 })}
-            >
-              <Icon name="minus" size={12} w={1.8} />
-            </button>
-            <span className="mi-stepper-value">{cards}</span>
-            <button
-              type="button"
-              className="mi-stepper-btn"
-              aria-label={t("Plus")}
-              disabled={cards >= 5}
-              onClick={() => props.change({ notchCards: cards + 1 })}
-            >
-              <Icon name="plus" size={12} w={1.8} />
-            </button>
-          </span>
-        </Row>
-      </Group>
-      <Help>{t("Elle s’ouvre en haut de l’écran quand une demande arrive, et ne répond jamais sans un clic.")}</Help>
-      <Group>
-        <Row>
-          <RowText
-            title={t("Ramener l’éditeur quand une autorisation l’attend")}
-            subtitle={t("La fenêtre de la session passe devant, sans rien répondre.")}
-          />
-          <Toggle
-            label={t("Ramener l’éditeur quand une autorisation l’attend")}
-            checked={props.settings.raiseEditorForPrompts}
-            onChange={(raiseEditorForPrompts) => props.change({ raiseEditorForPrompts })}
-          />
-        </Row>
-      </Group>
-      <Help>
-        {t(
-          "En mode auto, Claude Code reprend parfois une autorisation et l’affiche dans l’éditeur : Mirador ne peut plus la donner. Sa carte montre alors la commande et « Ouvrir dans Cursor », sans Autoriser ni Refuser. Activé, ce réglage fait aussi passer devant l’éditeur de la session dès que la carte arrive ; il ne répond jamais à sa place.",
-        )}
-      </Help>
-    </Section>
-  );
-}
-
-// MARK: - Choix du projet
-
-function PickerSection(props: { settings: SettingsView; change: (edit: Partial<SettingsView>) => void }) {
-  return (
-    <Section title={t("Choix du projet")}>
-      <Group>
-        <Row>
-          <RowText
-            title={t("Modèle de secours")}
-            subtitle={t("Quand les mots-clés ne suffisent pas à choisir le projet.")}
-          />
-          <Segmented
-            label={t("Modèle de secours")}
-            value={props.settings.fallbackPicker}
-            options={[
-              { value: "off", label: t("Aucun") },
-              { value: "ollama", label: t("Ollama (local)") },
-              { value: "haiku", label: "Claude Haiku" },
-            ]}
-            onChange={(fallbackPicker) => props.change({ fallbackPicker })}
-          />
-        </Row>
-      </Group>
-      {props.settings.fallbackPicker === "ollama" ? (
-        <Help>{t("Ollama doit être lancé sur cet ordinateur, avec le modèle {0}.", props.settings.ollamaModel)}</Help>
-      ) : null}
-      <Help>{t("Haiku consomme quelques centaines de tokens par lancement, sur l’abonnement Claude.")}</Help>
-    </Section>
-  );
-}
-
-// MARK: - Réponse proposée
-
-/**
- * « Réponse proposée » : the core words what leaves the machine, and with which key. Without a
- * key the switch cannot be turned on (it can still be turned off), and « Enregistrer une clé »
- * leads to « Clés API ».
- */
-function ReplySuggestionSection(props: {
-  setting: ReplySuggestionSettingView | null;
-  settings: SettingsView;
-  change: (edit: Partial<SettingsView>) => void;
-  onOpenKeys: () => void;
-}) {
-  if (!props.setting) return null;
-  const on = props.settings.suggestReplies;
-  return (
-    <Section title={t("Chat")}>
-      <Group>
-        <Row>
-          <RowText title={props.setting.title} subtitle={props.setting.detail} />
-          {!props.setting.available ? <KeyButton label={t("Enregistrer une clé")} onClick={props.onOpenKeys} /> : null}
-          <Toggle
-            label={props.setting.title}
-            checked={on}
-            disabled={!props.setting.available && !on}
-            onChange={(suggestReplies) => props.change({ suggestReplies })}
-          />
-        </Row>
-      </Group>
-    </Section>
+    <>
+      <Section title={t("Fenêtre flottante")}>
+        <Group>
+          <Row>
+            <RowText title={t(FLOAT_THEME_TITLE)} />
+            <Segmented
+              label={t(FLOAT_THEME_TITLE)}
+              value={props.settings.notchAppearance}
+              options={[
+                { value: "dark", label: t("Sombre") },
+                { value: "light", label: t("Clair") },
+                { value: "app", label: t("Comme l’app") },
+              ]}
+              onChange={(notchAppearance) => props.change({ notchAppearance })}
+            />
+          </Row>
+          <Row>
+            <RowText title={t("Son à l’arrivée d’une demande")} />
+            <Toggle
+              label={t("Son à l’arrivée d’une demande")}
+              checked={props.settings.notchSound}
+              onChange={(notchSound) => props.change({ notchSound })}
+            />
+          </Row>
+          <Row>
+            <RowText title={t("Cartes affichées")} />
+            <span className="mi-stepper" role="group" aria-label={t("Cartes affichées")}>
+              <button
+                type="button"
+                className="mi-stepper-btn"
+                aria-label={t("Moins")}
+                disabled={cards <= 1}
+                onClick={() => props.change({ notchCards: cards - 1 })}
+              >
+                <Icon name="minus" size={12} w={1.8} />
+              </button>
+              <span className="mi-stepper-value">{cards}</span>
+              <button
+                type="button"
+                className="mi-stepper-btn"
+                aria-label={t("Plus")}
+                disabled={cards >= 5}
+                onClick={() => props.change({ notchCards: cards + 1 })}
+              >
+                <Icon name="plus" size={12} w={1.8} />
+              </button>
+            </span>
+          </Row>
+        </Group>
+      </Section>
+      <Section title={t("Autorisations dans l’éditeur")}>
+        <Group>
+          <Row>
+            <RowText title={t(RAISE_EDITOR_TITLE)} hint={t(RAISE_EDITOR_HINT)} />
+            <Toggle
+              label={t(RAISE_EDITOR_TITLE)}
+              checked={props.settings.raiseEditorForPrompts}
+              onChange={(raiseEditorForPrompts) => props.change({ raiseEditorForPrompts })}
+            />
+          </Row>
+        </Group>
+      </Section>
+    </>
   );
 }
 
@@ -1195,11 +1100,6 @@ function WorkspacesSection(props: {
           ))
         )}
       </Group>
-      <Help>
-        {t(
-          "Mirador lit les dossiers récents des éditeurs installés et de Claude Code, et les fichiers .code-workspace. Un workspace épinglé reste en tête de la barre latérale ; un workspace masqué disparaît des listes et ses sessions vont au workspace qui le contient.",
-        )}
-      </Help>
       {props.hidden.length > 0 ? (
         <>
           <div className="mi-rule-group" data-settings-anchor={HIDDEN_WORKSPACES_ANCHOR}>
@@ -1218,7 +1118,6 @@ function WorkspacesSection(props: {
               ))}
             </Group>
           </div>
-          <Help>{t("Un workspace affiché de nouveau reprend les sessions de ses dossiers.")}</Help>
         </>
       ) : null}
       {props.oneOff ? (
@@ -1254,7 +1153,14 @@ function OneOffFolders(props: {
 
   return (
     <>
-      <h3 className="mi-subsection-title">{t("Dossiers ponctuels")}</h3>
+      <div className="mi-subsection-name" data-settings-anchor={ONE_OFF_FOLDERS_ANCHOR}>
+        <h3 className="mi-subsection-title">{t("Dossiers ponctuels")}</h3>
+        <Hint
+          text={t(
+            "Une session lancée dans un de ces dossiers ne se range dans aucun workspace. Leurs sous-dossiers ne comptent pas.",
+          )}
+        />
+      </div>
       <Group>
         <Row>
           <RowText
@@ -1346,176 +1252,7 @@ function OneOffFolders(props: {
           ))
         )}
       </Group>
-      <Help>
-        {t(
-          "Une session lancée dans un de ces dossiers, pas dans ses sous-dossiers, est ponctuelle : elle quitte « Non classé » sans workspace, et ses demandes arrivent toujours dans la fenêtre flottante. Un workspace qui couvre le dossier l’emporte.",
-        )}
-      </Help>
     </>
-  );
-}
-
-// MARK: - Intégrations
-
-function IntegrationSection(props: {
-  status: IntegrationStatus | null;
-  settings: SettingsView;
-  change: (edit: Partial<SettingsView>) => void;
-  onConfirm: (confirmation: Confirmation) => void;
-  onConnect: (replaceNotifications: boolean, removeOtherApps: boolean) => void;
-  onDisconnect: () => void;
-}) {
-  const [removeOtherApps, setRemoveOtherApps] = useState(true);
-  const [replaceNotifications, setReplaceNotifications] = useState(true);
-  const status = props.status;
-
-  // Not connected, connected with old hooks, or other hooks the user may want gone.
-  const canConnect =
-    status !== null &&
-    status.readable &&
-    (!status.installed || !status.upToDate || status.otherApps.length > 0 || status.foreignNotifications.length > 0);
-  // Up to date already: only the checked removals would change the file.
-  const changesSomething =
-    status !== null &&
-    (!status.installed ||
-      !status.upToDate ||
-      (removeOtherApps && status.otherApps.length > 0) ||
-      (replaceNotifications && status.foreignNotifications.length > 0));
-
-  const connect = () => {
-    if (!status) return;
-    const removing = removeOtherApps && status.otherApps.length > 0 ? status.otherApps : [];
-    const replace = replaceNotifications && status.foreignNotifications.length > 0;
-    const lines = [
-      t(
-        "Mirador copie {0} en settings.json.bak, puis y écrit ses hooks et sa ligne d’état : Claude Code lui enverra ses demandes d’autorisation, ses questions et l’usage du forfait. Une ligne d’état déjà en place continue de s’afficher.",
-        status.settingsPath,
-      ),
-    ];
-    if (removing.length > 0) lines.push(t("Les hooks de {0} seront retirés.", removing.join(", ")));
-    if (replace) lines.push(t("Le hook de notification actuel sera remplacé par celui de Mirador."));
-    props.onConfirm({
-      title: status.installed ? t("Mettre à jour la connexion ?") : t("Connecter Claude Code ?"),
-      message: lines.join(" "),
-      action: status.installed ? t("Mettre à jour") : t("Connecter"),
-      destructive: false,
-      run: () => props.onConnect(replace, removing.length > 0),
-    });
-  };
-  const disconnect = () => {
-    if (!status) return;
-    props.onConfirm({
-      title: t("Déconnecter Claude Code ?"),
-      message: t(
-        "Mirador copie {0} en settings.json.bak, puis en retire ses hooks et sa ligne d’état (l’ancienne revient). Les demandes ne passeront plus par Mirador.",
-        status.settingsPath,
-      ),
-      action: t("Déconnecter"),
-      destructive: true,
-      run: props.onDisconnect,
-    });
-  };
-
-  return (
-    <Section title={t("Intégrations")}>
-      <Group>
-        {status ? (
-          <>
-            <Row>
-              <div className="mi-group-main">
-                <RowText
-                  title="Claude Code"
-                  subtitle={status.readable ? status.label : null}
-                  error={
-                    !status.readable
-                      ? status.label
-                      : status.hookPath
-                        ? null
-                        : t("mirador-hook est absent de cette installation.")
-                  }
-                />
-                <div className="mi-mono-inline mi-muted mi-ellipsis">{status.settingsPath}</div>
-              </div>
-              <span className="mi-row mi-row--nowrap">
-                {status.installed ? (
-                  <Button size="sm" variant="secondary" disabled={!status.readable} onClick={disconnect}>
-                    {t("Déconnecter")}
-                  </Button>
-                ) : null}
-                {canConnect ? (
-                  <Button size="sm" variant="ink" disabled={!changesSomething || !status.hookPath} onClick={connect}>
-                    {status.installed ? t("Mettre à jour") : t("Connecter Claude Code")}
-                  </Button>
-                ) : null}
-              </span>
-            </Row>
-            {canConnect && status.otherApps.length > 0 ? (
-              <CheckRow
-                title={t("Retirer les hooks de : {0}", status.otherApps.join(", "))}
-                subtitle={t("Ces apps reçoivent aussi les demandes de Claude Code.")}
-                checked={removeOtherApps}
-                onChange={setRemoveOtherApps}
-              />
-            ) : null}
-            {canConnect && status.foreignNotifications.length > 0 ? (
-              <CheckRow
-                title={t("Remplacer le hook de notification actuel")}
-                subtitle={t("Mirador prévient déjà quand Claude attend une réponse.")}
-                commands={status.foreignNotifications}
-                checked={replaceNotifications}
-                onChange={setReplaceNotifications}
-              />
-            ) : null}
-          </>
-        ) : (
-          <Row>
-            <RowText
-              title="Claude Code"
-              subtitle={t("Mirador ne peut pas lire les réglages de Claude Code pour l’instant.")}
-            />
-          </Row>
-        )}
-        <Row>
-          <RowText
-            title={t("Quotas demandés à Claude Code")}
-            subtitle={t("Claude Code lancé sans message, comme « /usage » : aucun token dépensé.")}
-          />
-          <Toggle
-            label={t("Quotas demandés à Claude Code")}
-            checked={props.settings.usageFromClaudeCode}
-            onChange={(usageFromClaudeCode) => props.change({ usageFromClaudeCode })}
-          />
-        </Row>
-      </Group>
-      <Help>
-        {t(
-          "Mirador ne modifie les réglages de Claude Code qu’après un clic, et toujours après une copie settings.json.bak.",
-        )}
-      </Help>
-    </Section>
-  );
-}
-
-function CheckRow(props: {
-  title: string;
-  subtitle: string;
-  commands?: string[];
-  checked: boolean;
-  onChange: (checked: boolean) => void;
-}) {
-  return (
-    <Row align="start">
-      <Check checked={props.checked} label={props.title} onChange={props.onChange} />
-      <div className="mi-group-main">
-        <div className="mi-group-title">{props.title}</div>
-        <div className="mi-group-sub">{props.subtitle}</div>
-        {props.commands?.map((command) => (
-          <div key={command} className="mi-mono-inline mi-muted mi-ellipsis" title={command}>
-            {command}
-          </div>
-        ))}
-      </div>
-    </Row>
   );
 }
 
@@ -1600,11 +1337,6 @@ function RulesSection(props: {
           </div>
         ))
       )}
-      <Help>
-        {t(
-          "Claude Code ne demande plus d’autorisation pour ces commandes. Tous les projets : ~/.claude/settings.json ; un projet : son .claude/settings.local.json.",
-        )}
-      </Help>
     </Section>
   );
 }

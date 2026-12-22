@@ -28,6 +28,7 @@ const NO_UPDATE: UpdateStatus = {
   checking: false,
   downloading: null,
   ready: null,
+  notesUrl: null,
   installing: false,
   upToDate: false,
   error: null,
@@ -59,6 +60,9 @@ const LOCAL: Record<string, Answer> = {
   update_status: () => NO_UPDATE,
   check_for_update: () => null,
   install_update: () => null,
+  // They would start the tools of this computer.
+  check_tool_updates: () => null,
+  update_tool: () => null,
   quit: () => null,
 };
 

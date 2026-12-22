@@ -1,4 +1,4 @@
-//! The rules Mirador offers to add to the user's `~/.claude/CLAUDE.md` (Réglages › Intégrations,
+//! The rules Mirador offers to add to the user's `~/.claude/CLAUDE.md` (Réglages › Outils d'IA,
 //! first launch), each in a block of its own:
 //! - « Suivi des tâches dans STATUS.md » ([`Rule::StatusFile`]): Claude keeps a `STATUS.md` in
 //!   each repository, with an « ## En cours : <tâche> » section of checkboxes during a task.

@@ -77,6 +77,12 @@ const PATHS: Record<string, string[]> = {
   comment: [
     "M3.5 3h9a1.5 1.5 0 0 1 1.5 1.5v5a1.5 1.5 0 0 1-1.5 1.5H8l-3 2.5V11H3.5A1.5 1.5 0 0 1 2 9.5v-5A1.5 1.5 0 0 1 3.5 3Z",
   ],
+  /** « ? » in its circle: Hint.tsx. */
+  help: [
+    "M8 1.75a6.25 6.25 0 1 1 0 12.5a6.25 6.25 0 1 1 0-12.5Z",
+    "M6.3 6.4a1.75 1.75 0 1 1 2.6 1.55C8.3 8.3 8 8.6 8 9.3",
+    "M8 11.4h.01",
+  ],
   question: ["M5.6 5.8a2.4 2.4 0 1 1 3.6 2.1C8.4 8.4 8 8.8 8 9.7", "M8 12.4h.01"],
   circle: ["M8 4.5a3.5 3.5 0 1 1 0 7a3.5 3.5 0 1 1 0-7Z"],
   // The Linear page: its filters and orders, an issue's date, links and pictures.

@@ -2,6 +2,10 @@
 // press: nothing here answers a request on its own.
 import { invoke } from "@tauri-apps/api/core";
 import type {
+  AiToolView,
+  OpenRouterChoice,
+  PickerStepView,
+  ToolVersionView,
   UpdateStatus,
   AddedRulesView,
   AllowRuleView,
@@ -107,9 +111,6 @@ export const api = {
 
   // Command bar
   suggestProject: (text: string) => invoke<ProjectSuggestion>("suggest_project", { text }),
-  settleProject: (text: string, modelAnswer: string | null) =>
-    invoke<ProjectSuggestion>("settle_project", { text, modelAnswer }),
-  pickWithFallback: (text: string) => invoke<string | null>("pick_with_fallback", { text }),
   pickProject: (text: string) => invoke<ProjectSuggestion>("pick_project", { text }),
   /** `editorId`: another editor than the project's. */
   launch: (workspaceId: number, text: string, suggestedId: number | null, editorId: string | null = null) =>
@@ -161,6 +162,19 @@ export const api = {
   removeApiKey: (kind: ApiKeyKind) => invoke<void>("remove_api_key", { kind }),
   /** « Réessayer » after the system refused the keychain; true when the key could be read. */
   retryApiKey: (kind: ApiKeyKind) => invoke<boolean>("retry_api_key", { kind }),
+  /** OpenRouter's public list, by maker: waits on the network; nothing about the user is sent. */
+  openrouterModels: () => invoke<OpenRouterChoice[]>("openrouter_models"),
+  openrouterModelsLimit: () => invoke<number>("openrouter_models_limit"),
+  /** « Choix du projet » : the cascade, in its order. */
+  pickerSteps: () => invoke<PickerStepView[]>("picker_steps"),
+  // « Outils d’IA » (src-tauri/src/ai_tools.rs)
+  aiTools: () => invoke<AiToolView[]>("ai_tools"),
+  /** As last read: quick. */
+  toolVersions: () => invoke<ToolVersionView[]>("tool_versions"),
+  /** Reads them again: starts the tools with `--version`, may ask where they are published. */
+  checkToolUpdates: () => invoke<void>("check_tool_updates"),
+  /** The tool's own update, in the background: a new state tells when it starts and ends. */
+  updateTool: (id: string) => invoke<void>("update_tool", { id }),
   /** « Dictée » : the engines this platform offers, in the core's words. */
   dictationSetting: () => invoke<DictationSettingView>("dictation_setting"),
   // « Stockage » (src-tauri/src/storage.rs): each « Vider » only after a click and its confirmation.

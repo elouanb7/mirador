@@ -91,7 +91,7 @@ import {
   type ScrollRequest,
   type TokenRange,
 } from "./model";
-import { useProjectSuggestion } from "./useProjectSuggestion";
+import { pickerKey, useProjectSuggestion } from "./useProjectSuggestion";
 import { useSessionTasks } from "../components/TaskProgress";
 import { currentLanguage, t } from "../i18n";
 import type { Shell } from "../shell";
@@ -538,7 +538,7 @@ export function ChatLayer(props: {
 
   const draft = drafts[draftKey] ?? "";
   const newDraft = drafts[NEW_DRAFT] ?? "";
-  const suggested = useProjectSuggestion(newDraft, picked, state.workspaces, state.settings?.fallbackPicker ?? "off");
+  const suggested = useProjectSuggestion(newDraft, picked, state.workspaces, pickerKey(state.settings));
   // « Sans workspace » chosen: no project selected.
   const pick = noWorkspace ? { ...suggested, selected: null } : suggested;
   const workspaceOf = (id: number | null) => (id === null ? undefined : state.workspaces.find((w) => w.id === id));

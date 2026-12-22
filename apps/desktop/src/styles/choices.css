@@ -49,6 +49,19 @@
   line-height: 16px;
   color: var(--ink-3);
 }
+.mi-choices-bubble-notice {
+  min-height: 30px;
+  padding: 4px 8px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--ink-3);
+}
+.mi-choices-bubble-notice .mi-error {
+  color: var(--danger);
+}
 .mi-choice {
   box-sizing: border-box;
   min-height: 30px;

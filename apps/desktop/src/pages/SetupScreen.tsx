@@ -1,7 +1,7 @@
 // The first setup (the mockup « Bienvenue »), a glass dialog before the main view (and again from
 // Réglages › Éditeurs): which editors Mirador follows, where new sessions open, and what
 // « Connecter Claude Code » does. « Terminer » saves the choice; « Terminer et connecter Claude
-// Code » saves it and opens Réglages › Intégrations, where the connection is one more click
+// Code » saves it and opens Réglages › Outils d’IA, where the connection is one more click
 // after its confirmation; « Passer » keeps the core's defaults (every editor found with the
 // Claude Code extension). « Suivi des tâches dans STATUS.md » offers the rule for
 // ~/.claude/CLAUDE.md: written on its button's click only, after a dated copy.
@@ -103,7 +103,7 @@ export function SetupScreen(props: {
                 "Ajout des hooks qui envoient à Mirador les autorisations et les questions, et de la ligne d’état qui relève l’usage du forfait",
               )}
             </li>
-            <li>{t("Rien d’autre ne change ; Réglages › Intégrations les retire")}</li>
+            <li>{t("Rien d’autre ne change ; Réglages › Outils d’IA les retire")}</li>
           </ul>
         </div>
 

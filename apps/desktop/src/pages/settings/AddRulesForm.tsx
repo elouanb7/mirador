@@ -7,6 +7,7 @@ import { api, errorText } from "../../api";
 import type { RuleDraftLine, RuleDraftView, RuleTargetView } from "../../types";
 import { Button } from "../../components/Button";
 import { Icon } from "../../components/Icon";
+import { RowText } from "../../components/Layout";
 import { Select } from "../../components/Select";
 import { cx } from "../../components/cx";
 import { t, tk, tn } from "../../i18n";
@@ -93,14 +94,10 @@ export function AddRulesForm(props: {
   return (
     <div className="mi-group mi-rules-form">
       <div className="mi-rules-form-head">
-        <div className="mi-group-main">
-          <div className="mi-group-title">{t("Ajouter des règles")}</div>
-          <div className="mi-group-sub">
-            {t(
-              "Une par ligne : une commande, ou une règle de Claude Code. Une liste copiée d’un settings.json marche aussi.",
-            )}
-          </div>
-        </div>
+        <RowText
+          title={t("Ajouter des règles")}
+          hint={t("Une commande par ligne, ou une liste copiée d’un settings.json.")}
+        />
         {file !== null ? (
           <Select
             label={t("Pour quels projets")}

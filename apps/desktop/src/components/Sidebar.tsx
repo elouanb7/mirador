@@ -4,11 +4,12 @@
 // outside every workspace, then « Forfait Claude » and « Réglages » at the foot. The signal
 // counter appears only when something waits.
 // With « Masquer les workspaces au repos », those at rest go, unless pinned or open.
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { api } from "../api";
 import { t } from "../i18n";
 import { useLinearCount } from "../linear/hooks";
 import type { AppState, UpdateStatus, UsageView, WorkspaceView } from "../types";
+import { toolWaits, useToolVersions } from "../tools";
 import { useUpdateStatus } from "../updates";
 import { useValidationCount } from "../wrapup/hooks";
 import { Button } from "./Button";
@@ -48,6 +49,13 @@ export function Sidebar(props: {
   // The one-off sessions are not in « Non classé ».
   const unsorted = snapshot.sessions.filter((s) => s.workspaceId === null && !s.oneOff).length;
   const update = useUpdateStatus();
+  const toolUpdate = toolWaits(useToolVersions(state));
+  /** « Plus tard » : the version whose notice is hidden, until a newer one. */
+  const [postponed, setPostponed] = useState(() => localStorage.getItem(POSTPONED_KEY));
+  const postpone = (version: string) => {
+    localStorage.setItem(POSTPONED_KEY, version);
+    setPostponed(version);
+  };
   const validationCount = useValidationCount(state);
   const linearCount = useLinearCount(state);
   const count = (value: number) => (value > 0 ? <span className="mi-nav-count">{value}</span> : null);
@@ -154,13 +162,22 @@ export function Sidebar(props: {
           </div>
         ) : null}
       </div>
-      {update?.ready ? <UpdateNotice status={update} /> : null}
+      {update?.ready && update.ready !== postponed ? (
+        <UpdateNotice status={update} version={update.ready} onPostpone={postpone} />
+      ) : null}
       <div className="mi-side-foot">
         {state.usage ? <PlanUsage usage={state.usage} /> : null}
         <NavItem
           icon="sliders"
           label={t("Réglages")}
           quiet
+          waits={
+            update?.ready
+              ? t("Une mise à jour de Mirador attend dans Réglages")
+              : toolUpdate
+                ? t("Une nouvelle version d’un outil d’IA attend dans Réglages › Outils d’IA")
+                : null
+          }
           active={destination.page === "settings"}
           onClick={() => props.onNavigate({ page: "settings" })}
         />
@@ -175,6 +192,8 @@ function NavItem(props: {
   active?: boolean;
   quiet?: boolean;
   trailing?: ReactNode;
+  /** A dot on the icon: what waits there. */
+  waits?: string | null;
   onClick: () => void;
 }) {
   return (
@@ -182,10 +201,12 @@ function NavItem(props: {
       type="button"
       className={cx("mi-nav", props.active && "is-active", props.quiet && "is-quiet")}
       aria-current={props.active ? "page" : undefined}
+      title={props.waits ?? undefined}
       onClick={props.onClick}
     >
       <span className="mi-nav-lead">
         <Icon name={props.icon} size={16} w={1.5} className="mi-nav-icon" />
+        {props.waits ? <span className="mi-update-dot is-corner" /> : null}
       </span>
       <span className="mi-nav-label">{props.label}</span>
       {props.trailing}
@@ -193,22 +214,51 @@ function NavItem(props: {
   );
 }
 
+const POSTPONED_KEY = "mirador.update.postponed";
+
 /**
  * A version downloaded in the background (src-tauri/src/updates.rs), at the foot of the sidebar
- * where it is seen: « Installer et relancer ».
+ * where it is seen: its notes, « Installer et relancer », and « Plus tard » (×), which hides it
+ * until a newer one; the dot on « Réglages » stays.
  */
-function UpdateNotice(props: { status: UpdateStatus }) {
-  const { status } = props;
+function UpdateNotice(props: { status: UpdateStatus; version: string; onPostpone: (version: string) => void }) {
+  const { status, version } = props;
+  const notes = status.notesUrl;
   return (
-    <div className="mi-update-notice" role="status">
-      <div className="mi-update-notice-title">
-        <Icon name="refresh" size={14} className="mi-update-notice-icon" />
-        {t("Mirador {0} est prêt", status.ready ?? "")}
+    <div className="mi-update-notice" role="status" aria-label={t("Mise à jour de Mirador")}>
+      <div className="mi-update-notice-head">
+        <Mark size={28} />
+        <div className="mi-update-notice-words">
+          <div className="mi-update-notice-title">{t("Mirador {0}", version)}</div>
+          {status.installing ? (
+            <div className="mi-update-notice-sub">{t("Installation…")}</div>
+          ) : notes ? (
+            <button
+              type="button"
+              className="mi-update-notice-link"
+              title={t("Les notes de la version {0}, sur GitHub", version)}
+              onClick={() => void api.openLink(notes)}
+            >
+              {t("Nouveautés")}
+              <Icon name="out" size={9} w={1.8} />
+            </button>
+          ) : null}
+        </div>
+        <button
+          type="button"
+          className="mi-update-notice-close"
+          title={t("Plus tard : la mise à jour reste dans Réglages")}
+          aria-label={t("Plus tard")}
+          onClick={() => props.onPostpone(version)}
+        >
+          <Icon name="close" size={10} w={2} />
+        </button>
       </div>
-      <div className="mi-update-notice-sub">{t("Téléchargé : un clic l’installe et relance Mirador.")}</div>
-      <Button size="sm" variant="accent" disabled={status.installing} onClick={() => void api.installUpdate()}>
-        {status.installing ? t("Installation…") : t("Installer et relancer")}
-      </Button>
+      {status.installing ? null : (
+        <Button size="sm" variant="accent" onClick={() => void api.installUpdate()}>
+          {t("Installer et relancer")}
+        </Button>
+      )}
     </div>
   );
 }
