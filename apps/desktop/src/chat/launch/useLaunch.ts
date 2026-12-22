@@ -10,6 +10,7 @@ import type { LinearIssueTask } from "../../linear/types";
 import type { ChatTarget } from "../../types";
 import type { LaunchedRequest } from "../model";
 import { launchApi } from "./api";
+import { commandsAgreed } from "./commands";
 import type { CopyLaunchActions } from "./CopyLaunchLine";
 import type { CopyForTask, LaunchedCopy, TaskDraft } from "./types";
 import type { NewTask } from "./useNewTask";
@@ -62,24 +63,7 @@ export function useLaunch(context: LaunchContext): {
   now.current = context;
 
   const canLaunch = context.isComplete && !launching;
-
-  /** The project's commands, read before a copy runs them the first time or once they changed. */
-  const commandsAgreed = async (of: { repository: string } | { folder: string }): Promise<boolean> => {
-    const commands = await launchApi.commandsToConfirm(of);
-    if (commands === null) return true;
-    const agreed = await new Promise<boolean>((resolve) =>
-      now.current.confirm({
-        title: t("Lancer les commandes de ce projet ?"),
-        message: commands.sentence,
-        action: t("Lancer les commandes"),
-        destructive: false,
-        run: () => resolve(true),
-        cancel: () => resolve(false),
-      }),
-    );
-    if (agreed) await launchApi.confirmCommands(commands);
-    return agreed;
-  };
+  const ask = (question: Confirmation) => now.current.confirm(question);
 
   /** The request went, in `session` when Mirador runs it: its issue goes to « In Progress ». */
   const issueLaunched = (
@@ -134,7 +118,7 @@ export function useLaunch(context: LaunchContext): {
     });
 
     if (copy !== null && workspaceId !== null) {
-      if (!(await commandsAgreed({ repository: copy.repository }))) return;
+      if (!(await commandsAgreed({ repository: copy.repository }, ask))) return;
       const made = await launchApi.makeCopy(
         workspaceId,
         copy,
@@ -310,7 +294,7 @@ export function useLaunch(context: LaunchContext): {
         if (!copy || copy.busy) return;
         const { folder } = copy.made;
         edit(folder, { busy: true });
-        commandsAgreed({ folder })
+        commandsAgreed({ folder }, ask)
           .then(async (agreed) => {
             if (!agreed) return edit(folder, { busy: false });
             await launchApi.prepareCopyAgain(folder);

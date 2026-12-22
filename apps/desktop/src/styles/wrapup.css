@@ -188,7 +188,15 @@
   flex: none;
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
+}
+/* A mark alone in a chip: round, as tall as « Répondre » beside it. */
+.mi-chip.is-icon {
+  flex: none;
+  width: 24px;
+  padding: 0;
+  display: grid;
+  place-items: center;
 }
 
 /* ---------- Pull requests ---------- */

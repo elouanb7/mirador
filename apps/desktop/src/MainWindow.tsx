@@ -32,8 +32,8 @@ import { Sidebar, type Destination, type TodaySection } from "./components/Sideb
 import { StateGlyph } from "./components/StatusBadge";
 import { Toast, type ToastMessage } from "./components/Toast";
 import { LinearScreen } from "./linear/LinearScreen";
-import { NewIssueSheet } from "./linear/NewIssueSheet";
-import type { LinearNewIssueSeed } from "./linear/types";
+import { NewIssuePanel } from "./linear/NewIssuePanel";
+import { useNewIssue } from "./linear/useNewIssue";
 import { ActivityPage, RecapControls, useRecap } from "./pages/ActivityPage";
 import { Overview } from "./pages/Overview";
 import { SettingsPage, type SettingsTab } from "./pages/SettingsPage";
@@ -68,8 +68,7 @@ export function MainWindow(props: { state: AppState }) {
     count: number;
     anchor?: SettingsAnchor;
   } | null>(null);
-  /** « Nouvelle issue » is open, on this. */
-  const [newIssue, setNewIssue] = useState<LinearNewIssueSeed | null>(null);
+  const newIssue = useNewIssue();
   const toastTimer = useRef<number | undefined>(undefined);
   const main = useRef<HTMLElement>(null);
   // « Activité »: its period stays chosen while another page is open; read only while it shows.
@@ -212,7 +211,7 @@ export function MainWindow(props: { state: AppState }) {
       state.snapshot.sessions.some((s) => s.sessionId === sessionId && s.hosted && !s.readOnly),
     writeIn: (sessionId, draft) => openChat({ kind: "conversation", sessionId, draft }),
     startTask: (task) => openChat({ kind: "new", ...task }),
-    newIssue: setNewIssue,
+    newIssue: newIssue.write,
     confirm: setConfirmation,
     toast: show,
     fail: (error) => fail(errorText(error)),
@@ -406,7 +405,15 @@ export function MainWindow(props: { state: AppState }) {
         onToast={show}
         onConfirm={setConfirmation}
       />
-      {newIssue ? <NewIssueSheet shell={shell} seed={newIssue} onClose={() => setNewIssue(null)} /> : null}
+      {newIssue.open ? (
+        <NewIssuePanel
+          key={newIssue.open.id}
+          shell={shell}
+          issue={newIssue.open}
+          newIssue={newIssue}
+          overChat={chatOpen && canChat}
+        />
+      ) : null}
       <Toast toast={toast} />
       <Dialog confirmation={confirmation} onClose={() => setConfirmation(null)} />
     </div>

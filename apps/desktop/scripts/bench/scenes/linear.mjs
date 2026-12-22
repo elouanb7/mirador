@@ -584,7 +584,7 @@ function fakeLinear({
 }
 
 /** The answers of a page that starts afresh: what it keeps (layout, filters) is shared by the scenes. */
-const linear = (options = {}) =>
+export const linear = (options = {}) =>
   `(localStorage.removeItem("mirador.linear.shown"), localStorage.removeItem("mirador.linear.layout"),
   (${fakeLinear})(${JSON.stringify({ sessions: SESSIONS, ...options })}))`;
 
@@ -611,6 +611,38 @@ const toDetail = async (view) => {
   await view.until(says(".mi-linear-panel", "Le client demande surtout"), "the comments");
   // It has slid in.
   await view.sleep(300);
+};
+const NEW = ".mi-linear-panel.is-new";
+const toNewIssue = async (view) => {
+  if (!(await view.evaluate(`Boolean(${query(".mi-linear")})`))) await toBoard(view);
+  await view.click("Nouvelle issue");
+  await view.until(says(NEW, "Portail client"), "the project of the team");
+  // It has slid in.
+  await view.sleep(300);
+};
+/** Where the words of buttons are, one a line. */
+const LAYOUT_WORDS = ".mi-linear > .mi-bar button, .mi-linear-controls button";
+const places = (view, css) =>
+  view.evaluate(`[...document.querySelectorAll(${JSON.stringify(css)})].map((button) => {
+    const words = document.createRange();
+    words.selectNodeContents(button);
+    const [at, box] = [words.getBoundingClientRect(), button.getBoundingClientRect()];
+    return [button.innerText.trim() || button.title, at.x, at.y, at.width, box.x, box.y, box.width].join(" ");
+  }).join("\\n")`);
+const sameLeft = async (view, css) => {
+  const lefts = await view.evaluate(
+    `[...new Set([...document.querySelectorAll(${JSON.stringify(css)})].map((e) => e.getBoundingClientRect().left))].join(" ")`,
+  );
+  if (lefts.split(" ").length !== 1 || lefts === "") throw new Error(`${css} start at ${lefts}`);
+};
+const sameMiddle = async (view, css) => {
+  const middles = await view.evaluate(
+    `[...new Set([...document.querySelectorAll(${JSON.stringify(css)})].map((e) => {
+      const box = e.getBoundingClientRect();
+      return box.left + box.width / 2;
+    }))].join(" ")`,
+  );
+  if (middles.split(" ").length !== 1) throw new Error(`${css} are centered on ${middles}`);
 };
 /** Nothing sticks out of the window, nor of the page. */
 const fits = async (view) => {
@@ -970,15 +1002,73 @@ export const SCENES = [
     },
   },
   {
-    name: "linear-new",
+    // The buttons of « Tableau » and « Liste » at the same place, their words centered in them.
+    name: "linear-layouts",
     answers: linear(),
     play: async (view) => {
       await toBoard(view);
-      await view.click("Nouvelle issue");
-      await view.until(says(".mi-sheet", "Portail client"), "the project of the team");
+      const board = await places(view, LAYOUT_WORDS);
+      await view.click("Liste");
+      await view.until(query(".mi-linear-list"), "the list");
+      const list = await places(view, LAYOUT_WORDS);
+      if (board !== list) throw new Error(`moved from the board to the list:\n${board}\n${list}`);
+    },
+  },
+  {
+    // The names on one line of their own, the marks on another, the words on a third.
+    name: "linear-properties",
+    height: 980,
+    answers: linear(),
+    play: async (view) => {
+      await toDetail(view);
+      await sameLeft(view, ".mi-linear-property dt");
+      await sameLeft(view, ".mi-linear-value-mark");
+      await sameLeft(view, ".mi-linear-value-text");
+      await sameMiddle(view, ".mi-linear-value-mark > *");
+      await view.hover("css=.mi-linear-panel [title='Changer la priorité dans Linear']");
+    },
+  },
+  {
+    name: "linear-new",
+    answers: linear(),
+    play: async (view) => {
+      await toNewIssue(view);
       await view.type("Imprimer la feuille de route d’une tournée");
-      await view.click("css=.mi-linear-new-text");
+      // ↩ goes on to the description, and creates nothing.
+      await view.press("Enter");
       await view.type("Une page A4 par tournée :\n- l’adresse de chaque client\n- l’heure prévue");
+      await view.until(
+        `${query(".mi-linear-new-field:not(.is-title) textarea")}.value.endsWith("prévue")`,
+        "the description",
+      );
+      await fits(view);
+      const { top, right } = JSON.parse(await view.evaluate(`JSON.stringify(${query(NEW)}.getBoundingClientRect())`));
+      if (top !== 62 || right !== 1170) throw new Error(`the panel is at ${top}, ${right}`);
+    },
+  },
+  { name: "linear-new-blank", answers: linear(), play: (view) => toNewIssue(view) },
+  {
+    // Longer than the window: the words scroll, the choices and the buttons stay.
+    name: "linear-new-long",
+    width: 760,
+    height: 620,
+    answers: linear(),
+    play: async (view) => {
+      await toNewIssue(view);
+      await view.type(
+        "Imprimer la feuille de route d’une tournée, avec l’adresse et l’heure prévue de chaque client, sur une page",
+      );
+      await view.press("Enter");
+      await view.type(Array.from({ length: 24 }, (_, line) => `- le point ${line + 1} de la feuille`).join("\n"));
+      await fits(view);
+      await view.until(
+        `(() => {
+          const field = ${query(".mi-linear-new-field:not(.is-title) textarea")};
+          const foot = ${query(".mi-linear-new-foot")}.getBoundingClientRect();
+          return field.scrollHeight > field.clientHeight && foot.bottom <= window.innerHeight - 9;
+        })()`,
+        "a description that scrolls over the buttons",
+      );
     },
   },
   {
@@ -986,13 +1076,70 @@ export const SCENES = [
     schemes: ["light"],
     answers: linear(),
     play: async (view) => {
-      await toBoard(view);
-      await view.click("Nouvelle issue");
-      await view.click("css=.mi-sheet [aria-label^='Équipe']");
+      await toNewIssue(view);
+      await view.click(`css=${NEW} [aria-label^='Équipe']`);
       await view.click("css=.mi-choice:nth-child(2)");
       await view.until(`${called("linear_new_issue_projects")}?.team === "team-stu"`, "the other team's projects");
-      await view.click("css=.mi-sheet [aria-label^='Priorité']");
+      await view.until(says(NEW, "Sans projet"), "no project");
+      await view.click(`css=${NEW} [aria-label^='Priorité']`);
       await view.until(query(".mi-choices-bubble"), "the priorities");
+      // Échap closes the list, not the issue.
+      await view.press("Escape");
+      await view.until(`!${query(".mi-choices-bubble")} && ${query(NEW)}`, "the list closed alone");
+      await view.click(`css=${NEW} [aria-label^='Priorité']`);
+      await view.click("Haute");
+      await view.click(`css=${NEW} [aria-label^='Assignation']`);
+      await view.until(query(".mi-choices-bubble"), "the people");
+    },
+  },
+  {
+    // Closed, then opened again: what was written is there. Created: it is not.
+    name: "linear-new-kept",
+    schemes: ["light"],
+    answers: linear(),
+    play: async (view) => {
+      await toNewIssue(view);
+      await view.type("Imprimer la feuille de route");
+      await view.press("Enter");
+      await view.type("Une page A4 par tournée");
+      await view.press("Escape");
+      await view.until(`!${query(NEW)}`, "closed");
+      await toNewIssue(view);
+      const words = `[...document.querySelectorAll(".mi-linear-new-field textarea")].map((e) => e.value).join("|")`;
+      await view.until(`${words} === "Imprimer la feuille de route|Une page A4 par tournée"`, "the draft");
+      await view.press("Enter", { ctrl: true });
+      await view.until(`!${query(NEW)}`, "created");
+      await toNewIssue(view);
+      await view.until(`${words} === "|"`, "a blank one");
+    },
+  },
+  {
+    // Beside it, the page stays usable; under it, the issue opened first is found again.
+    name: "linear-new-over-detail",
+    schemes: ["dark"],
+    answers: linear(),
+    play: async (view) => {
+      await toDetail(view);
+      await toNewIssue(view);
+      await view.press("Escape");
+      await view.until(`!${query(NEW)} && ${says(".mi-linear-panel", "Le client demande")}`, "the issue under it");
+      await toNewIssue(view);
+    },
+  },
+  {
+    name: "linear-new-over-chat",
+    answers: linear(),
+    play: async (view) => {
+      await toBoard(view);
+      await view.press("k", { ctrl: true });
+      await view.until(query("textarea"), "the chat");
+      // The page and its button are under the chat: as an alert's menu would open it.
+      await view.evaluate(
+        `[...document.querySelectorAll("button")].find((button) => button.innerText.trim() === "Nouvelle issue").click()`,
+      );
+      await view.until(`${query(NEW)}?.classList.contains("is-over-chat")`, "the panel over the chat");
+      await view.until(says(NEW, "Portail client"), "the project of the team");
+      await view.sleep(300);
     },
   },
   {
@@ -1000,15 +1147,29 @@ export const SCENES = [
     schemes: ["dark"],
     answers: linear(),
     play: async (view) => {
-      await toBoard(view);
-      await view.click("Nouvelle issue");
-      await view.until(says(".mi-sheet", "Portail client"), "the project of the team");
+      await toNewIssue(view);
       await view.type("Imprimer la feuille de route");
-      await view.press("Enter");
+      await view.press("Enter", { ctrl: true });
       await view.until(`${called("create_linear_issue")}?.issue.project === "project-1"`, "the issue sent");
       await view.until(says("body", "est créée dans Linear"), "the message");
       await view.until(query(card("POR-151")), "its card");
+      await view.until(`document.activeElement?.innerText?.trim() === "Nouvelle issue"`, "the keyboard back");
       if (await view.evaluate(`Boolean(${called("linear_issue_task")})`)) throw new Error("launched without a click");
+    },
+  },
+  {
+    name: "linear-new-busy",
+    schemes: ["dark"],
+    answers: linear({ slow: 6000 }),
+    play: async (view) => {
+      await toNewIssue(view);
+      await view.type("Imprimer la feuille de route");
+      await view.press("Enter", { ctrl: true });
+      await view.press("Enter", { ctrl: true });
+      await view.press("Escape");
+      await view.until(`${query(NEW)}?.getAttribute("aria-busy") === "true"`, "still there");
+      const sent = await view.evaluate(`window.benchCalls.filter(([name]) => name === "create_linear_issue").length`);
+      if (sent !== 1) throw new Error(`created ${sent} times`);
     },
   },
   {
@@ -1016,13 +1177,11 @@ export const SCENES = [
     schemes: ["dark"],
     answers: linear(),
     play: async (view) => {
-      await toBoard(view);
-      await view.click("Nouvelle issue");
-      await view.until(says(".mi-sheet", "Portail client"), "the project of the team");
+      await toNewIssue(view);
       await view.type("Imprimer la feuille de route");
       await view.click("Créer et lancer…");
       await view.until(`${called("linear_issue_task")}?.issueId === "issue-POR-151"`, "its request asked");
-      await view.until(`${query("textarea")} && !${query(".mi-sheet")}`, "the field of a new task");
+      await view.until(`${query("textarea")} && !${query(NEW)}`, "the field of a new task");
     },
   },
   {
@@ -1030,13 +1189,11 @@ export const SCENES = [
     schemes: ["dark"],
     answers: linear({ refuses: ["create"] }),
     play: async (view) => {
-      await toBoard(view);
-      await view.click("Nouvelle issue");
-      await view.until(says(".mi-sheet", "Portail client"), "the project of the team");
+      await toNewIssue(view);
       await view.type("Imprimer la feuille de route");
       await view.click("Créer l’issue");
-      await view.until(says(".mi-sheet", "Issue non créée"), "the refusal");
-      await view.until(`${query(".mi-linear-new-title")}.value === "Imprimer la feuille de route"`, "the words kept");
+      await view.until(says(NEW, "Issue non créée"), "the refusal");
+      await view.until(`${query(`${NEW} textarea`)}.value === "Imprimer la feuille de route"`, "the words kept");
     },
   },
   {
@@ -1094,7 +1251,7 @@ export const SCENES = [
       await view.click("Linear");
       await view.until(says(column("unstarted:todo"), "Aucune issue."), "no issue");
       await view.click("Nouvelle issue");
-      await view.until(says(".mi-sheet", "Aucune équipe Linear lue"), "no team");
+      await view.until(says(NEW, "Aucune équipe Linear lue"), "no team");
     },
   },
   {

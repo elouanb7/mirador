@@ -1,6 +1,6 @@
 // A workspace's page (the mockup « Workspace »): its card (callsign, folders, tags, editor,
-// sessions), what waits in it, its sessions in a table, the state of the project read from its
-// STATUS.md. The toolbar holds « Nouvelle session », « Ouvrir dans… » and « ⋯ » (MainWindow).
+// sessions), what waits in it, its sessions in a table, its isolated copies, the state of the project
+// read from its STATUS.md. The toolbar holds « Nouvelle session », « Ouvrir dans… » and « ⋯ » (MainWindow).
 // No window thumbnails here: the desktop app does not capture the editors' windows.
 import { Fragment, useEffect, useState } from "react";
 import { api, errorText } from "../api";
@@ -16,6 +16,7 @@ import { SessionTokens } from "../components/SessionTokens";
 import { StateGlyph } from "../components/StatusBadge";
 import { TagChips, TagPickerButton, withoutTag } from "../components/TagPicker";
 import { Callsign, ControlSection, Panel, rowAction, stopRow } from "../components/Tower";
+import { CopiesSection } from "../copies/CopiesSection";
 import { SessionRowNotes } from "../wrapup/SessionNotes";
 import { TaskQueueSection } from "../wrapup/TaskQueueSection";
 import { LinearToLaunch } from "../linear/LinearToLaunch";
@@ -88,6 +89,9 @@ export function WorkspacePage(props: {
         onOpenConversation={props.onOpenConversation}
         onError={props.onError}
       />
+
+      {/* The copies its tasks were launched in; nothing without one. */}
+      <CopiesSection shell={props.shell} workspaceId={workspace.id} sessions={sessions} />
 
       {/* The tasks written ahead for it, then the user's Linear issues that go here. */}
       <TaskQueueSection shell={props.shell} workspace={workspace}>

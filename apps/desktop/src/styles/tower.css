@@ -340,6 +340,12 @@
 .mi-nav-icon {
   color: var(--ink-2);
 }
+.mi-nav-icon.is-logo {
+  width: 16px;
+  height: 16px;
+  display: grid;
+  place-items: center;
+}
 .mi-nav-label {
   flex: 1;
   min-width: 0;

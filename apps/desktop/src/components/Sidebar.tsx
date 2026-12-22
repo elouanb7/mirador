@@ -4,10 +4,11 @@
 // outside every workspace, then « Forfait Claude » and « Réglages » at the foot. The signal
 // counter appears only when something waits.
 // With « Masquer les workspaces au repos », those at rest go, unless pinned or open.
-import { useState, type ReactNode } from "react";
+import { useState, type ReactElement, type ReactNode } from "react";
 import { api } from "../api";
 import { t } from "../i18n";
 import { useLinearCount } from "../linear/hooks";
+import { LinearLogo } from "../linear/LinearLogo";
 import type { AppState, UpdateStatus, UsageView, WorkspaceView } from "../types";
 import { toolWaits, useToolVersions } from "../tools";
 import { useUpdateStatus } from "../updates";
@@ -133,7 +134,7 @@ export function Sidebar(props: {
             onClick={() => props.onNavigate({ page: "activity" })}
           />
           <NavItem
-            icon="columns"
+            icon={<LinearLogo size={14} />}
             label="Linear"
             trailing={count(linearCount)}
             active={destination.page === "linear"}
@@ -187,7 +188,8 @@ export function Sidebar(props: {
 }
 
 function NavItem(props: {
-  icon: IconName;
+  /** A name of ours, or another service's logo. */
+  icon: IconName | ReactElement;
   label: string;
   active?: boolean;
   quiet?: boolean;
@@ -205,7 +207,11 @@ function NavItem(props: {
       onClick={props.onClick}
     >
       <span className="mi-nav-lead">
-        <Icon name={props.icon} size={16} w={1.5} className="mi-nav-icon" />
+        {typeof props.icon === "string" ? (
+          <Icon name={props.icon} size={16} w={1.5} className="mi-nav-icon" />
+        ) : (
+          <span className="mi-nav-icon is-logo">{props.icon}</span>
+        )}
         {props.waits ? <span className="mi-update-dot is-corner" /> : null}
       </span>
       <span className="mi-nav-label">{props.label}</span>

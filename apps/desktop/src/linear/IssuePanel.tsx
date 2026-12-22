@@ -14,9 +14,9 @@ import { t } from "../i18n";
 import type { WorkspaceView } from "../types";
 import type { IssueActions } from "./actions";
 import { ChoicesButton, type Choice } from "../components/Choices";
-import { isCovered, OptionMark } from "./FilterBar";
+import { isCovered } from "./FilterBar";
 import { launchHelp } from "./IssueCard";
-import { AssigneeMark, DueMark, Initials, LabelChip, PriorityMark, StateMark, tint } from "./marks";
+import { AssigneeMark, Initials, LabelChip, PriorityMark, StateMark, tint } from "./marks";
 import { Notice } from "./Notice";
 import { closeIssue, issueOf, movesOf, openPreviousIssue, useLinear } from "./store";
 import type {
@@ -110,7 +110,7 @@ export function IssuePanel(props: { id: string; workspaces: WorkspaceView[]; act
   );
 }
 
-function IconButton(props: { label: string; icon: string; onClick: () => void }) {
+export function IconButton(props: { label: string; icon: string; onClick: () => void }) {
   return (
     <button
       type="button"
@@ -129,12 +129,25 @@ function IconButton(props: { label: string; icon: string; onClick: () => void })
 /** Linear's scale, whose figures are the options' ids. */
 const PRIORITIES: LinearPriority[] = ["none", "urgent", "high", "medium", "low"];
 
+export function priorityOf(id: string): LinearPriority {
+  return PRIORITIES[Number(id)] ?? "none";
+}
+
+/** Someone's initials; an empty ring for nobody. */
+export function PersonMark(props: { initials: string | null; size: number }) {
+  return props.initials === null ? (
+    <AssigneeMark person={null} size={props.size} quiet />
+  ) : (
+    <Initials initials={props.initials} size={props.size} />
+  );
+}
+
 export function priorityChoices(options: LinearFacetOption[]): Choice[] {
   return options.map((option) => ({
     id: option.id,
     title: option.title,
     selected: option.selected,
-    mark: <PriorityMark priority={PRIORITIES[Number(option.id)] ?? "none"} label={null} quiet />,
+    mark: <PriorityMark priority={priorityOf(option.id)} label={null} quiet />,
   }));
 }
 
@@ -143,83 +156,68 @@ export function assigneeChoices(options: LinearFacetOption[]): Choice[] {
     id: option.id,
     title: option.title,
     selected: option.selected,
-    mark: <OptionMark option={option} kind="assignee" />,
+    mark: <PersonMark initials={option.initials} size={18} />,
   }));
 }
 
+/**
+ * One property a line, on two columns: the marks (a state, bars, initials, a color) centered in one,
+ * the words starting at the same place in the other.
+ */
 function Properties(props: { issue: LinearIssueView; moves: LinearColumnOption[]; actions: IssueActions }) {
   const { issue, moves, actions } = props;
   const choices = useLinear((linear) => linear.choices[issue.id]);
-  const state = (
-    <>
-      <StateMark kind={issue.stateKind} color={issue.stateColor} />
-      <span className="mi-linear-cut">{issue.stateLabel}</span>
-    </>
-  );
   return (
     <dl className="mi-linear-properties">
       <Property name={t("État")}>
-        {moves.length > 0 ? (
-          <ChoicesButton
-            title={t("Passer en")}
-            width={240}
-            sections={[
-              {
-                choices: moves.map((move) => ({
-                  id: move.key,
-                  title: move.title,
-                  mark: <StateMark kind={move.kind} color={move.color} />,
-                })),
-              },
-            ]}
-            onChoose={(column) => void actions.move(issue, column)}
-            trigger={(open, toggle) => (
-              <button
-                type="button"
-                className={cx("mi-linear-state-chip", open && "is-open")}
-                style={tint(issue.stateColor)}
-                aria-haspopup="dialog"
-                aria-expanded={open}
-                title={t("Changer l’état dans Linear")}
-                onClick={toggle}
-              >
-                {state}
-                <Icon name="chevron" size={9} w={2} className="mi-linear-down" />
-              </button>
-            )}
-          />
-        ) : (
-          <span className="mi-linear-state-chip" style={tint(issue.stateColor)}>
-            {state}
-          </span>
-        )}
+        <Value
+          mark={<StateMark kind={issue.stateKind} color={issue.stateColor} />}
+          text={issue.stateLabel}
+          title={t("Passer en")}
+          help={t("Changer l’état dans Linear")}
+          choices={moves.map((move) => ({
+            id: move.key,
+            title: move.title,
+            mark: <StateMark kind={move.kind} color={move.color} />,
+          }))}
+          onChoose={(column) => void actions.move(issue, column)}
+        />
       </Property>
       <Property name={t("Priorité")}>
-        <Changing
+        <Value
+          mark={<PriorityMark priority={issue.priority} label={issue.priorityLabel} quiet />}
+          text={issue.priorityLabel ?? t("Sans priorité")}
+          isMissing={issue.priorityLabel === null}
           title={t("Priorité")}
           help={t("Changer la priorité dans Linear")}
           choices={priorityChoices(choices?.priorities ?? [])}
           onChoose={(id) => actions.setPriority(issue, id)}
-        >
-          <PriorityMark priority={issue.priority} label={issue.priorityLabel} quiet />
-          <span className={cx("mi-linear-cut", issue.priorityLabel === null && "is-missing")}>
-            {issue.priorityLabel ?? t("Sans priorité")}
-          </span>
-        </Changing>
+        />
       </Property>
       <Property name={t("Assignation")}>
-        <Changing
+        <Value
+          mark={<AssigneeMark person={issue.assignee} size={18} quiet />}
+          text={issue.assignee?.name ?? t("Sans assignation")}
+          isMissing={issue.assignee === null}
           title={t("Assignation")}
           help={t("Assigner l’issue à quelqu’un d’autre dans Linear")}
           choices={assigneeChoices(choices?.assignees ?? [])}
           onChoose={(id) => actions.assign(issue, id)}
-        >
-          <AssigneeMark person={issue.assignee} size={18} quiet />
-          <span className={cx("mi-linear-cut", issue.assignee === null && "is-missing")}>
-            {issue.assignee?.name ?? t("Sans assignation")}
-          </span>
-        </Changing>
+        />
       </Property>
+      {issue.projectName !== null ? (
+        <Property name={t("Projet")}>
+          <Value mark={<Dot color={issue.projectColor} />} text={issue.projectName} />
+        </Property>
+      ) : null}
+      <Property name={t("Équipe")}>
+        <Value mark={<Dot color={issue.teamColor} />} text={issue.teamName} />
+      </Property>
+      {issue.dueLabel !== null ? (
+        <Property name={t("Échéance")}>
+          <Value mark={<Icon name="calendar" size={13} w={1.5} />} text={issue.dueLabel} isLate={issue.overdue} />
+        </Property>
+      ) : null}
       {issue.labels.length > 0 ? (
         <Property name={t("Labels")}>
           <span className="mi-linear-label-lines">
@@ -227,19 +225,6 @@ function Properties(props: { issue: LinearIssueView; moves: LinearColumnOption[]
               <LabelChip key={label.name} label={label} large />
             ))}
           </span>
-        </Property>
-      ) : null}
-      {issue.projectName !== null ? (
-        <Property name={t("Projet")}>
-          <Named name={issue.projectName} color={issue.projectColor} />
-        </Property>
-      ) : null}
-      <Property name={t("Équipe")}>
-        <Named name={issue.teamName} color={issue.teamColor} />
-      </Property>
-      {issue.dueLabel !== null ? (
-        <Property name={t("Échéance")}>
-          <DueMark label={issue.dueLabel} overdue={issue.overdue} />
         </Property>
       ) : null}
     </dl>
@@ -255,42 +240,52 @@ function Property(props: { name: string; children: ReactNode }) {
   );
 }
 
-function Named(props: { name: string; color: string | null }) {
-  return (
-    <span className="mi-linear-value">
-      <span className="mi-linear-dot is-large" style={tint(props.color)} />
-      <span className="mi-linear-cut">{props.name}</span>
-    </span>
-  );
+function Dot(props: { color: string | null }) {
+  return <span className="mi-linear-dot is-large" style={tint(props.color)} />;
 }
 
-/** A property to change; its value alone until its choices are read. */
-function Changing(props: {
-  title: string;
-  help: string;
-  choices: Choice[];
-  onChoose: (id: string) => void;
-  children: ReactNode;
+/**
+ * A property's value: its mark in the column of marks, then its words. With choices, a button that
+ * lists them; without (not read yet, or never), the value alone, at the same place.
+ */
+function Value(props: {
+  mark: ReactNode;
+  text: string;
+  isMissing?: boolean;
+  isLate?: boolean;
+  /** The list's title. */
+  title?: string;
+  help?: string;
+  choices?: Choice[];
+  onChoose?: (id: string) => void;
 }) {
-  if (props.choices.length === 0) return <span className="mi-linear-value">{props.children}</span>;
+  const { choices = [], onChoose } = props;
+  const value = (
+    <>
+      <span className="mi-linear-value-mark">{props.mark}</span>
+      <span className="mi-linear-value-text mi-linear-cut">{props.text}</span>
+    </>
+  );
+  const look = cx("mi-linear-value", props.isMissing && "is-missing", props.isLate && "is-late");
+  if (choices.length === 0) return <span className={look}>{value}</span>;
   return (
     <ChoicesButton
-      title={props.title}
-      sections={[{ choices: props.choices }]}
+      title={props.title ?? ""}
+      sections={[{ choices }]}
       width={260}
       onChoose={(id) => {
-        if (!props.choices.find((choice) => choice.id === id)?.selected) props.onChoose(id);
+        if (!choices.find((choice) => choice.id === id)?.selected) onChoose?.(id);
       }}
       trigger={(open, toggle) => (
         <button
           type="button"
-          className={cx("mi-linear-value is-menu", open && "is-open")}
+          className={cx(look, "is-menu", open && "is-open")}
           aria-haspopup="dialog"
           aria-expanded={open}
           title={props.help}
           onClick={toggle}
         >
-          {props.children}
+          {value}
           <Icon name="chevron" size={9} w={2} className="mi-linear-down" />
         </button>
       )}
