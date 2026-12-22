@@ -480,6 +480,69 @@ fn follow_launch(arg: &LaunchArg, items: &[ConversationView], now: i64) -> Launc
     }
 }
 
+/// A message of a conversation, or of an agent's, as the thread takes it; `$now`: for the words of
+/// its day. A macro for want of a name: `mirador-ffi` keeps its own `ChatMessageView` to itself.
+macro_rules! message_view {
+    ($message:expr, $now:expr) => {{
+        use mirador_ffi as ffi;
+        use $crate::chat::{ChatImageView, ChatMessageView, ChatRole, DiffKind, DiffLineView};
+        let (m, now) = ($message, $now);
+        ChatMessageView {
+            id: m.id,
+            role: match m.role {
+                ffi::ChatRole::User => ChatRole::User,
+                ffi::ChatRole::Assistant => ChatRole::Assistant,
+                ffi::ChatRole::Tool => ChatRole::Tool,
+            },
+            text: m.text,
+            detail: m.detail,
+            at: m.at,
+            output: m.output,
+            output_is_error: m.output_is_error,
+            diff: m
+                .diff
+                .into_iter()
+                .map(|line| DiffLineView {
+                    kind: match line.kind {
+                        ffi::DiffKind::Added => DiffKind::Added,
+                        ffi::DiffKind::Removed => DiffKind::Removed,
+                        ffi::DiffKind::Context => DiffKind::Context,
+                        ffi::DiffKind::Hunk => DiffKind::Hunk,
+                    },
+                    text: line.text,
+                    number: line.number,
+                })
+                .collect(),
+            added: m.added,
+            removed: m.removed,
+            tool_name: m.tool_name,
+            tool_target: m.tool_target,
+            tool_description: m.tool_description,
+            tool_meta: m.tool_meta,
+            time: if m.at > 0 {
+                ffi::clock_label(m.at)
+            } else {
+                String::new()
+            },
+            day: if m.at > 0 {
+                ffi::thread_day_label(now, m.at)
+            } else {
+                String::new()
+            },
+            images: m
+                .images
+                .into_iter()
+                .map(|i| ChatImageView {
+                    path: i.path,
+                    name: i.name,
+                    size_label: i.size_label,
+                })
+                .collect(),
+        }
+    }};
+}
+pub(crate) use message_view;
+
 /// The last `limit` messages of a session, oldest first; an error when its transcript cannot
 /// be read.
 #[tauri::command]
@@ -493,58 +556,7 @@ pub async fn chat_messages(
         Ok(core
             .conversation_messages(session_id, limit)?
             .into_iter()
-            .map(|m| ChatMessageView {
-                id: m.id,
-                role: match m.role {
-                    ffi::ChatRole::User => ChatRole::User,
-                    ffi::ChatRole::Assistant => ChatRole::Assistant,
-                    ffi::ChatRole::Tool => ChatRole::Tool,
-                },
-                text: m.text,
-                detail: m.detail,
-                at: m.at,
-                output: m.output,
-                output_is_error: m.output_is_error,
-                diff: m
-                    .diff
-                    .into_iter()
-                    .map(|line| DiffLineView {
-                        kind: match line.kind {
-                            ffi::DiffKind::Added => DiffKind::Added,
-                            ffi::DiffKind::Removed => DiffKind::Removed,
-                            ffi::DiffKind::Context => DiffKind::Context,
-                            ffi::DiffKind::Hunk => DiffKind::Hunk,
-                        },
-                        text: line.text,
-                        number: line.number,
-                    })
-                    .collect(),
-                added: m.added,
-                removed: m.removed,
-                tool_name: m.tool_name,
-                tool_target: m.tool_target,
-                tool_description: m.tool_description,
-                tool_meta: m.tool_meta,
-                time: if m.at > 0 {
-                    ffi::clock_label(m.at)
-                } else {
-                    String::new()
-                },
-                day: if m.at > 0 {
-                    ffi::thread_day_label(now, m.at)
-                } else {
-                    String::new()
-                },
-                images: m
-                    .images
-                    .into_iter()
-                    .map(|i| ChatImageView {
-                        path: i.path,
-                        name: i.name,
-                        size_label: i.size_label,
-                    })
-                    .collect(),
-            })
+            .map(|m| message_view!(m, now))
             .collect())
     })
     .await

@@ -3,7 +3,7 @@
 // exception to the charter's monochrome logo), « En cours » a ring with one gap in the accent,
 // « À relire » a check, « Au repos » a dash, « Erreur » a triangle. Always next to its word in
 // lists: the color never speaks alone. Nothing turns or pulses here.
-import type { SessionState } from "../types";
+import type { SessionState, SessionTaskState } from "../types";
 import { cx } from "./cx";
 import { MarkGlyph } from "./Mark";
 
@@ -43,6 +43,26 @@ export function StateGlyph(props: { state: SessionState; className?: string }) {
           <path d="M8 6.5v3" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
         </svg>
       );
+  }
+}
+
+/** The state of an agent or a task, in a session's shapes; stopped: a square, lost: a dash. */
+export function TaskStateGlyph(props: { state: SessionTaskState }) {
+  switch (props.state) {
+    case "atWork":
+      return <StateGlyph state="running" />;
+    case "done":
+      return <StateGlyph state="review" />;
+    case "failed":
+      return <StateGlyph state="error" />;
+    case "stopped":
+      return (
+        <svg className="mi-glyph mi-glyph--stopped" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
+          <rect x="2.5" y="2.5" width="7" height="7" rx="1.5" fill="none" stroke="currentColor" strokeWidth="1.4" />
+        </svg>
+      );
+    case "lost":
+      return <StateGlyph state="idle" />;
   }
 }
 

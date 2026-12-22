@@ -1,8 +1,8 @@
 // The chat (the Mac's `ChatPanel`, mockup `Chat.tpl`): the conversations on the left (those
 // waiting first, in the core's order), the selected one on the right with its header, its thread,
-// what it waits for (answered there) and the composer, and « Images et liens » or « Modifications »
-// beside the thread when open. Every conversation is a Claude Code session: Mirador shows it and hands a new
-// request to the editor, or runs it itself.
+// what it waits for (answered there) and the composer, and « Images et liens », « Modifications » or
+// « Agents et tâches » beside the thread when open. Every conversation is a Claude Code session:
+// Mirador shows it and hands a new request to the editor, or runs it itself.
 import { useRef, type ReactNode } from "react";
 import { api } from "../api";
 import type {
@@ -16,6 +16,7 @@ import type {
   RequestView,
   SessionTokensView,
   TaskProgressView,
+  TasksAtWorkView,
   UsageView,
 } from "../types";
 import { cx } from "../components/cx";
@@ -29,7 +30,9 @@ import { CallsignChip, KeyCap } from "../components/Tower";
 import { ChangeCounts, ChatChangesPanel } from "./ChatChangesPanel";
 import { ChatFindBar, ChatIconButton, FindWords, FocusIcon, SearchIcon, type ChatFind } from "./ChatFind";
 import { ChatLinksPanel } from "./ChatLinksPanel";
+import { PanelToggle } from "./ChatPanelToggle";
 import { ConversationRequests } from "./ChatRequests";
+import { ChatTasksPanel, TasksToggle } from "./ChatTasksPanel";
 import { ChatThread } from "./ChatThread";
 import { launchedPlaceLabel } from "./launch/CopyLaunchLine";
 import type { ChatSelection, LaunchedRequest, PromptStep, ReadingShortcuts, ScrollRequest } from "./model";
@@ -91,6 +94,12 @@ export function ChatPanel(props: {
   changes: ConversationChangesView | null;
   /** « Modifications » is open, in the place of « Images et liens ». */
   changesOpen: boolean;
+  /** « Agents et tâches » has something to list: its button shows. */
+  hasTasks: boolean;
+  /** What the selected conversation has at work; null when nothing is. */
+  tasksAtWork: TasksAtWorkView | null;
+  /** « Agents et tâches » is open, in the place of the two others, on its list or on one of them. */
+  tasksPanel: { open: boolean; taskId: string | null };
   /** « Rechercher dans la conversation », while its bar is open. */
   find: ChatFind | null;
   /** « Vue concentrée »: the messages alone, the tools of a turn in one line. */
@@ -117,6 +126,9 @@ export function ChatPanel(props: {
   onToggleChanges: () => void;
   /** Goes to a file's latest change in the thread. */
   onShowChange: (file: ChangedFileView) => void;
+  onToggleTasks: () => void;
+  /** One of « Agents et tâches »; null: back to the list. */
+  onOpenTask: (taskId: string | null) => void;
   onToggleFocusView: () => void;
   onOpenFind: () => void;
   onCloseFind: () => void;
@@ -129,11 +141,13 @@ export function ChatPanel(props: {
   const { selection, selected, find, shortcuts } = props;
   const sessionId = sessionOf(selection);
   const changes = props.changes !== null && props.changes.files.length > 0 ? props.changes : null;
-  const showsChanges = props.changesOpen && sessionId !== null && changes !== null;
-  const showsLinks = props.linksOpen && sessionId !== null && !showsChanges;
+  const showsTasks = props.tasksPanel.open && sessionId !== null;
+  const showsChanges = props.changesOpen && sessionId !== null && changes !== null && !showsTasks;
+  const showsLinks = props.linksOpen && sessionId !== null && !showsChanges && !showsTasks;
   // What slides out stays what was there until it is gone.
-  const beside = useRef<"changes" | "links">("links");
-  if (showsChanges) beside.current = "changes";
+  const beside = useRef<"tasks" | "changes" | "links">("links");
+  if (showsTasks) beside.current = "tasks";
+  else if (showsChanges) beside.current = "changes";
   else if (showsLinks) beside.current = "links";
   const inMirador = props.composer.kind === "new" && props.composer.inMirador === true;
   const hostedDialog = props.composer.kind === "hosted" ? props.composer.dialog : null;
@@ -147,7 +161,7 @@ export function ChatPanel(props: {
     <div className="mi-chat-panel" role="dialog" aria-modal="true" aria-label={t("Conversations avec Claude")}>
       <ConversationList {...props} naming={naming} />
       <div className="mi-chat-main">
-        <header className="mi-chat-head">
+        <header className={cx("mi-chat-head", props.hasTasks && "has-tasks")}>
           <div className="mi-chat-head-title" key={sessionId ?? selection.kind}>
             {selection.kind === "session" ? (
               selected ? (
@@ -198,11 +212,25 @@ export function ChatPanel(props: {
                 </span>
               ) : null}
               {changes ? <ChangesToggle changes={changes} on={showsChanges} onClick={props.onToggleChanges} /> : null}
-              <button
-                type="button"
-                className={cx("mi-chat-links-toggle", showsLinks && "is-on")}
-                aria-pressed={showsLinks}
-                aria-label={t("Images et liens")}
+              <PanelToggle
+                name={t("Images et liens")}
+                icon={
+                  <svg
+                    width="13"
+                    height="13"
+                    viewBox="0 0 16 16"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.4"
+                    strokeLinecap="round"
+                    aria-hidden="true"
+                  >
+                    <path d="M6.8 9.2a2.6 2.6 0 0 0 3.7 0l2-2a2.6 2.6 0 0 0-3.7-3.7l-.6.6" />
+                    <path d="M9.2 6.8a2.6 2.6 0 0 0-3.7 0l-2 2a2.6 2.6 0 0 0 3.7 3.7l.6-.6" />
+                  </svg>
+                }
+                on={showsLinks}
+                label={t("Images et liens")}
                 title={
                   showsLinks
                     ? t("Replier « Images et liens »")
@@ -210,22 +238,11 @@ export function ChatPanel(props: {
                 }
                 onClick={props.onToggleLinks}
               >
-                <svg
-                  width="13"
-                  height="13"
-                  viewBox="0 0 16 16"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.4"
-                  strokeLinecap="round"
-                  aria-hidden="true"
-                >
-                  <path d="M6.8 9.2a2.6 2.6 0 0 0 3.7 0l2-2a2.6 2.6 0 0 0-3.7-3.7l-.6.6" />
-                  <path d="M9.2 6.8a2.6 2.6 0 0 0-3.7 0l-2 2a2.6 2.6 0 0 0 3.7 3.7l.6-.6" />
-                </svg>
-                <span className="mi-chat-links-toggle-word">{t("Images et liens")}</span>
                 {props.links ? <span className="mi-chat-links-count">{props.links.total}</span> : null}
-              </button>
+              </PanelToggle>
+              {props.hasTasks ? (
+                <TasksToggle atWork={props.tasksAtWork} on={showsTasks} onClick={props.onToggleTasks} />
+              ) : null}
               <span className="mi-chat-head-icons">
                 <ChatIconButton
                   className="is-large"
@@ -263,7 +280,7 @@ export function ChatPanel(props: {
                   </button>
                   <button
                     type="button"
-                    className="mi-chat-fill-btn"
+                    className="mi-chat-fill-btn mi-chat-head-editor"
                     onClick={() => props.onOpenInEditor(selected.sessionId)}
                   >
                     {t("Ouvrir dans {0}", props.opensIn)}
@@ -315,13 +332,28 @@ export function ChatPanel(props: {
             </div>
           </div>
           {/* Slides in from the right edge as the thread narrows, and out the same way: kept in
-              the page, folded to nothing and inert while closed. « Modifications » takes the place
-              of « Images et liens ». */}
+              the page, folded to nothing and inert while closed. « Modifications » and « Agents et
+              tâches » take the place of « Images et liens »; an agent or a task opened is wider. */}
           <div
-            className={cx("mi-chat-links-slot", (showsLinks || showsChanges) && "is-open")}
-            inert={!showsLinks && !showsChanges}
+            className={cx(
+              "mi-chat-links-slot",
+              (showsLinks || showsChanges || showsTasks) && "is-open",
+              beside.current === "tasks" && "is-tasks",
+              beside.current === "tasks" && props.tasksPanel.taskId !== null && "is-wide",
+            )}
+            inert={!showsLinks && !showsChanges && !showsTasks}
           >
-            {beside.current === "changes" && changes ? (
+            {beside.current === "tasks" && sessionId !== null ? (
+              <ChatTasksPanel
+                sessionId={sessionId}
+                open={showsTasks}
+                taskId={props.tasksPanel.taskId}
+                atWorkLabel={props.tasksAtWork?.label ?? ""}
+                focusView={props.focusView}
+                onOpenTask={props.onOpenTask}
+                onClose={props.onToggleTasks}
+              />
+            ) : beside.current === "changes" && changes ? (
               <ChatChangesPanel
                 changes={changes}
                 onSelect={props.onShowChange}

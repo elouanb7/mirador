@@ -8,6 +8,7 @@ import "./styles/app.css";
 import "./styles/tower.css";
 import "./styles/chat.css";
 import "./styles/chat-hosted.css";
+import "./styles/chat-tasks.css";
 import "./styles/chat-launch.css";
 import { App } from "./App";
 

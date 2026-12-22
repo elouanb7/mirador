@@ -60,6 +60,14 @@ const PATHS: Record<string, string[]> = {
     "M10 3.5a1.5 1.5 0 1 1 0 3a1.5 1.5 0 1 1 0-3Z",
     "M5.5 9.5a1.5 1.5 0 1 1 0 3a1.5 1.5 0 1 1 0-3Z",
   ],
+  // « Agents et tâches » : another agent, what a monitor watches.
+  agent: [
+    "M4.5 5.75h7A1.5 1.5 0 0 1 13 7.25v4a1.5 1.5 0 0 1-1.5 1.5h-7a1.5 1.5 0 0 1-1.5-1.5v-4a1.5 1.5 0 0 1 1.5-1.5Z",
+    "M8 5.75V3",
+    "M6.1 8.7v1.1",
+    "M9.9 8.7v1.1",
+  ],
+  eye: ["M2 8s2.2-4 6-4 6 4 6 4-2.2 4-6 4-6-4-6-4Z", "M8 6.3a1.7 1.7 0 1 1 0 3.4 1.7 1.7 0 0 1 0-3.4Z"],
   // « Activité » : three bars on their baseline.
   chart: ["M2.5 13.5h11", "M4.75 11V8", "M8 11V3.5", "M11.25 11V6"],
   // « À relire » : a page read and ticked. « Linear » : its board's columns.
