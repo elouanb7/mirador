@@ -66,12 +66,13 @@ pub struct EffortOption {
     pub rank: u8,
 }
 
-/// The models of Claude Code's aliases (https://code.claude.com/docs/en/model-config).
+/// The models of Claude Code's aliases (https://code.claude.com/docs/en/model-config), as of its
+/// version 2.1.354: an older one still answers « opus » and « sonnet » with the 5.5 models.
 pub fn models() -> Vec<ModelOption> {
     [
-        ("opus", "Opus 5.5", tr!("par défaut")),
+        ("opus", "Opus 5.6", tr!("par défaut")),
         ("fable", "Fable 5.2", tr!("le plus capable")),
-        ("sonnet", "Sonnet 5.5", tr!("plus rapide")),
+        ("sonnet", "Sonnet 5.6", tr!("plus rapide")),
         ("haiku", "Haiku 5.5", tr!("le plus léger")),
     ]
     .into_iter()
