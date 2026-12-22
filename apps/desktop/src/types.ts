@@ -1088,6 +1088,15 @@ export interface ChatMessageView {
   day: string;
   /** For the user: the images joined to the message (pasted in the editor, or joined with `@`). */
   images: ChatImageView[];
+  /** For the user: the other files joined to the message. */
+  files: ChatFileView[];
+}
+
+/** A file of a user's message, other than an image: « contrat.pdf », opened at a click. */
+export interface ChatFileView {
+  /** Absolute; the file may be gone since. */
+  path: string;
+  name: string;
 }
 
 /** An image of a user's message: « image.png 735×112 », the image itself at a click. */

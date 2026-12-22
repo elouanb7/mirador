@@ -738,6 +738,7 @@ final class BenchChatModel: WindowModel, ChatModel {
     var live = ChatToolSamples.info()
     var liveFailure: String?
     private(set) var liveCalls: [String] = []
+    private(set) var livePasted: [String] = []
     private(set) var liveAtOnce = 0
     func hostedSession(_ sessionId: String) async -> HostedSessionView? {
         guard sessionId == atWork else { return nil }
@@ -760,8 +761,9 @@ final class BenchChatModel: WindowModel, ChatModel {
         live.ultracode = choice.ultracode ?? live.ultracode
         return nil
     }
-    func sendToHosted(_ text: String, toSession sessionId: String) async -> String? {
+    func sendToHosted(_ text: String, pasted: [String], toSession sessionId: String) async -> String? {
         liveCalls.append("« \(text) »")
+        livePasted = pasted
         return nil
     }
 

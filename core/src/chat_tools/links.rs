@@ -357,7 +357,7 @@ impl CachedFile {
                 }
                 for mention in mentions_in(&text) {
                     let path = resolve(&mention, cwd);
-                    let action = if mention.starts_with(ATTACHMENTS_FOLDER) {
+                    let action = if is_attachment(&mention) {
                         LinkAction::Attached
                     } else {
                         LinkAction::Mentioned
@@ -951,9 +951,20 @@ pub(crate) fn resolve(mention: &str, cwd: Option<&Path>) -> String {
     }
 }
 
+/// Mirador copied it into the project to join it: `.mirador/attachments/…`, from the session's
+/// folder or by its full path.
+pub(crate) fn is_attachment(mention: &str) -> bool {
+    let mention = mention.replace('\\', "/");
+    mention
+        .split_once(ATTACHMENTS_FOLDER)
+        .is_some_and(|(before, name)| {
+            (before.is_empty() || before.ends_with('/')) && name.len() > 1 && name.starts_with('/')
+        })
+}
+
 /// `.mirador/attachments/20261207-174101-capture-planning.png` → `capture-planning.png`.
 pub(crate) fn attachment_name(path: &str) -> String {
-    let file = path.rsplit('/').next().unwrap_or(path);
+    let file = path.rsplit(std::path::is_separator).next().unwrap_or(path);
     let mut parts = file.splitn(3, '-');
     match (parts.next(), parts.next(), parts.next()) {
         (Some(day), Some(time), Some(name))

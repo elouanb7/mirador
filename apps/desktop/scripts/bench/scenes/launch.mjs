@@ -99,6 +99,21 @@ function hearsChanges() {
   const soon = () => new Promise((done) => setTimeout(() => done(null), 1500));
   return { change_hosted_mode: soon, change_hosted_choice: soon };
 }
+/** Runs in the page: a pasted file is the one `play` wrote; the messages sent are noted. */
+function joinsFile() {
+  return {
+    save_attachment: () => window.benchFile,
+    send_to_hosted: async (args) => {
+      const response = await fetch("/bench/invoke/send_to_hosted", {
+        method: "POST",
+        headers: { "x-mirador-bench": "1", "content-type": "application/json" },
+        body: JSON.stringify(args),
+      });
+      if (!response.ok) throw await response.json();
+      return null;
+    },
+  };
+}
 const called = async (view, command) =>
   (await view.evaluate(`window.benchCalls.filter(([name]) => name === ${JSON.stringify(command)})`)).map(
     ([, args]) => args,
@@ -145,7 +160,11 @@ export const SCENES = [
   },
   {
     name: "launch-files",
-    play: async (view) => {
+    answers: `(${joinsFile})()`,
+    play: async (view, bench) => {
+      const path = join(bench.world.root, "Exemple Logo.pdf");
+      writeFileSync(path, "%PDF-1.4\n");
+      await view.evaluate(`window.benchFile = ${JSON.stringify({ kind: "file", path, name: "Exemple Logo.pdf" })}, 0`);
       await open(view);
       await view.type("@");
       await view.until("document.querySelector('.mi-chat-popup.is-projects')", "the projects");
@@ -243,6 +262,47 @@ export const SCENES = [
         throw new Error(`changed ${JSON.stringify(changes)}`);
       await view.click(`css=${EFFORT}`);
       await view.until("document.querySelector('.mi-chat-popup.is-effort')", "the efforts, still there");
+    },
+  },
+  {
+    // A message to a session that runs here, with a PDF and a file of the project: both are named
+    // above its words, no path nor tag in them; a pasted text goes along, told apart.
+    name: "launch-files",
+    answers: `(${joinsFile})()`,
+    play: async (view, bench) => {
+      const path = join(bench.world.root, "Exemple Logo.pdf");
+      writeFileSync(path, "%PDF-1.4\n");
+      await view.evaluate(`window.benchFile = ${JSON.stringify({ kind: "file", path, name: "Exemple Logo.pdf" })}, 0`);
+      await write(view, REQUEST);
+      await view.press("Enter");
+      await view.until("document.querySelector('.mi-hosted-controls')", "the session");
+      await view.until("document.body.innerText.includes('C’est fait.')", "its first answer");
+      await view.evaluate(`(() => {
+        const paste = (fill) => {
+          const clipboardData = new DataTransfer();
+          fill(clipboardData);
+          const field = document.querySelector(".mi-chat-field");
+          field.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
+        };
+        paste((data) => data.items.add(new File(["%PDF-1.4"], "Exemple Logo.pdf", { type: "application/pdf" })));
+        paste((data) => data.setData("text/plain", "erreur 1\\nerreur 2"));
+      })()`);
+      await view.until("document.querySelector('.mi-chat-chip')", "the PDF");
+      await view.click("css=.mi-chat-field");
+      await view.type("Regarde le logo @READ");
+      await view.until("document.querySelector('.mi-chat-popup')", "the files of the project");
+      await view.sleep(400);
+      await view.press("Enter");
+      await view.until("document.querySelectorAll('.mi-chat-chip').length === 2", "both files");
+      await view.press("Enter");
+      const last = "[...document.querySelectorAll('.mi-chat-user')].at(-1)";
+      await view.until(`${last}?.querySelectorAll('.mi-chat-image-chip').length === 2`, "both files in the message");
+      const shown = await view.evaluate(`${last}.querySelector('.mi-chat-bubble').innerText`);
+      const words = shown.split("\n").filter((line) => line.trim() !== "");
+      if (words.join("|") !== "README.md|Exemple-Logo.pdf|Regarde le logo")
+        throw new Error(`shown: ${words.join("|")}`);
+      const [{ pasted }] = await called(view, "send_to_hosted");
+      if (pasted.length !== 1) throw new Error(`pasted: ${JSON.stringify(pasted)}`);
     },
   },
   {

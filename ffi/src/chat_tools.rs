@@ -591,6 +591,10 @@ impl MiradorCore {
         mentions: Vec<String>,
         attachments: Vec<String>,
     ) -> Result<String, CoreError> {
+        let cited = match target {
+            ChatTarget::Session { .. } => compose::Cited::ByFullPath,
+            _ => compose::Cited::FromFolder,
+        };
         let folder = match target {
             // Created now: the joined files are copied into it.
             ChatTarget::Scratch => self.handle.ready_scratch_folder().map_err(failed)?,
@@ -603,7 +607,8 @@ impl MiradorCore {
             // Copying them removes the old copies: not those a queued task waits with.
             self.handle.keep_queued_files(&folder);
         }
-        compose::compose(&folder, &text, &mentions, &attachments).map_err(|e| failed(e.to_string()))
+        compose::compose(&folder, &text, &mentions, &attachments, cited)
+            .map_err(|e| failed(e.to_string()))
     }
 }
 

@@ -126,6 +126,18 @@ pub struct ChatMessageView {
     /// Mirador with `@`).
     #[uniffi(default = [])]
     pub images: Vec<ChatImageView>,
+    /// For `User`: the other files joined to the message, whose mentions left its text.
+    #[uniffi(default = [])]
+    pub files: Vec<ChatFileView>,
+}
+
+/// A file the user joined to a message, other than an image.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ChatFileView {
+    /// Absolute path; the file may be gone since.
+    pub path: String,
+    /// « contrat.pdf ».
+    pub name: String,
 }
 
 /// An image the user joined to a message.
@@ -394,6 +406,14 @@ fn chat_message_view(m: conversation::ChatMessage) -> ChatMessageView {
                 size_label: i.size_label(),
                 path: i.path,
                 name: i.name,
+            })
+            .collect(),
+        files: m
+            .files
+            .into_iter()
+            .map(|f| ChatFileView {
+                path: f.path,
+                name: f.name,
             })
             .collect(),
     }

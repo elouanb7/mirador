@@ -1,13 +1,13 @@
-//! The images of the user's messages, shown in the conversation as Claude Code shows them
-//! (« image.png 735×112 », the image at a click):
+//! The images and the files of the user's messages, shown in the conversation as Claude Code shows
+//! them (« image.png 735×112 », the image at a click):
 //! - pasted in the editor: Claude Code keeps them in the transcript, in base64; they are
 //!   written once to Mirador's cache (`chat-images/`, removed after a week) so the app can
 //!   draw them;
 //! - joined from Mirador: the message names them with `@path` (see `compose`); those mentions
-//!   leave the message's text and become images.
+//!   leave the message's text and become images, or files (« contrat.pdf »).
 
-use super::is_image_path;
-use super::links::{attachment_name, mentions_in, resolve};
+use super::links::{attachment_name, is_attachment, mentions_in, resolve};
+use super::{is_image_path, relative_to};
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -74,50 +74,107 @@ pub fn store_pasted(dir: &Path, stem: &str, media_type: &str, data: &str) -> Opt
     })
 }
 
-/// The images a prompt mentions with `@` (existing files only, made absolute against `cwd`),
-/// and the prompt without those mentions.
-pub fn mentioned(text: &str, cwd: Option<&Path>) -> (Vec<ChatImage>, String) {
-    let mut images = Vec::new();
-    let mut kept = text.to_string();
+/// A file joined to a message, other than an image.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChatFile {
+    /// Absolute path; the file may be gone (Mirador's copies stay a week).
+    pub path: String,
+    /// Its name, as the user knows it.
+    pub name: String,
+}
+
+/// A prompt, apart from what is joined to it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Joined {
+    pub images: Vec<ChatImage>,
+    pub files: Vec<ChatFile>,
+    /// The prompt without their mentions.
+    pub text: String,
+}
+
+/// What a prompt mentions with `@`, made absolute against `cwd`: the images that exist, the files
+/// Mirador copied to join them, and those of the project on a last line of their own (as `compose`
+/// writes them). A file named in a sentence stays there, by its path in the project.
+pub fn joined(text: &str, cwd: Option<&Path>) -> Joined {
+    let mut joined = Joined {
+        text: text.to_string(),
+        ..Joined::default()
+    };
+    let at_the_foot = foot_mentions(text);
     for mention in mentions_in(text) {
-        if !is_image_path(&mention) {
-            continue;
-        }
         let path = resolve(&mention, cwd);
-        if !Path::new(&path).is_file() {
+        let exists = Path::new(&path).is_file();
+        if exists && is_image_path(&mention) {
+            let (width, height) = file_size(Path::new(&path)).unwrap_or((0, 0));
+            joined.images.push(ChatImage {
+                name: attachment_name(&path),
+                path,
+                width,
+                height,
+            });
+        } else if is_attachment(&mention) || (exists && at_the_foot.contains(&mention)) {
+            joined.files.push(ChatFile {
+                name: attachment_name(&path),
+                path,
+            });
+        } else {
+            let inside = cwd
+                .filter(|_| Path::new(&mention).is_absolute())
+                .and_then(|cwd| relative_to(Path::new(&mention), cwd))
+                .filter(|inside| !inside.is_empty());
+            if let Some(inside) = inside {
+                joined.text = joined.text.replace(
+                    &written(&joined.text, &mention),
+                    &super::compose::mention(&inside),
+                );
+            }
             continue;
         }
-        let (width, height) = file_size(Path::new(&path)).unwrap_or((0, 0));
-        images.push(ChatImage {
-            name: attachment_name(&path),
-            path,
-            width,
-            height,
-        });
-        let quoted = format!("@\"{mention}\"");
-        let plain = format!("@{mention}");
-        let mention = if kept.contains(&quoted) {
-            quoted
+        let written = written(&joined.text, &mention);
+        let spaced = format!("{written} ");
+        let gone = if joined.text.contains(&spaced) {
+            spaced
         } else {
-            plain
+            written
         };
-        let spaced = format!("{mention} ");
-        kept = if kept.contains(&spaced) {
-            kept.replace(&spaced, "")
-        } else {
-            kept.replace(&mention, "")
-        };
+        joined.text = joined.text.replace(&gone, "");
     }
-    if images.is_empty() {
-        return (images, text.to_string());
+    if joined.images.is_empty() && joined.files.is_empty() {
+        return joined;
     }
     // The mentions' line, once empty, goes too.
-    let lines: Vec<&str> = kept.lines().map(str::trim_end).collect();
+    let lines: Vec<&str> = joined.text.lines().map(str::trim_end).collect();
     let mut text = lines.join("\n");
     while text.contains("\n\n\n") {
         text = text.replace("\n\n\n", "\n\n");
     }
-    (images, text.trim().to_string())
+    joined.text = text.trim().to_string();
+    joined
+}
+
+/// The mention as `text` holds it, quoted or not.
+fn written(text: &str, mention: &str) -> String {
+    let quoted = format!("@\"{mention}\"");
+    if text.contains(&quoted) {
+        quoted
+    } else {
+        format!("@{mention}")
+    }
+}
+
+/// The mentions of the last line, when it holds nothing else.
+fn foot_mentions(text: &str) -> Vec<String> {
+    let last = text.trim_end().lines().next_back().unwrap_or_default();
+    let mentions = mentions_in(last);
+    let mut rest = last.to_string();
+    for mention in &mentions {
+        rest = rest.replace(&written(&rest, mention), "");
+    }
+    if rest.trim().is_empty() {
+        mentions
+    } else {
+        Vec::new()
+    }
 }
 
 /// Removes the cached images older than a week.
@@ -323,21 +380,58 @@ mod tests {
         fs::write(attachments.join("20261207-174101-capture.png"), png(40, 30)).unwrap();
         fs::write(dir.path().join("notes.md"), "x").unwrap();
         let text = "Regarde l'en-tête\n\n@.mirador/attachments/20261207-174101-capture.png @notes.md @absente.png";
-        let (images, kept) = mentioned(text, Some(dir.path()));
-        assert_eq!(images.len(), 1);
-        assert_eq!(images[0].name, "capture.png");
-        assert_eq!((images[0].width, images[0].height), (40, 30));
-        assert_eq!(kept, "Regarde l'en-tête\n\n@notes.md @absente.png");
+        let found = joined(text, Some(dir.path()));
+        assert_eq!(found.images.len(), 1);
+        assert_eq!(found.images[0].name, "capture.png");
+        assert_eq!((found.images[0].width, found.images[0].height), (40, 30));
+        assert_eq!(found.files.len(), 1);
+        assert_eq!(found.files[0].name, "notes.md");
+        assert_eq!(found.text, "Regarde l'en-tête\n\n@absente.png");
 
-        let (images, kept) = mentioned(
+        let found = joined(
             "@.mirador/attachments/20261207-174101-capture.png",
             Some(dir.path()),
         );
-        assert_eq!(images.len(), 1);
-        assert_eq!(kept, "");
+        assert_eq!(found.images.len(), 1);
+        assert_eq!(found.text, "");
 
-        let (images, kept) = mentioned("Sans image", Some(dir.path()));
-        assert!(images.is_empty());
-        assert_eq!(kept, "Sans image");
+        let found = joined("Sans image", Some(dir.path()));
+        assert!(found.images.is_empty() && found.files.is_empty());
+        assert_eq!(found.text, "Sans image");
+    }
+
+    #[test]
+    fn joined_files_leave_the_text() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path();
+        fs::write(folder.join("mes notes.md"), "x").unwrap();
+        fs::write(folder.join("a.ts"), "x").unwrap();
+        let full = |path: &str| folder.join(path).to_string_lossy().into_owned();
+        let names = |found: &Joined| -> Vec<String> {
+            found.files.iter().map(|f| f.name.clone()).collect()
+        };
+        // By their full paths, as a session at work gets them; a copy Mirador removed since.
+        let gone = full(".mirador/attachments/20261222-165709-Exemple-Logo.pdf");
+        let found = joined(
+            &format!("Voici\n\n@{gone} @\"{}\" ", full("mes notes.md")),
+            Some(folder),
+        );
+        assert_eq!(names(&found), ["Exemple-Logo.pdf", "mes notes.md"]);
+        assert_eq!(found.files[0].path, gone);
+        assert_eq!(found.text, "Voici");
+        // After a command, on its line.
+        let found = joined(&format!("/revue @{gone}"), Some(folder));
+        assert_eq!(names(&found), ["Exemple-Logo.pdf"]);
+        assert_eq!(found.text, "/revue");
+        // In a sentence: it stays there, by its path in the project.
+        let found = joined(&format!("Dans @{} il manque", full("a.ts")), Some(folder));
+        assert_eq!(found.files, []);
+        assert_eq!(found.text, "Dans @a.ts il manque");
+        // Not a file.
+        let found = joined("Demande à @claude\n@src/", Some(folder));
+        assert_eq!(
+            (names(&found).len(), found.text.as_str()),
+            (0, "Demande à @claude\n@src/")
+        );
     }
 }

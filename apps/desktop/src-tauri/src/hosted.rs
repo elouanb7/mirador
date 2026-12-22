@@ -191,15 +191,20 @@ pub async fn hosted_session(
     .await
 }
 
-/// The user's message (after ↩), into the session's terminal: pasted, then Enter. Refused while
-/// Claude Code shows a screen (the Enter would answer it).
+/// The user's message (after ↩), into the session's terminal: typed, then Enter. `pasted`: what
+/// they pasted in Mirador's field. Refused while Claude Code shows a screen (the Enter would answer
+/// it).
 #[tauri::command]
 pub async fn send_to_hosted(
     mirador: State<'_, Mirador>,
     session_id: String,
     text: String,
+    pasted: Vec<String>,
 ) -> CommandResult<()> {
-    off_main(&mirador, move |core| core.send_to_hosted(session_id, text)).await
+    off_main(&mirador, move |core| {
+        core.send_to_hosted(session_id, text, pasted)
+    })
+    .await
 }
 
 /// « Interrompre » : Échap in the session's terminal (Claude stops its turn; the session stays).

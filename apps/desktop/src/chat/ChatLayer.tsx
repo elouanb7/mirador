@@ -166,6 +166,8 @@ export function ChatLayer(props: {
   const [promptStep, setPromptStep] = useState<PromptStep | null>(null);
   const [launched, setLaunched] = useState<LaunchedRequest | null>(null);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
+  /** The texts pasted in each draft: Claude is told a long one comes from elsewhere, not from the user. */
+  const pastedTexts = useRef<Record<string, string[]>>({});
   const [attachments, setAttachments] = useState<Record<string, ChatAttachment[]>>({});
   const [popup, setPopup] = useState<ChatPopup | null>(null);
   const [composeErrors, setComposeErrors] = useState<Record<string, string>>({});
@@ -824,6 +826,11 @@ export function ChatLayer(props: {
         if (failure) showError(key, failure);
       });
     },
+    pasted: (text) => {
+      // A few words are the user's own, wherever they were copied.
+      if (!text.includes("\n") && text.length <= 200) return;
+      pastedTexts.current[draftKey] = [...(pastedTexts.current[draftKey] ?? []), text].slice(-20);
+    },
     attachPaths: (paths) => {
       const key = draftKey;
       api
@@ -939,7 +946,7 @@ export function ChatLayer(props: {
 
   /**
    * ↩ in a session Mirador runs: put together by the core (files as `@path`), then written into
-   * its terminal (pasted, then Enter). Only what the user typed, and only on ↩ or a click.
+   * its terminal (typed, then Enter). Only what the user typed, and only on ↩ or a click.
    */
   const sendToHosted = async (id: string) => {
     const sending = hostedRunning.current.sending;
@@ -958,7 +965,8 @@ export function ChatLayer(props: {
       // The message goes with the model just picked, or waits for another ↩.
       const failure = await liveChanges.current.get(id);
       if (failure) return showError(id, failure);
-      await api.sendToHosted(id, message);
+      await api.sendToHosted(id, message, pastedTexts.current[id] ?? []);
+      delete pastedTexts.current[id];
       setDraft(id, "");
       setAttachments((previous) => ({ ...previous, [id]: [] }));
       setReplySuggestions((previous) => ({ ...previous, [id]: null }));

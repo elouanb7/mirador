@@ -83,7 +83,7 @@ fn a_kept_session_outlives_mirador_and_comes_back() {
     first.start(script(&id, echo)).unwrap();
     assert!(first.survives(&id));
     assert!(eventually(|| screen_has(&first, &id, "pret")));
-    first.send(&id, "Bonjour Claude").unwrap();
+    first.send(&id, "Bonjour Claude", &[]).unwrap();
     assert!(eventually(|| screen_has(&first, &id, "recu:")));
     let pid = first.running_pids()[0].1.unwrap();
     assert!(keeper::socket_path(dir.path(), &id).exists());
@@ -100,7 +100,7 @@ fn a_kept_session_outlives_mirador_and_comes_back() {
     assert!(second.survives(&id));
     assert!(eventually(|| screen_has(&second, &id, "Bonjour Claude")));
     assert_eq!(second.running_pids(), vec![(id.clone(), Some(pid))]);
-    second.send(&id, "encore").unwrap();
+    second.send(&id, "encore", &[]).unwrap();
     assert!(eventually(|| screen_has(&second, &id, "recu:encore")));
 
     // « Arrêter » : it ends as before, and its files go.

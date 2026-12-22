@@ -923,6 +923,7 @@ mod tests {
             tool_description: None,
             tool_meta: None,
             images: Vec::new(),
+            files: Vec::new(),
         }
     }
 

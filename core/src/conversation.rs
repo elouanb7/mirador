@@ -4,7 +4,7 @@
 //! Messages are read from the end of the file, as far back as needed for the number asked,
 //! and kept per file: the next read only decodes what was appended since.
 
-use crate::chat_tools::images::{self, ChatImage};
+use crate::chat_tools::images::{self, ChatFile, ChatImage};
 use crate::model::{AgentKind, SessionState, Snapshot};
 use crate::present;
 use crate::transcript::format::Format;
@@ -224,6 +224,8 @@ pub struct ChatMessage {
     pub tool_meta: Option<String>,
     /// For the user: the images joined to the message (pasted, or mentioned with `@`).
     pub images: Vec<ChatImage>,
+    /// For the user: the other files joined to the message.
+    pub files: Vec<ChatFile>,
 }
 
 impl ChatMessage {
@@ -245,6 +247,7 @@ impl ChatMessage {
             tool_description: None,
             tool_meta: None,
             images: Vec::new(),
+            files: Vec::new(),
         }
     }
 
@@ -515,7 +518,7 @@ pub fn messages_of(line: &Line, offset: u64, cwd: Option<&Path>) -> Vec<ChatMess
 }
 
 /// A prompt's message with its images: those pasted (written to `images_dir`, named after
-/// the message), then those mentioned with `@` (their mentions leave the text).
+/// the message), then those mentioned with `@`, and its files (their mentions leave the text).
 fn with_images(
     mut messages: Vec<ChatMessage>,
     line: &Line,
@@ -533,11 +536,10 @@ fn with_images(
                 .extend(images::store_pasted(dir, &stem, media_type, data));
         }
     }
-    let (mentioned, text) = images::mentioned(&message.text, cwd);
-    if !mentioned.is_empty() {
-        message.images.extend(mentioned);
-        message.text = text;
-    }
+    let joined = images::joined(&message.text, cwd);
+    message.images.extend(joined.images);
+    message.files = joined.files;
+    message.text = joined.text;
     // Only images: the placeholder text goes, the images say it.
     if !message.images.is_empty() && message.text == IMAGE_ONLY_PROMPT {
         message.text.clear();

@@ -195,6 +195,7 @@ struct ChatComposerCard<Send: View>: View {
                         }
                     },
                     onFiles: tools.canAttach ? actions.attach : nil,
+                    onPasted: actions.pasted,
                     dictation: dictation
                 )
                 .frame(height: height)
@@ -754,6 +755,8 @@ struct ComposerTextView: NSViewRepresentable {
     var onPopupKey: (ComposerPopupKey) -> Void = { _ in }
     /// Files pasted or dropped; nil: they go in as text, as usual.
     var onFiles: (([URL]) -> Void)?
+    /// A text pasted or dropped, as it went in.
+    var onPasted: (String) -> Void = { _ in }
     /// « Dictée »: the field registers itself, the words heard go in at the caret.
     var dictation: DictationController? = nil
 
@@ -784,6 +787,9 @@ struct ComposerTextView: NSViewRepresentable {
             guard let onFiles = coordinator?.parent.onFiles else { return false }
             onFiles(urls)
             return true
+        }
+        textView.onPasted = { [weak coordinator = context.coordinator] text in
+            coordinator?.parent.onPasted(text)
         }
         textView.isRichText = false
         textView.importsGraphics = false
@@ -1078,6 +1084,7 @@ final class ComposerNSTextView: NSTextView {
     var onFocusChange: ((Bool) -> Void)?
     /// Takes files; false when the composer does not join files (then they go in as text).
     var onFiles: (([URL]) -> Bool)?
+    var onPasted: ((String) -> Void)?
     /// The field's own undo history. The window's would outlive the field (the chat closes,
     /// the conversation changes) and ⌘Z would then replay an edit on a freed text view.
     private let ownUndoManager = UndoManager()
@@ -1135,7 +1142,13 @@ final class ComposerNSTextView: NSTextView {
     override func paste(_ sender: Any?) {
         let files = PastedImage.files(from: pasteboard)
         if !files.isEmpty, onFiles?(files) == true { return }
-        guard pasteboard.string(forType: .string) != nil else { return }
+        guard let text = pasteboard.string(forType: .string) else { return }
+        onPasted?(text)
+        // AppKit pastes the general one only.
+        guard pasteboard === NSPasteboard.general else {
+            readSelection(from: pasteboard, type: .string)
+            return
+        }
         super.paste(sender)
     }
 
@@ -1178,6 +1191,12 @@ final class ComposerNSTextView: NSTextView {
     override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
         let files = PastedImage.files(from: sender.draggingPasteboard)
         if !files.isEmpty, onFiles?(files) == true { return true }
+        // Moved within the field, the words stay the user's.
+        if sender.draggingSource as? NSTextView !== self,
+           let text = sender.draggingPasteboard.string(forType: .string)
+        {
+            onPasted?(text)
+        }
         return super.performDragOperation(sender)
     }
 }

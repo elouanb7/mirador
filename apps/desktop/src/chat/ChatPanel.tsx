@@ -413,6 +413,7 @@ function Main(props: Parameters<typeof ChatPanel>[0] & { older: number | null })
             time: "",
             day: "",
             images: [],
+            files: [],
           },
         ]}
       />

@@ -1,11 +1,12 @@
-//! The changes of `hosted::live` against the `claude` of this machine, to run by hand when Claude
+//! The changes of `hosted::live` and the messages of `hosted::send` against the `claude` of this
+//! machine, to run by hand when Claude
 //! Code changes: `cargo test -p mirador-core --test live_change -- --ignored`. It answers to a
 //! stand-in for the API on this machine, with a false token and a folder of its own: no account, no
 //! cost, and the user's settings are neither read nor written.
 
 #![cfg(unix)]
 
-use mirador_core::chat_tools::compose::SessionChoice;
+use mirador_core::chat_tools::compose::{Cited, SessionChoice, compose};
 use mirador_core::hosted::{HostedSessions, Spawn, command};
 use mirador_core::model::PermissionMode;
 use serde_json::{Value, json};
@@ -27,6 +28,8 @@ struct Asked {
 struct Api {
     port: u16,
     asked: Arc<Mutex<Vec<Asked>>>,
+    /// The user's side of the last request of the conversation, whole.
+    said: Arc<Mutex<String>>,
     /// When the request to write a file left.
     wrote_at: Arc<Mutex<Option<Instant>>>,
 }
@@ -40,15 +43,20 @@ impl Api {
         let api = Self {
             port: listener.local_addr().unwrap().port(),
             asked: Arc::default(),
+            said: Arc::default(),
             wrote_at: Arc::default(),
         };
-        let (asked, wrote_at) = (Arc::clone(&api.asked), Arc::clone(&api.wrote_at));
+        let seen = Seen {
+            asked: Arc::clone(&api.asked),
+            said: Arc::clone(&api.said),
+            wrote_at: Arc::clone(&api.wrote_at),
+        };
         std::thread::spawn(move || {
             for stream in listener.incoming().flatten() {
-                let (asked, wrote_at) = (Arc::clone(&asked), Arc::clone(&wrote_at));
+                let seen = seen.clone();
                 let file = file.clone();
                 // A connection the program closes early is no failure.
-                std::thread::spawn(move || drop(answer(stream, &file, &asked, &wrote_at)));
+                std::thread::spawn(move || drop(answer(stream, &file, &seen)));
             }
         });
         api
@@ -60,12 +68,15 @@ impl Api {
     }
 }
 
-fn answer(
-    mut stream: TcpStream,
-    file: &Path,
-    asked: &Mutex<Vec<Asked>>,
-    wrote_at: &Mutex<Option<Instant>>,
-) -> std::io::Result<()> {
+/// What the stand-in notes, shared with [`Api`].
+#[derive(Clone)]
+struct Seen {
+    asked: Arc<Mutex<Vec<Asked>>>,
+    said: Arc<Mutex<String>>,
+    wrote_at: Arc<Mutex<Option<Instant>>>,
+}
+
+fn answer(mut stream: TcpStream, file: &Path, seen: &Seen) -> std::io::Result<()> {
     let mut reader = BufReader::new(stream.try_clone()?);
     let (mut first, mut length) = (String::new(), 0);
     reader.read_line(&mut first)?;
@@ -96,7 +107,8 @@ fn answer(
     let main = request["tools"].as_array().is_some_and(|t| t.len() > 3);
     let model = request["model"].as_str().unwrap_or_default().to_string();
     if main {
-        asked.lock().unwrap().push(Asked {
+        *seen.said.lock().unwrap() = texts(&request["messages"]);
+        seen.asked.lock().unwrap().push(Asked {
             model: model.clone(),
             effort: request["output_config"]["effort"]
                 .as_str()
@@ -168,9 +180,23 @@ fn answer(
     )?;
     send("message_stop", json!({}))?;
     if writes {
-        *wrote_at.lock().unwrap() = Some(Instant::now());
+        *seen.wrote_at.lock().unwrap() = Some(Instant::now());
     }
     Ok(())
+}
+
+/// Every text of the messages, one after the other.
+fn texts(messages: &Value) -> String {
+    match messages {
+        Value::String(text) => format!("{text}\n"),
+        Value::Array(items) => items.iter().map(texts).collect(),
+        Value::Object(fields) => ["content", "text"]
+            .iter()
+            .filter_map(|name| fields.get(*name))
+            .map(texts)
+            .collect(),
+        _ => String::new(),
+    }
 }
 
 /// A session of the real `claude` in a folder of its own.
@@ -332,7 +358,7 @@ fn everything_changes_while_claude_works() {
     // At rest too, and the message goes with what was picked.
     session.choose(picked(None, None, Some(false)));
     session.mode(Supervised);
-    session.hosted.send(&session.id, "suite").unwrap();
+    session.hosted.send(&session.id, "suite", &[]).unwrap();
     let next = Asked {
         model: "claude-sonnet-5-6".into(),
         effort: "xhigh".into(),
@@ -358,7 +384,7 @@ fn full_access_is_left_and_found_again_while_claude_works() {
     session.mode(Supervised);
 }
 
-/// Eight sessions at once, each changed a little before or after its request comes: a request made
+/// Eight sessions at once, each changed or written to a little before or after its request comes: a request made
 /// is never allowed. (A file written without a request is « Modifications acceptées » at work.)
 #[test]
 #[ignore = "starts the real Claude Code"]
@@ -371,13 +397,15 @@ fn a_request_that_comes_meanwhile_is_left_to_the_user() {
                 // From half a second before to just after.
                 let before = Duration::from_millis(500 - run * 70);
                 std::thread::sleep((BEFORE_WRITE - before).saturating_sub(began.elapsed()));
-                let changed = if run % 2 == 0 {
-                    session
+                let changed = match run % 3 {
+                    0 => session
                         .hosted
-                        .change_mode(&session.id, PermissionMode::AcceptEdits)
-                } else {
-                    let choice = picked(Some("sonnet"), Some("low"), None);
-                    session.hosted.change_choice(&session.id, &choice)
+                        .change_mode(&session.id, PermissionMode::AcceptEdits),
+                    1 => {
+                        let choice = picked(Some("sonnet"), Some("low"), None);
+                        session.hosted.change_choice(&session.id, &choice)
+                    }
+                    _ => session.hosted.send(&session.id, "suite", &[]),
                 };
                 assert!(eventually(5, || session
                     .api
@@ -408,4 +436,72 @@ fn a_request_that_comes_meanwhile_is_left_to_the_user() {
     for run in runs {
         run.join().unwrap();
     }
+}
+
+/// The user's words are theirs, a long text they pasted is marked as such, and a joined file is
+/// there: at rest, and while Claude works.
+#[test]
+#[ignore = "starts the real Claude Code"]
+fn a_message_arrives_as_the_user_made_it() {
+    let session = Session::start("LONG", PermissionMode::Supervised);
+    let project = session.dir.path().canonicalize().unwrap().join("projet");
+    let joined = project.join(".mirador/attachments");
+    std::fs::create_dir_all(&joined).unwrap();
+    let send = |text: &str, pasted: &[String]| {
+        let began = Instant::now();
+        let sent = session.hosted.send(&session.id, text, pasted);
+        println!("sent in {} ms: {sent:?}", began.elapsed().as_millis());
+        assert!(sent.is_ok(), "{sent:?}\n{}", session.screen());
+        // The latest message, once Claude Code sends it on.
+        let last = text.lines().next().unwrap().to_string();
+        let mut said = String::new();
+        let arrived = eventually(25, || {
+            said = session.api.said.lock().unwrap().clone();
+            said.contains(&last)
+        });
+        assert!(arrived, "« {last} » never came:\n{}", session.screen());
+        said
+    };
+    let mentioned = |name: &str| {
+        std::fs::write(joined.join(name), format!("CONTENU DE {name}\n")).unwrap();
+        compose(&project, "", &[], &[joined.join(name)], Cited::ByFullPath).unwrap()
+    };
+
+    // While Claude works: it waits for the end of the turn.
+    let words: String = (0..60)
+        .map(|n| format!("ligne {n} de mes mots\n"))
+        .collect();
+    let file = mentioned("été-note.md");
+    let said = send(&format!("Premier\n{words}\n{file}"), &[]);
+    assert!(said.contains("ligne 59 de mes mots"), "{said}");
+    assert!(said.contains("CONTENU DE été-note.md"), "{said}");
+    assert!(!said.contains("pasted_content"), "{said}");
+    assert!(eventually(20, || !session.works()), "{}", session.screen());
+
+    // At rest: files alone, then a mention at the very end, ten times over (a list opens under it).
+    for n in 0..10 {
+        let file = mentioned(&format!("note {n}.md"));
+        let text = if n == 0 {
+            file.clone()
+        } else {
+            format!("Fichier {n} {file}")
+        };
+        let said = send(&text, &[]);
+        assert!(said.contains(&format!("CONTENU DE note {n}.md")), "{said}");
+    }
+
+    // A log pasted between two sentences: only the log is marked.
+    let log: String = (0..30).map(|n| format!("erreur {n}\n")).collect();
+    let said = send(
+        &format!("Voici le journal :\n{log}\nCorrige-la."),
+        std::slice::from_ref(&log),
+    );
+    let marked = said
+        .split("<pasted_content")
+        .nth(1)
+        .expect("the log is marked");
+    let (marked, after) = marked.split_once("</pasted_content").unwrap();
+    assert!(marked.contains("erreur 0") && marked.contains("erreur 29"));
+    assert!(!marked.contains("Voici le journal") && !marked.contains("Corrige-la"));
+    assert!(after.contains("Corrige-la."), "{after}");
 }

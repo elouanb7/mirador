@@ -288,6 +288,8 @@ struct ChatComposerActions {
     /// ← (−1) or → (+1) in the effort's list.
     var stepEffort: (Int) -> Void = { _ in }
     var attach: ([URL]) -> Void = { _ in }
+    /// A text was pasted or dropped in the field.
+    var pasted: (String) -> Void = { _ in }
     var removeAttachment: (UUID) -> Void = { _ in }
     /// Takes the Linear issue off the new conversation; its words stay.
     var detachIssue: () -> Void = {}
@@ -538,6 +540,49 @@ struct ChatImageChip: View {
         }
         .accessibilityLabel(sizeLabel.map { tr("Image \(name), \($0)") } ?? tr("Image \(name)"))
         .accessibilityHint(tr("Voir l’image"))
+    }
+}
+
+/// A file of a user's message, other than an image: its name; a click opens it.
+struct ChatFileChip: View {
+    let path: String
+    let name: String
+
+    var body: some View {
+        Button {
+            NSWorkspace.shared.open(URL(fileURLWithPath: path))
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "doc")
+                    .font(.system(size: 11))
+                    .foregroundStyle(Palette.ink3)
+                    .frame(width: 18)
+                Text(name)
+                    .font(.system(size: 12, design: .monospaced))
+                    .foregroundStyle(Palette.ink)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .frame(maxWidth: 220, alignment: .leading)
+                    .fixedSize(horizontal: true, vertical: false)
+            }
+            .padding(.leading, 4)
+            .padding(.trailing, 8)
+            .settlesSmallText()
+            .frame(height: 26)
+            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Palette.panel.opacity(0.7)))
+            .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(Palette.line, lineWidth: 1))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(path)
+        .contextMenu {
+            Button(tr("Ouvrir")) { NSWorkspace.shared.open(URL(fileURLWithPath: path)) }
+            Button(tr("Afficher dans le Finder")) {
+                NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
+            }
+        }
+        .accessibilityLabel(tr("Fichier joint : \(name)"))
+        .accessibilityHint(tr("Ouvrir"))
     }
 }
 

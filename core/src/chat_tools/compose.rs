@@ -266,6 +266,17 @@ pub enum ComposeError {
     Copy(String),
 }
 
+/// How the files of a message are mentioned.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Cited {
+    /// From the folder: for a session that starts there.
+    FromFolder,
+    /// By their full path: for a session that already works. Claude Code reads a mention from the
+    /// folder it is in now, which changes as it goes (`cd api`): it would find nothing there, and
+    /// say nothing of it.
+    ByFullPath,
+}
+
 /// The message as Claude Code gets it: the text, then a line of `@` mentions for the files
 /// of the project (`mentions`, relative to `folder`) and the joined files (`attachments`,
 /// absolute paths; those outside `folder` are copied into the project first). `folder`: the
@@ -275,6 +286,7 @@ pub fn compose(
     text: &str,
     mentions: &[String],
     attachments: &[PathBuf],
+    cited: Cited,
 ) -> Result<String, ComposeError> {
     let text = text.trim();
     let mut paths: Vec<String> = Vec::new();
@@ -290,9 +302,13 @@ pub fn compose(
             paths.push(path);
         }
     }
+    let root = resolved(folder);
     let line = paths
         .iter()
-        .map(|p| mention(p))
+        .map(|path| match cited {
+            Cited::FromFolder => mention(path),
+            Cited::ByFullPath => mention(&root.join(path).to_string_lossy()),
+        })
         .collect::<Vec<_>>()
         .join(" ");
     match (text.is_empty(), line.is_empty()) {
@@ -528,7 +544,7 @@ mod tests {
         let project = tempfile::tempdir().unwrap();
         let folder = project.path();
         assert_eq!(
-            compose(folder, "  Lance les tests. ", &[], &[]).unwrap(),
+            compose(folder, "  Lance les tests. ", &[], &[], Cited::FromFolder).unwrap(),
             "Lance les tests."
         );
         assert_eq!(
@@ -536,16 +552,46 @@ mod tests {
                 folder,
                 "Comme dans la capture.",
                 &["src/planning/rules.ts".into(), "@docs/mes notes.md".into()],
-                &[]
+                &[],
+                Cited::FromFolder
             )
             .unwrap(),
             "Comme dans la capture.\n\n@src/planning/rules.ts @\"docs/mes notes.md\""
         );
         assert_eq!(
-            compose(folder, "/compact", &["src/a.ts".into()], &[]).unwrap(),
+            compose(
+                folder,
+                "/compact",
+                &["src/a.ts".into()],
+                &[],
+                Cited::FromFolder
+            )
+            .unwrap(),
             "/compact @src/a.ts"
         );
-        assert_eq!(compose(folder, " ", &[], &[]), Err(ComposeError::Empty));
+        assert_eq!(
+            compose(folder, " ", &[], &[], Cited::FromFolder),
+            Err(ComposeError::Empty)
+        );
+    }
+
+    #[test]
+    fn a_session_at_work_gets_full_paths() {
+        let project = tempfile::tempdir().unwrap();
+        let folder = resolved(project.path());
+        fs::write(folder.join("a.ts"), "x").unwrap();
+        let full = |path: &str| folder.join(path).to_string_lossy().into_owned();
+        assert_eq!(
+            compose(
+                project.path(),
+                "Va",
+                &["src/b.ts".into()],
+                &[folder.join("a.ts")],
+                Cited::ByFullPath
+            )
+            .unwrap(),
+            format!("Va\n\n@{} @{}", full("src/b.ts"), full("a.ts"))
+        );
     }
 
     #[test]
@@ -565,6 +611,7 @@ mod tests {
             "Le dimanche, comme sur la capture.",
             &[],
             &[capture],
+            Cited::FromFolder,
         )
         .unwrap();
         let mention = message.rsplit("\n\n").next().unwrap();

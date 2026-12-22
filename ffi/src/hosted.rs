@@ -151,16 +151,23 @@ impl MiradorCore {
         })
     }
 
-    /// The user's message (after ↩), into the session's terminal: pasted, then Enter. Checked
-    /// as a follow-up is (a `/` command only when it works as a message). Waits a tenth of a
-    /// second between the paste and Enter: off the main thread.
-    pub fn send_to_hosted(&self, session_id: String, text: String) -> Result<(), CoreError> {
+    /// The user's message (after ↩), into the session's terminal: typed, then Enter. Checked
+    /// as a follow-up is (a `/` command only when it works as a message). `pasted`: what the user
+    /// pasted in Mirador's field, as it was then: Claude is told a long one comes from elsewhere,
+    /// as from a terminal. An error: the message did not go, Mirador's field keeps it. A tenth of a
+    /// second, a few seconds at most: off the main thread.
+    pub fn send_to_hosted(
+        &self,
+        session_id: String,
+        text: String,
+        pasted: Vec<String>,
+    ) -> Result<(), CoreError> {
         let cwd = self.handle.hosted().status(&session_id).map(|s| s.cwd);
         let text = follow_up::validate_with(&text, |text| sends_command(text, cwd.as_deref()))
             .map_err(|e| failed(e.to_string()))?;
         self.handle
             .hosted()
-            .send(&session_id, &text)
+            .send(&session_id, &text, &pasted)
             .map_err(|e| failed(e.to_string()))?;
         // The chat shows « En cours » at once; the hooks and the transcript follow.
         self.handle.scan_transcripts();

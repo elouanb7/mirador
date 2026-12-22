@@ -632,7 +632,14 @@ fn the_files_of_a_task_are_its_copys_own() {
     assert_eq!(mentions_in_src, ["app.txt"]);
     assert_eq!(joined_in_src, [copy.folder.join("README.md")]);
     // What is copied next to the work does not count as work.
-    crate::chat_tools::compose::compose(&copy.working_folder(), "Va", &mentions, &joined).unwrap();
+    crate::chat_tools::compose::compose(
+        &copy.working_folder(),
+        "Va",
+        &mentions,
+        &joined,
+        crate::chat_tools::compose::Cited::FromFolder,
+    )
+    .unwrap();
     assert!(copy.folder.join(".mirador/attachments").is_dir());
     assert!(loss(&copy).unwrap().is_empty());
     assert!(remove(&copy, None).is_ok());
