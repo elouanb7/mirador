@@ -54,7 +54,7 @@ struct ToolUpdatesSection: View {
     let onChange: (SettingsView) -> Void
 
     var body: some View {
-        ControlSection(title: SettingsIndex.updateTools.title, hint: SettingsIndex.updateTools.hint) {
+        ControlSection(title: SettingsIndex.updateTools.title) {
             VStack(alignment: .leading, spacing: Theme.Space.s3) {
                 SettingsPanel {
                     if let tools, !versions.isEmpty {

@@ -72,7 +72,7 @@ struct AddRulesForm: View {
             HStack(alignment: .top, spacing: Theme.Space.s4) {
                 SettingsRowText(
                     title: tr("Ajouter des règles"),
-                    hint: tr("Une par ligne : une commande, ou une règle de Claude Code. Une liste copiée d’un settings.json marche aussi.")
+                    hint: tr("Une commande par ligne, ou une liste copiée d’un settings.json.")
                 )
                 targetPicker
             }

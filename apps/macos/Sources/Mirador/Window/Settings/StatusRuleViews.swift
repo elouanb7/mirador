@@ -103,10 +103,7 @@ struct StatusRuleSection: View {
     let onAction: (SettingsConfirmation) -> Void
 
     var body: some View {
-        ControlSection(
-            title: tr("Règles dans CLAUDE.md"),
-            hint: tr("Elles font tenir à Claude l’état du projet et les tâches en cours dans STATUS.md. Mirador ne modifie CLAUDE.md qu’après un clic, et le copie d’abord en CLAUDE.md.bak.<date>.")
-        ) {
+        ControlSection(title: tr("Règles dans CLAUDE.md")) {
             VStack(alignment: .leading, spacing: Theme.Space.s3) {
                 SettingsPanel {
                     if let rule {

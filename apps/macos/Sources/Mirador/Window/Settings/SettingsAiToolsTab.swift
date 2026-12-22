@@ -54,10 +54,7 @@ struct AiToolsTab: View {
     // MARK: Claude Code
 
     private var claudeCodeSection: some View {
-        ControlSection(
-            title: "Claude Code",
-            hint: tr("Mirador ne modifie les réglages de Claude Code qu’après un clic, et toujours après une copie settings.json.bak.")
-        ) {
+        ControlSection(title: "Claude Code") {
             VStack(alignment: .leading, spacing: Theme.Space.s3) {
                 SettingsPanel {
                     if let claude = tool("claude-code") {
@@ -217,10 +214,7 @@ struct AiToolsTab: View {
         let upcoming = (tools ?? []).filter(\.upcoming)
         // Those of this Mac first.
         let ordered = upcoming.filter(hasVersion) + upcoming.filter { !hasVersion($0) }
-        ControlSection(
-            title: tr("Autres outils"),
-            hint: tr("Mirador suivra leurs sessions dans une prochaine version. Il met déjà à jour ceux qui sont installés ici, sauf Muse Code et fx.")
-        ) {
+        ControlSection(title: tr("Autres outils")) {
             VStack(alignment: .leading, spacing: Theme.Space.s3) {
                 SettingsPanel {
                     if tools == nil {
@@ -238,7 +232,7 @@ struct AiToolsTab: View {
 }
 
 /// One AI tool: its app's icon (its initials without the app), its name, whether it is on this
-/// Mac, its folder, what Mirador does with it under a « ? ». Greyed when it is missing.
+/// Mac, its folder. Greyed when it is missing.
 struct AiToolRow: View {
     let tool: AiToolView
     let isHere: Bool
@@ -251,14 +245,9 @@ struct AiToolRow: View {
                     bundleIdentifier: tool.upcoming ? nil : tool.bundleIdentifier,
                     appPath: tool.appPath)
                 VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 5) {
-                        Text(tool.name)
-                            .font(.system(size: 13))
-                            .foregroundStyle(Palette.ink)
-                        if let role = tool.role {
-                            Hint(role)
-                        }
-                    }
+                    Text(tool.name)
+                        .font(.system(size: 13))
+                        .foregroundStyle(Palette.ink)
                     Text(tool.state)
                         .font(.system(size: 12))
                         .foregroundStyle(Palette.ink3)

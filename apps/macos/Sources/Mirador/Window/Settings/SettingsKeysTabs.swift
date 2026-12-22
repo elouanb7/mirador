@@ -28,10 +28,6 @@ struct ApiKeysTab: View {
     /// Previews only: editors already open.
     var previewEditors: [ApiKeyKind: ApiKeyEditorPreview] = [:]
 
-    private static var keychainHint: String {
-        tr("Les clés restent dans le trousseau du Mac, jamais dans un fichier. Chacune est vérifiée auprès de son service avant d’être enregistrée.")
-    }
-
     /// The keys saved that can start a session: OpenRouter's once a model is picked.
     private var accounts: [ApiKeyView] {
         (keys ?? []).filter {
@@ -41,8 +37,8 @@ struct ApiKeysTab: View {
 
     var body: some View {
         ControlSection(
-            title: tr("Pour lancer des sessions"),
-            hint: tr("Une session lancée avec une clé est facturée au token par son fournisseur, à la place de l’abonnement Claude. Le modèle se choisit au lancement.") + "\n\n" + Self.keychainHint
+            title: tr("Modèles d’IA"),
+            hint: tr("Une session lancée avec une de ces clés est facturée au token par son fournisseur, à la place de l’abonnement. Anthropic ne garantit Claude Code qu’avec ses propres modèles.")
         ) {
             SettingsPanel {
                 if let keys {
@@ -62,7 +58,7 @@ struct ApiKeysTab: View {
             }
         }
         if let keys {
-            ControlSection(title: tr("Pour aider Mirador"), hint: Self.keychainHint) {
+            ControlSection(title: tr("Autres services")) {
                 SettingsPanel {
                     ForEach(keys.filter { !$0.runsSessions }, id: \.kind, content: row)
                 }
@@ -198,7 +194,7 @@ struct ApiKeyRow: View {
     }
 
     private var words: some View {
-        SettingsRowText(title: key.name, subtitle: key.usage, hint: key.purpose)
+        SettingsRowText(title: key.name, subtitle: key.usage)
     }
 
     @ViewBuilder
@@ -499,10 +495,7 @@ struct PickerTab: View {
     let onOpenKey: (ApiKeyKind) -> Void
 
     var body: some View {
-        ControlSection(
-            title: tr("Choix du projet"),
-            hint: tr("Chaque étape ne sert que si les précédentes n’ont pas tranché. La demande et la liste des workspaces ne quittent le Mac que vers les services activés ici.")
-        ) {
+        ControlSection(title: tr("Choix du projet")) {
             Text(tr("Dans l’ordre, jusqu’à une réponse nette"))
         } content: {
             VStack(alignment: .leading, spacing: Theme.Space.s3) {
@@ -525,6 +518,7 @@ struct PickerTab: View {
                         SettingsPanelNote(text: tr("Lecture des réglages…"), isBusy: true)
                     }
                 }
+                HelpText(tr("Chaque étape ne sert que si les précédentes n’ont pas tranché. La demande et la liste des workspaces ne quittent le Mac que vers les services activés ici."))
             }
         }
     }
@@ -552,8 +546,7 @@ struct ReplySuggestionSection: View {
                 SettingsRow {
                     SettingsRowText(
                         title: setting?.title ?? SettingsIndex.replySuggestion.title,
-                        subtitle: SettingsIndex.replySuggestion.subtitle,
-                        hint: setting?.detail
+                        subtitle: setting?.detail ?? SettingsIndex.replySuggestion.subtitle
                     )
                     if !available {
                         Button(action: onOpenKeys) {
@@ -571,8 +564,8 @@ struct ReplySuggestionSection: View {
     }
 }
 
-/// A step: its place in the cascade, its name with what it sends under a « ? » (or why it cannot
-/// run, in full), then its switch.
+/// A step: its place in the cascade, its name with what it sends (or why it cannot run), then its
+/// switch.
 private struct PickerStepRow: View {
     let number: Int
     let step: PickerStepView
@@ -592,7 +585,7 @@ private struct PickerStepRow: View {
                 .background(SunkenFill().clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous)))
                 .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(Palette.line, lineWidth: 1))
                 .accessibilityLabel(tr("Étape \(number)"))
-            SettingsRowText(title: step.name, subtitle: step.isProblem ? step.detail : nil, hint: step.isProblem ? nil : step.detail)
+            SettingsRowText(title: step.name, subtitle: step.detail, subtitleLines: 3)
             if !step.available, let onOpenKey {
                 Button(action: onOpenKey) {
                     Label(tr("Enregistrer la clé"), systemImage: "key")

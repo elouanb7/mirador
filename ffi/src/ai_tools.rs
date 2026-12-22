@@ -20,8 +20,6 @@ pub struct AiToolView {
     pub upcoming: bool,
     /// « Installé », « Non installé », « À venir ».
     pub state: String,
-    /// What Mirador does with it, in one sentence; none for a tool to come.
-    pub role: Option<String>,
     /// Its folder, as `~/.codex`; none for a tool to come.
     pub folder: Option<String>,
     /// Its Mac app when found: its icon stands for the tool.
@@ -38,7 +36,6 @@ impl From<AiTool> for AiToolView {
             installed: tool.installed,
             upcoming: tool.upcoming,
             state: tool.state,
-            role: tool.role,
             folder: tool.folder,
             app_path: tool
                 .app_path

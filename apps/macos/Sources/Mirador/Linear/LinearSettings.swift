@@ -63,10 +63,7 @@ struct LinearWorkspaceFields: View {
     @Environment(\.drawsFieldsAsText) private var drawsFieldsAsText
 
     var body: some View {
-        ControlSection(
-            title: "Linear",
-            hint: tr("Les issues de ce workspace Linear, de cette équipe ou de ce projet se lancent ici. Sans lien, Mirador s’appuie sur les noms, puis sur les mots-clés du titre.")
-        ) {
+        ControlSection(title: "Linear") {
             VStack(alignment: .leading, spacing: Theme.Space.s3) {
                 SettingsPanel {
                     row(tr("Relié à")) { linkMenu }

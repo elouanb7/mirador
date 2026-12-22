@@ -1,8 +1,8 @@
 import SwiftUI
 
-/// « ? » beside a title: what is worth knowing about it shows in a bubble while the pointer rests
-/// there, or on a click. A setting is understood from its title; a sentence under it is kept for
-/// what must be seen before acting (a state, an error, what is billed, what leaves the Mac).
+/// « ? » beside a title: a bubble while the pointer rests there, or on a click. Rare on purpose:
+/// only for what changes the user's choice or would surprise them (what is billed, a permission,
+/// a known limit). How Mirador works, or what the title already says, has no « ? ».
 struct Hint: View {
     let text: String
 
