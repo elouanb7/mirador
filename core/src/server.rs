@@ -23,12 +23,15 @@ use crate::model::{
 use crate::project_status;
 use crate::protocol::{ClientMessage, ServerMessage, read_message, write_message};
 use crate::session_accounts::{self, SessionAccount};
+use crate::session_tasks::{AtWork, SessionTask, SessionTasks, TaskContent, TaskKind, TaskOutput};
 use crate::settings::{self, AppSettings};
 use crate::store::{Store, StoreError};
 use crate::task_queue::{self, Proposal, QueueError, QueuedTask};
 use crate::tool_updates::{
     self, LATEST_MAX_AGE_MS, LATEST_SHOWN_MAX_AGE_MS, Machine as _, Tool, ToolUpdates, ToolVersion,
 };
+use crate::transcript::format::Format;
+use crate::transcript::tasks::{Moment, TaskReader};
 use crate::transcript::tokens::{ActivityMinute, SessionTokens, TokenMeter};
 use crate::transcript::{feed, scan::Scanner, work::WorkReader};
 use crate::transport::{self, ListenError, LocalStream};
@@ -173,6 +176,13 @@ struct Shared {
     links: Mutex<LinkReader>,
     /// « À relire » : the work of the conversations to review, kept per transcript.
     work: Mutex<WorkReader>,
+    /// The agents and the background tasks of the sessions, kept per transcript.
+    tasks: Mutex<TaskReader>,
+    /// The conversations of those agents.
+    agent_messages: Mutex<conversation::MessageReader>,
+    /// What each live session has at work, by session id, as last read; those with nothing are
+    /// left out.
+    tasks_at_work: Mutex<HashMap<String, AtWork>>,
     /// The workspaces' files for `@` in the chat, kept a little.
     files: Mutex<FileIndex>,
     /// The app's project picker, for `mirador pick`; none in `mirador serve`.
@@ -309,6 +319,9 @@ impl Server {
             )),
             links: Mutex::new(LinkReader::default()),
             work: Mutex::new(WorkReader::default()),
+            tasks: Mutex::new(TaskReader::default()),
+            agent_messages: Mutex::new(conversation::MessageReader::default()),
+            tasks_at_work: Mutex::new(HashMap::new()),
             files: Mutex::new(FileIndex::default()),
             picker: Mutex::new(None),
             probe_usage: config.probe_usage,
@@ -1950,6 +1963,62 @@ impl ServerHandle {
             .map_err(|e| tr!("Conversation illisible : {0}", e))
     }
 
+    /// The agents and the background tasks of a session, those at work first. Reads its transcript
+    /// and its agents' files (whole the first time, then only what was appended): call it off the
+    /// main thread.
+    pub fn session_tasks(&self, session_id: &str) -> Result<SessionTasks, String> {
+        let (path, cwd) = self.transcript_of(session_id)?;
+        self.shared
+            .read_tasks(session_id, &path, cwd.as_deref())
+            .map(SessionTasks::arrange)
+    }
+
+    /// One agent or task of a session, and what it did: an agent's last `limit` messages, or the
+    /// end of what a command printed. Reads files: call it off the main thread.
+    pub fn session_task_content(
+        &self,
+        session_id: &str,
+        task_id: &str,
+        limit: usize,
+    ) -> Result<(SessionTask, TaskContent), String> {
+        let (path, cwd) = self.transcript_of(session_id)?;
+        let task = self
+            .shared
+            .read_tasks(session_id, &path, cwd.as_deref())?
+            .into_iter()
+            .find(|task| task.id == task_id)
+            .ok_or_else(|| tr!("Cette tâche n’est plus dans la session.").to_string())?;
+        let unreadable = |e: std::io::Error| tr!("Conversation illisible : {0}", e);
+        let content = if task.kind == TaskKind::Agent {
+            let file = lock(&self.shared.tasks)
+                .agent_file(&path, task_id)
+                .map_err(unreadable)?;
+            TaskContent::Messages(match file {
+                Some(file) => lock(&self.shared.agent_messages)
+                    .read(&file, cwd.as_deref(), limit)
+                    .map_err(unreadable)?,
+                None => Vec::new(),
+            })
+        } else {
+            let file = lock(&self.shared.tasks)
+                .output_file(&path, task_id)
+                .map_err(unreadable)?;
+            let output = file.and_then(|mut file| TaskOutput::read(&mut file).ok());
+            TaskContent::Output(output.unwrap_or(TaskOutput {
+                missing: true,
+                ..TaskOutput::default()
+            }))
+        };
+        Ok((task, content))
+    }
+
+    /// What each live session has at work (« 3 agents, 1 commande »), by session id, as last read
+    /// from its files (every 3 s; the listener is told when it changes). Sessions with nothing at
+    /// work are left out. Never waits for a file.
+    pub fn tasks_at_work(&self) -> HashMap<String, AtWork> {
+        lock(&self.shared.tasks_at_work).clone()
+    }
+
     /// « À relire » : the review of a session's work (request, report, checks, files), from its
     /// transcript. Reads files: call it off the main thread.
     pub fn review_sheet(
@@ -2153,7 +2222,7 @@ impl Shared {
             .name("mirador-tokens".into())
             .spawn(move || {
                 while let Some(shared) = shared.upgrade() {
-                    let changed = shared.read_tokens();
+                    let changed = shared.read_tokens() | shared.read_tasks_at_work();
                     if shared.read_alerts() || changed {
                         shared.notify();
                     }
@@ -2340,6 +2409,63 @@ impl Shared {
         let mut tokens = lock(&self.tokens);
         changed |= tokens.len() != read.len();
         *tokens = read;
+        changed
+    }
+
+    /// The agents and the background tasks of a session, in no order. Only Claude Code's: no
+    /// other tool shown runs any.
+    fn read_tasks(
+        &self,
+        session_id: &str,
+        transcript: &Path,
+        cwd: Option<&Path>,
+    ) -> Result<Vec<SessionTask>, String> {
+        if Format::of(transcript).agent() != AgentKind::ClaudeCode {
+            return Ok(Vec::new());
+        }
+        let listed = live_sessions::read_dir(&self.detect.claude_home.join("sessions"));
+        let moment = Moment {
+            now: now_ms(),
+            process_started_at: live_sessions::held_since(
+                &listed,
+                session_id,
+                live_sessions::is_alive,
+            ),
+        };
+        lock(&self.tasks)
+            .read(transcript, cwd, moment)
+            .map_err(|e| tr!("Conversation illisible : {0}", e))
+    }
+
+    /// Counts what the live sessions have at work. True when it changed.
+    fn read_tasks_at_work(&self) -> bool {
+        let listed = live_sessions::read_dir(&self.detect.claude_home.join("sessions"));
+        let mut read = HashMap::new();
+        if !listed.is_empty() {
+            let files = lock(&self.transcripts).files();
+            for (session_id, path) in files {
+                // Without a process, nothing is at work: its files stay closed.
+                let since =
+                    live_sessions::held_since(&listed, &session_id, live_sessions::is_alive);
+                if since.is_none() {
+                    continue;
+                }
+                let moment = Moment {
+                    now: now_ms(),
+                    process_started_at: since,
+                };
+                let Ok(tasks) = lock(&self.tasks).read(&path, None, moment) else {
+                    continue;
+                };
+                let at_work = AtWork::of(&tasks);
+                if at_work.total() > 0 {
+                    read.insert(session_id, at_work);
+                }
+            }
+        }
+        let mut kept = lock(&self.tasks_at_work);
+        let changed = *kept != read;
+        *kept = read;
         changed
     }
 

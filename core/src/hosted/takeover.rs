@@ -84,6 +84,7 @@ mod tests {
             kind: Some(kind.into()),
             entrypoint: Some(entrypoint.into()),
             status: Some(status.into()),
+            started_at: None,
         }
     }
 

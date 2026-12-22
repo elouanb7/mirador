@@ -367,7 +367,7 @@ fn conversation_view(c: conversation::Conversation) -> ConversationView {
     }
 }
 
-fn chat_message_view(m: conversation::ChatMessage) -> ChatMessageView {
+pub(super) fn chat_message_view(m: conversation::ChatMessage) -> ChatMessageView {
     ChatMessageView {
         id: m.id,
         role: match m.role {

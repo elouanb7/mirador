@@ -13,10 +13,14 @@
 //! - [`feed`] merges that into the store, under what the hooks reported.
 //! - [`format`] tells which tool wrote a file: Codex's lines read as these ones (`codex`).
 //! - [`work`] reads a conversation's work for « À relire ».
+//! - [`tasks`] reads the subagents and the background tasks of a session, [`notes`] what Claude
+//!   Code writes when one of them ends.
 
 pub mod feed;
 pub mod format;
+pub mod notes;
 pub mod scan;
+pub mod tasks;
 pub mod tokens;
 pub mod work;
 
@@ -183,6 +187,18 @@ pub struct ToolUseResult {
     /// The command was left running: its end comes in a `<task-notification>`.
     #[serde(rename = "backgroundTaskId", deserialize_with = "lenient_string")]
     pub background_task: Option<String>,
+    /// Where the output of that command goes.
+    #[serde(rename = "backgroundOutputPath", deserialize_with = "lenient_string")]
+    pub background_output: Option<String>,
+    /// The monitor started (`Monitor`).
+    #[serde(rename = "taskId", deserialize_with = "lenient_string")]
+    pub monitor_task: Option<String>,
+    /// The subagent started (`Agent`).
+    #[serde(rename = "agentId", deserialize_with = "lenient_string")]
+    pub agent: Option<String>,
+    /// For an agent: `completed` with its report, `async_launched` when it goes on by itself.
+    #[serde(deserialize_with = "lenient_string")]
+    pub status: Option<String>,
     /// `tests`, `other`: the output tells of a failure the exit code does not.
     #[serde(rename = "hiddenRunFailure", deserialize_with = "lenient_string")]
     pub hidden_failure: Option<String>,
@@ -349,6 +365,35 @@ impl Line {
             return None;
         }
         serde_json::from_slice(bytes).ok()
+    }
+
+    /// The line of a subagent's own file, as a line of the conversation it is: what the agent
+    /// that started it tells it later reads as a prompt.
+    pub(crate) fn of_agent(mut self) -> Self {
+        const COORDINATOR: &str = "coordinator";
+        const OPEN: &str = "The coordinator sent a message while you were working:";
+        const CLOSE: &str = "\n\nAddress this before compl";
+        let human = || Some("human".to_string());
+        self.sidechain = false;
+        if self.origin.as_deref() == Some(COORDINATOR) {
+            self.origin = human();
+            self.meta = false;
+            if let Some(Message {
+                content: Content::Text(text),
+                ..
+            }) = &mut self.message
+                && let Some(said) = text.strip_prefix(OPEN)
+            {
+                let said = said.rsplit_once(CLOSE).map_or(said, |(said, _)| said);
+                *text = said.trim().to_string();
+            }
+        }
+        if let Some(attachment) = &mut self.attachment
+            && attachment.origin.as_deref() == Some(COORDINATOR)
+        {
+            attachment.origin = human();
+        }
+        self
     }
 
     /// When the line was written, in milliseconds.
