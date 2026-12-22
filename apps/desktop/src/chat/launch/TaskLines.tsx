@@ -107,7 +107,7 @@ export function ChipMenu(props: {
   help: string;
   items: MenuEntry[];
   disabled?: boolean;
-  icon?: "lock" | "unlock";
+  icon?: "unlock";
 }) {
   return (
     <MenuButton
@@ -153,7 +153,7 @@ export function ModeLine(props: { option: PermissionModeOption; inCopy: boolean;
   }, [full, inCopy]);
   return (
     <div className="mi-task-line is-top" role="group" aria-label={t("Autorisations")}>
-      <Icon name={full ? "unlock" : "lock"} size={12} w={1.5} />
+      {full ? <Icon name="unlock" size={12} w={1.5} /> : <span className="mi-task-line-room" aria-hidden="true" />}
       <p className={cx("mi-task-line-text", full && "is-strong")}>
         {(full ? notice : null) ?? t("{0} : {1}.", option.label, option.detail)}
       </p>

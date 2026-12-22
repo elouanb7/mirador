@@ -153,7 +153,8 @@ function TerminalIcon(props: { size?: number }) {
 
 /**
  * The mode of a session running in Mirador, and the list that changes it: Claude Code stops between
- * two turns and takes the same conversation up again.
+ * two turns and takes the same conversation up again. « Autorisations : Auto », in words: a closed
+ * padlock would read as a mode that cannot be changed. The open one is « Accès complet ».
  */
 export function HostedModeMenu(props: {
   mode: PermissionMode | null;
@@ -164,16 +165,17 @@ export function HostedModeMenu(props: {
   locked: boolean;
   onChoose: (mode: PermissionMode) => void;
 }) {
-  const { mode, locked } = props;
+  const { mode, locked, label } = props;
+  const full = mode === "fullAccess";
   return (
     <ChipMenu
-      title={props.label === "" ? t("Autorisations") : props.label}
+      title={label === "" ? t("Autorisations") : full ? label : t("Autorisations : {0}", label)}
       help={
         locked
           ? t("Le mode d’autorisation se change une fois le tour de Claude fini")
           : t("Mode d’autorisation de la session : Claude Code redémarre et reprend la même conversation")
       }
-      icon={mode === "fullAccess" ? "unlock" : "lock"}
+      icon={full ? "unlock" : undefined}
       disabled={locked}
       items={props.options.flatMap((option) => {
         const other = option.mode;

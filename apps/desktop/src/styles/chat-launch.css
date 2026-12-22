@@ -231,6 +231,11 @@
 .mi-task-line > svg {
   flex: none;
 }
+/* The icon's room, on a line without one: its text lines up with the others. */
+.mi-task-line-room {
+  flex: none;
+  width: 12px;
+}
 /* At the end of the line, or of the next one when it wraps. */
 .mi-task-line-end {
   margin-left: auto;

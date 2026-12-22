@@ -359,7 +359,7 @@ struct SidebarLinearRow: View {
     var body: some View {
         HStack(spacing: Theme.Space.s2) {
             Label {
-                Text("Linear")
+                SidebarPageName(name: "Linear")
             } icon: {
                 // As large as the symbols of the rows around it.
                 LinearLogo(size: 16)
