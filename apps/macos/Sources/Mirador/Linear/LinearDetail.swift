@@ -124,24 +124,31 @@ struct LinearDetailPanel: View {
         }
     }
 
+    /// One property a line, on two columns: the marks (a state, bars, initials, a color) centered
+    /// in one, the words starting at the same place in the other.
     private func properties(_ issue: LinearIssueView) -> some View {
-        Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 14, verticalSpacing: 9) {
+        Grid(alignment: .topLeading, horizontalSpacing: 14, verticalSpacing: 4) {
             property(tr("État")) { state(issue) }
             property(tr("Priorité")) {
                 LinearChoiceMenu(
-                    title: tr("Priorité"), options: opened.choices?.priorities ?? [],
+                    title: tr("Priorité"), options: (opened.choices?.priorities ?? []).map(ChoiceOption.init),
+                    selection: opened.choices?.priorities.first(where: \.selected)?.id,
                     help: tr("Changer la priorité dans Linear"), width: 190,
                     onChoose: { actions.setPriority(issue, $0) }
                 ) { option in
                     LinearPriorityIcon(option: option)
                 } value: {
-                    LinearPriorityIcon(priority: issue.priority, label: issue.priorityLabel)
-                    value(issue.priorityLabel ?? tr("Sans priorité"), isMissing: issue.priorityLabel == nil)
+                    LinearPropertyValue(
+                        text: issue.priorityLabel ?? tr("Sans priorité"), isMissing: issue.priorityLabel == nil
+                    ) {
+                        LinearPriorityIcon(priority: issue.priority, label: issue.priorityLabel)
+                    }
                 }
             }
             property(tr("Assignation")) {
                 LinearChoiceMenu(
-                    title: tr("Assignation"), options: opened.choices?.assignees ?? [],
+                    title: tr("Assignation"), options: (opened.choices?.assignees ?? []).map(ChoiceOption.init),
+                    selection: opened.choices?.assignees.first(where: \.selected)?.id,
                     help: tr("Assigner l’issue à quelqu’un d’autre dans Linear"),
                     onChoose: { actions.assign(issue, $0) }
                 ) { option in
@@ -149,8 +156,24 @@ struct LinearDetailPanel: View {
                         initials: opened.choices?.assignees.first { $0.id == option.id }?.initials, name: option.title,
                         size: 18)
                 } value: {
-                    LinearAssigneeBadge(person: issue.assignee, size: 18)
-                    value(issue.assignee?.name ?? tr("Sans assignation"), isMissing: issue.assignee == nil)
+                    LinearPropertyValue(
+                        text: issue.assignee?.name ?? tr("Sans assignation"), isMissing: issue.assignee == nil
+                    ) {
+                        LinearAssigneeBadge(person: issue.assignee, size: 18)
+                    }
+                }
+            }
+            if let project = issue.projectName {
+                property(tr("Projet")) { named(project, color: issue.projectColor) }
+            }
+            property(tr("Équipe")) { named(issue.teamName, color: issue.teamColor) }
+            if let due = issue.dueLabel {
+                property(tr("Échéance")) {
+                    LinearPropertyValue(text: due, color: issue.overdue ? Palette.danger : Palette.ink) {
+                        Image(systemName: "calendar")
+                            .font(.system(size: 12))
+                            .foregroundStyle(issue.overdue ? Palette.danger : Palette.ink3)
+                    }
                 }
             }
             if !issue.labels.isEmpty {
@@ -160,14 +183,8 @@ struct LinearDetailPanel: View {
                             TintChip(title: $0.name, color: Color(tint: $0.color), size: .regular)
                         }
                     }
+                    .padding(.vertical, 2)
                 }
-            }
-            if let project = issue.projectName {
-                property(tr("Projet")) { named(project, color: issue.projectColor) }
-            }
-            property(tr("Équipe")) { named(issue.teamName, color: issue.teamColor) }
-            if let due = issue.dueLabel {
-                property(tr("Échéance")) { LinearDueChip(label: due, isOverdue: issue.overdue).font(.system(size: 12)) }
             }
         }
     }
@@ -177,58 +194,28 @@ struct LinearDetailPanel: View {
             Text(name)
                 .font(.system(size: 12))
                 .foregroundStyle(Palette.ink3)
-                .frame(width: 84, alignment: .leading)
+                .frame(width: 84, height: LinearPropertyMetrics.height, alignment: .leading)
             content()
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(maxWidth: .infinity, minHeight: LinearPropertyMetrics.height, alignment: .leading)
         }
-    }
-
-    private func value(_ text: String, isMissing: Bool = false) -> some View {
-        Text(text)
-            .font(.system(size: 13))
-            .foregroundStyle(isMissing ? Palette.ink3 : Palette.ink)
-            .lineLimit(1)
     }
 
     private func named(_ name: String, color: String?) -> some View {
-        HStack(spacing: 7) {
-            TintDot(color: Color(tint: color ?? ""))
-            value(name)
-        }
+        LinearPropertyValue(text: name) { TintDot(color: Color(tint: color ?? "")) }
     }
 
     /// Linear's state; a click lists those it can go to.
-    @ViewBuilder
     private func state(_ issue: LinearIssueView) -> some View {
-        let label = HStack(spacing: 6) {
-            LinearStateIcon(kind: issue.stateKind, color: issue.stateColor)
-            Text(issue.stateLabel)
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(Palette.ink)
-            if !moves.isEmpty {
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 8, weight: .semibold))
-                    .foregroundStyle(Palette.ink3)
+        LinearChoiceMenu(
+            title: tr("Passer en"), options: moves.map { ChoiceOption(id: $0.key, title: $0.title) }, selection: nil,
+            help: tr("Changer l’état dans Linear"), onChoose: { actions.move(issue, $0) }
+        ) { option in
+            if let move = moves.first(where: { $0.key == option.id }) {
+                LinearStateIcon(kind: move.kind, color: move.color)
             }
-        }
-        .padding(.horizontal, 8)
-        .frame(height: 24)
-        .background(
-            RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color(tint: issue.stateColor).opacity(0.15))
-        )
-        .contentShape(Rectangle())
-        if moves.isEmpty {
-            label
-        } else {
-            ChoiceMenu(
-                title: tr("Passer en"), options: moves.map { ChoiceOption(id: $0.key, title: $0.title) }, selection: nil,
-                help: tr("Changer l’état dans Linear"), onChoose: { actions.move(issue, $0) }
-            ) { option in
-                if let move = moves.first(where: { $0.key == option.id }) {
-                    LinearStateIcon(kind: move.kind, color: move.color)
-                }
-            } label: { _ in
-                label
+        } value: {
+            LinearPropertyValue(text: issue.stateLabel) {
+                LinearStateIcon(kind: issue.stateKind, color: issue.stateColor)
             }
         }
     }
@@ -317,11 +304,40 @@ struct LinearDetailPanel: View {
     }
 }
 
-/// A property to change: its value, and the list of what it can be. Without a list yet, its value
-/// alone.
-struct LinearChoiceMenu<Mark: View, Value: View>: View {
+private enum LinearPropertyMetrics {
+    static let height: CGFloat = 26
+    /// The widest mark: an assignee's initials.
+    static let mark: CGFloat = 18
+    /// Around a value that opens a list, inside its background.
+    static let inset: CGFloat = 6
+}
+
+/// A property's value: its mark in the column of marks, then its words.
+private struct LinearPropertyValue<Mark: View>: View {
+    let text: String
+    var isMissing = false
+    var color: Color = Palette.ink
+    @ViewBuilder let mark: Mark
+
+    var body: some View {
+        HStack(spacing: 8) {
+            mark
+                .frame(width: LinearPropertyMetrics.mark, height: LinearPropertyMetrics.mark)
+            Text(text)
+                .font(.system(size: 13))
+                .foregroundStyle(isMissing ? Palette.ink3 : color)
+                .lineLimit(1)
+        }
+        .frame(height: LinearPropertyMetrics.height)
+    }
+}
+
+/// A property of an issue as a list of choices: its value, a chevron, a background under the
+/// mouse. Without anything to choose from (not read yet), the value alone, at the same place.
+private struct LinearChoiceMenu<Mark: View, Value: View>: View {
     let title: String
-    let options: [LinearFacetOption]
+    let options: [ChoiceOption]
+    let selection: String?
     let help: String
     var width: CGFloat = 230
     let onChoose: (String) -> Void
@@ -332,11 +348,11 @@ struct LinearChoiceMenu<Mark: View, Value: View>: View {
 
     var body: some View {
         if options.isEmpty {
-            HStack(spacing: 7) { value() }
+            value()
         } else {
             ChoiceMenu(
-                title: title, options: options.map(ChoiceOption.init), selection: options.first(where: \.selected)?.id,
-                help: help, width: width, onChoose: onChoose, mark: mark
+                title: title, options: options, selection: selection, help: help, width: width, onChoose: onChoose,
+                mark: mark
             ) { isOpen in
                 HStack(spacing: 7) {
                     value()
@@ -345,17 +361,16 @@ struct LinearChoiceMenu<Mark: View, Value: View>: View {
                         .foregroundStyle(Palette.ink3)
                         .accessibilityHidden(true)
                 }
-                .padding(.horizontal, 6)
-                .frame(height: 24)
+                .padding(.horizontal, LinearPropertyMetrics.inset)
                 .background(
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(isHovered || isOpen ? Palette.hover : .clear)
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(isHovered || isOpen ? Palette.controlFill : .clear)
                 )
                 .contentShape(Rectangle())
             }
             .fixedSize()
-            // Its words stay lined up with the other properties'.
-            .padding(.leading, -6)
+            // Its mark and its words stay lined up with the other properties'.
+            .padding(.leading, -LinearPropertyMetrics.inset)
             .onHover { isHovered = $0 }
         }
     }
@@ -388,6 +403,7 @@ private struct LinearRelatedRow: View {
             }
             .font(.system(size: 12))
             .padding(.horizontal, 6)
+            .settlesSmallText()
             .frame(height: 28)
             .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(isHovered ? Palette.hover : .clear))
             .contentShape(Rectangle())
@@ -426,6 +442,7 @@ private struct LinearAttachmentRow: View {
             }
             .font(.system(size: 12))
             .padding(.horizontal, 6)
+            .settlesSmallText()
             .frame(height: 28)
             .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(isHovered ? Palette.hover : .clear))
             .contentShape(Rectangle())

@@ -95,9 +95,11 @@ struct AlertLine: View {
         .contextMenu {
             // The plan's concerns no project.
             if let writeIssue, let session = alert.sessionId.flatMap(alerts.session) {
-                Button(tr("Créer une issue Linear…"), systemImage: "checklist") {
+                Button {
                     let draft = linearDraftFromAlert(sentence: alert.sentence, session: session.label)
                     writeIssue(LinearNewIssueSeed(draft, workspaceId: session.workspaceId))
+                } label: {
+                    Label { Text(tr("Créer une issue Linear…")) } icon: { Image(nsImage: LinearLogo.menuImage) }
                 }
             }
             Button(tr("Ignorer"), systemImage: "eye.slash", action: onDismiss)

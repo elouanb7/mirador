@@ -887,6 +887,7 @@ private struct OverviewTextFilter: View {
             }
         }
         .padding(.horizontal, 9)
+        .settlesSmallText()
         .frame(width: 180, height: 28)
         .background(Capsule().fill(isFocused ? Palette.card : Palette.controlFill))
         .overlay {

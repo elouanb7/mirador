@@ -60,6 +60,7 @@ struct FollowUpField: View {
         }
             .font(.calloutText)
             .padding(.horizontal, 10)
+            .settlesSmallText()
             .frame(height: Theme.Size.controlSm + 2)
             .background(Capsule().fill(Palette.card))
             .overlay(Capsule().strokeBorder(isFocused ? Palette.focusRing : Palette.fieldBorder, lineWidth: isFocused ? 1 : 0.5))

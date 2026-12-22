@@ -88,6 +88,7 @@ struct ChatModeLine: View {
                 .fixedSize()
                 .help(tr("Revenir au réglage de Claude Code"))
         }
+        .settlesSmallText()
         .frame(minHeight: 24)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(tr("Autorisations"))

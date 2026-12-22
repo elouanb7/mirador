@@ -23,7 +23,7 @@ struct ChatProjectChip: View {
             .buttonStyle(.plain)
             .disabled(pick.isLaunching)
             .onHover { isHovered = $0 }
-            .popover(isPresented: $isOpen, arrowEdge: .top) {
+            .dropdown(isPresented: $isOpen, edge: .top) {
                 ChatProjectMenu(
                     pick: pick,
                     onPick: { id in
@@ -64,6 +64,7 @@ struct ChatProjectChip: View {
         .font(.system(size: 12))
         .foregroundStyle(color)
         .padding(.horizontal, 8)
+        .settlesSmallText()
         .frame(height: 28)
         .background(
             RoundedRectangle(cornerRadius: 7, style: .continuous)

@@ -1017,6 +1017,7 @@ private struct FoldLine: View {
             }
             .foregroundStyle(Palette.ink3)
             .padding(.horizontal, Theme.Space.s4)
+            .settlesSmallText()
             .frame(height: 34)
             .contentShape(Rectangle())
         }

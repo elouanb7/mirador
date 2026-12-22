@@ -159,7 +159,8 @@ private struct LinearNewIssueLists: View {
 
     private func list(_ content: some View) -> some View {
         content
-            .background(RoundedRectangle(cornerRadius: Theme.Radius.lg, style: .continuous).fill(Palette.overlay))
+            .dropdownSurface()
+            .overlayShadow()
     }
 }
 

@@ -59,6 +59,7 @@ private struct WindowButton: View {
             .font(.system(size: size == .sm ? 12 : 13, weight: isFilled ? .medium : .regular))
             .foregroundStyle(foreground)
             .padding(.horizontal, horizontalPadding)
+            .settlesSmallText(size == .sm)
             .frame(height: size == .sm ? Theme.Size.controlMd : 30)
             .background(shape.fill(background))
             .brightness(isFilled && isHovered && isEnabled ? 0.04 : 0)
@@ -141,6 +142,7 @@ struct ChipButtonStyle: ButtonStyle {
                 .lineLimit(1)
                 .foregroundStyle(isOn ? Palette.onRun : Palette.ink)
                 .padding(.horizontal, 10)
+                .settlesSmallText()
                 .frame(height: 24)
                 .background(
                     Capsule().fill(isOn ? Palette.run : (isHovered ? Palette.controlFillHover : Palette.controlFill))

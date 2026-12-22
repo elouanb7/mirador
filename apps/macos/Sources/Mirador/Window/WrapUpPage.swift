@@ -269,6 +269,7 @@ private struct WrapUpFoldLine: View {
             }
             .foregroundStyle(Palette.ink3)
             .padding(.horizontal, Theme.Space.s4)
+            .settlesSmallText()
             .frame(height: 34)
             .contentShape(Rectangle())
         }
@@ -315,10 +316,11 @@ private struct ValidationRow: View {
             if let onReply {
                 if let onWriteIssue {
                     ToolbarIconButton(label: tr("Créer une issue Linear avec ce point"), size: 24, action: onWriteIssue) {
-                        Image(systemName: "checklist")
-                            .font(.system(size: 12))
+                        LinearLogo(size: 12)
                             .foregroundStyle(isHovered ? Palette.ink2 : Palette.ink3)
                     }
+                    // A shape has no baseline of its own: centered on the words' capitals.
+                    .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 4.5 }
                 }
                 Button(tr("Répondre"), action: onReply)
                     .buttonStyle(ChipButtonStyle(isOn: false))

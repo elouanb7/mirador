@@ -49,6 +49,15 @@ enum LinearCheck {
             window.orderOut(nil)
             return
         }
+        // What moves between the two layouts, on a screen that is not Retina.
+        if ProcessInfo.processInfo.environment["MIRADOR_CHECK_LINEAR"] == "scale" {
+            picture("9-board")
+            state.layout = .list
+            wait(0.8)
+            picture("9-list")
+            window.orderOut(nil)
+            return
+        }
         picture("1-board")
         print("Board: \(columns())")
 
@@ -285,8 +294,12 @@ enum LinearCheck {
     }
 }
 
-/// Says it is the key window, and stays far from the screens.
+/// Says it is the key window, and stays far from the screens. `MIRADOR_CHECK_SCALE=1`: as on a
+/// screen that is not Retina, where half a point is half a pixel.
 final class CheckWindow: NSWindow {
+    private static let scale = ProcessInfo.processInfo.environment["MIRADOR_CHECK_SCALE"].flatMap(Double.init)
+
+    override var backingScaleFactor: CGFloat { Self.scale.map { CGFloat($0) } ?? super.backingScaleFactor }
     override var isKeyWindow: Bool { true }
     override var isMainWindow: Bool { true }
     override var canBecomeKey: Bool { true }

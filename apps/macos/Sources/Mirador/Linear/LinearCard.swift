@@ -446,7 +446,7 @@ struct LinearWorkspaceChip: View {
                 .buttonStyle(.plain)
                 .onHover { isHovered = $0 }
                 .keepsFocusOut(whenClosed: isOpen)
-                .popover(isPresented: $isOpen, arrowEdge: .bottom) {
+                .dropdown(isPresented: $isOpen) {
                     LinearWorkspaceList(issue: issue, workspaces: workspaces, chosen: chosen?.id) { id in
                         isOpen = false
                         onPick(id)
@@ -488,6 +488,7 @@ struct LinearWorkspaceChip: View {
         .font(.system(size: isSmall ? 11 : 12))
         .lineLimit(1)
         .padding(.horizontal, isSmall ? 8 : Theme.Space.s2)
+        .settlesSmallText(!isSmall)
         // As high as the buttons beside it.
         .frame(maxWidth: fills ? .infinity : nil, minHeight: Theme.Size.controlMd, maxHeight: Theme.Size.controlMd)
         .background {
@@ -511,6 +512,7 @@ struct LinearIssueStatus: View {
                     .lineLimit(1)
             }
             .font(.system(size: 12))
+            .settlesSmallText()
             .frame(height: 26)
             .fixedSize()
             .accessibilityElement(children: .combine)

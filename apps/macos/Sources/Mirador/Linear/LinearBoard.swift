@@ -176,6 +176,7 @@ struct LinearColumnEmpty: View {
                 .foregroundStyle(Palette.ink3)
         }
         .padding(.horizontal, 6)
+        .settlesSmallText()
         .frame(minHeight: 28)
     }
 }
@@ -201,6 +202,7 @@ struct LinearMoreRow: View {
                     .fixedSize()
             }
         }
+        .settlesSmallText()
         .frame(maxWidth: .infinity, minHeight: 32)
         .onAppear {
             if !isLoading, !drawsScrollsAsClips { action() }

@@ -10,7 +10,7 @@ struct ChoiceOption: Identifiable, Equatable {
     var section: String?
 }
 
-/// A select drawn by Mirador: a click on its label opens a bubble with the values, each with its
+/// A select drawn by Mirador: a click on its label opens a list of the values, each with its
 /// mark (a color, initials, a priority's bars), ✓ on the current one. A native menu shows none of
 /// that, and runs the whole height of the screen with a long list. The native ones stay for the
 /// right click and « ⋯ », which list actions.
@@ -23,7 +23,7 @@ struct ChoiceMenu<Label: View, Mark: View>: View {
     var width: CGFloat = 230
     let onChoose: (String) -> Void
     @ViewBuilder let mark: (ChoiceOption) -> Mark
-    /// Drawn whole by the caller; true while the bubble is open.
+    /// Drawn whole by the caller; true while the list is open.
     @ViewBuilder let label: (_ isOpen: Bool) -> Label
 
     @State private var isOpen = false
@@ -35,7 +35,7 @@ struct ChoiceMenu<Label: View, Mark: View>: View {
             .accessibilityLabel(title)
             .accessibilityValue(options.first { $0.id == selection }?.title ?? "")
             .keepsFocusOut(whenClosed: isOpen)
-            .popover(isPresented: $isOpen, arrowEdge: .bottom) {
+            .dropdown(isPresented: $isOpen) {
                 ChoiceList(title: title, options: options, selection: selection, width: width) { id in
                     isOpen = false
                     if id != selection { onChoose(id) }
@@ -46,7 +46,7 @@ struct ChoiceMenu<Label: View, Mark: View>: View {
     }
 }
 
-/// The values in the bubble; a field narrows a long list. ↑↓ move, ↩ chooses, Échap closes.
+/// The values; a field narrows a long list. ↑↓ move, ↩ chooses, Échap closes.
 struct ChoiceList<Mark: View>: View {
     let title: String
     let options: [ChoiceOption]
@@ -56,8 +56,11 @@ struct ChoiceList<Mark: View>: View {
     @ViewBuilder let mark: (ChoiceOption) -> Mark
 
     @State private var query = ""
-    /// The row ↩ chooses; the current value as the list opens.
+    /// The row under the mouse or the arrows, which ↩ chooses; none as the list opens, where ✓
+    /// tells the current value.
     @State private var highlight: String?
+    /// The row the arrows went to: the list scrolls to it, not to the one under the mouse.
+    @State private var reached: String?
     @FocusState private var isFocused: Bool
     @Environment(\.drawsFieldsAsText) private var drawsFieldsAsText
     @Environment(\.drawsScrollsAsClips) private var drawsScrollsAsClips
@@ -97,18 +100,16 @@ struct ChoiceList<Mark: View>: View {
                         .scrollBounceBehavior(.basedOnSize)
                         .frame(maxHeight: Self.maxListHeight)
                         .fixedSize(horizontal: false, vertical: true)
-                        .onChange(of: highlight) { _, id in if let id { proxy.scrollTo(id) } }
+                        .onChange(of: reached) { _, id in if let id { proxy.scrollTo(id) } }
+                        .onAppear { if let selection { proxy.scrollTo(selection, anchor: .center) } }
                 }
             }
         }
         .frame(width: width, alignment: .leading)
         // Without a field, the list itself takes the arrows.
         .modifier(ChoiceKeys(isOn: !searches, isFocused: $isFocused) { step in move(by: step, in: rows) } choose: { choose(rows) })
-        .onAppear {
-            highlight = selection ?? options.first?.id
-            isFocused = true
-        }
-        .onChange(of: query) { highlight = found.first?.id }
+        .onAppear { isFocused = true }
+        .onChange(of: query) { highlight = query.isEmpty ? nil : found.first?.id }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(title)
     }
@@ -117,12 +118,13 @@ struct ChoiceList<Mark: View>: View {
 
     private func move(by step: Int, in rows: [ChoiceOption]) {
         guard !rows.isEmpty else { return }
-        let place = rows.firstIndex { $0.id == highlight } ?? (step > 0 ? -1 : rows.count)
+        let place = rows.firstIndex { $0.id == highlight ?? selection } ?? (step > 0 ? -1 : rows.count)
         highlight = rows[min(max(0, place + step), rows.count - 1)].id
+        reached = highlight
     }
 
     private func choose(_ rows: [ChoiceOption]) {
-        if let option = rows.first(where: { $0.id == highlight }) ?? rows.first { onChoose(option.id) }
+        if let option = rows.first(where: { $0.id == highlight ?? selection }) ?? rows.first { onChoose(option.id) }
     }
 
     private func field(_ rows: [ChoiceOption]) -> some View {
@@ -174,10 +176,13 @@ struct ChoiceList<Mark: View>: View {
                 PopupRow(isSelected: option.id == highlight, isEnabled: true, action: { onChoose(option.id) }) {
                     row(option)
                 }
+                .onHover { isOver in
+                    if isOver { highlight = option.id } else if highlight == option.id { highlight = nil }
+                }
                 .id(option.id)
             }
         }
-        .padding(6)
+        .padding(DropdownStyle.inset)
     }
 
     private func row(_ option: ChoiceOption) -> some View {
@@ -199,7 +204,7 @@ struct ChoiceList<Mark: View>: View {
             if option.id == selection {
                 Image(systemName: "checkmark")
                     .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(Palette.run)
+                    .foregroundStyle(Palette.ink)
                     .accessibilityLabel(tr("choisi"))
             }
         }
@@ -257,6 +262,7 @@ struct ChoicePill<Content: View>: View {
         .foregroundStyle(Palette.ink)
         .lineLimit(1)
         .padding(.horizontal, 10)
+        .settlesSmallText()
         .frame(height: 28)
         .background(
             RoundedRectangle(cornerRadius: 8, style: .continuous)

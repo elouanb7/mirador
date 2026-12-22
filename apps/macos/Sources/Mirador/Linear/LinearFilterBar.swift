@@ -210,6 +210,7 @@ struct LinearSearchField: View {
         }
         .padding(.leading, 9)
         .padding(.trailing, 6)
+        .settlesSmallText()
         .frame(width: 240, height: 28)
         .background {
             let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
@@ -270,6 +271,7 @@ private struct LinearBarPill<Content: View>: View {
                 .lineLimit(1)
                 .padding(.leading, 10)
                 .padding(.trailing, isActive && onClear != nil ? 4 : 10)
+                .settlesSmallText()
                 .frame(height: 28)
                 .contentShape(Rectangle())
             }
@@ -324,7 +326,7 @@ private struct LinearFacetButton: View {
         .accessibilityLabel(facet.title)
         .accessibilityValue(facet.label)
         .keepsFocusOut(whenClosed: isPresented)
-        .popover(isPresented: $isPresented, arrowEdge: .bottom) {
+        .dropdown(isPresented: $isPresented) {
             LinearFacetList(facet: facet, onToggle: onToggle, onClear: onClear)
         }
     }
@@ -446,6 +448,7 @@ private struct LinearBubble<Rows: View>: View {
             }
         }
         .padding(.horizontal, 8)
+        .settlesSmallText()
         .frame(height: 26)
         .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Palette.controlFill))
         .onAppear { isFocused = true }
@@ -496,6 +499,7 @@ struct LinearFacetList: View {
                     .font(.system(size: 12))
                     .foregroundStyle(Palette.ink3)
                     .padding(.horizontal, 10)
+                    .settlesSmallText()
                     .frame(height: 30)
             }
             ForEach(Array(sections.enumerated()), id: \.offset) { _, section in
@@ -562,7 +566,7 @@ private struct LinearColumnsButton: View {
         .accessibilityLabel(tr("Colonnes affichées"))
         .accessibilityValue("\(shownCount)/\(options.count)")
         .keepsFocusOut(whenClosed: isPresented)
-        .popover(isPresented: $isPresented, arrowEdge: .bottom) {
+        .dropdown(isPresented: $isPresented) {
             LinearColumnsList(options: options, onToggle: onToggle, onShowAll: onShowAll)
         }
     }
@@ -618,7 +622,7 @@ private struct LinearSortMenu: View {
         .accessibilityLabel(tr("Trier par"))
         .accessibilityValue(title)
         .keepsFocusOut(whenClosed: isPresented)
-        .popover(isPresented: $isPresented, arrowEdge: .bottom) {
+        .dropdown(isPresented: $isPresented) {
             LinearBubble(title: tr("Trier par"), clearTitle: "", isClearable: false, onClear: {}) {
                 ForEach(sorts, id: \.sort) { option in
                     PopupRow(isSelected: false, isEnabled: true, action: {

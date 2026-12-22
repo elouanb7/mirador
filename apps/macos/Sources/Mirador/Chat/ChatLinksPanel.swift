@@ -141,6 +141,7 @@ private struct LinkFilterControl: View {
                 .font(.system(size: 12, weight: isOn ? .medium : .regular))
                 .foregroundStyle(isOn ? Palette.ink : Palette.ink2)
                 .frame(maxWidth: .infinity)
+                .settlesSmallText()
                 .frame(height: 24)
                 .background {
                     if isOn {

@@ -88,6 +88,7 @@ struct ChatCopyLine: View {
                     .fixedSize()
                     .help(tr("La session travaille dans le dossier du projet."))
             }
+            .settlesSmallText()
             .frame(minHeight: 24)
             if let reason = pick.defaultReason {
                 Text(reason)

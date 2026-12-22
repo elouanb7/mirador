@@ -167,11 +167,12 @@ struct LinearIssueRow: View {
             }
             LinearAssigneeBadge(person: issue.assignee)
                 .padding(.horizontal, 12)
+            // As on a card: the select takes what the button leaves, so both edges line up from
+            // one row to the next.
             HStack(spacing: 6) {
-                Spacer(minLength: 0)
                 LinearWorkspaceChip(
                     issue: issue, workspaces: workspaces, picked: picked, isSmall: true,
-                    onPick: { actions.pick(issue.id, $0) })
+                    fills: true, onPick: { actions.pick(issue.id, $0) })
                 LinearCardAction(issue: issue, picked: picked, actions: actions)
             }
             .frame(width: 252, alignment: .trailing)

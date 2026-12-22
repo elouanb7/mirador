@@ -254,6 +254,7 @@ private struct TerminalTab: View {
                     .truncationMode(.tail)
                     .frame(maxWidth: 180, alignment: .leading)
                     .fixedSize(horizontal: true, vertical: false)
+                    .settlesSmallText()
                     .frame(height: 24)
                     .contentShape(Rectangle())
             }

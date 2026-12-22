@@ -1,7 +1,7 @@
 //! Which workspace an issue goes to (cahier des charges, « Routage vers un workspace »): the one
 //! linked to its Linear project, then to its team, then to its whole Linear workspace, then the
-//! keywords of the title. Nothing matches: the issue stays in « À lancer » and the user picks the
-//! workspace.
+//! one named as its project, its team or its Linear workspace, then the keywords of the title.
+//! Nothing matches: the issue stays in « À lancer » and the user picks the workspace.
 //!
 //! What a workspace is linked to narrows: a Linear workspace, one of its teams, a project. An
 //! issue must match all of it. A workspace that sets a label (on its page or in `mirador.json`)
@@ -155,6 +155,18 @@ pub fn route(issue: &Issue, targets: &[Target], link: Option<&Link>) -> Routing 
             break 'links;
         }
     }
+    // Linked to nothing, but of the same name: the team « Conance » and the folder « Conance ».
+    // It says more than the words of a title.
+    for reason in [Reason::Project, Reason::Team, Reason::Organization] {
+        let named: Vec<&Target> = pool
+            .iter()
+            .copied()
+            .filter(|t| t.link().is_none() && t.is_named_as(issue, reason))
+            .collect();
+        if let Some(id) = single(issue, &named) {
+            return Routing::to(id, reason);
+        }
+    }
     let workspaces: Vec<Workspace> = pool.iter().map(|t| t.workspace.clone()).collect();
     let suggestion = picker::suggest_by_keywords(&issue.title, &workspaces);
     match suggestion.chosen {
@@ -207,6 +219,19 @@ impl Target<'_> {
         } else {
             None
         }
+    }
+
+    /// The workspace has the name of the issue's project, team or Linear workspace (case,
+    /// accents and spaces aside).
+    fn is_named_as(&self, issue: &Issue, reason: Reason) -> bool {
+        let name = match reason {
+            Reason::Project => issue.project.as_ref().map(|p| p.name.as_str()),
+            Reason::Team => Some(issue.team.name.as_str()),
+            Reason::Organization => issue.organization.as_ref().map(|o| o.name.as_str()),
+            Reason::Launched | Reason::Keywords => None,
+        };
+        let same = |text: &str| crate::util::fold(text.trim());
+        name.is_some_and(|name| !name.trim().is_empty() && same(name) == same(&self.workspace.name))
     }
 
     /// The issue matches everything the workspace is linked to.
@@ -332,14 +357,57 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_workspace_named_as_the_team_or_the_project_takes_its_issues() {
+        let issues = issues();
+        let mut issue = find(&issues, "ELO-143").clone();
+        issue.project = None;
+        issue.team.name = "Conance".into();
+        // The title's keywords point to « Bornes interactives »; the team's name wins.
+        let mut workspaces = registry();
+        workspaces.push(workspace(9, "conance", &[], None));
+        let plain = targets(&workspaces, &[]);
+        assert_eq!(route(&issue, &plain, None), Routing::to(9, Reason::Team));
+        // The project's name before the team's.
+        let mut in_project = issue.clone();
+        in_project.project = find(&issues, "ELO-142").project.clone();
+        assert_eq!(
+            route(&in_project, &plain, None),
+            Routing::to(1, Reason::Project)
+        );
+        // A link the user made wins over any name.
+        let linked = [Route {
+            workspace_id: 4,
+            team: Some("Conance".into()),
+            ..Route::default()
+        }];
+        assert_eq!(
+            route(&issue, &targets(&workspaces, &linked), None),
+            Routing::to(4, Reason::Team)
+        );
+        // Linked to something else, the workspace of that name takes nothing by its name.
+        let elsewhere = [Route {
+            workspace_id: 9,
+            team: Some("Autre".into()),
+            ..Route::default()
+        }];
+        assert_eq!(
+            route(&issue, &targets(&workspaces, &elsewhere), None),
+            Routing::to(2, Reason::Keywords)
+        );
+    }
+
+    #[test]
     fn nothing_matches_leaves_a_choice() {
         let workspaces = registry();
         let targets = targets(&workspaces, &[]);
         let issues = issues();
-        let routing = route(find(&issues, "ELO-142"), &targets, None);
         // « portail » is a keyword of workspace 1: the title alone routes it.
-        assert_eq!(routing, Routing::to(1, Reason::Keywords));
         let mut vague = find(&issues, "ELO-142").clone();
+        vague.project = None;
+        assert_eq!(
+            route(&vague, &targets, None),
+            Routing::to(1, Reason::Keywords)
+        );
         vague.title = "Mettre à jour les dépendances".into();
         let routing = route(&vague, &targets, None);
         assert_eq!(routing.workspace_id, None);
