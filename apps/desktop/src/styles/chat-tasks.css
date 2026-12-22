@@ -1,0 +1,290 @@
+/* « Agents et tâches » (ChatTasksPanel, ChatTaskContent): the header's button, the list, one of them
+   opened. The panel, its head, its rows and their symbol are those of « Images et liens »
+   (chat.css). Values from docs/charte/tokens.css. */
+
+/* ---------- The header's button ---------- */
+/* What runs: the ring and the accent of « En cours », still. */
+.mi-chat-tasks-at-work {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--run);
+}
+
+/* ---------- The list ---------- */
+.mi-chat-tasks-group > .mi-chat-section {
+  padding-top: var(--space-4);
+}
+.mi-chat-tasks-group:first-child > .mi-chat-section {
+  padding-top: 0;
+}
+/* « Lecture… » only when the reading lasts. */
+.mi-chat-tasks-reading {
+  animation: mi-chat-fade 0.15s ease-out 0.3s both;
+}
+.mi-chat-tasks-older {
+  margin: 0;
+  padding: var(--space-3) var(--space-2) 0;
+  font-size: 11px;
+  color: var(--ink-3);
+}
+.mi-chat-task-line {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.mi-chat-task-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mi-chat-task-time {
+  flex: none;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-3);
+}
+.mi-chat-task-under {
+  flex: 1;
+  min-width: 0;
+  font-size: 11px;
+  line-height: 14px;
+  color: var(--ink-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mi-chat-task-under.is-mono {
+  font-family: var(--font-mono);
+}
+.mi-chat-task-title.is-mono {
+  font: 12px/18px var(--font-mono);
+}
+.mi-chat-task-state {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  align-self: center;
+  gap: var(--space-1);
+  font-size: 11px;
+  line-height: 14px;
+  color: var(--ink-3);
+}
+.mi-chat-task-state.is-failed {
+  color: var(--danger);
+}
+.mi-glyph--stopped {
+  color: var(--ink-3);
+}
+
+/* ---------- One of them ---------- */
+/* Wider than the lists when the thread keeps a comfortable width beside it. `cqw`: the chat's right
+   side, without the conversations. */
+.mi-chat-links-slot.is-wide {
+  --task-width: max(300px, min(50cqw, 100cqw - 480px));
+}
+.mi-chat-links-slot.is-wide.is-open {
+  flex-basis: calc(var(--task-width) + 1px);
+}
+.mi-chat-links-slot.is-wide > .mi-chat-links {
+  flex-basis: var(--task-width);
+}
+.mi-chat-task-head .mi-chat-links-title {
+  margin-left: -5px;
+}
+.mi-chat-task-head h2 {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mi-chat-task-head {
+  gap: var(--space-1);
+  border-bottom: 1px solid var(--line);
+}
+.mi-chat-task-about {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--ink-2);
+}
+.mi-chat-task-about p {
+  margin: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+.mi-chat-task-about .mi-glyph {
+  align-self: center;
+}
+.mi-chat-task-about .is-quiet {
+  color: var(--ink-3);
+}
+/* An agent's conversation: the thread, in a narrower column. */
+.mi-chat-task-thread {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.mi-chat-task-thread .mi-chat-column {
+  padding: var(--space-4) var(--space-4) var(--space-6);
+}
+.mi-chat-task-thread .mi-chat-user {
+  padding-left: 0;
+}
+/* A command and what it printed: the output takes the room left, and scrolls in it. */
+.mi-chat-task-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  padding: var(--space-3) var(--space-4) var(--space-4);
+}
+.mi-chat-task-command {
+  flex: none;
+  max-height: 50%;
+  display: flex;
+  flex-direction: column;
+}
+.mi-chat-task-output {
+  flex: 0 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.mi-chat-task-label {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 24px;
+  margin-bottom: var(--space-1);
+  font-size: 12px;
+  color: var(--ink-3);
+}
+.mi-chat-task-label h3 {
+  flex: 1;
+  margin: 0;
+  font-size: 12px;
+  font-weight: 500;
+}
+.mi-chat-task-note {
+  flex: none;
+  margin: 0 0 var(--space-2);
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--ink-3);
+}
+.mi-chat-task-block {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--radius-md);
+  background: var(--sunken);
+  overflow: hidden;
+}
+.mi-chat-task-block > pre {
+  min-height: 0;
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  font: 12px/1.6 var(--font-mono);
+  color: var(--ink-2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.mi-chat-task-block > pre:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+/* Around it rather than in it: a folded one ends on a whole line, its sixth. */
+.mi-chat-task-command pre {
+  margin: var(--space-2) var(--space-3);
+  padding: 0;
+}
+.mi-chat-task-command pre.is-folded {
+  max-height: calc(6 * 1.6 * 12px);
+  overflow: hidden;
+}
+.mi-chat-task-block > .mi-chat-card-foot {
+  flex: none;
+}
+/* A small window has no room for both: over the conversation, which keeps its width under it. */
+@container chat-main (max-width: 660px) {
+  .mi-chat-links-slot.is-tasks {
+    position: absolute;
+    z-index: 2;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: 0;
+    background: var(--paper);
+    transition: width 0.2s ease-out;
+  }
+  .mi-chat-links-slot.is-tasks.is-open {
+    width: 100%;
+  }
+  .mi-chat-links-slot.is-tasks > .mi-chat-links {
+    flex-basis: 100cqw;
+    border-left: none;
+  }
+}
+/* One more button in the chat's header: the steps of chat.css come earlier, and what is also
+   elsewhere leaves its room to the title: the model, the buttons' words (their tooltips), the
+   tokens, the editor (under the conversation), the state and the project (the list), the search and
+   the focus view (their shortcuts), the title itself in the smallest window (the list). */
+@container chat-main (max-width: 1240px) {
+  .mi-chat-head.has-tasks .mi-chat-state-model {
+    display: none;
+  }
+  .mi-chat-head.has-tasks .mi-chat-state {
+    flex-shrink: 0;
+  }
+}
+@container chat-main (max-width: 1180px) {
+  .mi-chat-head.has-tasks .mi-chat-links-toggle-word {
+    display: none;
+  }
+}
+@container chat-main (max-width: 960px) {
+  .mi-chat-head.has-tasks .mi-chat-tokens,
+  .mi-chat-head.has-tasks .mi-chat-head-editor {
+    display: none;
+  }
+}
+@container chat-main (max-width: 760px) {
+  .mi-chat-head.has-tasks .mi-chat-state {
+    display: none;
+  }
+}
+@container chat-main (max-width: 700px) {
+  .mi-chat-head.has-tasks .mi-callsign-chip,
+  .mi-chat-head.has-tasks .mi-chat-head-icons {
+    display: none;
+  }
+}
+@container chat-main (max-width: 500px) {
+  .mi-chat-head.has-tasks .mi-chat-head-title > * {
+    display: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .mi-chat-links-slot.is-tasks {
+    transition: none;
+  }
+}

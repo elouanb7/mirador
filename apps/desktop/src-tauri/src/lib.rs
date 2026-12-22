@@ -17,6 +17,7 @@ mod linear;
 mod recap;
 mod review;
 mod session_naming;
+mod session_tasks;
 mod shortcut;
 mod status_rule;
 mod storage;
@@ -155,6 +156,9 @@ macro_rules! commands {
             dictation::dictation_replace,
             session_naming::rename_session,
             session_naming::set_session_pinned,
+            session_tasks::chat_tasks,
+            session_tasks::chat_task_content,
+            session_tasks::chat_tasks_at_work,
             task_progress::session_tasks,
             status_rule::status_rule,
             status_rule::install_claude_rules,

@@ -46,7 +46,7 @@ pub use chat_tools::{
     ChatLinkFilter, ChatLinkKind, ChatLinkSender, ChatModelOption, ChatSessionChoice, ChatTarget,
     PermissionModeKind, SlashCommandSource,
 };
-pub use conversation::{ChatRole, DiffKind};
+pub use conversation::{ChatMessageView, ChatRole, DiffKind};
 pub use dictation::{
     DictationEngine, DictationEngineView, DictationReviewView, DictationSettingView,
 };

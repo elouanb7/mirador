@@ -125,7 +125,7 @@ export function ChatThread(props: {
   promptStep?: PromptStep | null;
   /** The search bar is over the top of the thread: the request is not pinned under it. */
   isFinding?: boolean;
-  /** « Alt ↑ », « Alt ↓ ». */
+  /** « Alt ↑ », « Alt ↓ »; without them, the request is not kept at the top (an agent's thread). */
   promptShortcuts?: { previous: string; next: string };
 }) {
   const { messages, canLoadOlder = false, onLoadOlder, focusView = false, isFinding = false } = props;
@@ -530,13 +530,9 @@ export function ChatThread(props: {
           {props.runningLine ? <ChatWorkingLine text={props.runningLine} since={turnStart(messages)} /> : null}
         </div>
       </div>
-      {pinned && !isFinding ? (
+      {pinned && !isFinding && props.promptShortcuts ? (
         <div className="mi-chat-pinned-slot">
-          <ChatPinnedPrompt
-            message={pinned}
-            shortcuts={props.promptShortcuts ?? { previous: "", next: "" }}
-            onStep={goToPrompt}
-          />
+          <ChatPinnedPrompt message={pinned} shortcuts={props.promptShortcuts} onStep={goToPrompt} />
         </div>
       ) : null}
       {awayFromEnd ? (

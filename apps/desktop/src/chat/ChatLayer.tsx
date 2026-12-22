@@ -95,6 +95,7 @@ import {
   type TokenRange,
 } from "./model";
 import { pickerKey, useProjectSuggestion } from "./useProjectSuggestion";
+import { useHasTasks, useTasksAtWork } from "./tasks";
 import { useSessionTasks } from "../components/TaskProgress";
 import { currentLanguage, t } from "../i18n";
 import type { Shell } from "../shell";
@@ -106,6 +107,7 @@ const READ_INTERVAL = 2000;
 const USAGE_INTERVAL = 30_000;
 /** The pause in the typing before a conversation is searched. */
 const FIND_DELAY = 150;
+const TASKS_CLOSED = { open: false, taskId: null };
 
 /** « Ctrl F », « Alt ↑ »: the keys of the conversation shown. */
 function readingShortcuts(platform: Platform | undefined): ReadingShortcuts {
@@ -159,6 +161,11 @@ export function ChatLayer(props: {
   const [changes, setChanges] = useState<Record<string, ConversationChangesView>>({});
   /** « Modifications » is open, in the place of « Images et liens »; closed with the conversation. */
   const [changesOpen, setChangesOpen] = useState(false);
+  /**
+   * « Agents et tâches » is open, in the place of the two others, on its list (`taskId` null) or on
+   * one of them. Another conversation shows its list.
+   */
+  const [tasksPanel, setTasksPanel] = useState<{ open: boolean; taskId: string | null }>(TASKS_CLOSED);
   /** « Rechercher dans la conversation », while its bar is open. */
   const [find, setFind] = useState<ChatFind | null>(null);
   const [focusView, setFocusView] = useState(storedFocusView);
@@ -244,6 +251,7 @@ export function ChatLayer(props: {
         setPopup(null);
         setFind(null);
         setChangesOpen(false);
+        setTasksPanel((panel) => (panel.taskId === null ? panel : { ...panel, taskId: null }));
       }
       latest.current.selection = next;
       setSelection(next);
@@ -405,12 +413,19 @@ export function ChatLayer(props: {
     }
   }, [props.request, select]);
 
-  // Closed: opened again, the conversation shows without its search nor its changes.
+  // Closed: opened again, the conversation shows without its search, its changes nor its tasks.
   useEffect(() => {
     if (open) return;
     setFind(null);
     setChangesOpen(false);
+    setTasksPanel(TASKS_CLOSED);
   }, [open]);
+
+  // « Agents et tâches »: what is at work in the conversation on screen, and whether it has any.
+  const tasksAtWork = useTasksAtWork(state, open);
+  const sessionAtWork = sessionId === null ? null : (tasksAtWork[sessionId] ?? null);
+  const hasTasks = useHasTasks(sessionId, open, sessionAtWork !== null, selected?.state ?? "");
+  const openTask = useCallback((taskId: string | null) => setTasksPanel({ open: true, taskId }), []);
 
   // MARK: Reading the conversation
 
@@ -1403,6 +1418,9 @@ export function ChatLayer(props: {
           linkFilter={linkFilter}
           changes={sessionId === null ? null : (changes[sessionId] ?? null)}
           changesOpen={changesOpen}
+          hasTasks={hasTasks}
+          tasksAtWork={sessionAtWork}
+          tasksPanel={tasksPanel}
           find={find}
           focusView={focusView}
           scrollRequest={scrollRequest}
@@ -1421,15 +1439,25 @@ export function ChatLayer(props: {
           }}
           onClose={onClose}
           onToggleLinks={() => {
-            // Behind « Modifications », it comes back in front rather than closing.
-            const opens = changesOpen || !linksOpen;
+            // Behind « Modifications » or « Agents et tâches », it comes back in front rather than closing.
+            const opens = changesOpen || tasksPanel.open || !linksOpen;
             setChangesOpen(false);
+            setTasksPanel(TASKS_CLOSED);
             storeLinksPanelOpen(opens);
             setLinksOpen(opens);
           }}
           onFilterLinks={setLinkFilter}
-          onToggleChanges={() => setChangesOpen(!changesOpen)}
+          onToggleChanges={() => {
+            setTasksPanel(TASKS_CLOSED);
+            setChangesOpen(!changesOpen);
+          }}
           onShowChange={(file: ChangedFileView) => jump(file.messageId, file.messagesFromEnd, true)}
+          onToggleTasks={() => {
+            setChangesOpen(false);
+            // Closed, it slides out as it was; opened, it starts at its list.
+            setTasksPanel(tasksPanel.open ? { ...tasksPanel, open: false } : { open: true, taskId: null });
+          }}
+          onOpenTask={openTask}
           onToggleFocusView={toggleFocusView}
           onOpenFind={openFind}
           onCloseFind={closeFind}

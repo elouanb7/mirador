@@ -1175,6 +1175,76 @@ export interface ConversationHit {
   messagesFromEnd: number;
 }
 
+// MARK: - Agents et tâches (src-tauri/src/session_tasks.rs)
+
+/** An agent's content is its conversation, the others' the end of what they printed. */
+export type SessionTaskKind = "agent" | "command" | "monitor" | "other";
+/** `lost`: the session ended before it, nothing tells how far it went. */
+export type SessionTaskState = "atWork" | "done" | "failed" | "stopped" | "lost";
+
+/** An agent a session started, or what it left running in the background. */
+export interface SessionTaskView {
+  /** Stable from one read to the next. */
+  id: string;
+  kind: SessionTaskKind;
+  /** What it is for (« Lancer les tests »), else the command; one line. */
+  title: string;
+  /** « Explore · Opus 5.5 » for an agent, the command's first line for a command. */
+  detail: string | null;
+  state: SessionTaskState;
+  /** « En cours », « Terminé », « Échec · code 1 », « Arrêté », « Interrompu ». */
+  stateLabel: string;
+  /** Milliseconds; 0 when nothing tells. */
+  startedAt: number;
+  endedAt: number | null;
+  /** « En cours depuis 4 min », « Terminé il y a 12 min, en 3 min ». */
+  timeLabel: string;
+  /** « 12 s », « 4 min »: how long it lasted, or has lasted so far. */
+  durationLabel: string | null;
+  tokens: number | null;
+  /** « 380 k tokens ». */
+  tokensLabel: string | null;
+  /** At work only, what it does now: « Lecture · src/main.rs », a monitor's last line. */
+  activity: string | null;
+  /** The agent that started it; null: the session itself. */
+  parentId: string | null;
+  /** « Lancé par Revue du cœur ». */
+  parentLabel: string | null;
+}
+
+/** What a session has at work now. */
+export interface TasksAtWorkView {
+  agents: number;
+  commands: number;
+  monitors: number;
+  others: number;
+  total: number;
+  /** « 3 agents, 1 commande »; empty when nothing is at work. */
+  label: string;
+}
+
+export interface SessionTasksView {
+  /** Those at work first, then the ended ones, the latest first. */
+  items: SessionTaskView[];
+  atWork: TasksAtWorkView;
+  /** « 45 plus anciens »; null when every one is listed. */
+  olderLabel: string | null;
+}
+
+/** One agent or task, and what it did. */
+export interface TaskContentView {
+  /** As it is now. */
+  task: SessionTaskView;
+  /** The whole command; null for an agent. */
+  command: string | null;
+  /** For an agent: its last messages, oldest first. */
+  messages: ChatMessageView[];
+  /** For the others: the end of what it printed; empty when there is none. */
+  output: string;
+  /** Said beside the output, or in its place. */
+  outputNote: string | null;
+}
+
 /** Where a chat message goes: a session, a workspace for a new session, or the scratch folder of « Sans workspace ». */
 export type ChatTarget =
   { kind: "session"; sessionId: string } | { kind: "workspace"; workspaceId: number } | { kind: "scratch" };
