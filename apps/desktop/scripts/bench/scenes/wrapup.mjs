@@ -5,6 +5,7 @@ import { execFileSync } from "node:child_process";
 import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { SESSIONS } from "../world.mjs";
+import { linear } from "./linear.mjs";
 
 const DAY = 24 * 3_600_000;
 
@@ -360,14 +361,27 @@ export const SCENES = [
     answers: `(() => {
       const kept = (draft) => { window.benchDraft = draft; return draft; };
       return {
+        ...${linear()},
         ...${LINEAR},
         linear_draft_from_validation: ({ text, project }) => kept({ title: text, description: project }),
       };
     })()`,
     play: async (view, bench) => {
       await openPage(view, bench);
-      await view.click("css=.mi-wrapup-item .mi-icon-btn");
+      // Linear's logo and « Répondre » : as tall, on the same line.
+      const heights = await view.evaluate(
+        `[...document.querySelector(".mi-wrapup-actions").children]
+          .map((button) => button.getBoundingClientRect())
+          .map(({ top, height }) => top + " " + height)
+          .join("|")`,
+      );
+      const [issue, reply] = heights.split("|");
+      same(issue, reply, "the two buttons' place");
+      await view.click("css=.mi-wrapup-item .mi-chip.is-icon");
       await view.until("window.benchDraft?.description.length > 0", "the issue's draft");
+      await view.until("document.querySelector('.mi-linear-panel.is-new textarea')?.value !== ''", "its title");
+      await view.until("document.activeElement?.value === window.benchDraft.description", "the description to go on");
+      await view.sleep(300);
     },
   },
   {

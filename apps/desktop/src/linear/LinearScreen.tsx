@@ -16,6 +16,7 @@ import { Board, List } from "./Board";
 import { FilterBar } from "./FilterBar";
 import { IssuePanel } from "./IssuePanel";
 import { KeySheet } from "./KeySheet";
+import { LinearLogo } from "./LinearLogo";
 import { Notice } from "./Notice";
 import { closeIssue, setLayout, show, useLinear } from "./store";
 import type { LinearBoardView } from "./types";
@@ -135,7 +136,7 @@ export function LinearScreen(props: { shell: Shell }) {
 function NoKey(props: { board: LinearBoardView; onAddKey: () => void; onOpenSettings: () => void }) {
   return (
     <div className="mi-linear-nothing">
-      <Icon name="columns" size={36} w={1.2} className="mi-linear-accent" />
+      <LinearLogo size={34} />
       <h2>{props.board.emptyTitle}</h2>
       <p>{props.board.emptyMessage}</p>
       <div className="mi-linear-nothing-actions">

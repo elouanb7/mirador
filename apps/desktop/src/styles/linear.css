@@ -53,6 +53,13 @@
   gap: 12px;
   padding: 16px 24px;
 }
+/* As wide as the page whatever room the scroll bar takes: « Tableau » and « Liste » have their
+   filters, and the ends of their lines, at the same place. */
+.mi-linear-scroll > .mi-linear-controls,
+.mi-linear-scroll > .mi-linear-list {
+  box-sizing: border-box;
+  width: 100cqi;
+}
 .mi-linear-cut {
   min-width: 0;
   overflow: hidden;
@@ -858,11 +865,12 @@ html.is-linear-dragging * {
   user-select: text;
   -webkit-user-select: text;
 }
+/* One a line: the names, then the marks, then the words, each starting at the same place. */
 .mi-linear-properties {
   margin: 0;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 4px;
 }
 .mi-linear-property {
   min-height: 26px;
@@ -885,58 +893,46 @@ html.is-linear-dragging * {
   display: flex;
   align-items: center;
 }
-.mi-linear-property .mi-linear-due {
-  font-size: 13px;
-  line-height: 18px;
-}
 .mi-linear-value {
   all: unset;
   min-width: 0;
   max-width: 100%;
   box-sizing: border-box;
-  height: 24px;
+  height: 26px;
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
   font-size: 13px;
   line-height: 18px;
 }
-.mi-linear-value .is-missing {
+/* A state, bars, initials or a dot: as wide for all, each centered in it. */
+.mi-linear-value-mark {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  display: grid;
+  place-items: center;
+  color: var(--ink-2);
+}
+.mi-linear-value.is-missing > .mi-linear-value-text {
   color: var(--ink-3);
 }
-/* Its words stay lined up with the other properties'. */
+.mi-linear-value.is-late > * {
+  color: var(--danger);
+}
+/* A menu's ground goes past its words, which stay lined up with the others. */
 .mi-choices:has(> .mi-linear-value) {
+  max-width: calc(100% + 6px);
   margin-left: -6px;
 }
 .mi-linear-value.is-menu {
   padding: 0 6px;
-  border-radius: 6px;
+  border-radius: 7px;
   cursor: pointer;
 }
 .mi-linear-value.is-menu:hover,
 .mi-linear-value.is-open {
-  background: var(--hover);
-}
-.mi-linear-state-chip {
-  all: unset;
-  min-width: 0;
-  max-width: 100%;
-  box-sizing: border-box;
-  height: 24px;
-  padding: 0 8px;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  border-radius: 6px;
-  background: color-mix(in srgb, var(--tint, var(--ink-3)) 15%, transparent);
-  font: 500 12px/16px var(--font-sans);
-}
-button.mi-linear-state-chip {
-  cursor: pointer;
-}
-button.mi-linear-state-chip:hover,
-.mi-linear-state-chip.is-open {
-  background: color-mix(in srgb, var(--tint, var(--ink-3)) 26%, transparent);
+  background: var(--control-fill);
 }
 .mi-linear-label-lines {
   padding: 2px 0;
@@ -1114,55 +1110,145 @@ button.mi-linear-state-chip:hover,
   gap: 8px;
 }
 
-/* ---------- « Nouvelle issue », « Ajouter un workspace Linear » ---------- */
+/* ---------- « Ajouter un workspace Linear » ---------- */
 .mi-linear-key-field {
   flex: none;
 }
-.mi-linear-new-words {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
+
+/* ---------- « Nouvelle issue » ---------- */
+/* Where an issue opens on Linear's page, over any page: under its bar, 10 px from the edges, as tall as
+   what is written in it. Over the pages and what they open, under the messages and the menus. */
+.mi-linear-panel.is-new {
+  position: fixed;
+  z-index: 50;
+  top: 62px;
+  bottom: auto;
+  width: min(460px, calc(100vw - 20px));
+  max-height: calc(100vh - 72px);
 }
-.mi-linear-new-title,
-.mi-linear-new-text {
-  box-sizing: border-box;
-  width: 100%;
-  border: 0;
-  outline: none;
-  border-radius: var(--radius-md);
-  background: var(--control-fill);
-  color: var(--ink);
+.mi-linear-panel.is-new.is-over-chat {
+  top: 10px;
+  max-height: calc(100vh - 20px);
 }
-.mi-linear-new-title {
-  height: 36px;
-  padding: 0 10px;
-  font: 500 14px/20px var(--font-sans);
+.mi-linear-panel.is-new > * {
+  flex: none;
 }
-.mi-linear-new-text {
-  height: 170px;
-  padding: 8px 10px;
-  resize: none;
-  font: 13px/18px var(--font-sans);
+.mi-linear-panel-bar > .mi-choices {
+  min-width: 0;
 }
-.mi-linear-new-title:focus,
-.mi-linear-new-text:focus {
-  background: var(--card);
-  box-shadow:
-    0 0 0 1px var(--focus-ring),
-    0 0 0 4px var(--run-soft);
-}
-.mi-linear-new-title::placeholder,
-.mi-linear-new-text::placeholder {
+.mi-linear-new-into {
+  flex: none;
+  margin: 0 2px;
   color: var(--ink-3);
 }
-.mi-linear-new-title:disabled,
-.mi-linear-new-text:disabled {
+.mi-linear-new-name {
+  flex: none;
+  margin: 0;
+  font: 500 13px/18px var(--font-sans);
+  color: var(--ink-2);
+}
+.mi-linear-panel.is-new > .mi-linear-new-words {
+  flex: 0 1 auto;
+  min-height: 0;
+  padding: 20px 20px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+/* As tall as its words: the same ones, unseen, under the field. */
+.mi-linear-new-field {
+  position: relative;
+  flex: 0 1 auto;
+  min-height: 150px;
+  overflow: hidden;
+  font: 13px/20px var(--font-sans);
+}
+.mi-linear-new-field.is-title {
+  flex: none;
+  min-height: 24px;
+  max-height: 96px;
+  font: 600 18px/24px var(--font-sans);
+}
+.mi-linear-new-field::after {
+  content: attr(data-words) " ";
+  display: block;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  visibility: hidden;
+}
+.mi-linear-new-field > textarea {
+  position: absolute;
+  inset: 0;
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  outline: none;
+  resize: none;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  letter-spacing: inherit;
+  overflow-wrap: anywhere;
+  overflow-y: auto;
+}
+.mi-linear-new-field > textarea::placeholder {
+  color: var(--ink-3);
+  opacity: 1;
+}
+.mi-linear-panel.is-busy .mi-linear-new-field {
   opacity: 0.6;
 }
-.mi-sheet .mi-linear-property {
-  align-items: center;
+/* As tall before Linear's answer. */
+.mi-linear-new-picks {
   min-height: 28px;
+  padding: 0 20px 16px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
 }
+.mi-linear-new-picks > .mi-choices,
+.mi-linear-new-picks .mi-linear-pill {
+  min-width: 0;
+  max-width: 220px;
+}
+.mi-linear-panel.is-new .mi-linear-pill-button {
+  padding: 0 10px;
+}
+.mi-linear-panel.is-new .mi-linear-pill-button:disabled {
+  cursor: default;
+}
+.mi-linear-pill-button > .is-missing {
+  color: var(--ink-2);
+}
+.mi-linear-new-note {
+  margin: 0;
+  padding: 0 20px 16px;
+}
+.mi-linear-new-foot {
+  height: 54px;
+  padding: 0 12px 0 20px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border-top: 1px solid var(--line);
+}
+.mi-linear-new-keys {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--ink-3);
+  white-space: nowrap;
+}
+.mi-linear-new-keys.is-off {
+  opacity: 0.5;
+}
+
+/* ---------- « Réglages » : a label's workspace ---------- */
 .mi-root .mi-linear-pick {
   max-width: 100%;
   min-width: 0;
@@ -1266,7 +1352,6 @@ button.mi-linear-state-chip:hover,
 }
 .mi-linear-chip:focus-visible,
 .mi-linear-value:focus-visible,
-.mi-linear-state-chip:focus-visible,
 .mi-linear-line:focus-visible,
 .mi-linear-pill button:focus-visible,
 .mi-linear-queue-issue:focus-visible,

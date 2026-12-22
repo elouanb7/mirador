@@ -12,6 +12,7 @@ import { NewTaskButton } from "../components/NewTaskButton";
 import { PageBar } from "../components/PageBar";
 import { ControlSection, Panel } from "../components/Tower";
 import { t, tn } from "../i18n";
+import { LinearLogo } from "../linear/LinearLogo";
 import type { Shell } from "../shell";
 import { shortcutText } from "../state";
 import { timeAgo, useNow } from "../time";
@@ -192,12 +193,12 @@ function ValidationRow(props: {
           {props.onWriteIssue ? (
             <button
               type="button"
-              className="mi-icon-btn"
+              className="mi-chip is-icon"
               title={t("Créer une issue Linear avec ce point")}
               aria-label={t("Créer une issue Linear avec ce point")}
               onClick={props.onWriteIssue}
             >
-              <Icon name="columns" size={14} w={1.5} />
+              <LinearLogo size={12} />
             </button>
           ) : null}
           <button

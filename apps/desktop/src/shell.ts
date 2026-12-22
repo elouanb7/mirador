@@ -20,7 +20,7 @@ export interface Shell {
   writeIn: (sessionId: string, draft: string) => void;
   /** The chat on a new conversation, this written after what is already in its field. */
   startTask: (task: { workspaceId: number | null; draft?: string; issue?: LinearIssueTask }) => void;
-  /** « Nouvelle issue » : Linear's sheet, over any page. */
+  /** « Nouvelle issue » (Linear), at the right of any page. */
   newIssue: (seed: LinearNewIssueSeed) => void;
   confirm: (confirmation: Confirmation) => void;
   toast: (message: string, tone?: "info" | "error") => void;
