@@ -83,6 +83,15 @@ pub use tags::{TagChoiceView, TagQueryView, TagView, TagWorkspaceView, tag_query
 // « Désinstaller Mirador ».
 pub use task_progress::{FolderStatusView, TaskProgressView, TaskStepView, tasks_for_session};
 pub use uninstall::UninstallView;
+// « Suivi », the queue of tasks and the alerts: the Tauri shell hands these views on as they are.
+pub use alerts::AlertView;
+pub use linear_edit::{LinearIssueDraft, linear_draft_from_alert, linear_draft_from_validation};
+pub use publish::{MergeMethodKind, MergeView};
+pub use task_queue::{QueuedTaskView, TaskProposalView};
+pub use wrap_up::{
+    PullRequestView, PullRequestsView, ValidationGroupView, ValidationItemView, WorkLeftView,
+    WorkLineView, validation_reply_draft,
+};
 
 use mirador_core::answer::{self, Answer};
 use mirador_core::model::{self, AgentKind, Channel, Request, Session, Snapshot, Workspace};

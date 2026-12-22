@@ -3,9 +3,10 @@
 // compact list with its filters, and the sessions no workspace covers (« Non classé »; the
 // one-off ones are not there). Each list has pages, so the page keeps its length with forty
 // workspaces.
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api";
 import { compareNames, currentLanguage, t, tk, tn } from "../i18n";
+import type { Shell } from "../shell";
 import type { AppState, RequestAction, RequestView, SessionState, SessionView, WorkspaceView } from "../types";
 import { Button } from "../components/Button";
 import { cx } from "../components/cx";
@@ -22,8 +23,10 @@ import { StateGlyph, StateLabel } from "../components/StatusBadge";
 import { hasTag, mergedTags, sameTag } from "../components/TagPicker";
 import { compactTask, TaskProgressButton } from "../components/TaskProgress";
 import { Callsign, ControlSection, Panel, rowAction, stopRow, Strip } from "../components/Tower";
+import { PlanAlertNote, SessionRowNotes } from "../wrapup/SessionNotes";
 
 export function Overview(props: {
+  shell: Shell;
   state: AppState;
   detecting: boolean;
   /** A section the sidebar asked for, scrolled to (the counter re-triggers the same one). */
@@ -56,6 +59,7 @@ export function Overview(props: {
 
   return (
     <div className="mi-tower">
+      <PlanAlertNote shell={props.shell} />
       {pending.length > 0 ? (
         <PendingSection
           pageKey="today.pending"
@@ -79,6 +83,7 @@ export function Overview(props: {
 
       {sessions.length > 0 ? (
         <SessionsSection
+          shell={props.shell}
           sessions={sessions}
           workspaces={workspaces}
           onOpenWorkspace={props.onOpenWorkspace}
@@ -179,6 +184,7 @@ function oldestLabel(requests: RequestView[]): string | null {
  * right-click, « Renommer… » and « Épingler ».
  */
 function SessionsSection(props: {
+  shell: Shell;
   sessions: SessionView[];
   workspaces: WorkspaceView[];
   onOpenWorkspace: (id: number) => void;
@@ -216,56 +222,59 @@ function SessionsSection(props: {
           const listed = sessionTitle(session, props.workspaces);
           const isRenaming = naming.renaming === session.sessionId;
           return (
-            <div
-              key={session.sessionId}
-              className="mi-table-row is-button"
-              title={isRenaming ? undefined : t("Ouvrir la conversation")}
-              {...rowAction(() => {
-                if (!isRenaming) props.onOpenConversation(session.sessionId);
-              })}
-              onContextMenu={(event) => naming.openMenu(event, session)}
-            >
-              <span className={cx("mi-cell is-call", waiting && "is-waiting")}>
-                {workspaceId !== null ? (
-                  <button
-                    type="button"
-                    className="mi-call-link"
-                    title={t("Ouvrir la page du workspace")}
-                    onClick={(event) => {
-                      stopRow(event);
-                      props.onOpenWorkspace(workspaceId);
-                    }}
-                  >
+            <Fragment key={session.sessionId}>
+              <div
+                className="mi-table-row is-button"
+                title={isRenaming ? undefined : t("Ouvrir la conversation")}
+                {...rowAction(() => {
+                  if (!isRenaming) props.onOpenConversation(session.sessionId);
+                })}
+                onContextMenu={(event) => naming.openMenu(event, session)}
+              >
+                <span className={cx("mi-cell is-call", waiting && "is-waiting")}>
+                  {workspaceId !== null ? (
+                    <button
+                      type="button"
+                      className="mi-call-link"
+                      title={t("Ouvrir la page du workspace")}
+                      onClick={(event) => {
+                        stopRow(event);
+                        props.onOpenWorkspace(workspaceId);
+                      }}
+                    >
+                      <Callsign text={session.callsign} />
+                    </button>
+                  ) : (
                     <Callsign text={session.callsign} />
-                  </button>
-                ) : (
-                  <Callsign text={session.callsign} />
-                )}
-              </span>
-              <span className="mi-cell is-title">
-                {isRenaming ? (
-                  naming.field(session.sessionId, listed)
-                ) : (
-                  <>
-                    <span className="mi-ellipsis">{naming.title(session.sessionId, listed)}</span>
-                    <SessionMarks pinned={session.pinned} bookmarked={session.bookmarked} />
-                  </>
-                )}
-                {session.oneOff ? <OneOffMark onRemove={() => props.onSetOneOff(session.sessionId, false)} /> : null}
-              </span>
-              <span className="mi-cell is-wide is-quiet">
-                <span className="mi-ellipsis">{session.summary ?? ""}</span>
-              </span>
-              <span className="mi-cell">
-                <StateLabel state={session.state} label={session.stateLabel} />
-              </span>
-              <span className="mi-cell is-num is-strong">{session.tokens?.totalShort ?? "—"}</span>
-              <span className="mi-cell is-num is-medium">{session.tokens?.costShort ?? "—"}</span>
-              <span className="mi-cell is-num is-medium">{session.durationLabel ?? "—"}</span>
-              <span className="mi-cell is-wide is-faint">
-                <span className="mi-ellipsis">{session.hostName ?? session.opensIn}</span>
-              </span>
-            </div>
+                  )}
+                </span>
+                <span className="mi-cell is-title">
+                  {isRenaming ? (
+                    naming.field(session.sessionId, listed)
+                  ) : (
+                    <>
+                      <span className="mi-ellipsis">{naming.title(session.sessionId, listed)}</span>
+                      <SessionMarks pinned={session.pinned} bookmarked={session.bookmarked} />
+                    </>
+                  )}
+                  {session.oneOff ? <OneOffMark onRemove={() => props.onSetOneOff(session.sessionId, false)} /> : null}
+                </span>
+                <span className="mi-cell is-wide is-quiet">
+                  <span className="mi-ellipsis">{session.summary ?? ""}</span>
+                </span>
+                <span className="mi-cell">
+                  <StateLabel state={session.state} label={session.stateLabel} />
+                </span>
+                <span className="mi-cell is-num is-strong">{session.tokens?.totalShort ?? "—"}</span>
+                <span className="mi-cell is-num is-medium">{session.tokens?.costShort ?? "—"}</span>
+                <span className="mi-cell is-num is-medium">{session.durationLabel ?? "—"}</span>
+                <span className="mi-cell is-wide is-faint">
+                  <span className="mi-ellipsis">{session.hostName ?? session.opensIn}</span>
+                </span>
+              </div>
+              {/* Its alert, then its workspace's next task once it has finished. */}
+              <SessionRowNotes shell={props.shell} sessionId={session.sessionId} proposesNextTask />
+            </Fragment>
           );
         })}
       </Panel>
