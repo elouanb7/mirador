@@ -552,7 +552,7 @@ impl Here {
     /// time (up to a few seconds).
     fn run(name: &str, args: &[&str], timeout: Duration) -> Option<Result<String, String>> {
         let env = environment();
-        let mut command = Command::new(Self::find(name, &env)?);
+        let mut command = crate::util::command(Self::find(name, &env)?);
         command
             .args(args)
             .env_clear()

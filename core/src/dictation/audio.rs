@@ -21,7 +21,7 @@ pub fn duration_millis(bytes: usize) -> u64 {
 
 /// A recording the engines can take: whole samples, neither too short nor too long.
 pub fn check(pcm16: &[u8]) -> Result<(), DictationError> {
-    if pcm16.len() % BYTES_PER_SAMPLE != 0 {
+    if !pcm16.len().is_multiple_of(BYTES_PER_SAMPLE) {
         return Err(DictationError::BadAudio);
     }
     let millis = duration_millis(pcm16.len());

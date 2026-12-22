@@ -200,7 +200,7 @@ pub fn claude_path() -> Option<PathBuf> {
 pub fn ask_cli(prompt: &str, ids: &[String]) -> Result<String, StepError> {
     let claude = claude_path().ok_or(StepError::ClaudeCodeMissing)?;
     let stdout = run_with_timeout(
-        Command::new(claude)
+        crate::util::command(claude)
             .args(cli_args())
             .current_dir(std::env::temp_dir())
             // Started from a Claude Code session (the CLI), `claude` would refuse to nest.

@@ -4,6 +4,7 @@ use super::*;
 use crate::detect;
 use crate::model::{Workspace, WorkspaceStatus};
 use std::fs;
+use std::process::Command;
 
 const NOW: i64 = 1_796_745_600_000;
 
@@ -43,6 +44,7 @@ fn new_repository(folder: &Path) {
         ("merge.ff", "true"),
         ("core.hooksPath", ".git/hooks"),
         ("core.excludesFile", "/dev/null"),
+        ("core.autocrlf", "false"),
     ] {
         git(folder, &["config", key, value]);
     }
@@ -58,7 +60,7 @@ pub(super) fn commit(folder: &Path, file: &str, text: &str, message: &str) {
 
 pub(super) fn fixture() -> Fixture {
     let dir = tempfile::tempdir().unwrap();
-    let home = fs::canonicalize(dir.path()).unwrap();
+    let home = crate::paths::canonical(dir.path()).unwrap();
     let project = home.join("code/atelier");
     new_repository(&project);
     commit(&project, "README.md", "Atelier\n", "Premier commit");
@@ -710,6 +712,11 @@ fn with_local_files(f: &Fixture) {
     fs::write(f.project.join("CLAUDE.local.md"), "Mes notes\n").unwrap();
 }
 
+/// A project's command, as each system's shell reads it.
+fn for_shell(sh: &str, cmd: &str) -> String {
+    if cfg!(windows) { cmd } else { sh }.to_string()
+}
+
 fn prepared(
     copy: &IsolatedCopy,
     settings: config::CopySettings,
@@ -731,8 +738,14 @@ fn a_copy_takes_the_ignored_files_then_runs_the_project_s_commands() {
     assert_eq!(ports.count, 3);
     let settings = config::CopySettings {
         setup: vec![
-            "echo \"$PORT $MIRADOR_PORT_COUNT $MIRADOR_BASE_BRANCH\" > port.txt".into(),
-            "printf 'étape\\r100%%\\n' && echo fini >&2".into(),
+            for_shell(
+                "echo \"$PORT $MIRADOR_PORT_COUNT $MIRADOR_BASE_BRANCH\" > port.txt",
+                ">port.txt echo \"%PORT% %MIRADOR_PORT_COUNT% %MIRADOR_BASE_BRANCH%\"",
+            ),
+            for_shell(
+                "printf 'étape\\r100%%\\n' && echo fini >&2",
+                "echo 100%&& >&2 echo fini",
+            ),
         ],
         ..config::CopySettings::default()
     };
@@ -744,10 +757,13 @@ fn a_copy_takes_the_ignored_files_then_runs_the_project_s_commands() {
     // Committed: the copy's own; not ignored: left out, never committed by mistake there.
     assert_eq!(read(".env.example").as_deref(), Some("KEY=\n"));
     assert_eq!(read(".env.local"), None);
+    // `cmd` keeps the quotes `sh` takes off.
+    let written = read("port.txt").unwrap();
     assert_eq!(
-        read("port.txt").as_deref(),
-        Some(format!("{} 3 main\n", ports.first).as_str())
+        written.trim_end().trim_matches('"'),
+        format!("{} 3 main", ports.first)
     );
+    assert_eq!(written.contains('"'), cfg!(windows), "{written}");
     let log = fs::read_to_string(prepare::log_path(&copy)).unwrap();
     assert!(log.contains("Recopié : .env\n"), "{log}");
     assert!(log.contains(".env.local n'est pas ignoré par git"), "{log}");
@@ -787,10 +803,14 @@ fn a_command_that_fails_stops_the_preparation_and_says_so() {
 
 #[test]
 fn a_preparation_stops_on_the_user_s_word() {
+    let long = for_shell(
+        "echo commence; sleep 30",
+        "echo commence&& ping -n 30 127.0.0.1 >nul",
+    );
     let f = fixture();
     let copy = f.copy("Tâche");
     let settings = config::CopySettings {
-        setup: vec!["echo commence; sleep 30".into()],
+        setup: vec![long.clone()],
         ..config::CopySettings::default()
     };
     prepare::start(&copy, settings, NOW, Box::new(|| {}));
@@ -798,7 +818,7 @@ fn a_preparation_stops_on_the_user_s_word() {
     loop {
         match prepare::status(&copy) {
             prepare::Status::Running { step, last_line } if last_line == "commence" => {
-                assert_eq!(step, "echo commence; sleep 30");
+                assert_eq!(step, long);
                 break;
             }
             _ => assert!(Instant::now() < deadline, "never started"),
@@ -837,7 +857,10 @@ fn the_teardown_runs_in_the_copy_and_says_when_it_fails() {
     let done = f.project.parent().unwrap().join("nettoyée.txt");
     // The copy keeps the teardown it was prepared with.
     let settings = config::CopySettings {
-        teardown: vec![format!("pwd > '{}'", done.display())],
+        teardown: vec![for_shell(
+            &format!("pwd > '{}'", done.display()),
+            &format!("cd > \"{}\"", done.display()),
+        )],
         ..config::CopySettings::default()
     };
     prepared(&copy, settings).unwrap();
@@ -848,10 +871,10 @@ fn the_teardown_runs_in_the_copy_and_says_when_it_fails() {
         fs::read_to_string(&done).unwrap().trim(),
         copy.folder.to_string_lossy()
     );
-    copy.teardown = vec!["false".into()];
+    copy.teardown = vec!["exit 1".into()];
     assert_eq!(
         prepare::teardown(&copy).unwrap_err(),
-        "« false » a échoué (code 1)."
+        "« exit 1 » a échoué (code 1)."
     );
 }
 

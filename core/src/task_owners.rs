@@ -135,9 +135,9 @@ pub fn status_folder<'a>(workspaces: &'a [Workspace], file: &Path) -> Option<&'a
         return Some(folder);
     }
     // The same folder written another way (a link, `/private/tmp` for `/tmp`).
-    let real = std::fs::canonicalize(parent).ok()?;
+    let real = crate::paths::canonical(parent).ok()?;
     folders()
-        .find(|folder| std::fs::canonicalize(folder).is_ok_and(|f| f == real))
+        .find(|folder| crate::paths::canonical(folder).is_ok_and(|f| f == real))
         .map(PathBuf::as_path)
 }
 

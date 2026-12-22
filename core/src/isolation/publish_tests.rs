@@ -3,7 +3,6 @@
 use super::super::tests::{Fixture, commit, fixture, git};
 use super::*;
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 
 /// A copy with one commit of its own and work not committed: a file changed, one moved, one new.
 fn worked_on(f: &Fixture) -> IsolatedCopy {
@@ -24,9 +23,14 @@ fn with_remote(f: &Fixture) -> PathBuf {
     remote
 }
 
+/// Git runs one on Windows too, with the shell it comes with.
 fn script(path: &Path, text: &str) {
     fs::write(path, format!("#!/bin/sh\n{text}\n")).unwrap();
-    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+    }
 }
 
 /// The project's own hook, which its copies run too.
@@ -140,7 +144,11 @@ fn a_task_is_committed_pushed_and_opened_as_a_pull_request() {
         (0, 2, 0)
     );
 
-    // The same remote, said to be on GitHub: `gh` gets the text whole.
+    // The same remote, said to be on GitHub: `gh` gets the text whole. Here a script Windows
+    // cannot start.
+    if cfg!(windows) {
+        return;
+    }
     let address = remote.to_string_lossy().into_owned();
     git(
         &f.project,

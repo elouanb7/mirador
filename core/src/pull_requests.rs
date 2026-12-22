@@ -192,7 +192,7 @@ pub fn program() -> Option<PathBuf> {
 /// `gh` with these arguments, asking nothing; `None` when it is not installed.
 fn gh(args: &[&str]) -> Option<Command> {
     let environment = crate::hosted::login_env::login_environment();
-    let mut command = Command::new(find_gh(&environment)?);
+    let mut command = crate::util::command(find_gh(&environment)?);
     command
         .args(args)
         .envs(environment)

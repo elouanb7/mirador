@@ -1,7 +1,7 @@
 //! Where Mirador keeps its data and listens. No user path is written in the code: everything
 //! derives from the system's standard folders, and two variables override them (tests, dev).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// Overrides the data folder (SQLite base, and the socket on macOS).
 pub const ENV_DATA_DIR: &str = "MIRADOR_DATA_DIR";
@@ -41,6 +41,28 @@ pub fn copies_dir() -> PathBuf {
 pub fn kept_dir() -> PathBuf {
     std::env::var_os(ENV_KEPT_DIR)
         .map_or_else(|| home().join(".mirador").join("kept"), PathBuf::from)
+}
+
+/// `path` with its links followed, as `std::fs::canonicalize`, spelled as Windows shows it: `C:\…`
+/// and not `\\?\C:\…`, which git and the editors refuse. Always this one in the core: two spellings
+/// of a folder never match.
+pub fn canonical(path: impl AsRef<Path>) -> std::io::Result<PathBuf> {
+    let real = std::fs::canonicalize(path)?;
+    Ok(real
+        .to_str()
+        .and_then(without_verbatim_prefix)
+        .map_or(real, PathBuf::from))
+}
+
+/// `\\?\C:\a` → `C:\a`, `\\?\UNC\server\share` → `\\server\share`; `None` for any other path.
+fn without_verbatim_prefix(path: &str) -> Option<String> {
+    let rest = path.strip_prefix(r"\\?\")?;
+    if let Some(share) = rest.strip_prefix(r"UNC\") {
+        return Some(format!(r"\\{share}"));
+    }
+    let mut start = rest.chars();
+    let drive = start.next()?.is_ascii_alphabetic() && start.next()? == ':';
+    drive.then(|| rest.to_string())
 }
 
 pub fn db_path() -> PathBuf {
@@ -95,4 +117,29 @@ pub fn claude_user_memory() -> PathBuf {
 
 pub fn home() -> PathBuf {
     dirs::home_dir().unwrap_or_else(|| PathBuf::from("."))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_windows_path_reads_as_windows_shows_it() {
+        let plain = |path| without_verbatim_prefix(path);
+        assert_eq!(plain(r"\\?\C:\code\app").as_deref(), Some(r"C:\code\app"));
+        assert_eq!(plain(r"\\?\d:\").as_deref(), Some(r"d:\"));
+        assert_eq!(plain(r"\\?\UNC\nas\code").as_deref(), Some(r"\\nas\code"));
+        for kept in ["/w/a", r"C:\code", r"\\nas\code", r"\\?\Volume{4c1b}\code"] {
+            assert_eq!(plain(kept), None, "{kept}");
+        }
+    }
+
+    #[test]
+    fn a_folder_has_one_spelling() {
+        let dir = tempfile::tempdir().unwrap();
+        let real = canonical(dir.path()).unwrap();
+        assert!(!real.to_string_lossy().starts_with(r"\\?\"), "{real:?}");
+        assert_eq!(canonical(&real).unwrap(), real);
+        assert!(canonical(real.join("absent")).is_err());
+    }
 }

@@ -26,6 +26,7 @@
 //!
 //! Nothing here knows which agent works in a copy, and nothing is pushed.
 
+use crate::chat_tools::relative_to;
 use crate::detect::COPIES_MARKER;
 use crate::git_state;
 use crate::model::{PermissionMode, Session, SessionState};
@@ -36,7 +37,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::{Mutex, MutexGuard, mpsc};
 use std::time::{Duration, Instant};
 
@@ -208,7 +209,7 @@ pub fn list(root: &Path) -> Vec<IsolatedCopy> {
             .map(|entries| entries.flatten().map(|entry| entry.path()).collect())
             .unwrap_or_default()
     };
-    let Ok(root) = std::fs::canonicalize(root) else {
+    let Ok(root) = crate::paths::canonical(root) else {
         return Vec::new();
     };
     let mut copies: Vec<IsolatedCopy> = inside(&root)
@@ -457,7 +458,7 @@ fn source(root: &Path, inside: &[PathBuf]) -> Option<Source> {
     }
     branches.truncate(MAX_BRANCHES);
     let start_in = match inside {
-        [folder] => std::fs::canonicalize(folder)
+        [folder] => crate::paths::canonical(folder)
             .ok()?
             .strip_prefix(root)
             .map(Path::to_path_buf)
@@ -476,7 +477,7 @@ fn source(root: &Path, inside: &[PathBuf]) -> Option<Source> {
 /// The top folder of the repository holding `folder`.
 fn repository_root(folder: &Path) -> Option<PathBuf> {
     let root = read(folder, &["rev-parse", "--show-toplevel"]).ok()?;
-    std::fs::canonicalize(root.trim_end_matches('\n')).ok()
+    crate::paths::canonical(root.trim_end_matches('\n')).ok()
 }
 
 /// Where a copy stands now.
@@ -867,7 +868,7 @@ pub fn files_in_copy(
     attachments: &[PathBuf],
 ) -> (Vec<String>, Vec<PathBuf>) {
     let in_copy = |path: &Path| {
-        let path = std::fs::canonicalize(path).ok()?;
+        let path = crate::paths::canonical(path).ok()?;
         let twin = copy.folder.join(path.strip_prefix(&copy.repository).ok()?);
         twin.exists().then_some(twin)
     };
@@ -877,7 +878,8 @@ pub fn files_in_copy(
         let original = project.join(mention.trim().trim_start_matches('@'));
         match in_copy(&original) {
             Some(twin) => match twin.strip_prefix(start) {
-                Ok(inside) => kept.push(inside.to_string_lossy().into_owned()),
+                // `src/app.txt`, on Windows too.
+                Ok(_) => kept.push(relative_to(&twin, start).unwrap_or_else(|| ".".into())),
                 Err(_) if twin.is_file() => joined.push(twin),
                 Err(_) => kept.push(twin.to_string_lossy().into_owned()),
             },
@@ -896,7 +898,7 @@ pub fn files_in_copy(
 /// The project's folder of copies under `root`, where its personal settings are; `None` while
 /// it has none.
 fn personal_folder(root: &Path, repository: &Path) -> Option<PathBuf> {
-    let root = std::fs::canonicalize(root).ok()?;
+    let root = crate::paths::canonical(root).ok()?;
     std::fs::read_dir(&root)
         .ok()?
         .flatten()
@@ -930,7 +932,7 @@ fn commands_to_confirm(
 
 /// [`prepare::environment`] of the copy holding `folder`; nothing outside the copies.
 pub fn copy_environment(folder: &Path) -> Vec<(String, String)> {
-    let folder = std::fs::canonicalize(folder).unwrap_or_else(|_| folder.to_path_buf());
+    let folder = crate::paths::canonical(folder).unwrap_or_else(|_| folder.to_path_buf());
     list(&crate::paths::copies_dir())
         .iter()
         .find(|copy| copy.contains(&folder))
@@ -945,7 +947,7 @@ pub fn copy_environment(folder: &Path) -> Vec<(String, String)> {
 fn project_folder(root: &Path, repository: &Path) -> Result<PathBuf> {
     let failed = |e: std::io::Error| IsolationError::Folder(e.to_string());
     std::fs::create_dir_all(root).map_err(failed)?;
-    let root = std::fs::canonicalize(root).map_err(failed)?;
+    let root = crate::paths::canonical(root).map_err(failed)?;
     let name = match slug(&folder_name(repository)) {
         name if name.is_empty() => "projet".to_string(),
         name => name,
@@ -1249,7 +1251,7 @@ fn run<S: AsRef<std::ffi::OsStr>>(
     timeout: Duration,
     access: Access,
 ) -> Result<Output> {
-    let mut command = Command::new("git");
+    let mut command = crate::util::command("git");
     command
         .arg("-C")
         .arg(folder)
@@ -1653,7 +1655,8 @@ impl ServerHandle {
         skip_teardown: bool,
     ) -> std::result::Result<Removed, String> {
         let copy = self.known_copy(folder)?;
-        let root = std::fs::canonicalize(crate::paths::copies_dir()).map_err(|e| e.to_string())?;
+        let root =
+            crate::paths::canonical(crate::paths::copies_dir()).map_err(|e| e.to_string())?;
         if !copy.folder.starts_with(&root) || copy.folder == root {
             return Err(tr!("Copie introuvable.").to_string());
         }
@@ -1833,7 +1836,5 @@ pub fn is_in_copies(folder: &Path) -> bool {
     folder.starts_with(crate::paths::copies_dir())
 }
 
-// Not on Windows, which has no screen for the copies yet: git refuses the `\\?\C:\…` paths that
-// `canonicalize` gives there, to settle with that screen.
-#[cfg(all(test, not(windows)))]
+#[cfg(test)]
 mod tests;

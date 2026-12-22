@@ -420,7 +420,10 @@ fn is_under(path: &Path, folder: &Path) -> bool {
         return true;
     }
     // Symbolic links (`/tmp` and `/private/tmp` on macOS): compare the real paths.
-    match (path.canonicalize(), folder.canonicalize()) {
+    match (
+        crate::paths::canonical(path),
+        crate::paths::canonical(folder),
+    ) {
         (Ok(path), Ok(folder)) => path.starts_with(folder),
         _ => false,
     }

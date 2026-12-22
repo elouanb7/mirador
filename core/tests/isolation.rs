@@ -1,7 +1,5 @@
 //! « Copies isolées » through the server: a task's copy from its creation to its removal, with
 //! a session at work in it. Alone in its file: it sets where the copies go.
-// Not on Windows: see the tests of `core/src/isolation.rs`.
-#![cfg(not(windows))]
 
 use mirador_core::detect::{Candidate, DetectConfig};
 use mirador_core::isolation::CopyReason;
@@ -28,7 +26,7 @@ fn git(folder: &Path, args: &[&str]) {
 #[test]
 fn a_task_lives_and_goes_in_its_copy() {
     let dir = tempfile::tempdir().unwrap();
-    let home = std::fs::canonicalize(dir.path()).unwrap();
+    let home = mirador_core::paths::canonical(dir.path()).unwrap();
     // SAFETY: the only test of this file, before any other thread starts.
     unsafe { std::env::set_var("MIRADOR_COPIES_DIR", home.join("copies")) };
     let project = home.join("atelier");
@@ -39,6 +37,7 @@ fn a_task_lives_and_goes_in_its_copy() {
         ("user.email", "test@example.com"),
         ("commit.gpgsign", "false"),
         ("core.hooksPath", ".git/hooks"),
+        ("core.autocrlf", "false"),
     ] {
         git(&project, &["config", key, value]);
     }
@@ -184,11 +183,19 @@ fn a_task_lives_and_goes_in_its_copy() {
     // The project's settings: made on the click, then read for the next copy.
     let file = handle.copy_settings_file(&project, false).unwrap();
     assert_eq!(file, project.join(".mirador/config.toml"));
-    std::fs::write(
-        &file,
-        "[copies]\nsetup = \"echo $PORT > port.txt\"\nteardown = \"test ! -e garde.txt\"\nports = 2\nby_default = \"never\"\n",
-    )
-    .unwrap();
+    // As each system's shell reads them.
+    let (setup, teardown) = if cfg!(windows) {
+        (">port.txt echo %PORT%", "if exist garde.txt exit 1")
+    } else {
+        ("echo $PORT > port.txt", "test ! -e garde.txt")
+    };
+    let write_settings = |teardown: &str| {
+        let text = format!(
+            "[copies]\nsetup = \"{setup}\"\nteardown = \"{teardown}\"\nports = 2\nby_default = \"never\"\n"
+        );
+        std::fs::write(&file, text).unwrap();
+    };
+    write_settings(teardown);
     for mode in [None, full_access] {
         assert_eq!(handle.copy_by_default(id, mode), None, "never, for no task");
     }
@@ -206,29 +213,27 @@ fn a_task_lives_and_goes_in_its_copy() {
     assert!(refused.contains("à confirmer"), "{refused}");
     let (commands, from) = handle.copy_commands_to_confirm(&project).unwrap().unwrap();
     assert_eq!(from, file);
-    assert_eq!(commands.setup, ["echo $PORT > port.txt"]);
-    assert_eq!(commands.teardown, ["test ! -e garde.txt"]);
+    assert_eq!(commands.setup, [setup]);
+    assert_eq!(commands.teardown, [teardown]);
     handle.confirm_copy_commands(&project, &commands).unwrap();
     assert_eq!(handle.copy_commands_to_confirm(&project).unwrap(), None);
     let copy = handle
         .create_copy(id, &sources[0].repository, None, "Serveur")
         .unwrap();
     let ready = handle.wait_for_copy(&copy.folder).unwrap();
-    assert_eq!(ready.teardown, ["test ! -e garde.txt"]);
+    assert_eq!(ready.teardown, [teardown]);
     // Changed since: asked again; the copy keeps the teardown it was prepared with.
-    std::fs::write(
-        &file,
-        "[copies]\nsetup = \"echo $PORT > port.txt\"\nteardown = \"echo autre\"\nports = 2\nby_default = \"never\"\n",
-    )
-    .unwrap();
+    write_settings("echo autre");
     let (changed, _) = handle.copy_commands_to_confirm(&project).unwrap().unwrap();
     assert_eq!(changed.teardown, ["echo autre"]);
     assert!(handle.prepare_copy_again(&copy.folder).is_err());
     let ports = ready.ports.unwrap();
     assert_eq!(ports.count, 2);
     assert_eq!(
-        std::fs::read_to_string(copy.folder.join("port.txt")).unwrap(),
-        format!("{}\n", ports.first)
+        std::fs::read_to_string(copy.folder.join("port.txt"))
+            .unwrap()
+            .trim(),
+        ports.first.to_string()
     );
     assert!(
         handle

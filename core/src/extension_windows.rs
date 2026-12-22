@@ -38,7 +38,7 @@ fn is_open(claude_home: &Path, folder: &Path) -> bool {
         return false;
     };
     // The editor writes `c:\…` on Windows, and a link's own path anywhere.
-    let real = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    let real = |path: &Path| crate::paths::canonical(path).unwrap_or_else(|_| path.to_path_buf());
     let wanted = real(folder);
     files
         .flatten()

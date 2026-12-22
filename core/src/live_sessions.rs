@@ -115,13 +115,36 @@ fn parent_pid(pid: u32) -> Option<u32> {
     String::from_utf8_lossy(&output.stdout).trim().parse().ok()
 }
 
-#[cfg(not(unix))]
-fn parent_pid(_pid: u32) -> Option<u32> {
-    None
+#[cfg(windows)]
+fn parent_pid(pid: u32) -> Option<u32> {
+    use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
+        TH32CS_SNAPPROCESS,
+    };
+    // SAFETY: the entry says its own size, as asked; the handle is closed once.
+    unsafe {
+        let list = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if list == INVALID_HANDLE_VALUE {
+            return None;
+        }
+        let mut entry: PROCESSENTRY32W = std::mem::zeroed();
+        entry.dwSize = size_of::<PROCESSENTRY32W>() as u32;
+        let mut found = None;
+        let mut more = Process32FirstW(list, &mut entry);
+        while more != 0 && found.is_none() {
+            if entry.th32ProcessID == pid {
+                found = Some(entry.th32ParentProcessID);
+            }
+            more = Process32NextW(list, &mut entry);
+        }
+        CloseHandle(list);
+        found
+    }
 }
 
-/// Whether the process `pid` still runs. Where it cannot be told (Windows for now), it is
-/// taken as running: a conversation is never thought free when it may not be.
+/// Whether the process `pid` still runs. When it cannot be told, it is taken as running: a
+/// conversation is never thought free when it may not be.
 pub fn is_alive(pid: u32) -> bool {
     #[cfg(unix)]
     {
@@ -135,10 +158,26 @@ pub fn is_alive(pid: u32) -> bool {
         let found = unsafe { libc::kill(pid, 0) } == 0;
         found || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
     {
-        let _ = pid;
-        true
+        use windows_sys::Win32::Foundation::{
+            CloseHandle, ERROR_INVALID_PARAMETER, GetLastError, STILL_ACTIVE,
+        };
+        use windows_sys::Win32::System::Threading::{
+            GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+        };
+        // SAFETY: plain calls; the handle is closed once, and only when it was given.
+        unsafe {
+            let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+            if process.is_null() {
+                // No process has this number; any other error is a refusal: it is there.
+                return GetLastError() != ERROR_INVALID_PARAMETER;
+            }
+            let mut code = 0;
+            let read = GetExitCodeProcess(process, &mut code);
+            CloseHandle(process);
+            read == 0 || code == STILL_ACTIVE as u32
+        }
     }
 }
 
@@ -233,15 +272,20 @@ mod tests {
         assert!(holders(&listed, "none", &[], |_| true).is_empty());
     }
 
-    #[cfg(unix)]
     #[test]
-    fn tells_a_live_process_and_asks_it_to_leave() {
-        assert!(is_alive(std::process::id()));
+    fn tells_a_live_process_and_what_started_it() {
         let me = std::process::id();
+        assert!(is_alive(me));
+        assert!(!is_alive(u32::MAX - 1));
         assert!(descends_from(me, &[me]));
         let parent = parent_pid(me).unwrap();
         assert!(descends_from(me, &[parent]));
         assert!(!descends_from(parent, &[me]));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn asks_a_process_to_leave() {
         let mut child = std::process::Command::new("sleep")
             .arg("30")
             .spawn()

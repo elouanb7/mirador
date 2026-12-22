@@ -13,7 +13,7 @@ use crate::picker::haiku::claude_path;
 use crate::usage::RateLimits;
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Write};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::mpsc;
 use std::time::Duration;
 
@@ -99,7 +99,7 @@ pub fn parse_reply(line: &str) -> Option<Result<RateLimits, ProbeError>> {
 /// interface's thread.
 pub fn ask() -> Result<RateLimits, ProbeError> {
     let claude = claude_path().ok_or(ProbeError::ClaudeCodeMissing)?;
-    let mut child = Command::new(claude)
+    let mut child = crate::util::command(claude)
         .args(args())
         .current_dir(std::env::temp_dir())
         // Started from a Claude Code session (the CLI), `claude` would refuse to nest.

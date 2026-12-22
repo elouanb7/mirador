@@ -297,7 +297,7 @@ impl Source {
         for folder in ignored {
             all.push(folder.clone());
             // `/tmp` is `/private/tmp` on macOS, and transcripts hold the real path.
-            if let Ok(real) = folder.canonicalize() {
+            if let Ok(real) = crate::paths::canonical(folder) {
                 if &real != folder {
                     all.push(real);
                 }

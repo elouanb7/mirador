@@ -246,7 +246,7 @@ pub fn encode_previous(previous: &Value) -> String {
 }
 
 pub fn decode_previous(text: &str) -> Option<Value> {
-    if text.len() % 2 != 0 {
+    if !text.len().is_multiple_of(2) {
         return None;
     }
     let bytes: Option<Vec<u8>> = (0..text.len())
