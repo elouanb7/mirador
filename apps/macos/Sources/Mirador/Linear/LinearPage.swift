@@ -361,9 +361,9 @@ struct SidebarLinearRow: View {
             Label {
                 Text("Linear")
             } icon: {
-                LinearLogo()
+                // As large as the symbols of the rows around it.
+                LinearLogo(size: 16)
                     .foregroundStyle(Palette.ink2)
-                    .frame(width: 16)
             }
             Spacer(minLength: 0)
             if count > 0 {

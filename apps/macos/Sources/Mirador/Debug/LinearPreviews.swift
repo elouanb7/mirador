@@ -286,10 +286,11 @@ enum LinearSamples {
     static let keyInfo = ApiKeyView(
         kind: .linear,
         name: "Linear",
-        purpose: "Les issues de la page Linear. Une clé ouvre un seul workspace Linear : une clé pour chacun.",
+        usage: "La page Linear",
+        purpose: "Une clé ouvre un seul workspace Linear : une clé pour chacun.",
         saved: true,
         locked: false,
-        status: "Connecté à Atelier Nord et Elouan.",
+        status: "Connecté à Atelier Nord et Elouan.", isAbsent: false,
         whereToGet: "https://linear.app/settings/account/security",
         getKeyLabel: "Créer une clé"
     )

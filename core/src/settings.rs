@@ -149,10 +149,10 @@ pub struct AppSettings {
     /// from its folder and listed beside Claude Code's, read only. Off: the core stops reading
     /// them and leaves them out of what it lists. On by default.
     pub show_codex_sessions: bool,
-    /// « Mettre à jour les outils tout seul » (Réglages › Outils d'IA) : a new version of Claude
-    /// Code or of another tool is installed as soon as it is seen
-    /// (`tool_updates`). Off by default: it changes what the user installed.
-    pub update_tools: bool,
+    /// « Automatique » (Réglages › Outils d'IA), tool by tool, by their ids in `tool_updates`: a
+    /// new version of these is installed as soon as it is seen. None by default: it changes what
+    /// the user installed.
+    pub auto_updated_tools: Vec<String>,
     /// « Réponse proposée » : when Claude ends its turn with « Fait / À valider / Suite », Jev
     /// and Claude Haiku suggest a short reply, shown in the chat's field (`reply_suggestion`).
     /// Sends Claude's closing lines out: off by default.
@@ -215,7 +215,7 @@ impl Default for AppSettings {
             follow_up_messages: false,
             usage_from_claude_code: true,
             show_codex_sessions: true,
-            update_tools: false,
+            auto_updated_tools: Vec::new(),
             suggest_replies: false,
             hosted_sessions: false,
             dictation_engine: dictation::Engine::Apple,
@@ -347,6 +347,9 @@ impl AppSettings {
         self.editors
             .retain(|id| id_like(id) && seen.insert(id.clone()));
         self.editors.truncate(20);
+        let mut seen = std::collections::HashSet::new();
+        self.auto_updated_tools
+            .retain(|id| crate::tool_updates::tool(id).is_some() && seen.insert(id.clone()));
         self
     }
 
@@ -463,7 +466,13 @@ mod tests {
         assert!(!s.follow_up_messages, "V2: fragile, off by default");
         assert!(s.usage_from_claude_code, "the quotas, asked of Claude Code");
         assert!(s.show_codex_sessions, "read only: shown when found");
-        assert!(!s.update_tools, "changes the user's tools: asked for");
+        assert!(
+            s.auto_updated_tools.is_empty(),
+            "changes the user's tools: asked for"
+        );
+        let chosen = json!({ "auto_updated_tools": ["codex", "nothing-known", "codex"] });
+        let chosen = AppSettings::from_json(&chosen.to_string());
+        assert_eq!(chosen.auto_updated_tools, ["codex"]);
         assert!(!s.suggest_replies, "sends Claude's lines out: asked for");
         assert!(!s.hosted_sessions, "Windows and Linux: still a trial there");
         assert_eq!(s.dictation_engine, dictation::Engine::Apple, "on the Mac");

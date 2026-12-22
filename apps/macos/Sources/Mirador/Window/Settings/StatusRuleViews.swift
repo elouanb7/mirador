@@ -103,7 +103,10 @@ struct StatusRuleSection: View {
     let onAction: (SettingsConfirmation) -> Void
 
     var body: some View {
-        ControlSection(title: tr("Règles dans CLAUDE.md")) {
+        ControlSection(
+            title: tr("Règles dans CLAUDE.md"),
+            hint: tr("Elles font tenir à Claude l’état du projet et les tâches en cours dans STATUS.md. Mirador ne modifie CLAUDE.md qu’après un clic, et le copie d’abord en CLAUDE.md.bak.<date>.")
+        ) {
             VStack(alignment: .leading, spacing: Theme.Space.s3) {
                 SettingsPanel {
                     if let rule {
@@ -120,11 +123,6 @@ struct StatusRuleSection: View {
                 }
                 if let error {
                     InlineError(text: error)
-                }
-                HelpText(rule?.backupNote ?? tr("Mirador ne modifie CLAUDE.md qu’après un clic, et le copie d’abord en CLAUDE.md.bak.<date>."))
-                // « Pas encore ajoutée » already says it on the state line.
-                if rule?.state != .missing {
-                    HelpText(tr("Sans cette règle, Claude ne tient pas STATUS.md : pas d’état du projet sur la page d’un workspace, ni de jauge des tâches en cours."))
                 }
             }
         }

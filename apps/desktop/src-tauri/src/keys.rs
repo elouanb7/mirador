@@ -126,10 +126,12 @@ mod tests {
         ffi::ApiKeyView {
             kind,
             name: "Anthropic".into(),
+            usage: "Choix du projet".into(),
             purpose: "Claude Haiku.".into(),
             saved: false,
             locked: false,
             status: "Aucune clé.".into(),
+            is_absent: true,
             where_to_get: where_to_get.into(),
             get_key_label: "Créer une clé".into(),
         }

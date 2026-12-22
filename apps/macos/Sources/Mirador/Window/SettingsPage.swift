@@ -224,6 +224,7 @@ private struct SettingsContent: View {
     @State private var keys: [ApiKeyView]?
     @State private var editors: [EditorView]?
     @State private var aiTools: [AiToolView]?
+    @State private var hasReadToolVersions = false
     @State private var steps: [PickerStepView]?
     /// « Dossiers ponctuels »: separate from the settings object, read on appear and after a
     /// change made here.
@@ -464,6 +465,7 @@ private struct SettingsContent: View {
                 AiToolsTab(
                     tools: aiTools,
                     versions: page.preview?.toolVersions ?? model.toolVersions,
+                    isReadingVersions: !hasReadToolVersions,
                     onUpdateTool: { model.updateTool($0) },
                     status: integration ?? model.claudeIntegration(),
                     usageLabel: usageLabel,
@@ -483,6 +485,7 @@ private struct SettingsContent: View {
                     guard page.preview?.aiTools == nil else { return }
                     aiTools = await model.loadAiTools()
                     await model.checkToolUpdates()
+                    hasReadToolVersions = true
                 }
             case .integrations:
                 IntegrationsTab(

@@ -41,30 +41,97 @@ extension AppModel {
     }
 }
 
-/// « Mises à jour des outils » : alone, or on a click in each tool's row.
+/// « Mises à jour des outils » : the tools with a command line on this Mac, each with its version,
+/// « Mettre à jour » and its own « Automatique ».
 struct ToolUpdatesSection: View {
+    /// nil while the core looks for them.
+    let tools: [AiToolView]?
+    let versions: [ToolVersionView]
+    /// The versions are being read for the first time.
+    var isReading = false
     let settings: SettingsView
+    let onUpdate: (String) -> Void
     let onChange: (SettingsView) -> Void
 
     var body: some View {
-        ControlSection(title: tr("Mises à jour des outils")) {
+        ControlSection(title: SettingsIndex.updateTools.title, hint: SettingsIndex.updateTools.hint) {
             VStack(alignment: .leading, spacing: Theme.Space.s3) {
                 SettingsPanel {
-                    SettingsRow {
-                        SettingText(SettingsIndex.updateTools)
-                        SettingsSwitch(
-                            label: SettingsIndex.updateTools.title,
-                            isOn: settings.updateTools,
-                            onChange: { isOn in
-                                var next = settings
-                                next.updateTools = isOn
-                                onChange(next)
-                            })
+                    if let tools, !versions.isEmpty {
+                        ForEach(versions, id: \.id) { version in
+                            if let tool = tools.first(where: { $0.id == version.id }) {
+                                ToolUpdateRow(
+                                    tool: tool,
+                                    version: version,
+                                    isAutomatic: settings.autoUpdatedTools.contains(version.id),
+                                    onUpdate: { onUpdate(version.id) },
+                                    onAutomatic: { setAutomatic(version.id, $0) })
+                            }
+                        }
+                    } else if tools == nil || isReading {
+                        SettingsPanelNote(text: tr("Recherche des outils…"), isBusy: true)
+                    } else {
+                        SettingsPanelNote(text: tr("Aucun outil d’IA en ligne de commande sur ce Mac"))
                     }
-                    .settingsAnchor(.updateTools)
                 }
-                HelpText(tr("Mirador regarde toutes les 6 h si une nouvelle version est sortie, puis lance la commande de l’outil, comme « claude update ». Désactivé, il attend un clic sur « Mettre à jour ». Une session en cours garde sa version jusqu’à sa reprise, et l’extension de l’éditeur se met à jour avec lui."))
+                .settingsAnchor(.updateTools, isList: true)
             }
+        }
+    }
+
+    private func setAutomatic(_ id: String, _ isOn: Bool) {
+        var next = settings
+        next.autoUpdatedTools.removeAll { $0 == id }
+        if isOn { next.autoUpdatedTools.append(id) }
+        onChange(next)
+    }
+}
+
+/// One tool to keep up to date. No « Automatique » for a copy Mirador cannot update: its note
+/// says why.
+private struct ToolUpdateRow: View {
+    let tool: AiToolView
+    let version: ToolVersionView
+    let isAutomatic: Bool
+    let onUpdate: () -> Void
+    let onAutomatic: (Bool) -> Void
+
+    var body: some View {
+        SettingsRow {
+            HStack(spacing: Theme.Space.s3) {
+                AppIconTile(
+                    name: tool.name,
+                    bundleIdentifier: tool.upcoming ? nil : tool.bundleIdentifier,
+                    appPath: tool.appPath)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(tool.name)
+                        .font(.system(size: 13))
+                        .foregroundStyle(Palette.ink)
+                    ToolVersionLines(version: version)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .accessibilityElement(children: .combine)
+            HStack(spacing: Theme.Space.s4) {
+                if version.canUpdate {
+                    Button(tr("Mettre à jour"), action: onUpdate)
+                        .buttonStyle(.window(version.state == .available ? .ink : .secondary, size: .sm))
+                        .accessibilityLabel(tr("Mettre à jour \(tool.name)"))
+                }
+                if version.updatable {
+                    HStack(spacing: Theme.Space.s2) {
+                        Text(tr("Automatique"))
+                            .font(.system(size: 12))
+                            .foregroundStyle(isAutomatic ? Palette.ink2 : Palette.ink3)
+                            .accessibilityHidden(true)
+                        SettingsSwitch(
+                            label: tr("Mettre à jour \(tool.name) automatiquement"),
+                            isOn: isAutomatic,
+                            onChange: onAutomatic)
+                    }
+                }
+            }
+            .fixedSize()
         }
     }
 }

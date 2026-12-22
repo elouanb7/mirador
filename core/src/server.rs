@@ -1182,8 +1182,8 @@ impl ServerHandle {
         self.shared
             .show_codex
             .store(new.show_codex_sessions, Ordering::Relaxed);
-        if new.update_tools {
-            // Switched on with a version already waiting: at once.
+        if !new.auto_updated_tools.is_empty() {
+            // Switched on for a tool with a version already waiting: at once.
             let shared = Arc::clone(&self.shared);
             thread::spawn(move || shared.update_tools_alone());
         }
@@ -1192,8 +1192,8 @@ impl ServerHandle {
     }
 
     /// Follows the versions of the AI tools (`tool_updates`) in a thread of its own, once: the
-    /// last ones published every 6 h, and « Mettre à jour les outils tout seul ». For the app
-    /// that shows them.
+    /// last ones published every 6 h, and the update of those the user set to « Automatique ».
+    /// For the app that shows them.
     pub fn follow_tool_updates(&self) {
         if !self.shared.following_tools.swap(true, Ordering::AcqRel) {
             self.shared.watch_tools();
@@ -2302,14 +2302,17 @@ impl Shared {
         }
     }
 
-    /// « Mettre à jour les outils tout seul » : the tools with a newer version, one after the
-    /// other. A tool whose update replaces the files its sessions run on waits until none works.
+    /// « Automatique » : those of the chosen tools with a newer version, one after the other. A
+    /// tool whose update replaces the files its sessions run on waits until none works.
     fn update_tools_alone(&self) {
-        if !settings::load(self.lock().engine.store()).is_ok_and(|s| s.update_tools) {
+        let Ok(settings) = settings::load(self.lock().engine.store()) else {
             return;
-        }
+        };
         let here = tool_updates::Here::default();
-        for tool in self.tool_updates.due(now_ms()) {
+        for tool in self
+            .tool_updates
+            .due(&settings.auto_updated_tools, now_ms())
+        {
             let at_work = tool.agent.is_some_and(|agent| self.is_at_work(agent));
             if !at_work || here.keeps_versions(tool) {
                 self.update_tool(tool);

@@ -733,8 +733,8 @@ struct ChatPanel: View {
             ChatEmptyState(
                 title: tr("Que doit faire Claude ?"),
                 message: launchesInMirador
-                    ? tr("Claude Code démarre dans Mirador, dans le projet choisi, avec la demande pour premier message ; la conversation se suit ici. La session continue quand Mirador quitte ou se met à jour.")
-                    : tr("La demande s’ouvre dans \(launchEditor), pré-remplie dans le projet choisi ; l’envoi se fait depuis \(launchEditor)."),
+                    ? nil
+                    : tr("La demande s’ouvre pré-remplie dans \(launchEditor) : l’envoi se fait là-bas."),
                 showsMark: true
             )
         case .launched:
@@ -1707,7 +1707,7 @@ private struct ChatUsageMissing: View {
 /// Centered empty state of the thread.
 private struct ChatEmptyState: View {
     let title: String
-    let message: String
+    let message: String?
     let showsMark: Bool
 
     var body: some View {
@@ -1719,12 +1719,14 @@ private struct ChatEmptyState: View {
             Text(title)
                 .font(.headlineText)
                 .foregroundStyle(Palette.ink)
-            Text(message)
-                .font(.calloutText)
-                .lineSpacing(Theme.LineSpacing.small)
-                .foregroundStyle(Palette.ink2)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
+            if let message {
+                Text(message)
+                    .font(.calloutText)
+                    .lineSpacing(Theme.LineSpacing.small)
+                    .foregroundStyle(Palette.ink2)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
         .frame(maxWidth: 360)
         .padding(Theme.Space.s6)

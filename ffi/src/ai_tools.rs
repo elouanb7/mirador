@@ -71,12 +71,15 @@ pub struct ToolVersionView {
     pub error: Option<String>,
     /// « Mettre à jour » has something to do: a newer version is out, or may be.
     pub can_update: bool,
+    /// Mirador knows how to update this copy: « Automatique » can be offered.
+    pub updatable: bool,
 }
 
 impl From<ToolVersion> for ToolVersionView {
     fn from(version: ToolVersion) -> Self {
         Self {
             can_update: version.can_update,
+            updatable: version.updatable,
             state: match version.state {
                 State::Unknown => ToolUpdateState::Unknown,
                 State::UpToDate => ToolUpdateState::UpToDate,
@@ -94,9 +97,9 @@ impl From<ToolVersion> for ToolVersionView {
 
 #[uniffi::export]
 impl MiradorCore {
-    /// Follows the versions of the AI tools from now on: the last ones published are
-    /// asked for every 6 h, and installed alone when the setting says so. For the app that shows
-    /// them, once at start.
+    /// Follows the versions of the AI tools from now on: the last ones published are asked for
+    /// every 6 h, and installed alone for the tools set to « Automatique ». For the app that
+    /// shows them, once at start.
     pub fn follow_tool_updates(&self) {
         self.handle.follow_tool_updates();
     }

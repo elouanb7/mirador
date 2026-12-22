@@ -258,7 +258,7 @@ struct SetupSheet: View {
 
             if let shown, !DefaultEditorControl.launchable(shown, chosen: chosen, defaultEditor: defaultEditor).isEmpty {
                 HStack(spacing: Theme.Space.s4) {
-                    SettingsRowText(title: SettingsIndex.defaultEditor.title, subtitle: SettingsIndex.defaultEditor.subtitle)
+                    SettingsRowText(title: SettingsIndex.defaultEditor.title, hint: SettingsIndex.defaultEditor.hint)
                     DefaultEditorControl(editors: shown, chosen: chosen, defaultEditor: defaultEditor, onChange: choose)
                 }
                 .padding(.top, Theme.Space.s4)

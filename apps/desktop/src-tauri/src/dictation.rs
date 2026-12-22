@@ -468,6 +468,7 @@ mod tests {
         let engine = |engine, name: &str, available| ffi::DictationEngineView {
             engine,
             name: name.to_string(),
+            summary: String::new(),
             detail: String::new(),
             available,
             key: None,

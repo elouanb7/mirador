@@ -223,7 +223,7 @@ struct SettingsSearchResults: View {
             onOpen(entry)
         } label: {
             SettingsRow {
-                SettingsRowText(title: entry.title, subtitle: entry.subtitle, subtitleLines: 1)
+                SettingsRowText(title: entry.title, subtitle: entry.subtitle ?? entry.hint, subtitleLines: 1)
                 Image(systemName: "chevron.right")
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(Palette.ink3)
@@ -280,22 +280,24 @@ struct SubsectionTitle: View {
 struct SettingText: View {
     let title: String
     var subtitle: String?
+    var hint: String?
     var error: String?
 
-    init(title: String, subtitle: String? = nil, error: String? = nil) {
+    init(title: String, subtitle: String? = nil, hint: String? = nil, error: String? = nil) {
         self.title = title
         self.subtitle = subtitle
+        self.hint = hint
         self.error = error
     }
 
     /// The words of the registry, so a search finds what the row shows.
     init(_ entry: SettingsEntry, subtitle: String? = nil, error: String? = nil) {
-        self.init(title: entry.title, subtitle: subtitle ?? entry.subtitle, error: error)
+        self.init(title: entry.title, subtitle: subtitle ?? entry.subtitle, hint: entry.hint, error: error)
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            SettingsRowText(title: title, subtitle: subtitle)
+            SettingsRowText(title: title, subtitle: subtitle, hint: hint)
             if let error {
                 InlineError(text: error)
             }
