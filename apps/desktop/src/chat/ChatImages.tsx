@@ -6,6 +6,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { api } from "../api";
 import { Busy } from "../components/Layout";
 import { t } from "../i18n";
+import type { ChatFileView } from "../types";
 
 /** An image to show large. */
 export interface PreviewImage {
@@ -96,6 +97,43 @@ export function ImageChip(props: { image: PreviewImage; className?: string }) {
       <ImageThumb path={image.path} />
       <span className="mi-chat-chip-name">{image.name}</span>
       {image.sizeLabel ? <span className="mi-chat-chip-size">{image.sizeLabel}</span> : null}
+    </button>
+  );
+}
+
+/** A sheet of paper, its corner folded. */
+export function FileGlyph() {
+  return (
+    <svg
+      width="12"
+      height="12"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.4"
+      strokeLinejoin="round"
+    >
+      <path d="M4 2.5h5l3 3v8H4Z" />
+      <path d="M9 2.5v3h3" />
+    </svg>
+  );
+}
+
+/** « contrat.pdf », joined to a message: the file opens at a click. */
+export function FileChip(props: { file: ChatFileView }) {
+  const { file } = props;
+  return (
+    <button
+      type="button"
+      className="mi-chat-image-chip"
+      title={file.path}
+      aria-label={t("Fichier joint : {0}", file.name)}
+      onClick={() => void api.openLink(file.path).catch(() => undefined)}
+    >
+      <span className="mi-chat-chip-icon" aria-hidden="true">
+        <FileGlyph />
+      </span>
+      <span className="mi-chat-chip-name">{file.name}</span>
     </button>
   );
 }

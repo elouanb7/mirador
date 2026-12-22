@@ -29,14 +29,14 @@ const UP: &[u8] = b"\x1b[A";
 const DOWN: &[u8] = b"\x1b[B";
 const RIGHT: &[u8] = b"\x1b[C";
 const LEFT: &[u8] = b"\x1b[D";
-const BACKSPACE: u8 = 0x7f;
+pub(super) const BACKSPACE: u8 = 0x7f;
 /// Typed in the input box while the mode changes. No request has a use for it.
 const HOLD: &str = ".";
 
 /// Between two looks at the screen.
 const LOOK: Duration = Duration::from_millis(15);
 /// For a key to show.
-const KEY: Duration = Duration::from_millis(1_500);
+pub(super) const KEY: Duration = Duration::from_millis(1_500);
 /// For a screen to open.
 const SCREEN: Duration = Duration::from_secs(4);
 /// Moves in a list, at most: more than Claude Code has models, efforts or modes.
@@ -165,7 +165,7 @@ pub fn change_ultracode(terminal: &impl Terminal, on: bool) -> Result<(), Hosted
 // MARK: - Keys, each after a look
 
 /// Looks at the screen until `read` finds what it waits for.
-fn wait<T>(
+pub(super) fn wait<T>(
     terminal: &impl Terminal,
     time: Duration,
     read: impl Fn(&str) -> Option<T>,
@@ -202,7 +202,7 @@ fn release(terminal: &impl Terminal) -> Result<(), HostedError> {
 /// Types `text`, alone in the input box. A request that came first takes no letter: the text shows
 /// nowhere, and nothing more is typed.
 fn type_in_box(terminal: &impl Terminal, text: &str) -> Result<(), HostedError> {
-    terminal.write(&input::message_bytes(text, terminal.takes_paste())?)?;
+    terminal.write(&input::message_bytes(text, &[], terminal.takes_paste())?)?;
     if wait(terminal, KEY, |screen| {
         (draft(screen)? == text).then_some(())
     })
@@ -356,7 +356,7 @@ fn presses(from: PermissionMode, to: PermissionMode, full_access: bool) -> Optio
 // MARK: - Reading the screen
 
 /// The lines that hold something, without their trailing spaces.
-fn lines(text: &str) -> Vec<&str> {
+pub(super) fn lines(text: &str) -> Vec<&str> {
     text.lines()
         .map(str::trim_end)
         .filter(|line| !line.is_empty())
@@ -364,7 +364,7 @@ fn lines(text: &str) -> Vec<&str> {
 }
 
 /// A rule of the input box: `─` from one side to the other, a word in it at times (« ultracode »).
-fn is_rule(line: &str) -> bool {
+pub(super) fn is_rule(line: &str) -> bool {
     let line = line.trim();
     let drawn = line.chars().filter(|c| *c == '─').count();
     line.starts_with('─') && line.ends_with('─') && drawn > 20 && drawn * 2 > line.chars().count()
@@ -382,7 +382,7 @@ fn input_box(lines: &[&str]) -> Option<(usize, usize)> {
 
 /// What the input box holds; `None` when the screen shows none (a request has the keyboard, or
 /// another screen).
-fn draft(text: &str) -> Option<String> {
+pub(super) fn draft(text: &str) -> Option<String> {
     let lines = lines(text);
     let (above, below) = input_box(&lines)?;
     let typed = lines[above + 1..below].join("\n");

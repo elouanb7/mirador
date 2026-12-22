@@ -34,6 +34,7 @@ pub mod keeper;
 pub mod live;
 pub mod login_env;
 pub mod screen;
+pub mod send;
 pub mod takeover;
 pub mod waiting;
 
@@ -51,9 +52,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-/// After the paste, before Enter: Claude Code takes a long paste in a moment, and an Enter
-/// that arrives inside it would be taken as a line break.
-const PASTE_SETTLE: Duration = Duration::from_millis(120);
 /// « Arrêter » : the hang-up first (Claude Code saves and leaves, as when its terminal is
 /// closed), the hard way past this.
 pub const STOP_GRACE: Duration = Duration::from_secs(4);
@@ -64,7 +62,7 @@ pub const TAIL_LINES: usize = 12;
 /// is about to bring it, never shows.
 pub const REVEAL_DELAY: Duration = Duration::from_millis(crate::engine::REVEAL_DELAY_MS as u64);
 
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub enum HostedError {
     #[error(
         "{}",
@@ -97,6 +95,8 @@ pub enum HostedError {
     Write(String),
     #[error("{}", tr!("La session ne s’est pas arrêtée."))]
     StillRunning,
+    #[error("{}", tr!("Claude Code n’a pas pris le message : il n’est pas parti."))]
+    NotSent,
     #[error("{}", tr!("Claude Code attend une réponse ou démarre encore : rien n’a changé."))]
     NotReady,
     #[error("{}", tr!("Claude Code n’a pas montré l’écran attendu : le changement n’est pas fait."))]
@@ -553,23 +553,15 @@ impl HostedSessions {
             .collect()
     }
 
-    /// The user's message, after their ↩: pasted, then Enter. Refused while a dialog waits (the
-    /// Enter would answer it).
-    pub fn send(&self, session_id: &str, text: &str) -> Result<(), HostedError> {
+    /// The user's message, after their ↩: typed, then Enter ([`send`]). `pasted`: what they pasted
+    /// in Mirador's field, as it was then. Refused while a dialog waits (the Enter would answer it).
+    /// A tenth of a second, a few seconds at most: off the interface's thread.
+    pub fn send(&self, session_id: &str, text: &str, pasted: &[String]) -> Result<(), HostedError> {
         let process = self.running_process(session_id)?;
         let _keyboard = lock(&process.keyboard);
-        let bytes = {
-            let screen = lock(&process.screen);
-            // Answered or not: while it shows, an Enter would go into it.
-            if let Some(dialog) = screen.shown() {
-                return Err(HostedError::DialogShown(dialog.kind.title()));
-            }
-            input::message_bytes(text, screen.bracketed_paste())?
-        };
-        let mut writer = lock(&process.writer);
-        write_all(&mut writer, &bytes)?;
-        std::thread::sleep(PASTE_SETTLE);
-        write_all(&mut writer, input::ENTER)
+        // Answered or not: while it shows, an Enter would go into it.
+        process.refuse_dialog()?;
+        send::send(&*process, text, pasted)
     }
 
     /// « Interrompre » : Échap, as in the terminal (Claude stops its turn; the session stays).
@@ -1019,7 +1011,7 @@ mod tests {
         ));
         assert!(eventually(|| screen_has(&hosted, "cat-1", "pret")));
 
-        hosted.send("cat-1", "Bonjour Claude").unwrap();
+        hosted.send("cat-1", "Bonjour Claude", &[]).unwrap();
         assert!(eventually(|| screen_has(&hosted, "cat-1", "recu:")));
         assert!(screen_has(&hosted, "cat-1", "Bonjour Claude"));
         hosted.interrupt("cat-1").unwrap();
@@ -1033,7 +1025,7 @@ mod tests {
             "Session arrêtée depuis Mirador."
         );
         assert!(matches!(
-            hosted.send("cat-1", "encore"),
+            hosted.send("cat-1", "encore", &[]),
             Err(HostedError::Exited)
         ));
         assert!(eventually(
@@ -1094,7 +1086,7 @@ mod tests {
         );
         assert!(
             matches!(
-                hosted.send("trust-1", "Bonjour"),
+                hosted.send("trust-1", "Bonjour", &[]),
                 Err(HostedError::DialogShown(_))
             ),
             "a message would answer the dialog"

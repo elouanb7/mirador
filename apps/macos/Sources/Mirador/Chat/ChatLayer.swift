@@ -833,6 +833,7 @@ struct ChatHost<Model: WindowModel>: View {
                 chat.attach(items, to: chat.draftKey)
                 store.composeErrors[chat.draftKey] = nil
             },
+            pasted: { text in store.notePasted(text, in: chat.draftKey) },
             removeAttachment: { id in chat.removeAttachment(id, from: chat.draftKey) },
             detachIssue: { store.issues[chat.newDraftKey] = nil },
             dictate: dictate,
@@ -1792,7 +1793,7 @@ struct ChatHost<Model: WindowModel>: View {
     }
 
     /// ↩ on a session Mirador runs: put together by the core (files as `@path`), then written
-    /// into its terminal (pasted, then Enter). Works with « Message de suivi » off: nothing is
+    /// into its terminal (typed, then Enter). Works with « Message de suivi » off: nothing is
     /// pasted into another app.
     private func sendToHosted(_ id: String) {
         guard let chatModel, !store.hostedSending.contains(id) else { return }
@@ -1819,12 +1820,10 @@ struct ChatHost<Model: WindowModel>: View {
                 store.composeErrors[id] = failure
                 return
             }
-            if let failure = await chatModel.sendToHosted(message, toSession: id) {
+            if let failure = await chatModel.sendToHosted(message, pasted: store.pasted[id] ?? [], toSession: id) {
                 store.composeErrors[id] = failure
             } else {
-                store.drafts[id] = ""
-                store.attachments[id] = nil
-                store.replySuggestions[id] = nil
+                store.clearDraft(id)
             }
             await read()
         }
@@ -1859,9 +1858,7 @@ struct ChatHost<Model: WindowModel>: View {
             if outcome == .sent {
                 // Unless another was picked meanwhile.
                 if let choice, store.choices[id] == choice { store.choices[id] = nil }
-                store.drafts[id] = ""
-                store.attachments[id] = nil
-                store.replySuggestions[id] = nil
+                store.clearDraft(id)
             }
             store.outcomes[id] = outcome
             await read()

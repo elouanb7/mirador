@@ -242,7 +242,9 @@ export const api = {
   /** « API · DeepSeek » for a session of Mirador's paid with a key, of a previous run too. */
   sessionAccountLabel: (sessionId: string) => invoke<string | null>("session_account_label", { sessionId }),
   hostedSession: (sessionId: string) => invoke<HostedSessionView | null>("hosted_session", { sessionId }),
-  sendToHosted: (sessionId: string, text: string) => invoke<void>("send_to_hosted", { sessionId, text }),
+  /** `pasted`: the texts the user pasted in the message. */
+  sendToHosted: (sessionId: string, text: string, pasted: string[]) =>
+    invoke<void>("send_to_hosted", { sessionId, text, pasted }),
   interruptHosted: (sessionId: string) => invoke<void>("interrupt_hosted", { sessionId }),
   /** A button of a terminal's screen: its key, if the screen `dialogId` still waits, once. */
   answerHostedDialog: (sessionId: string, dialogId: number, action: number) =>

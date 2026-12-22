@@ -674,8 +674,8 @@ private struct HighlightBackground: View {
     }
 }
 
-/// The user's message: on the right, at most 80 % wide, `fill`, radius 14; its images first,
-/// as chips (a click shows the image).
+/// The user's message: on the right, at most 80 % wide, `fill`, radius 14; its images and files
+/// first, as chips (a click shows the image, opens the file).
 private struct UserBubble: View {
     let message: ChatMessageView
     var isHighlighted = false
@@ -694,10 +694,13 @@ private struct UserBubble: View {
             .opacity(isHovered ? 1 : 0)
             .accessibilityHidden(!isHovered)
             VStack(alignment: .leading, spacing: 8) {
-                if !message.images.isEmpty {
+                if !message.images.isEmpty || !message.files.isEmpty {
                     FlowLayout(spacing: 6, lineSpacing: 6) {
                         ForEach(Array(message.images.enumerated()), id: \.offset) { _, image in
                             ChatImageChip(path: image.path, name: image.name, sizeLabel: image.sizeLabel)
+                        }
+                        ForEach(Array(message.files.enumerated()), id: \.offset) { _, file in
+                            ChatFileChip(path: file.path, name: file.name)
                         }
                     }
                 }

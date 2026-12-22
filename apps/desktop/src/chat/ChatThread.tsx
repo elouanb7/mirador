@@ -21,7 +21,7 @@ import { Busy } from "../components/Layout";
 import { t, tn } from "../i18n";
 import { ChatWorkingLine, turnStart } from "./ChatWorkingLine";
 import { ChatCopyButton, Marked } from "./ChatFind";
-import { ImageChip } from "./ChatImages";
+import { FileChip, ImageChip } from "./ChatImages";
 import { ChatPinnedPrompt } from "./ChatPinnedPrompt";
 import { ContextMenu, type ContextMenuItem, type MenuPlace } from "./ContextMenu";
 import { Markdown } from "./markdown";
@@ -575,13 +575,14 @@ function MessageTime(props: { message: ChatMessageView }) {
 }
 
 /**
- * A message of the user, on the right on `fill`: the images joined to it as chips above its
- * text (an image alone has no text). Its time and « Copier » at its left while the pointer is on
+ * A message of the user, on the right on `fill`: the images and the files joined to it as chips
+ * above its text (an image alone has no text). Its time and « Copier » at its left while the pointer is on
  * the row.
  */
 const UserMessage = memo(function UserMessage(props: { message: ChatMessageView; highlighted: boolean }) {
   const { message } = props;
   const images = message.images ?? [];
+  const files = message.files ?? [];
   const label = message.text !== "" ? t("Demande : {0}", message.text) : t("Demande");
   return (
     <div className={cx("mi-chat-user", props.highlighted && "is-highlighted")} data-message={message.id}>
@@ -589,7 +590,7 @@ const UserMessage = memo(function UserMessage(props: { message: ChatMessageView;
         <MessageTime message={message} />
         {message.text !== "" ? <ChatCopyButton label={t("Copier le message")} text={message.text} /> : null}
       </div>
-      {images.length === 0 ? (
+      {images.length === 0 && files.length === 0 ? (
         <div className="mi-chat-bubble" aria-label={label}>
           <Markdown text={message.text} />
         </div>
@@ -598,6 +599,9 @@ const UserMessage = memo(function UserMessage(props: { message: ChatMessageView;
           <div className="mi-chat-bubble-images">
             {images.map((image, index) => (
               <ImageChip key={`${image.path}-${index}`} image={image} />
+            ))}
+            {files.map((file, index) => (
+              <FileChip key={`${file.path}-${index}`} file={file} />
             ))}
           </div>
           {message.text !== "" ? <Markdown text={message.text} /> : null}

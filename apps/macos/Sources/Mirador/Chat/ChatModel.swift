@@ -98,9 +98,9 @@ protocol ChatModel: DictationServices {
     func launchHosted(
         _ target: ChatTarget, text: String, suggested: Int64?, choice: ChatSessionChoice
     ) async -> Result<String, ChatComposeError>
-    /// The user's message, written into the session's terminal (pasted, then Enter). Nil when
-    /// it went, else why not.
-    func sendToHosted(_ text: String, toSession sessionId: String) async -> String?
+    /// The user's message, written into the session's terminal (typed, then Enter). `pasted`: the
+    /// texts they pasted in it. Nil when it went, else why not.
+    func sendToHosted(_ text: String, pasted: [String], toSession sessionId: String) async -> String?
     /// « Interrompre »: Échap in the session's terminal. Nil, or why not.
     func interruptHosted(_ sessionId: String) async -> String?
     /// A button of the dialog Claude Code shows in its terminal (the dialog's number, the
@@ -147,7 +147,7 @@ extension ChatModel {
     ) async -> Result<String, ChatComposeError> {
         .failure(ChatComposeError(message: tr("Sessions sans éditeur indisponibles.")))
     }
-    func sendToHosted(_ text: String, toSession sessionId: String) async -> String? { nil }
+    func sendToHosted(_ text: String, pasted: [String], toSession sessionId: String) async -> String? { nil }
     func interruptHosted(_ sessionId: String) async -> String? { nil }
     func answerHostedDialog(_ sessionId: String, dialogId: UInt64, action: Int) async -> String? { nil }
     func stopHosted(_ sessionId: String) async -> String? { nil }
@@ -362,8 +362,8 @@ extension AppModel: ChatModel {
         return result
     }
 
-    func sendToHosted(_ text: String, toSession sessionId: String) async -> String? {
-        await hostedCall { try $0.sendToHosted(sessionId: sessionId, text: text) }
+    func sendToHosted(_ text: String, pasted: [String], toSession sessionId: String) async -> String? {
+        await hostedCall { try $0.sendToHosted(sessionId: sessionId, text: text, pasted: pasted) }
     }
 
     func interruptHosted(_ sessionId: String) async -> String? {

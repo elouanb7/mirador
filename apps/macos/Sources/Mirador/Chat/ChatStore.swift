@@ -122,6 +122,20 @@ final class ChatStore {
     /// Forgets what the core wrote in the interface's language, after it changed: the
     /// conversations read ahead (the tools' lines), their details and the plan's usage are
     /// read again.
+    /// A text pasted in a draft; a few words are the user's own, wherever they were copied.
+    func notePasted(_ text: String, in key: String) {
+        guard text.contains(where: \.isNewline) || text.count > 200 else { return }
+        pasted[key] = Array(((pasted[key] ?? []) + [text]).suffix(20))
+    }
+
+    /// The message went: its draft is empty again.
+    func clearDraft(_ key: String) {
+        drafts[key] = ""
+        attachments[key] = nil
+        pasted[key] = nil
+        replySuggestions[key] = nil
+    }
+
     func forgetReadings() {
         messageCache = [:]
         cacheOrder = []
@@ -136,6 +150,9 @@ final class ChatStore {
     var drafts: [String: String] = [:]
     /// Mentions and joined files of each draft.
     var attachments: [String: [ChatAttachment]] = [:]
+    /// The texts pasted in each draft, as they were then: Claude is told a long one comes from
+    /// elsewhere, not from the user. Nothing on screen reads them.
+    @ObservationIgnored private(set) var pasted: [String: [String]] = [:]
     /// The Linear issue each new conversation is about: linked to its session once launched, and
     /// its copy takes the branch Linear suggests.
     var issues: [String: LinearIssueTask] = [:]

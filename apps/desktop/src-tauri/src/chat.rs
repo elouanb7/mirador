@@ -139,6 +139,17 @@ pub struct ChatMessageView {
     /// For the user: the images joined to the message (pasted in the editor, or joined from
     /// Mirador with `@`, their mentions gone from `text`).
     pub images: Vec<ChatImageView>,
+    /// For the user: the other files joined to the message, whose mentions left its text.
+    pub files: Vec<ChatFileView>,
+}
+
+/// A file joined to a message, other than an image: « contrat.pdf », opened at a click.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatFileView {
+    /// Absolute; the file may be gone since.
+    pub path: String,
+    pub name: String,
 }
 
 /// An image of a user's message: « image.png 735×112 », the file at a click.
@@ -542,6 +553,14 @@ pub async fn chat_messages(
                         path: i.path,
                         name: i.name,
                         size_label: i.size_label,
+                    })
+                    .collect(),
+                files: m
+                    .files
+                    .into_iter()
+                    .map(|f| ChatFileView {
+                        path: f.path,
+                        name: f.name,
                     })
                     .collect(),
             })

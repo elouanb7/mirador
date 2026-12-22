@@ -331,6 +331,7 @@
   "Claude Code ne propose pas le mode « {0} » à cette session.": "Claude Code does not offer the “{0}” mode to this session.",
   "Claude Code n’a pas encore enregistré cette conversation : elle se renomme une fois le premier message envoyé.": "Claude Code has not saved this conversation yet: it can be renamed once the first message is sent.",
   "Claude Code n’a pas montré l’écran attendu : le changement n’est pas fait.": "Claude Code did not show the expected screen: the change was not made.",
+  "Claude Code n’a pas pris le message : il n’est pas parti.": "Claude Code did not take the message: it was not sent.",
   "Claude Code n’a pas pu démarrer : {0}": "Claude Code could not start: {0}",
   "Claude Code pose parfois une autorisation dans l’éditeur, où Mirador ne peut pas y répondre : sa fenêtre passe alors devant.": "Claude Code sometimes asks for a permission in the editor, where Mirador cannot answer it: the editor’s window then comes to the front.",
   "Claude Code redemandera l’autorisation avant {0} ({1}). Mirador copie d’abord {2} en {2}.bak.": "Claude Code will ask for permission again before {0} ({1}). Mirador first copies {2} to {2}.bak.",

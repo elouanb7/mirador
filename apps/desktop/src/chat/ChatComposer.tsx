@@ -25,7 +25,7 @@ import { cx } from "../components/cx";
 import { Icon } from "../components/Icon";
 import { Busy } from "../components/Layout";
 import { DictationButton, DictationStatus, type DictationControl } from "./ChatDictation";
-import { ImageChip } from "./ChatImages";
+import { FileGlyph, ImageChip } from "./ChatImages";
 import { KeyCap } from "../components/Tower";
 import { t } from "../i18n";
 import type { SessionChoice } from "./launch/types";
@@ -72,6 +72,8 @@ export interface ComposerActions {
   choose: (index: number | null) => void;
   /** Pasted or picked: the web view gives their bytes only. */
   attachFiles: (files: File[]) => void;
+  /** A text was pasted or dropped in the field. */
+  pasted: (text: string) => void;
   /** Dropped: the system gives their paths. */
   attachPaths: (paths: string[]) => void;
   removeAttachment: (id: string) => void;
@@ -108,6 +110,7 @@ export function ChatComposerCard(props: {
   const field = useRef<HTMLTextAreaElement>(null);
   const card = useRef<HTMLDivElement>(null);
   const picker = useRef<HTMLInputElement>(null);
+  const ownDrag = useRef(false);
   const [focused, setFocused] = useState(false);
   const [dropTarget, setDropTarget] = useState(false);
   const tokenSerial = useRef(0);
@@ -359,9 +362,15 @@ export function ChatComposerCard(props: {
             onKeyDown={onKeyDown}
             onPaste={(event) => {
               const files = pastedFiles(event.clipboardData);
-              if (files.length === 0 || !canAttach) return;
+              if (files.length === 0 || !canAttach) return actions.pasted(event.clipboardData.getData("text/plain"));
               event.preventDefault();
               actions.attachFiles(files);
+            }}
+            // Moved within the field, the words stay the user's.
+            onDragStart={() => (ownDrag.current = true)}
+            onDragEnd={() => (ownDrag.current = false)}
+            onDrop={(event) => {
+              if (!ownDrag.current) actions.pasted(event.dataTransfer.getData("text/plain"));
             }}
           />
         </div>
@@ -579,18 +588,7 @@ function AttachmentChip(props: { attachment: ChatAttachment; onRemove: () => voi
         />
       ) : (
         <span className="mi-chat-chip-icon" aria-hidden="true">
-          <svg
-            width="12"
-            height="12"
-            viewBox="0 0 16 16"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.4"
-            strokeLinejoin="round"
-          >
-            <path d="M4 2.5h5l3 3v8H4Z" />
-            <path d="M9 2.5v3h3" />
-          </svg>
+          <FileGlyph />
         </span>
       )}
       {attachment.kind === "image" ? null : <span className="mi-chat-chip-name">{attachment.name}</span>}

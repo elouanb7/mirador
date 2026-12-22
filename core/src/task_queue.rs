@@ -340,7 +340,7 @@ mod tests {
 
     #[test]
     fn the_files_joined_to_a_waiting_task_outlive_the_weekly_cleanup() {
-        use crate::chat_tools::compose::compose;
+        use crate::chat_tools::compose::{Cited, compose};
         let dir = tempfile::tempdir().unwrap();
         let (project, desk) = (dir.path().join("portail"), dir.path().join("bureau"));
         std::fs::create_dir_all(&project).unwrap();
@@ -348,7 +348,14 @@ mod tests {
         let joined = |name: &str| {
             let file = desk.join(name);
             std::fs::write(&file, "x").unwrap();
-            let text = compose(&project, "Comme sur la maquette", &[], &[file]).unwrap();
+            let text = compose(
+                &project,
+                "Comme sur la maquette",
+                &[],
+                &[file],
+                Cited::FromFolder,
+            )
+            .unwrap();
             let copy = project.join(&mentions_in(&text)[0]);
             let ten_days = std::time::Duration::from_secs(10 * 24 * 3600);
             let file = File::options().write(true).open(&copy).unwrap();
@@ -364,7 +371,14 @@ mod tests {
         assert!(!sent.exists());
         let tasks = [task(&text), task("Voir @../../secret.txt et @notes.md")];
         keep_joined_files(&project, &tasks);
-        compose(&project, "Autre", &[], &[desk.join("envoyee.png")]).unwrap();
+        compose(
+            &project,
+            "Autre",
+            &[],
+            &[desk.join("envoyee.png")],
+            Cited::FromFolder,
+        )
+        .unwrap();
         assert!(waiting.exists());
     }
 

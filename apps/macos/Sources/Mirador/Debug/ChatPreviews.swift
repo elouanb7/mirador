@@ -49,6 +49,7 @@ enum ChatSamples {
             {
                 var prompt = next("m1", .user, "Ajoute le scope `studio` au portail : le studio doit pouvoir lire les commandes, sans les modifier.")
                 prompt.images = [ChatImageView(path: "/nonexistent/image.png", name: "image.png", sizeLabel: "735×112")]
+                prompt.files = [ChatFileView(path: "/nonexistent/contrat.pdf", name: "contrat.pdf")]
                 return prompt
             }(),
             next("m2", .assistant, "Je regarde d’abord la configuration OIDC du portail.\n\nLe scope se déclare dans `config/oidc.ts` et se vérifie dans le middleware `requireScope`."),

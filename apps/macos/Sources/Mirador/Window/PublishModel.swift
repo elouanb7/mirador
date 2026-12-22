@@ -240,7 +240,7 @@ extension AppModel: PublishModel {
             $0.hasNoText = false
             $0.askedAt = session.lastActivityAt
         }
-        if let failure = await sendToHosted(publishTextRequest(base: base), toSession: id) {
+        if let failure = await sendToHosted(publishTextRequest(base: base), pasted: [], toSession: id) {
             change(id) {
                 $0.askedAt = nil
                 $0.error = failure

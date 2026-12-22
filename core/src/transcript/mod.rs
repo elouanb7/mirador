@@ -630,16 +630,17 @@ fn without_context(text: &str) -> String {
 }
 
 /// Pasted text keeps its words, not its wrapper: `<pasted_content id="412f">…</pasted_content>`
-/// (as some clients send a long paste) becomes `…`.
+/// (as Claude Code sends a long paste, its closing tag with the same `id` in its terminal) becomes
+/// `…`.
 fn without_paste_tags(text: &str) -> String {
-    const OPEN: &str = "<pasted_content";
-    const CLOSE: &str = "</pasted_content>";
-    let mut text = text.replace(CLOSE, "");
-    while let Some(start) = text.find(OPEN) {
-        let Some(end) = text[start..].find('>') else {
-            break;
-        };
-        text.replace_range(start..start + end + 1, "");
+    let mut text = text.to_string();
+    for tag in ["<pasted_content", "</pasted_content"] {
+        while let Some(start) = text.find(tag) {
+            let Some(end) = text[start..].find('>') else {
+                break;
+            };
+            text.replace_range(start..start + end + 1, "");
+        }
     }
     text
 }
@@ -1362,7 +1363,7 @@ pub(crate) mod tests {
     #[test]
     fn a_paste_keeps_its_words_not_its_tags() {
         let line = Line::parse(
-            br#"{"type":"user","message":{"content":"<pasted_content id=\"412f\">\nLes r\u00f4les du portail\n</pasted_content>\n\nQuel r\u00f4le faut-il ?"}}"#,
+            br#"{"type":"user","message":{"content":"<pasted_content id=\"412f\">\nLes r\u00f4les du portail\n</pasted_content id=\"412f\">\n\nQuel r\u00f4le faut-il ?"}}"#,
         )
         .unwrap();
         assert_eq!(

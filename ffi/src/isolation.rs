@@ -621,7 +621,14 @@ impl MiradorCore {
         let attachments: Vec<PathBuf> = task.attachments.iter().map(PathBuf::from).collect();
         let (mentions, files) =
             isolation::files_in_copy(copy, start, &project, &task.mentions, &attachments);
-        compose::compose(start, &task.text, &mentions, &files).map_err(|e| failed(e.to_string()))
+        compose::compose(
+            start,
+            &task.text,
+            &mentions,
+            &files,
+            compose::Cited::FromFolder,
+        )
+        .map_err(|e| failed(e.to_string()))
     }
 
     /// A copy nothing was launched in goes away with the error: no work is in it yet.
