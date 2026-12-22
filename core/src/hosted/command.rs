@@ -192,8 +192,7 @@ mod tests {
         let picked = SessionChoice {
             model: Some("opus".into()),
             effort: Some("high".into()),
-            ultracode: None,
-            permission_mode: None,
+            ..SessionChoice::default()
         };
         assert_eq!(
             claude_args("0a1b", "Bonjour", &picked),

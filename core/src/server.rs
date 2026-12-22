@@ -11,6 +11,7 @@
 
 use crate::alerts::{self, Alert};
 use crate::answer::Answer;
+use crate::api_keys::ApiKeys;
 use crate::chat_tools::{files::FileIndex, links::LinkReader};
 use crate::detect::{self, DetectConfig};
 use crate::engine::Engine;
@@ -21,6 +22,7 @@ use crate::model::{
 };
 use crate::project_status;
 use crate::protocol::{ClientMessage, ServerMessage, read_message, write_message};
+use crate::session_accounts::{self, SessionAccount};
 use crate::settings::{self, AppSettings};
 use crate::store::{Store, StoreError};
 use crate::task_queue::{self, Proposal, QueueError, QueuedTask};
@@ -43,7 +45,7 @@ use std::io::BufReader;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::thread;
 use std::time::Duration;
 
@@ -202,6 +204,8 @@ struct Shared {
     recap_shown_syncing: AtomicBool,
     /// The versions of the AI tools' command lines.
     tool_updates: ToolUpdates,
+    /// Where the keys that pay for a session are read ([`ServerHandle::use_api_keys`]).
+    session_keys: OnceLock<Arc<ApiKeys>>,
     /// The thread of [`ServerHandle::follow_tool_updates`] runs.
     following_tools: AtomicBool,
 }
@@ -312,6 +316,7 @@ impl Server {
             recap_syncing: AtomicBool::new(false),
             recap_shown_syncing: AtomicBool::new(false),
             tool_updates: ToolUpdates::default(),
+            session_keys: OnceLock::new(),
             following_tools: AtomicBool::new(false),
             changing_mode: Mutex::default(),
             detect: config.detect,
@@ -1423,9 +1428,82 @@ impl ServerHandle {
             chat_tools::commands::sendable(text, Some(folder))
         })
         .map_err(|e| e.to_string())?;
-        let spawn =
+        let settings = self.app_settings().map_err(internal)?;
+        let account = session_accounts::chosen(choice, &settings)?;
+        // The key first: without it, nothing starts, and nothing falls back to the subscription.
+        let key = match &account {
+            Some(account) => Some(self.session_key(account)?),
+            None => None,
+        };
+        let mut spawn =
             hosted::command::claude_spawn(folder, &prompt, choice).map_err(|e| e.to_string())?;
+        if let (Some(account), Some(key)) = (&account, &key) {
+            account.pay(&mut spawn, key)?;
+            let state = self.shared.lock();
+            hosted::history::remember_account(state.engine.store(), &spawn.session_id, account)
+                .map_err(internal)?;
+        }
         self.host(spawn, &prompt)
+    }
+
+    /// The keys that can pay for a session, from the app: without them, only the subscription.
+    pub fn use_api_keys(&self, keys: Arc<ApiKeys>) {
+        let _ = self.shared.session_keys.set(keys);
+    }
+
+    /// A new session with `choice` needs a key: `use_api_keys` first.
+    pub fn needs_key(&self, choice: &chat_tools::compose::SessionChoice) -> bool {
+        self.app_settings()
+            .is_ok_and(|settings| session_accounts::chosen(choice, &settings) != Ok(None))
+    }
+
+    /// The key a session of Mirador's was started with; `None`: the subscription.
+    pub fn session_account(&self, session_id: &str) -> Option<SessionAccount> {
+        self.session_accounts().remove(session_id)
+    }
+
+    /// Every session of Mirador's paid with a key, by session id.
+    pub fn session_accounts(&self) -> std::collections::BTreeMap<String, SessionAccount> {
+        hosted::history::accounts(self.shared.lock().engine.store()).unwrap_or_default()
+    }
+
+    /// Read from the keychain the first time: off the interface's thread.
+    fn session_key(&self, account: &SessionAccount) -> Result<String, String> {
+        let provider = session_accounts::provider(&account.provider)
+            .ok_or_else(|| tr!("Compte inconnu : {0}", account.provider))?;
+        match self
+            .shared
+            .session_keys
+            .get()
+            .map(|keys| keys.key(provider))
+        {
+            Some(Ok(Some(key))) => Ok(key),
+            Some(Err(error)) => Err(error),
+            Some(Ok(None)) | None => Err(tr!(
+                "Aucune clé {0} : elle s'enregistre dans Réglages › Clés API.",
+                provider.name()
+            )),
+        }
+    }
+
+    /// Everything to resume a conversation, paid as it was started.
+    fn resume_spawn(
+        &self,
+        folder: &Path,
+        session_id: &str,
+        mode: Option<crate::model::PermissionMode>,
+    ) -> Result<hosted::Spawn, String> {
+        let account = self.session_account(session_id);
+        let key = match &account {
+            Some(account) => Some(self.session_key(account)?),
+            None => None,
+        };
+        let mut spawn = hosted::command::claude_resume_spawn(folder, session_id, mode)
+            .map_err(|e| e.to_string())?;
+        if let (Some(account), Some(key)) = (&account, &key) {
+            account.pay(&mut spawn, key)?;
+        }
+        Ok(spawn)
     }
 
     /// « Continuer dans Mirador » : the conversation of an editor goes on in a terminal Mirador
@@ -1449,8 +1527,7 @@ impl ServerHandle {
         let held = self.shared.holders_elsewhere(session_id);
         let leaving = hosted::takeover::to_release(&held).map_err(|e| e.to_string())?;
         // Everything that can fail is checked before the editor's tab is asked to leave.
-        let spawn = hosted::command::claude_resume_spawn(&session.cwd, session_id, session.mode)
-            .map_err(|e| e.to_string())?;
+        let spawn = self.resume_spawn(&session.cwd, session_id, session.mode)?;
         for pid in leaving {
             if !live_sessions::ask_to_leave(pid, hosted::STOP_GRACE) {
                 return Err(hosted::takeover::TakeoverError::NotReleased.to_string());
@@ -1496,8 +1573,7 @@ impl ServerHandle {
             );
         }
         // Everything that can fail is checked before the process stops.
-        let spawn = hosted::command::claude_resume_spawn(&session.cwd, session_id, Some(mode))
-            .map_err(|e| e.to_string())?;
+        let spawn = self.resume_spawn(&session.cwd, session_id, Some(mode))?;
         self.restart_hosted(spawn, mode)
     }
 

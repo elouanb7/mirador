@@ -73,6 +73,7 @@ enum SettingsRowID: Hashable {
     /// One tool of « Outils d’IA », by its core id (`codex`), and the list of those to come.
     case aiTool(String)
     case codexSessions, upcomingTools, updateTools
+    case sessionAccount, openRouterModels
     case apiKey(ApiKeyKind)
     case pickerStep(PickerStepKind)
     case replySuggestion
@@ -337,13 +338,29 @@ enum SettingsIndex {
         subtitle: tr("Les commandes que Claude Code ne fait plus valider"),
         keywords: [tr("règles, autorisations, permissions, commandes, allow, settings.local.json"), tr("ajouter, règle")]) }
 
+    static var sessionAccount: SettingsEntry { SettingsEntry(
+        anchor: .sessionAccount, tab: .apiKeys, title: tr("Compte par défaut"),
+        hint: tr("Paie les sessions lancées dans Mirador, tant qu’un autre modèle n’est pas choisi au lancement. Celles de l’éditeur gardent leur propre compte."),
+        keywords: [sessionWords]) }
+    static var openRouterModels: SettingsEntry { SettingsEntry(
+        anchor: .openRouterModels, tab: .apiKeys, title: tr("Modèles d’OpenRouter"),
+        hint: tr("Ceux que propose la liste des modèles au lancement. Les prix sont par million de tokens, envoyés puis produits."),
+        keywords: [sessionWords, "openrouter, openai, gpt, mistral, grok, xai, gemini"]) }
+
+    private static var sessionWords: String { tr("session, abonnement, compte, facturation, token, mode api, modèle") }
+
     /// Words that find a key besides its name and purpose.
     static func keywords(for kind: ApiKeyKind) -> [String] {
         let common = [tr("clé, clés, api, token, trousseau, secret")]
         let dictation = tr("dictée, micro, voix, transcription")
         switch kind {
         case .linear: return common + ["linear", "issues"]
-        case .anthropic: return common + ["anthropic", "claude", "haiku"]
+        case .anthropic: return common + [sessionWords, "anthropic", "claude", "haiku"]
+        case .deepSeek: return common + [sessionWords, "deepseek"]
+        case .kimi: return common + [sessionWords, "kimi, moonshot"]
+        case .meta: return common + [sessionWords, "meta, muse"]
+        case .zai: return common + [sessionWords, "z.ai, zai, glm, zhipu"]
+        case .openRouter: return common + [sessionWords, "openrouter, openai, gpt, mistral, grok, xai, gemini"]
         case .typeSafe: return common + ["typesafe", "jev"]
         case .elevenLabs: return common + ["elevenlabs", "scribe", dictation]
         case .wisprFlow: return common + ["wispr", "flow", dictation]
@@ -355,6 +372,11 @@ enum SettingsIndex {
         switch kind {
         case .linear: "Linear"
         case .anthropic: "Anthropic"
+        case .deepSeek: "DeepSeek"
+        case .kimi: "Kimi"
+        case .meta: "Meta"
+        case .zai: "Z.ai"
+        case .openRouter: "OpenRouter"
         case .typeSafe: "TypeSafe"
         case .elevenLabs: "ElevenLabs"
         case .wisprFlow: "Wispr Flow"
@@ -391,7 +413,13 @@ enum SettingsIndex {
         workspaces: [WorkspaceView] = [], setAside: [WorkspaceView] = [], rules: [AllowRuleView] = [],
         oneOffFolders: [OneOffFolderView] = []
     ) -> [SettingsEntry] {
-        let keyKinds: [ApiKeyKind] = [.linear, .anthropic, .typeSafe, .elevenLabs, .wisprFlow]
+        let keyKinds: [ApiKeyKind] = [
+            .anthropic, .deepSeek, .kimi, .meta, .zai, .openRouter, .linear, .typeSafe, .elevenLabs, .wisprFlow,
+        ]
+        // Their rows show once a key is saved.
+        let saved = keys.filter { $0.runsSessions && $0.saved }
+        let accountEntries = (saved.isEmpty ? [] : [sessionAccount])
+            + (saved.contains { $0.kind == .openRouter } ? [openRouterModels] : [])
         let keyEntries = keyKinds.map { kind -> SettingsEntry in
             let key = keys.first { $0.kind == kind }
             return SettingsEntry(
@@ -421,7 +449,7 @@ enum SettingsIndex {
             updateTools, claudeCode, usageFromClaudeCode, statusRule, closingLinesRule, codex, codexSessions, upcomingTools,
             linearConnection,
         ]
-        return firstTabs + workspacesTab + lastTabs + keyEntries + stepEntries
+        return firstTabs + workspacesTab + lastTabs + accountEntries + keyEntries + stepEntries
             + [replySuggestionEntry(replySuggestion)] + dictationEntries(dictation) + storageEntries(storage)
             + [allowRules] + ruleEntries(rules)
     }

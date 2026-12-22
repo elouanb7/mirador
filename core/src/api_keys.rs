@@ -4,7 +4,9 @@
 //! - Linear: the issues of the Linear page (its key is read and checked by
 //!   [`crate::linear::LinearService`], which keeps it with the issues read).
 //! - Anthropic: Claude Haiku through the Messages API, for the project picker and the reply
-//!   suggestion (`reply_suggestion`).
+//!   suggestion (`reply_suggestion`); the sessions launched with it.
+//! - DeepSeek, Kimi, Meta, Z.ai, OpenRouter: the sessions launched with them
+//!   ([`crate::session_accounts`]), nothing else.
 //! - TypeSafe: Jev, for the project picker and the reply suggestion.
 //! - ElevenLabs and Wispr Flow: the cloud engines of the dictation (`dictation`).
 //!
@@ -26,17 +28,47 @@ pub enum Provider {
     TypeSafe,
     ElevenLabs,
     WisprFlow,
+    DeepSeek,
+    /// Moonshot's.
+    Kimi,
+    /// Its Muse models.
+    Meta,
+    /// Its GLM models.
+    Zai,
+    OpenRouter,
 }
 
 impl Provider {
-    /// In « Clés API » order.
-    pub const ALL: [Provider; 5] = [
-        Provider::Linear,
+    /// In « Clés API » order: those that run sessions, then those that help Mirador.
+    pub const ALL: [Provider; 10] = [
         Provider::Anthropic,
+        Provider::DeepSeek,
+        Provider::Kimi,
+        Provider::Meta,
+        Provider::Zai,
+        Provider::OpenRouter,
+        Provider::Linear,
         Provider::TypeSafe,
         Provider::ElevenLabs,
         Provider::WisprFlow,
     ];
+
+    /// Its key can pay for a session started in Mirador ([`crate::session_accounts`]).
+    pub fn runs_sessions(self) -> bool {
+        self == Provider::Anthropic || self.only_runs_sessions()
+    }
+
+    /// Its key serves for nothing else.
+    pub fn only_runs_sessions(self) -> bool {
+        matches!(
+            self,
+            Provider::DeepSeek
+                | Provider::Kimi
+                | Provider::Meta
+                | Provider::Zai
+                | Provider::OpenRouter
+        )
+    }
 
     /// The keychain account, under the service « Mirador ».
     pub fn account(self) -> &'static str {
@@ -46,6 +78,11 @@ impl Provider {
             Provider::TypeSafe => "typesafe",
             Provider::ElevenLabs => "elevenlabs",
             Provider::WisprFlow => "wisprflow",
+            Provider::DeepSeek => "deepseek",
+            Provider::Kimi => "kimi",
+            Provider::Meta => "meta",
+            Provider::Zai => "zai",
+            Provider::OpenRouter => "openrouter",
         }
     }
 
@@ -56,6 +93,11 @@ impl Provider {
             Provider::TypeSafe => "TypeSafe",
             Provider::ElevenLabs => "ElevenLabs",
             Provider::WisprFlow => "Wispr Flow",
+            Provider::DeepSeek => "DeepSeek",
+            Provider::Kimi => "Kimi",
+            Provider::Meta => "Meta",
+            Provider::Zai => "Z.ai",
+            Provider::OpenRouter => "OpenRouter",
         }
     }
 
@@ -63,21 +105,39 @@ impl Provider {
     pub fn usage(self) -> &'static str {
         match self {
             Provider::Linear => tr!("La page Linear"),
-            Provider::Anthropic => tr!("Choix du projet, réponse proposée, relecture de la dictée"),
+            Provider::Anthropic => {
+                tr!("Sessions, choix du projet, réponse proposée, relecture de la dictée")
+            }
             Provider::TypeSafe => tr!("Choix du projet, réponse proposée"),
             Provider::ElevenLabs | Provider::WisprFlow => tr!("Dictée"),
+            Provider::DeepSeek => "DeepSeek Flash, DeepSeek V4 Pro",
+            Provider::Kimi => "Kimi K3",
+            Provider::Meta => "Muse Wonder, Muse Spark, Muse Ember",
+            Provider::Zai => "GLM-5.4, GLM-5.3 Flash",
+            Provider::OpenRouter => tr!("GPT, Mistral, Grok, Gemini et les autres"),
         }
     }
 
     /// What leaves the machine with the key, or what to know before getting one.
-    pub fn purpose(self) -> &'static str {
-        match self {
+    pub fn purpose(self) -> String {
+        let words = match self {
+            Provider::DeepSeek | Provider::Kimi | Provider::Meta | Provider::Zai => {
+                return tr!(
+                    "Ce qu'une session lit et écrit part chez {0}, qui la facture au token. Anthropic ne prend pas en charge Claude Code avec les modèles des autres.",
+                    self.name()
+                );
+            }
+            Provider::OpenRouter => {
+                tr!(
+                    "Une clé pour les modèles de presque tous les fournisseurs, facturés au token. Ce qu'une session lit et écrit passe par OpenRouter, qui ne garantit Claude Code qu'avec les modèles d'Anthropic."
+                )
+            }
             Provider::Linear => {
                 tr!("Une clé ouvre un seul workspace Linear : une clé pour chacun.")
             }
             Provider::Anthropic => {
                 tr!(
-                    "Claude Haiku reçoit la demande et la liste des workspaces ; avec « Réponse proposée », la fin du message de Claude et les derniers messages envoyés ; avec « Relecture par Haiku », le texte dicté."
+                    "Une session lancée avec cette clé est facturée au token. Pour le reste, Claude Haiku reçoit la demande et la liste des workspaces ; avec « Réponse proposée », la fin du message de Claude et les derniers messages envoyés ; avec « Relecture par Haiku », le texte dicté."
                 )
             }
             Provider::TypeSafe => {
@@ -93,7 +153,8 @@ impl Provider {
                     "L'audio de chaque dictée part chez Wispr quand ce moteur est choisi. Wispr donne la clé sur demande (accès entreprise)."
                 )
             }
-        }
+        };
+        words.to_string()
     }
 
     /// The provider's page where a key is created.
@@ -104,6 +165,11 @@ impl Provider {
             Provider::TypeSafe => "https://console.typesafe.ai/keys",
             Provider::ElevenLabs => "https://elevenlabs.io/app/settings/api-keys",
             Provider::WisprFlow => crate::dictation::wispr::DOCS_URL,
+            Provider::DeepSeek => "https://platform.deepseek.com/api_keys",
+            Provider::Kimi => "https://platform.kimi.ai/console/api-keys",
+            Provider::Meta => "https://dev.meta.ai/",
+            Provider::Zai => "https://z.ai/manage-apikey/apikey-list",
+            Provider::OpenRouter => "https://openrouter.ai/settings/keys",
         }
     }
 
@@ -156,6 +222,11 @@ pub fn with_typesafe_key(request: HttpRequest, key: &str) -> HttpRequest {
     request.header("Authorization", &format!("Bearer {key}"))
 }
 
+/// A request that costs nothing, with the key as a bearer token.
+fn bearer(url: &str, key: &str) -> HttpRequest {
+    HttpRequest::get(url, CHECK_TIMEOUT).header("Authorization", &format!("Bearer {key}"))
+}
+
 /// Asks the provider for its models with `key`: a valid key gets them, no token is spent.
 /// Wispr Flow has no such list: its transcription endpoint gets a third of a second of silence. Linear's
 /// key is checked by the Linear service. Errors are sentences to show.
@@ -171,6 +242,14 @@ pub fn check_key(http: &dyn HttpClient, provider: Provider, key: &str) -> Result
         Provider::ElevenLabs => elevenlabs::key_check_request(key, CHECK_TIMEOUT),
         Provider::WisprFlow => wispr::key_check_request(key, CHECK_TIMEOUT),
         Provider::Linear => return Err(tr!("La clé Linear se vérifie auprès de Linear.").into()),
+        // Z.ai does not document its list of models; it refuses a wrong key like the others
+        // (tried on 2026-12-22).
+        Provider::DeepSeek => bearer("https://api.deepseek.com/models", key),
+        Provider::Kimi => bearer("https://api.moonshot.ai/v1/models", key),
+        Provider::Meta => bearer("https://api.meta.ai/v1/models", key),
+        Provider::Zai => bearer("https://api.z.ai/api/paas/v4/models", key),
+        // Its models are public: only this one tells about the key.
+        Provider::OpenRouter => bearer("https://openrouter.ai/api/v1/key", key),
     };
     let name = provider.name();
     let passed = |status: u16, body: &serde_json::Value| match provider {
@@ -268,7 +347,7 @@ struct Slot {
     locked: bool,
 }
 
-/// The Anthropic, TypeSafe, ElevenLabs and Wispr Flow keys (Linear's lives in its service).
+/// Every key but Linear's, which lives in its service.
 pub struct ApiKeys {
     http: Arc<dyn HttpClient>,
     stores: HashMap<Provider, Arc<dyn SecretStore>>,
@@ -285,7 +364,7 @@ impl ApiKeys {
         }
     }
 
-    /// The Anthropic, TypeSafe, ElevenLabs and Wispr Flow keys in the system's keychain.
+    /// The same keys, in the system's keychain.
     pub fn in_keychain(http: Arc<dyn HttpClient>) -> Self {
         Self::new(
             http,
@@ -470,13 +549,27 @@ mod tests {
         assert_eq!(
             Provider::ALL.map(Provider::name),
             [
-                "Linear",
                 "Anthropic",
+                "DeepSeek",
+                "Kimi",
+                "Meta",
+                "Z.ai",
+                "OpenRouter",
+                "Linear",
                 "TypeSafe",
                 "ElevenLabs",
                 "Wispr Flow"
             ]
         );
+        let accounts: std::collections::HashSet<_> = Provider::ALL.map(Provider::account).into();
+        assert_eq!(
+            accounts.len(),
+            Provider::ALL.len(),
+            "one keychain item each"
+        );
+        assert!(Provider::Anthropic.runs_sessions() && !Provider::Anthropic.only_runs_sessions());
+        assert!(!Provider::TypeSafe.runs_sessions());
+        assert!(Provider::Kimi.purpose().contains("part chez Kimi"));
         assert_eq!(Provider::ElevenLabs.account(), "elevenlabs");
         assert_eq!(Provider::WisprFlow.account(), "wisprflow");
         assert_eq!(Provider::WisprFlow.get_key_label(), "Demander l'accès");
@@ -488,7 +581,7 @@ mod tests {
         assert_eq!(Provider::TypeSafe.account(), "typesafe");
         assert_eq!(Provider::Linear.usage(), "La page Linear");
         for picker in [Provider::TypeSafe, Provider::Anthropic] {
-            assert!(picker.usage().starts_with("Choix du projet"));
+            assert!(picker.usage().to_lowercase().contains("choix du projet"));
             assert!(picker.purpose().contains("la liste des workspaces"));
         }
         for p in Provider::ALL {
@@ -530,6 +623,27 @@ mod tests {
                 .unwrap_err()
                 .contains("erreur 500")
         );
+    }
+
+    #[test]
+    fn session_keys_are_checked_without_spending() {
+        let http = FakeHttp::default();
+        for (provider, url) in [
+            (Provider::DeepSeek, "https://api.deepseek.com/models"),
+            (Provider::Kimi, "https://api.moonshot.ai/v1/models"),
+            (Provider::Meta, "https://api.meta.ai/v1/models"),
+            (Provider::Zai, "https://api.z.ai/api/paas/v4/models"),
+            (Provider::OpenRouter, "https://openrouter.ai/api/v1/key"),
+        ] {
+            http.reply(url, 200, json!({"data": []}));
+            assert_eq!(check_key(&http, provider, "k-1"), Ok(()));
+            http.reply(url, 401, json!({}));
+            assert!(check_key(&http, provider, "k-1").is_err());
+            let sent = http.sent();
+            let last = sent.last().unwrap();
+            assert_eq!((last.method, last.url.as_str()), (Method::Get, url));
+            assert_eq!(last.header_value("authorization"), Some("Bearer k-1"));
+        }
     }
 
     #[test]
@@ -706,6 +820,11 @@ mod tests {
             Provider::TypeSafe,
             Provider::ElevenLabs,
             Provider::WisprFlow,
+            Provider::DeepSeek,
+            Provider::Kimi,
+            Provider::Meta,
+            Provider::Zai,
+            Provider::OpenRouter,
         ] {
             let refused = check_key(&http, provider, "not-a-key").unwrap_err();
             assert!(refused.starts_with("Clé refusée"), "{refused}");

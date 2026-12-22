@@ -10,6 +10,8 @@ struct ChatHostedState: Equatable {
     var running: Bool
     /// « Lancée dans Mirador, continue quand Mirador quitte », or how it ended.
     var statusLabel: String
+    /// « API · DeepSeek » when a key pays for it; nil: the subscription.
+    var accountLabel: String? = nil
     /// What Claude Code waits for in its terminal, if anything.
     var dialog: TerminalDialogView? = nil
     /// The terminal's last lines, when the session ended on its own.
@@ -24,6 +26,7 @@ struct ChatHostedState: Equatable {
     init(view: HostedSessionView, isSending: Bool = false, isBusy: Bool = false) {
         running = view.running
         statusLabel = view.statusLabel
+        accountLabel = view.accountLabel
         dialog = view.running ? view.dialog : nil
         screenTail = view.screenTail
         editorName = view.editorName
@@ -33,12 +36,16 @@ struct ChatHostedState: Equatable {
 
     /// A session Mirador ran before, stopped since (« Arrêter », « Quitter et arrêter les
     /// sessions », or a version without keepers): its conversation kept.
-    init(stoppedIn editorName: String, isBusy: Bool = false) {
+    init(stoppedIn editorName: String, accountLabel: String? = nil, isBusy: Bool = false) {
         running = false
         statusLabel = tr("Lancée dans Mirador, arrêtée depuis.")
         self.editorName = editorName
+        self.accountLabel = accountLabel
         self.isBusy = isBusy
     }
+
+    /// Who pays, when it is not the subscription, then where the session stands.
+    var line: String { [accountLabel, statusLabel].compactMap { $0 }.joined(separator: " · ") }
 }
 
 /// What the hosted session's buttons do (each after a click).
@@ -123,7 +130,7 @@ struct ChatHostedControls: View {
                 .font(.system(size: 11))
                 .foregroundStyle(Palette.ink3)
                 .accessibilityHidden(true)
-            Text(state.statusLabel)
+            Text(state.line)
                 .font(.system(size: 11))
                 .foregroundStyle(Palette.ink3)
                 .lineLimit(1)
@@ -163,7 +170,7 @@ struct ChatHostedStopped: View {
                     .symbolRenderingMode(.hierarchical)
                     .foregroundStyle(Palette.ink3)
                     .accessibilityHidden(true)
-                Text(state.statusLabel)
+                Text(state.line)
                     .font(.calloutText)
                     .lineSpacing(Theme.LineSpacing.small)
                     .foregroundStyle(Palette.ink2)
@@ -183,6 +190,7 @@ struct ChatHostedStopped: View {
                     .buttonStyle(.window(.secondary, size: .sm))
                     .fixedSize()
                     .disabled(state.isBusy)
+                    .help(state.accountLabel == nil ? "" : tr("Dans l’éditeur, la suite se fait avec le compte que Claude Code y utilise, plus avec cette clé."))
             }
             if !state.screenTail.isEmpty {
                 ScreenTail(lines: state.screenTail)

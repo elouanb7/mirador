@@ -353,6 +353,7 @@ mod tests {
             }),
             screen_tail: Vec::new(),
             editor_name: "Cursor".into(),
+            account_label: None,
             started_at: 1_000,
         });
         let json = serde_json::to_value(&view).unwrap();

@@ -29,6 +29,8 @@ final class ChatStore {
     var composerInfo: [ChatTarget: ChatComposerInfo] = [:]
     /// Where each session Mirador started stands, as last read (core `hosted_session`).
     var hosted: [String: HostedSessionView] = [:]
+    /// « API · DeepSeek » for those paid with a key, running or not.
+    var accountLabels: [String: String] = [:]
     /// « Réponse proposée », by session: shown in place of an empty draft, Tab writes it.
     var replySuggestions: [String: String] = [:]
     /// The tokens of each conversation shown, as last read.
@@ -196,5 +198,5 @@ extension ChatSessionChoice {
     static let unchanged = ChatSessionChoice(model: nil, effort: nil, ultracode: nil)
 
     /// Nothing picked: the session keeps what it has.
-    var isEmpty: Bool { model == nil && effort == nil && ultracode == nil && permissionMode == nil }
+    var isEmpty: Bool { model == nil && account == nil && effort == nil && ultracode == nil && permissionMode == nil }
 }

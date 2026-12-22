@@ -971,3 +971,21 @@ Mirador est une surcouche à Claude Code : son chat doit offrir les mêmes geste
 - **Pas de paragraphe sous un réglage ou un titre.** Un nom de réglage qui se comprend seul n'a rien dessous ; ce qui mérite une explication la met dans un « ? » à côté du nom (`Components/Hint.swift`), au survol ou au clic. La recherche des réglages trouve aussi ces mots-là.
 - **Restent visibles** : un état, une erreur, à qui part un contenu (l'audio de la dictée, la fin d'une réponse), une commande à lancer et les questions de confirmation.
 - **« Sans éditeur » a quitté les réglages** : la section n'avait rien à régler.
+
+## Mode API : une session payée avec une clé (22 décembre, pour la 0.3.2)
+
+Demande d'Elouan : les clés servaient à aider Mirador ; certains voudront travailler avec. L'abonnement reste le compte d'office.
+
+- **Le même Claude Code, un autre compte.** Mirador lance toujours le vrai `claude` interactif dans son terminal ; seul son environnement change. Pas d'Agent SDK, pas de boucle à nous. Un message ne part toujours que sur ↩.
+- **Six clés** (`core/src/session_accounts.rs`) : Anthropic, et cinq fournisseurs dont la documentation explique l'usage avec Claude Code : DeepSeek, Kimi (Moonshot), Meta (Muse), Z.ai (GLM), OpenRouter. OpenAI, Mistral et xAI n'ont pas d'adresse qui parle la langue de Claude Code (l'API Messages d'Anthropic) : leurs modèles passent par OpenRouter, qui en a la traduction. L'autre voie, leurs propres outils (Codex, Mistral Vibe, Grok CLI), est l'étape 6 de la feuille de route, mise de côté.
+- **Ce qui n'est pas garanti** : Anthropic ne prend pas en charge Claude Code avec les modèles des autres, et OpenRouter ne le garantit qu'avec ceux d'Anthropic. L'aide de chaque clé le dit.
+- **Qui paie se voit avant et après.** La liste des modèles, au lancement, range l'abonnement puis chaque clé sous « API · DeepSeek, facturé au token » ; le bouton dit « DeepSeek V4 Pro · API ». Sous le champ d'une session, « API · DeepSeek » vient avant son état, et son coût s'appelle « Coût estimé » au lieu d'« Équivalent API ».
+- **« Compte par défaut »** (Réglages › Clés API) n'apparaît qu'avec une clé enregistrée. Un choix fait au lancement ne vaut que pour cette session.
+- **Jamais un autre compte en silence.** Clé absente ou trousseau refusé : la session ne part pas, et l'erreur le dit. Une session arrêtée puis continuée dans Mirador garde le compte et le modèle de son lancement (retenus dans la base, sans la clé). « Reprendre dans Cursor » passe au compte de l'éditeur : l'aide du bouton le dit.
+- **La clé** reste dans le trousseau ; elle passe par l'environnement du processus, jamais par la ligne de commande, un fichier ou un journal.
+  - Anthropic : `ANTHROPIC_API_KEY` ouvre une question dans le terminal. La clé est donc lue par `apiKeyHelper`, donné avec `--settings`, qui passe avant les fichiers de réglages. Les mêmes réglages vident ce que ces fichiers peuvent mettre d'autre (adresse, jeton, modèles).
+  - Les autres : `ANTHROPIC_BASE_URL` et `ANTHROPIC_AUTH_TOKEN`, avec `CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST`. Sans cette dernière, l'`apiKeyHelper` ou le jeton des réglages de l'utilisateur partait chez le fournisseur choisi.
+- **OpenRouter** a plus de 400 modèles qui savent se servir d'outils : l'utilisateur en choisit jusqu'à 12 dans sa liste publique, avec leur prix. Mirador dit à Claude Code la taille de leur fenêtre, qu'il ne connaît pas.
+- **Vérifié le 22 décembre** avec `claude` 2.1.355, un dossier de réglages jetable, de fausses clés et un serveur local qui note ce qu'il reçoit, les réglages de l'utilisateur essayant de passer devant : les six répondent, sans question à l'écran, et seule la clé choisie part. Une fausse clé est refusée par chacun des cinq nouveaux services.
+- **Limites** : aucune session payante n'a été lancée, avec aucun fournisseur. Les tarifs des modèles qui ne sont pas de Claude ne sont pas dans Mirador (« tarif inconnu »). La clé Anthropic sous Windows passe par PowerShell, jamais essayé. L'écran n'existe que sur Mac ; le cœur et le pont sont communs.
+- **Réglages › Clés API** a deux groupes : « Pour lancer des sessions », « Pour aider Mirador ».

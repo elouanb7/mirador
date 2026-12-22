@@ -48,15 +48,17 @@ pub struct ApiKeyView {
     pub get_key_label: String,
 }
 
-/// The desktop's kind of a core key.
-pub(crate) fn kind(kind: ffi::ApiKeyKind) -> ApiKeyKind {
-    match kind {
+/// The desktop's kind of a core key; `None` for those that only pay for sessions, which this
+/// interface does not offer yet.
+pub(crate) fn kind(kind: ffi::ApiKeyKind) -> Option<ApiKeyKind> {
+    Some(match kind {
         ffi::ApiKeyKind::Linear => ApiKeyKind::Linear,
         ffi::ApiKeyKind::Anthropic => ApiKeyKind::Anthropic,
         ffi::ApiKeyKind::TypeSafe => ApiKeyKind::TypeSafe,
         ffi::ApiKeyKind::ElevenLabs => ApiKeyKind::ElevenLabs,
         ffi::ApiKeyKind::WisprFlow => ApiKeyKind::WisprFlow,
-    }
+        _ => return None,
+    })
 }
 
 fn ffi_kind(kind: ApiKeyKind) -> ffi::ApiKeyKind {
@@ -69,9 +71,9 @@ fn ffi_kind(kind: ApiKeyKind) -> ffi::ApiKeyKind {
     }
 }
 
-fn view(key: ffi::ApiKeyView) -> ApiKeyView {
-    ApiKeyView {
-        kind: kind(key.kind),
+fn view(key: ffi::ApiKeyView) -> Option<ApiKeyView> {
+    Some(ApiKeyView {
+        kind: kind(key.kind)?,
         name: key.name,
         purpose: key.purpose,
         saved: key.saved,
@@ -83,7 +85,7 @@ fn view(key: ffi::ApiKeyView) -> ApiKeyView {
             .starts_with("https://")
             .then_some(key.where_to_get),
         get_key_label: key.get_key_label,
-    }
+    })
 }
 
 /// « Clés API », in the core's order. No network; the core reads the keychain once, in the
@@ -91,7 +93,7 @@ fn view(key: ffi::ApiKeyView) -> ApiKeyView {
 #[tauri::command]
 pub async fn api_keys(mirador: State<'_, Mirador>) -> CommandResult<Vec<ApiKeyView>> {
     off_main(&mirador, |core| {
-        Ok(core.api_keys().into_iter().map(view).collect())
+        Ok(core.api_keys().into_iter().filter_map(view).collect())
     })
     .await
 }
@@ -137,6 +139,8 @@ mod tests {
             is_absent: true,
             where_to_get: where_to_get.into(),
             get_key_label: "Créer une clé".into(),
+            runs_sessions: false,
+            account: "anthropic".into(),
         }
     }
 
@@ -149,7 +153,7 @@ mod tests {
             ApiKeyKind::ElevenLabs,
             ApiKeyKind::WisprFlow,
         ] {
-            assert_eq!(kind(ffi_kind(desktop)), desktop);
+            assert_eq!(kind(ffi_kind(desktop)), Some(desktop));
         }
     }
 
@@ -167,12 +171,13 @@ mod tests {
         let https = view(core_key(
             ffi::ApiKeyKind::Anthropic,
             "https://platform.claude.com/settings/keys",
-        ));
+        ))
+        .unwrap();
         assert_eq!(
             https.where_to_get.as_deref(),
             Some("https://platform.claude.com/settings/keys")
         );
-        let other = view(core_key(ffi::ApiKeyKind::Anthropic, "file:///etc/passwd"));
+        let other = view(core_key(ffi::ApiKeyKind::Anthropic, "file:///etc/passwd")).unwrap();
         assert_eq!(other.where_to_get, None);
     }
 }

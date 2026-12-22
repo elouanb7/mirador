@@ -106,8 +106,11 @@ pub fn efforts() -> Vec<EffortOption> {
 /// The model, the effort and Ultracode the user picked in Mirador; `None`: left as they are.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SessionChoice {
-    /// An alias of [`models`].
+    /// An alias of [`models`], or a model of `account`.
     pub model: Option<String>,
+    /// Who pays a session started here ([`crate::session_accounts`]): a provider's id, or
+    /// `subscription`; `None`: the default account of the settings.
+    pub account: Option<String>,
     /// A level of [`efforts`].
     pub effort: Option<String>,
     /// « Ultracode » : dynamic workflows on every task of the session.
@@ -585,6 +588,7 @@ mod tests {
             effort: Some("xhigh".into()),
             ultracode: Some(true),
             permission_mode: Some(PermissionMode::FullAccess),
+            account: None,
         };
         assert_eq!(
             choice.commands(),
@@ -607,8 +611,7 @@ mod tests {
         let unknown = SessionChoice {
             model: Some("opus; rm".into()),
             effort: Some("énorme".into()),
-            ultracode: None,
-            permission_mode: None,
+            ..SessionChoice::default()
         };
         assert!(unknown.commands().is_empty() && unknown.launch_args().is_empty());
         assert!(!sets_model_or_effort("/model"));

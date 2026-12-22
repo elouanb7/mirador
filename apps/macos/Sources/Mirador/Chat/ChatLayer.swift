@@ -435,7 +435,7 @@ struct ChatHost<Model: WindowModel>: View {
         else { return nil }
         if let view = chat.hosted[id] { return ChatHostedState(view: view, isBusy: isBusy) }
         let editor = model.snapshot.sessions.first { $0.sessionId == id }?.opensIn ?? tr("l’éditeur")
-        return ChatHostedState(stoppedIn: editor, isBusy: isBusy)
+        return ChatHostedState(stoppedIn: editor, accountLabel: store.accountLabels[id], isBusy: isBusy)
     }
 
     /// The new conversation's draft is the toolbar field's; a follow-up has one per session.
@@ -710,7 +710,7 @@ struct ChatHost<Model: WindowModel>: View {
         var choice = store.choices[key] ?? .unchanged
         change(&choice)
         if let info = infoTarget.flatMap({ chat.composerInfo[$0] }), chat.selection.sessionId != nil {
-            if choice.model == info.currentModelAlias { choice.model = nil }
+            if choice.model == info.currentModelAlias { (choice.model, choice.account) = (nil, nil) }
             if choice.effort == info.currentEffort { choice.effort = nil }
             if choice.ultracode == info.ultracode { choice.ultracode = nil }
         } else if choice.ultracode == false {
@@ -826,8 +826,8 @@ struct ChatHost<Model: WindowModel>: View {
     private var modelPopup: ChatPopup {
         let tools = tools
         var popup = ChatPopup(kind: .model)
-        if tools.canChooseModel { popup.models = (tools.info?.models ?? []).map(\.alias) }
-        popup.selected = popup.models.firstIndex { $0 == tools.modelAlias } ?? 0
+        if tools.canChooseModel { popup.models = tools.offeredModels }
+        popup.selected = popup.models.firstIndex { $0 == tools.currentModel } ?? 0
         return popup
     }
 
@@ -909,8 +909,11 @@ struct ChatHost<Model: WindowModel>: View {
                 draft.wrappedValue = text.isEmpty ? name + " " : name + " " + text
             }
         case .model:
-            let alias = popup.models[index]
-            pick { $0.model = alias }
+            let model = popup.models[index]
+            pick {
+                $0.model = model.alias
+                $0.account = model.account
+            }
         case .effort:
             break
         }
@@ -1225,6 +1228,8 @@ struct ChatHost<Model: WindowModel>: View {
     private func readHosted(_ id: String, with chatModel: any ChatModel) async {
         let view = await chatModel.hostedSession(id)
         if store.hosted[id] != view { store.hosted[id] = view }
+        let account = view == nil ? await chatModel.sessionAccountLabel(id) : view?.accountLabel
+        if store.accountLabels[id] != account { store.accountLabels[id] = account }
     }
 
     // MARK: Reading
@@ -1272,6 +1277,9 @@ struct ChatHost<Model: WindowModel>: View {
             if let info, store.composerInfo[.session(sessionId: id)] != info {
                 store.composerInfo[.session(sessionId: id)] = info
             }
+        } else if chat.selection == .new, chat.isOpen {
+            // A key saved or removed in Réglages, another « Compte par défaut ».
+            await readComposerInfo()
         }
         if now - store.bookmarksReadAt >= Self.bookmarksInterval { await readBookmarks() }
         if now - store.usageReadAt >= Self.usageInterval {
@@ -1434,6 +1442,7 @@ struct ChatHost<Model: WindowModel>: View {
                     store.launchPlace = .mirador
                     store.launchEditorId = nil
                     store.launchModes[key] = nil
+                    store.choices[key] = nil
                     state.isLaunching = false
                     goOnInCopy(wait: true)
                     return
@@ -1468,6 +1477,7 @@ struct ChatHost<Model: WindowModel>: View {
                 store.launchPlace = .mirador
                 store.launchEditorId = nil
                 store.launchModes[key] = nil
+                store.choices[key] = nil
                 let said = tr("\(editorName) s’ouvre avec la demande pré-remplie, prête à être envoyée.")
                 show(WindowToast(message: said))
                 launched(issue, in: workspace, session: nil, after: said)

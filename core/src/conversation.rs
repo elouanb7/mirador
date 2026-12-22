@@ -79,7 +79,8 @@ pub struct Conversation {
 }
 
 /// « Opus 5.5 » for `claude-opus-5-5`, « Haiku 4.5 » for `claude-haiku-4-5-20251001`,
-/// « Sonnet 5.5 (1M) » for `claude-sonnet-5-5[1m]`; the id itself when it reads otherwise.
+/// « Sonnet 5.5 (1M) » for `claude-sonnet-5-5[1m]`; « Kimi K3 »
+/// for a model of the API mode; the id itself when it reads otherwise.
 pub fn model_label(id: &str) -> String {
     let id = id.trim();
     let (base, suffix) = match id.strip_suffix("[1m]") {
@@ -88,7 +89,9 @@ pub fn model_label(id: &str) -> String {
     };
     // Another maker's (`gpt-5.5-codex`) is named as it is everywhere else.
     let Some(name) = base.strip_prefix("claude-") else {
-        return id.to_string();
+        return crate::session_accounts::model_name(id)
+            .unwrap_or(id)
+            .to_string();
     };
     let mut parts = name.split('-');
     let family = parts.next().unwrap_or_default();
@@ -1325,6 +1328,8 @@ mod tests {
         assert_eq!(model_label("claude-sonnet-5-5[1m]"), "Sonnet 5.5 (1M)");
         assert_eq!(model_label("claude-fable-5-2"), "Fable 5.2");
         assert_eq!(model_label("gpt-oss"), "gpt-oss");
+        assert_eq!(model_label("kimi-k3"), "Kimi K3");
+        assert_eq!(model_label("glm-5.3-flash[1m]"), "GLM-5.3 Flash");
         assert_eq!(model_label("gpt-5-codex"), "gpt-5-codex");
         assert_eq!(
             model_line(Some("claude-opus-5-5"), Some("xhigh")).as_deref(),

@@ -42,6 +42,23 @@ enum ChatToolSamples {
         )
     }
 
+    /// What a new session can run with a DeepSeek and an OpenRouter key saved.
+    static let accountModels: [ChatModelOption] = {
+        func models(_ named: [(String, String, String)], account: String, section: String, billed: Bool) -> [ChatModelOption] {
+            named.map {
+                ChatModelOption(alias: $0.0, label: $0.1, detail: $0.2, account: account, section: section, billed: billed)
+            }
+        }
+        return models(
+            [("opus", "Opus 5.5", "par défaut"), ("fable", "Fable 5.2", "le plus capable"),
+             ("sonnet", "Sonnet 5.5", "plus rapide"), ("haiku", "Haiku 5.5", "le plus léger")],
+            account: "subscription", section: "Abonnement Claude", billed: false)
+            + models([("deepseek-flash[1m]", "DeepSeek Flash", ""), ("deepseek-v4-pro[1m]", "DeepSeek V4 Pro", "")],
+                     account: "deepseek", section: "API · DeepSeek, facturé au token", billed: true)
+            + models([("openai/gpt-6.3-astra", "GPT-6.3 Astra", ""), ("x-ai/grok-4.7", "Grok 4.7", "")],
+                     account: "openrouter", section: "API · OpenRouter, facturé au token", billed: true)
+    }()
+
     /// What the core says of a follow-up (or of a new session).
     static func info(newSession: Bool = false) -> ChatComposerInfo {
         ChatComposerInfo(
@@ -60,6 +77,7 @@ enum ChatToolSamples {
             ],
             currentModel: newSession ? nil : "Opus 5.5",
             currentModelAlias: newSession ? nil : "opus",
+            launchModels: accountModels,
             currentEffort: newSession ? nil : "xhigh",
             ultracode: false,
             modelAndEffort: !newSession,
@@ -122,7 +140,8 @@ extension WindowPreviews {
             filter: ChatLinkFilter = .all,
             attachments: [ChatAttachment] = [],
             popup: ChatPopup? = nil,
-            choice: ChatSessionChoice = .unchanged
+            choice: ChatSessionChoice = .unchanged,
+            route: ChatChoiceRoute = .nextMessage
         ) -> ChatPanel {
             ChatPanel(
                 conversations: conversations,
@@ -145,7 +164,7 @@ extension WindowPreviews {
                 isLinksPanelOpen: linksOpen,
                 linkFilter: filter,
                 tools: ChatComposerTools(
-                    info: ChatToolSamples.info(), attachments: attachments, popup: popup, choice: choice, choiceRoute: .nextMessage),
+                    info: ChatToolSamples.info(), attachments: attachments, popup: popup, choice: choice, choiceRoute: route),
                 scrollRequest: nil
             )
         }
@@ -161,8 +180,13 @@ extension WindowPreviews {
                               popup: ChatPopup(kind: .files, query: "oid", token: NSRange(location: 27, length: 4),
                                                files: ChatToolSamples.files, hasLoaded: true)), false),
             ("model", panel(
-                draft: "", popup: ChatPopup(kind: .model, models: ["opus", "fable", "sonnet", "haiku"], selected: 2),
+                draft: "", popup: ChatPopup(kind: .model, models: ChatToolSamples.info().models, selected: 2),
                 choice: ChatSessionChoice(model: "sonnet", effort: "high", ultracode: nil)), false),
+            ("model-accounts", panel(
+                draft: "Ajoute le scope studio au portail",
+                popup: ChatPopup(kind: .model, models: ChatToolSamples.accountModels, selected: 5),
+                choice: ChatSessionChoice(model: "deepseek-v4-pro[1m]", effort: "high", ultracode: nil, account: "deepseek"),
+                route: .launch), false),
             ("effort", panel(
                 draft: "", popup: ChatPopup(kind: .effort),
                 choice: ChatSessionChoice(model: "sonnet", effort: "high", ultracode: nil)), false),

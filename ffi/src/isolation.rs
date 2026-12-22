@@ -320,8 +320,10 @@ impl MiradorCore {
         wait: bool,
     ) -> Result<String, CoreError> {
         let copy = self.ready_copy(&folder, wait)?;
+        let choice = choice.into();
+        self.ready_keys(self.handle.needs_key(&choice));
         self.handle
-            .start_hosted_session(&copy.working_folder(), &request, &choice.into())
+            .start_hosted_session(&copy.working_folder(), &request, &choice)
             .map_err(failed)
     }
 

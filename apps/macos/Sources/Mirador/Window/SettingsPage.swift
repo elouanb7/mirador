@@ -64,6 +64,10 @@ protocol SettingsModel: AnyObject {
     /// Asks macOS for the keychain again after a refusal (it may show its dialog), off the main
     /// thread.
     func retryApiKey(_ kind: ApiKeyKind) async
+    /// OpenRouter's public list of models (network, off the main thread), asked for by a click.
+    func openRouterModels() async -> OpenRouterList
+    /// The most of them the settings keep.
+    var openRouterLimit: Int { get }
     /// The editors of the VS Code family Mirador knows, installed first (reads the apps folders:
     /// off the main thread).
     func loadEditors() async -> [EditorView]
@@ -116,6 +120,8 @@ extension SettingsModel {
     func retryApiKey(_ kind: ApiKeyKind) async {}
     var linearConnections: [LinearConnectionView] { [] }
     func removeLinearKey(_ id: String) async -> String? { nil }
+    func openRouterModels() async -> OpenRouterList { OpenRouterList() }
+    var openRouterLimit: Int { 12 }
     func loadEditors() async -> [EditorView] { [] }
     func loadAiTools() async -> [AiToolView] { [] }
     var toolVersions: [ToolVersionView] { [] }
@@ -495,6 +501,10 @@ private struct SettingsContent: View {
             case .apiKeys:
                 ApiKeysTab(
                     keys: keys,
+                    settings: settings,
+                    onChange: onChange,
+                    openRouterLimit: model.openRouterLimit,
+                    onLoadOpenRouter: { await model.openRouterModels() },
                     onSave: { kind, key in
                         let failure = await model.saveApiKey(kind, key: key)
                         await reloadCore()

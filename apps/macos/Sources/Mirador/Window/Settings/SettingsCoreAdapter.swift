@@ -37,6 +37,17 @@ extension AppModel {
         return await Task.detached { core.apiKeys() }.value
     }
 
+    func openRouterModels() async -> OpenRouterList {
+        guard let core else { return OpenRouterList(error: tr("Le cœur de Mirador n’a pas démarré.")) }
+        let result = await Task.detached { Result { try core.openrouterModels() } }.value
+        switch result {
+        case .success(let choices): return OpenRouterList(choices: choices)
+        case .failure(let error): return OpenRouterList(error: coreErrorMessage(error))
+        }
+    }
+
+    var openRouterLimit: Int { core.map { Int($0.openrouterModelsLimit()) } ?? 0 }
+
     func saveApiKey(_ kind: ApiKeyKind, key: String) async -> String? {
         guard let core else { return tr("Le cœur de Mirador n’a pas démarré.") }
         let result = await Task.detached { Result { try core.saveApiKey(kind: kind, key: key) } }.value
