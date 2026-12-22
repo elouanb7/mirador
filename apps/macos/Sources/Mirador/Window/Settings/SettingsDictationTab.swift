@@ -15,7 +15,7 @@ struct DictationTab: View {
     @State private var microphoneDenied = Microphone.isDenied
 
     var body: some View {
-        ControlSection(title: tr("Dictée"), hint: setting?.superwhisperNote) {
+        ControlSection(title: tr("Dictée")) {
             Text(tr("Le micro du chat, \(DictationButton.shortcut)"))
         } content: {
             VStack(alignment: .leading, spacing: Theme.Space.s3) {
@@ -57,10 +57,7 @@ struct DictationTab: View {
 
     private var reviewRow: some View {
         SettingsRow {
-            SettingsRowText(
-                title: reviewTitle,
-                hint: setting?.reviewDetail ?? SettingsIndex.dictationReview.hint
-            )
+            SettingsRowText(title: reviewTitle, subtitle: SettingsIndex.dictationReview.subtitle)
             if !reviewAvailable {
                 Button { onOpenKey(.anthropic) } label: {
                     Label(tr("Enregistrer la clé"), systemImage: "key")
@@ -106,10 +103,9 @@ private struct DictationEngineRow: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel(engine.name)
                 .accessibilityValue(isChosen ? tr("Choisi") : "")
-                .accessibilityHint(engine.detail)
+                .accessibilityHint(engine.summary)
                 .accessibilityAddTraits(isChosen ? .isSelected : [])
-                // Not inside the button: its « ? » is one too.
-                SettingsRowText(title: engine.name, subtitle: engine.summary, hint: engine.detail)
+                SettingsRowText(title: engine.name, subtitle: engine.summary)
             }
             .contentShape(Rectangle())
             .onTapGesture(perform: onChoose)

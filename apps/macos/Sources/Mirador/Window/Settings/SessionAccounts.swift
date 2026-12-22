@@ -81,12 +81,11 @@ struct OpenRouterModelsRow: View {
     var body: some View {
         SettingsRow(alignment: .top) {
             VStack(alignment: .leading, spacing: 10) {
-                HStack(alignment: .top, spacing: Theme.Space.s3) {
+                HStack(spacing: Theme.Space.s3) {
                     SettingText(
                         SettingsIndex.openRouterModels,
                         subtitle: picked.isEmpty ? tr("Aucun modèle choisi : la clé ne lance encore rien.") : nil)
                     addButton
-                        .padding(.top, 1)
                 }
                 if !picked.isEmpty {
                     VStack(alignment: .leading, spacing: 4) {

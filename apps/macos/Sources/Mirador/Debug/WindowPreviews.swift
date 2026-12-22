@@ -2391,49 +2391,47 @@ enum SettingsSamples {
     static let aiTools: [AiToolView] = [
         AiToolView(
             id: "claude-code", name: "Claude Code", installed: true, upcoming: false, state: "Installé",
-            role: "Ses demandes et ses questions arrivent dans l’encoche ; ses sessions se rangent par workspace et se suivent dans le chat.",
             folder: "~/.claude", appPath: "/Applications/Claude.app",
             bundleIdentifier: "com.anthropic.claudefordesktop"),
         AiToolView(
             id: "codex", name: "Codex", installed: false, upcoming: false, state: "Non installé",
-            role: "Ses sessions s’affichent à côté de celles de Claude Code, en lecture seule : rien ne lui est envoyé.",
             folder: "~/.codex", appPath: nil, bundleIdentifier: "com.openai.codex"),
         AiToolView(
             id: "opencode", name: "OpenCode", installed: false, upcoming: true, state: "À venir",
-            role: nil, folder: nil, appPath: nil, bundleIdentifier: nil),
+            folder: nil, appPath: nil, bundleIdentifier: nil),
         AiToolView(
             id: "gemini-cli", name: "Gemini CLI", installed: false, upcoming: true, state: "À venir",
-            role: nil, folder: nil, appPath: nil, bundleIdentifier: nil),
+            folder: nil, appPath: nil, bundleIdentifier: nil),
         AiToolView(
             id: "cursor-agent", name: "Cursor Agent", installed: false, upcoming: true, state: "À venir",
-            role: nil, folder: nil, appPath: nil, bundleIdentifier: nil),
+            folder: nil, appPath: nil, bundleIdentifier: nil),
         AiToolView(
             id: "mistral-vibe", name: "Mistral Vibe", installed: false, upcoming: true, state: "À venir",
-            role: nil, folder: nil, appPath: nil, bundleIdentifier: nil),
+            folder: nil, appPath: nil, bundleIdentifier: nil),
         AiToolView(
             id: "kimi-code", name: "Kimi Code", installed: false, upcoming: true, state: "À venir",
-            role: nil, folder: nil, appPath: nil, bundleIdentifier: nil),
+            folder: nil, appPath: nil, bundleIdentifier: nil),
         AiToolView(
             id: "grok-cli", name: "Grok CLI", installed: false, upcoming: true, state: "À venir",
-            role: nil, folder: nil, appPath: nil, bundleIdentifier: nil),
+            folder: nil, appPath: nil, bundleIdentifier: nil),
         AiToolView(
             id: "hermes", name: "Hermes", installed: false, upcoming: true, state: "À venir",
-            role: nil, folder: nil, appPath: nil, bundleIdentifier: nil),
+            folder: nil, appPath: nil, bundleIdentifier: nil),
         AiToolView(
             id: "muse-code", name: "Muse Code", installed: false, upcoming: true, state: "À venir",
-            role: nil, folder: nil, appPath: nil, bundleIdentifier: nil),
+            folder: nil, appPath: nil, bundleIdentifier: nil),
         AiToolView(
             id: "devin", name: "Devin", installed: false, upcoming: true, state: "À venir",
-            role: nil, folder: nil, appPath: nil, bundleIdentifier: nil),
+            folder: nil, appPath: nil, bundleIdentifier: nil),
         AiToolView(
             id: "fx", name: "fx", installed: false, upcoming: true, state: "À venir",
-            role: nil, folder: nil, appPath: nil, bundleIdentifier: nil),
+            folder: nil, appPath: nil, bundleIdentifier: nil),
         AiToolView(
             id: "antigravity", name: "Antigravity", installed: false, upcoming: true, state: "À venir",
-            role: nil, folder: nil, appPath: nil, bundleIdentifier: nil),
+            folder: nil, appPath: nil, bundleIdentifier: nil),
         AiToolView(
             id: "copilot-cli", name: "GitHub Copilot CLI", installed: false, upcoming: true, state: "À venir",
-            role: nil, folder: nil, appPath: nil, bundleIdentifier: nil),
+            folder: nil, appPath: nil, bundleIdentifier: nil),
     ]
 
     /// The versions as `tool_updates` words them: one waiting, one updating, one that failed,

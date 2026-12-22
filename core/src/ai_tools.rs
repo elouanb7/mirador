@@ -22,8 +22,6 @@ pub struct AiTool {
     pub upcoming: bool,
     /// « Installé », « Non installé », « À venir ».
     pub state: String,
-    /// What Mirador does with it, in one sentence; `None` for a tool to come.
-    pub role: Option<String>,
     /// Its folder, as `~/.codex`; `None` for a tool to come.
     pub folder: Option<String>,
     /// Its Mac app when found (`/Applications/Codex.app`): its icon stands for the tool.
@@ -111,10 +109,6 @@ pub fn all(places: &Places) -> Vec<AiTool> {
             CLAUDE_CODE,
             "Claude Code",
             found("claude") || places.claude_home.is_dir(),
-            tr!(
-                "Ses demandes et ses questions arrivent dans l’encoche ; ses sessions se rangent par workspace et se suivent dans le chat."
-            )
-            .to_string(),
             &places.claude_home,
             claude_app,
             CLAUDE_APP.1,
@@ -123,10 +117,6 @@ pub fn all(places: &Places) -> Vec<AiTool> {
             CODEX,
             "Codex",
             found("codex") || places.codex_home.is_dir() || codex_app.is_some(),
-            tr!(
-                "Ses sessions s’affichent à côté de celles de Claude Code, en lecture seule : rien ne lui est envoyé."
-            )
-            .to_string(),
             &places.codex_home,
             codex_app,
             CODEX_APP.1,
@@ -138,7 +128,6 @@ pub fn all(places: &Places) -> Vec<AiTool> {
         installed: false,
         upcoming: true,
         state: trc!("outil d’IA", "À venir").to_string(),
-        role: None,
         folder: None,
         app_path: None,
         bundle_id: None,
@@ -150,7 +139,6 @@ fn followed(
     id: &str,
     name: &str,
     installed: bool,
-    role: String,
     folder: &Path,
     app_path: Option<PathBuf>,
     bundle_id: &str,
@@ -165,7 +153,6 @@ fn followed(
         } else {
             tr!("Non installé").to_string()
         },
-        role: Some(role),
         folder: Some(present::tilde(&folder.to_string_lossy())),
         app_path,
         bundle_id: Some(bundle_id.to_string()),
@@ -237,12 +224,11 @@ mod tests {
         for followed in &tools[..2] {
             assert!(!followed.installed && !followed.upcoming);
             assert_eq!(followed.state, "Non installé");
-            assert!(followed.role.is_some() && followed.app_path.is_none());
+            assert!(followed.app_path.is_none());
         }
         for upcoming in &tools[2..] {
             assert!(upcoming.upcoming && !upcoming.installed);
             assert_eq!(upcoming.state, "À venir");
-            assert_eq!(upcoming.role, None);
         }
     }
 

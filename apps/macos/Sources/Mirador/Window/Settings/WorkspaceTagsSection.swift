@@ -75,7 +75,6 @@ struct WorkspaceTagsSection: View {
     var body: some View {
         ControlSection(
             title: tr("Tags"),
-            hint: tr("Les tags rangent les workspaces par usage (Freelance, Perso…) et filtrent la vue d’ensemble et la barre latérale."),
             count: actions.tags.isEmpty ? nil : actions.tags.count) {
             VStack(alignment: .leading, spacing: Theme.Space.s3) {
                 SettingsPanel {

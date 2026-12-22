@@ -164,7 +164,6 @@ struct GeneralTab: View {
                 SettingsRow {
                     SettingText(
                         title: DevBuild.isRunning ? "Mirador Dev \(updater.version)" : tr("Mirador \(updater.version)"), subtitle: updateSubtitle,
-                        hint: SettingsIndex.updateCheck.hint,
                         error: updater.phase == .failed ? tr("La mise à jour a échoué. Réessayer dans un moment.") : nil)
                         .help(updater.failure ?? "")
                     UpdateButton(updater: updater)
@@ -213,7 +212,7 @@ struct GeneralTab: View {
     private var uninstallSection: some View {
         ControlSection(title: tr("Désinstaller")) {
             SettingsPanel {
-                SettingsRow(alignment: .top) {
+                SettingsRow(alignment: uninstall?.unreadable.isEmpty ?? true ? .center : .top) {
                     VStack(alignment: .leading, spacing: 6) {
                         SettingText(SettingsIndex.uninstall, subtitle: uninstallSubtitle, error: uninstallError)
                         ForEach(uninstall?.unreadable ?? [], id: \.self) { line in
@@ -284,7 +283,7 @@ struct GeneralTab: View {
             SettingText(SettingsIndex.globalShortcut, error: shortcutError)
             if isEditingShortcut {
                 HStack(spacing: Theme.Space.s2) {
-                    TextField(tr("Raccourci global"), text: $shortcutText, prompt: Text(tr("⌃⌥Espace")))
+                    TextField(SettingsIndex.globalShortcut.title, text: $shortcutText, prompt: Text(tr("⌃⌥Espace")))
                         .textFieldStyle(.plain)
                         .font(.system(size: 12, design: .monospaced))
                         .focused($isShortcutFocused)
@@ -578,10 +577,7 @@ struct CursorTab: View {
     @State private var accessibilityAllowed = WindowRaiser.isTrusted
 
     var body: some View {
-        ControlSection(
-            title: tr("Éditeurs"),
-            hint: tr("Les fenêtres des éditeurs cochés ont leur vignette et passent devant sur « Ouvrir ». Un workspace s’ouvre dans l’éditeur de sa dernière session.")
-        ) {
+        ControlSection(title: tr("Éditeurs")) {
             Button(tr("Relancer la configuration")) {
                 change(settings, onChange) { $0.setupDone = false }
             }
@@ -685,7 +681,6 @@ struct WorkspacesTab: View {
         let hidden = pages.slice(setAside, list: Self.hiddenList, size: Self.pageSize)
         ControlSection(
             title: tr("Affichés"),
-            hint: tr("Trouvés dans les dossiers récents de Cursor et de Claude Code, et dans les fichiers .code-workspace. Les sessions d’un workspace masqué vont à celui qui le contient."),
             count: workspaces.isEmpty ? nil : workspaces.count
         ) {
             HStack(spacing: Theme.Space.s3) {
@@ -711,7 +706,6 @@ struct WorkspacesTab: View {
         .onChange(of: revealID) { showPage(of: revealing) }
         ControlSection(
             title: tr("Masqués"),
-            hint: tr("Un workspace affiché de nouveau reprend les sessions de ses dossiers."),
             count: setAside.isEmpty ? nil : setAside.count
         ) {
             pageControl(hidden.slice, list: Self.hiddenList)
@@ -827,7 +821,7 @@ private struct OneOffFoldersSection: View {
     var body: some View {
         ControlSection(
             title: tr("Dossiers ponctuels"),
-            hint: tr("Une session lancée dans un de ces dossiers, sans compter leurs sous-dossiers, ne se range dans aucun workspace. Ses demandes arrivent toujours dans l’encoche."),
+            hint: tr("Une session lancée dans un de ces dossiers ne se range dans aucun workspace. Leurs sous-dossiers ne comptent pas."),
             count: settings.folders.isEmpty ? nil : settings.folders.count
         ) {
             VStack(alignment: .leading, spacing: Theme.Space.s3) {
@@ -987,7 +981,6 @@ struct AllowRulesTab: View {
     var body: some View {
         ControlSection(
             title: SettingsIndex.allowRules.title,
-            hint: tr("Les commandes que Claude Code ne fait plus valider. Tous les projets : ~/.claude/settings.json ; un projet : son .claude/settings.local.json."),
             count: rules.flatMap { $0.isEmpty ? nil : $0.count }
         ) {
             HStack(spacing: Theme.Space.s3) {

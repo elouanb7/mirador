@@ -641,7 +641,6 @@ struct OverviewView: View {
             let page = listPages.wrappedValue.slice(unsortedSessions, list: "unsorted", size: PageSize.unsorted)
             ControlSection(
                 title: tr("Non classé"),
-                hint: tr("Ces sessions tournent dans un dossier qu’aucun workspace ne couvre. « Ponctuelle » en retire une de la liste ; ses demandes arrivent toujours dans l’encoche."),
                 count: unsortedSessions.count
             ) {
                 pageControl(page.slice, list: "unsorted")
