@@ -114,6 +114,8 @@ try {
       }
       await view.shot(join(out, `${name}.png`));
       await view.close();
+      // What the scene leaves in the world, once drawn.
+      await scene.clean?.({ invoke, world });
     }
   }
 } catch (error) {
