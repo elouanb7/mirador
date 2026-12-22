@@ -735,7 +735,7 @@ pub async fn chat_composer_info(
     off_main(&mirador, move |core| {
         let is_new = !matches!(target, TargetArg::Session { .. });
         let mut info = core.chat_composer_info(target.ffi());
-        // Shown, not chosen, in this app: a conversation open in the editor has no composer here.
+        // A new conversation in the editor: shown, not chosen, in this app.
         if is_new {
             info.model_and_effort_help = tr!(
                 "Le lien de l'extension ne transmet que la demande : modèle et effort se choisissent dans l'éditeur."
@@ -759,7 +759,7 @@ pub async fn chat_composer_info(
             launch_default: info.launch_default.map(Into::into),
             current_effort: info.current_effort,
             ultracode: info.ultracode,
-            model_and_effort: false,
+            model_and_effort: !is_new && info.model_and_effort,
             model_and_effort_help: info.model_and_effort_help,
             launch_model_and_effort_help: info.launch_model_and_effort_help,
             attachments: info.attachments,

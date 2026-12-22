@@ -1,5 +1,6 @@
 // The bench's `claude`: tells Mirador's hook what Claude Code would, writes the conversation, and
-// answers each message with a sentence. It reads no model and no network.
+// answers each message with a sentence (« Prends ton temps »: it works ten seconds). It reads no model
+// and no network.
 import { spawnSync } from "node:child_process";
 import { appendFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -36,19 +37,22 @@ const take = (prompt) => {
   write("user", { role: "user", content: prompt });
   tell("UserPromptSubmit", { prompt });
   process.stdout.write(`\r\n> ${prompt}\r\n`);
-  setTimeout(() => {
-    write("assistant", {
-      id: `msg_${crypto.randomUUID()}`,
-      type: "message",
-      role: "assistant",
-      model: "claude-opus-5-5",
-      stop_reason: "end_turn",
-      content: [{ type: "text", text: `Bien reçu : « ${prompt.slice(0, 80)} ». C’est fait.` }],
-      usage: { input_tokens: 500, output_tokens: 40, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 },
-    });
-    tell("Stop");
-    process.stdout.write("\r\n> ");
-  }, 700);
+  setTimeout(
+    () => {
+      write("assistant", {
+        id: `msg_${crypto.randomUUID()}`,
+        type: "message",
+        role: "assistant",
+        model: "claude-opus-5-5",
+        stop_reason: "end_turn",
+        content: [{ type: "text", text: `Bien reçu : « ${prompt.slice(0, 80)} ». C’est fait.` }],
+        usage: { input_tokens: 500, output_tokens: 40, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 },
+      });
+      tell("Stop");
+      process.stdout.write("\r\n> ");
+    },
+    prompt.includes("Prends ton temps") ? 10_000 : 700,
+  );
 };
 
 tell("SessionStart", { source: args.includes("--resume") ? "resume" : "startup" });

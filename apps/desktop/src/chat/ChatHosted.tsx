@@ -161,7 +161,9 @@ export function HostedModeMenu(props: {
   /** « Auto »; empty until Claude Code has told it. */
   label: string;
   options: PermissionModeOption[];
-  /** Claude works or waits: not now. */
+  /** Claude works: « Accès complet » starts it again, between two turns only. */
+  working: boolean;
+  /** Claude waits for the user, or a change is under way: not now. */
   locked: boolean;
   onChoose: (mode: PermissionMode) => void;
 }) {
@@ -172,19 +174,21 @@ export function HostedModeMenu(props: {
       title={label === "" ? t("Autorisations") : full ? label : t("Autorisations : {0}", label)}
       help={
         locked
-          ? t("Le mode d’autorisation se change une fois le tour de Claude fini")
-          : t("Mode d’autorisation de la session : Claude Code redémarre et reprend la même conversation")
+          ? t("Claude attend ta réponse : le mode se change juste après")
+          : t("Mode d’autorisation de la session, changé tout de suite")
       }
       icon={full ? "unlock" : undefined}
       disabled={locked}
       items={props.options.flatMap((option) => {
         const other = option.mode;
         if (other === null) return [];
+        const later = props.working && other === "fullAccess" && !full ? t("Une fois le tour de Claude fini") : null;
+        const unavailable = option.unavailable ?? later;
         return {
           label: option.label,
-          detail: option.unavailable ?? option.detail,
+          detail: unavailable ?? option.detail,
           checked: other === mode,
-          disabled: option.unavailable !== null,
+          disabled: unavailable !== null,
           onSelect: () => {
             if (other !== mode) props.onChoose(other);
           },

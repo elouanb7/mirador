@@ -48,11 +48,10 @@ pub fn claude_args(session_id: &str, prompt: &str, choice: &SessionChoice) -> Ve
 /// `claude --resume <id>`: the same conversation goes on, under the same id (no
 /// `--fork-session`), in the interactive session; nothing is typed into it. In `mode` when
 /// given: without it, Claude Code goes back to its own setting, maybe freer than the session was.
-pub fn claude_resume_args(session_id: &str, mode: Option<PermissionMode>) -> Vec<String> {
+/// Likewise its effort, which Claude Code does not take up again (it keeps the model).
+pub fn claude_resume_args(session_id: &str, choice: &SessionChoice) -> Vec<String> {
     let mut args = vec!["--resume".to_string(), session_id.to_string()];
-    if let Some(mode) = mode {
-        args.extend(["--permission-mode".to_string(), mode.as_str().to_string()]);
-    }
+    args.extend(choice.launch_args());
     args
 }
 
@@ -130,12 +129,12 @@ pub fn claude_spawn(
 pub fn claude_resume_spawn(
     folder: &Path,
     session_id: &str,
-    mode: Option<PermissionMode>,
+    choice: &SessionChoice,
 ) -> Result<Spawn, HostedError> {
     spawn_in(
         folder,
         session_id.to_string(),
-        claude_resume_args(session_id, mode),
+        claude_resume_args(session_id, choice),
     )
 }
 
@@ -184,10 +183,25 @@ mod tests {
             !args.iter().any(|a| a == "-p" || a == "--print"),
             "never -p"
         );
-        assert_eq!(claude_resume_args("0a1b", None), ["--resume", "0a1b"]);
         assert_eq!(
-            claude_resume_args("0a1b", Some(PermissionMode::Supervised)),
-            ["--resume", "0a1b", "--permission-mode", "default"]
+            claude_resume_args("0a1b", &SessionChoice::default()),
+            ["--resume", "0a1b"]
+        );
+        let as_it_was = SessionChoice {
+            effort: Some("low".into()),
+            permission_mode: Some(PermissionMode::Supervised),
+            ..SessionChoice::default()
+        };
+        assert_eq!(
+            claude_resume_args("0a1b", &as_it_was),
+            [
+                "--resume",
+                "0a1b",
+                "--effort",
+                "low",
+                "--permission-mode",
+                "default"
+            ]
         );
         let picked = SessionChoice {
             model: Some("opus".into()),
@@ -276,7 +290,11 @@ mod tests {
             Err(HostedError::NoFolder(_))
         ));
         assert!(matches!(
-            claude_resume_spawn(Path::new("/nonexistent/mirador-hosted"), "0a1b", None),
+            claude_resume_spawn(
+                Path::new("/nonexistent/mirador-hosted"),
+                "0a1b",
+                &SessionChoice::default()
+            ),
             Err(HostedError::NoFolder(_))
         ));
     }

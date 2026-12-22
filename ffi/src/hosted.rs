@@ -168,8 +168,9 @@ impl MiradorCore {
     }
 
     /// Another permission mode for a session running in Mirador, picked by the user in the
-    /// chat: between two turns, its process stops then resumes the same conversation in that
-    /// mode. Off the main thread (a few seconds at most).
+    /// chat: in its terminal, even while Claude works; for « Accès complet », between two turns, its
+    /// process stops then resumes the same conversation. Off the main thread (a few seconds at
+    /// most).
     pub fn change_hosted_mode(
         &self,
         session_id: String,
@@ -178,6 +179,19 @@ impl MiradorCore {
         self.ready_keys(self.handle.session_account(&session_id).is_some());
         self.handle
             .change_hosted_mode(&session_id, mode.into())
+            .map_err(failed)
+    }
+
+    /// Another model, effort or Ultracode for a session running in Mirador, picked by the user in
+    /// the chat, even while Claude works: for that session only. Off the main thread (about a
+    /// second).
+    pub fn change_hosted_choice(
+        &self,
+        session_id: String,
+        choice: ChatSessionChoice,
+    ) -> Result<(), CoreError> {
+        self.handle
+            .change_hosted_choice(&session_id, &choice.into())
             .map_err(failed)
     }
 

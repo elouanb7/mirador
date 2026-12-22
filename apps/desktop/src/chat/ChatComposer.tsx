@@ -39,16 +39,25 @@ import {
   type PopupKind,
 } from "./model";
 
+/**
+ * How the model and the effort picked reach Claude Code: the options of the session « Lancer » starts;
+ * the terminal of the one Mirador runs, right away (`live`), or once the user has answered what Claude
+ * waits for; not from here, the core says why.
+ */
+export type ChoiceRoute = "launch" | "live" | "afterAnswer" | "unavailable";
+
+export const canChoose = (route: ChoiceRoute) => route === "launch" || route === "live";
+
 export interface ComposerTools {
   info: ComposerInfoView | null;
   attachments: ChatAttachment[];
   popup: ChatPopup | null;
   /** Files can be joined. */
   canAttach: boolean;
-  /** The model and the effort picked for a new conversation. */
+  /** The model and the effort picked for a new conversation, or on their way to the session. */
   choice: SessionChoice;
-  /** They can be picked here; otherwise the lists only show what the session has. */
-  canChoose: boolean;
+  /** When none can be picked, the lists only show what the session has. */
+  choiceRoute: ChoiceRoute;
 }
 
 /** What the composer's tools do (all after a key or a click). */
@@ -445,8 +454,9 @@ function pastedFiles(clipboard: DataTransfer): File[] {
 }
 
 /** « Opus 5.5 », « Kimi K3 · API » when a key pays; « Modèle » when the session does not tell (a new one). */
-function modelTitle({ info, choice, canChoose }: ComposerTools): string {
-  const model = info && canChoose ? currentModel(info, choice, true) : null;
+function modelTitle({ info, choice, choiceRoute }: ComposerTools): string {
+  const launches = choiceRoute === "launch";
+  const model = info && (launches || choice.model !== null) ? currentModel(info, choice, launches) : null;
   if (model) return model.billed ? `${model.label} · API` : model.label;
   return info?.currentModel ?? t("Modèle");
 }
@@ -459,8 +469,10 @@ function effortTitle({ info, choice }: ComposerTools): string {
 }
 
 /** How the choice goes, or why there is none. */
-function choiceHelp({ info, canChoose }: ComposerTools): string {
-  return (canChoose ? info?.launchModelAndEffortHelp : info?.modelAndEffortHelp) ?? "";
+function choiceHelp({ info, choiceRoute }: ComposerTools): string {
+  if (choiceRoute === "afterAnswer")
+    return t("Claude attend ta réponse : le modèle et l’effort se changent juste après.");
+  return (choiceRoute === "launch" ? info?.launchModelAndEffortHelp : info?.modelAndEffortHelp) ?? "";
 }
 
 /** A square button of the toolbar: transparent, `fill` when hovered or when its list is open. */
@@ -603,7 +615,8 @@ function AttachmentChip(props: { attachment: ChatAttachment; onRemove: () => voi
 /** The list above the composer: files for `@`, commands for `/`, the model or the effort. */
 function ChatPopupList(props: { popup: ChatPopup; tools: ComposerTools; onChoose: (index: number) => void }) {
   const { popup, tools } = props;
-  const { info, choice, canChoose } = tools;
+  const { info, choice } = tools;
+  const choosable = canChoose(tools.choiceRoute);
   const title =
     popup.kind === "files"
       ? t("Fichiers du projet")
@@ -705,8 +718,8 @@ function ChatPopupList(props: { popup: ChatPopup; tools: ComposerTools; onChoose
             return (
               <PopupRow
                 key={effort.level}
-                selected={canChoose ? index === popup.selected : current}
-                enabled={canChoose}
+                selected={choosable ? index === popup.selected : current}
+                enabled={choosable}
                 onChoose={() => props.onChoose(index)}
               >
                 <span className="mi-chat-popup-label">{effort.label}</span>
@@ -721,8 +734,8 @@ function ChatPopupList(props: { popup: ChatPopup; tools: ComposerTools; onChoose
           })}
           <div className="mi-menu-rule" />
           <PopupRow
-            selected={canChoose && popup.options[popup.selected] === ULTRACODE}
-            enabled={canChoose}
+            selected={choosable && popup.options[popup.selected] === ULTRACODE}
+            enabled={choosable}
             onChoose={() => props.onChoose(popup.options.indexOf(ULTRACODE))}
           >
             <span className="mi-chat-popup-label">
@@ -744,7 +757,9 @@ const MODELS_HEIGHT = 380;
 /** Those of the subscription, then of each key saved, under its name; they scroll when they are many. */
 function ModelRows(props: { popup: ChatPopup; tools: ComposerTools; onChoose: (index: number) => void }) {
   const { popup, tools } = props;
-  const { info, choice, canChoose } = tools;
+  const { info, choice } = tools;
+  const choosable = canChoose(tools.choiceRoute);
+  const launches = tools.choiceRoute === "launch";
   const list = useRef<HTMLDivElement>(null);
   const [height, setHeight] = useState(MODELS_HEIGHT);
   // The room above the field, which grows with what goes under it (a copy, a mode): looked at on
@@ -760,8 +775,8 @@ function ModelRows(props: { popup: ChatPopup; tools: ComposerTools; onChoose: (i
   }, [popup.selected, height]);
   if (!info) return null;
   // The rows ↩ chooses among: a key saved meanwhile does not move them.
-  const offered = popup.models.length > 0 ? popup.models : offeredModels(info, canChoose);
-  const now = currentModel(info, choice, canChoose);
+  const offered = popup.models.length > 0 ? popup.models : offeredModels(info, launches);
+  const now = currentModel(info, choice, launches);
   return (
     <div ref={list} className="mi-chat-popup-models" style={{ maxHeight: height }}>
       {offered.map((model, index) => {
@@ -771,8 +786,8 @@ function ModelRows(props: { popup: ChatPopup; tools: ComposerTools; onChoose: (i
           <Fragment key={`${model.account}/${model.alias}`}>
             {heads ? <div className="mi-menu-heading">{model.section}</div> : null}
             <PopupRow
-              selected={canChoose ? index === popup.selected : current}
-              enabled={canChoose}
+              selected={choosable ? index === popup.selected : current}
+              enabled={choosable}
               onChoose={() => props.onChoose(index)}
             >
               <span className="mi-chat-popup-label">{model.label}</span>

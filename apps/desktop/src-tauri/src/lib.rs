@@ -118,6 +118,7 @@ macro_rules! commands {
             hosted::resume_hosted_in_editor,
             hosted::continue_in_mirador,
             hosted::change_hosted_mode,
+            hosted::change_hosted_choice,
             hosted::hosted_full_access_notice,
             launching::launch_editors,
             launching::permission_modes,

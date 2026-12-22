@@ -25,6 +25,8 @@ export const launchApi = {
   hostedFullAccessNotice: (sessionId: string) => invoke<string>("hosted_full_access_notice", { sessionId }),
   changeHostedMode: (sessionId: string, mode: PermissionMode) =>
     invoke<void>("change_hosted_mode", { sessionId, mode }),
+  changeHostedChoice: (sessionId: string, choice: SessionChoice) =>
+    invoke<void>("change_hosted_choice", { sessionId, choice }),
 
   copySources: (workspaceId: number) => invoke<CopySource[]>("copy_sources", { workspaceId }),
   /** Why a new task of this project starts in a copy unless the user says otherwise. */

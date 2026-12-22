@@ -690,9 +690,12 @@ struct ChatHost<Model: WindowModel>: View {
         case .new:
             return launchesInMirador ? .launch : .unavailable
         case .session(let id):
-            guard chat.hosted[id]?.running != true, infoTarget.flatMap({ chat.composerInfo[$0] })?.modelAndEffort == true
-            else { return .unavailable }
-            return chat.selectedConversation?.state == .running ? .afterTurn : .nextMessage
+            guard infoTarget.flatMap({ chat.composerInfo[$0] })?.modelAndEffort == true else { return .unavailable }
+            let state = chat.selectedConversation?.state
+            if let hosted = chat.hosted[id], hosted.running {
+                return state == .waiting || hosted.dialog != nil ? .afterAnswer : .live
+            }
+            return state == .running ? .afterTurn : .nextMessage
         case .launched:
             return .unavailable
         }
@@ -705,11 +708,14 @@ struct ChatHost<Model: WindowModel>: View {
 
     /// One pick in the list: what the session has already is not asked again.
     private func pick(_ change: (inout ChatSessionChoice) -> Void) {
-        guard choiceRoute != .unavailable else { return }
+        guard tools.canChooseModel else { return }
         let key = chat.draftKey
         var choice = store.choices[key] ?? .unchanged
         change(&choice)
-        if let info = infoTarget.flatMap({ chat.composerInfo[$0] }), chat.selection.sessionId != nil {
+        // While a change is on its way, what the session has is about to be something else.
+        if store.liveChoices[key] != nil {
+            store.choices[key] = choice
+        } else if let info = infoTarget.flatMap({ chat.composerInfo[$0] }), chat.selection.sessionId != nil {
             if choice.model == info.currentModelAlias { (choice.model, choice.account) = (nil, nil) }
             if choice.effort == info.currentEffort { choice.effort = nil }
             if choice.ultracode == info.ultracode { choice.ultracode = nil }
@@ -717,6 +723,37 @@ struct ChatHost<Model: WindowModel>: View {
             choice.ultracode = nil
         }
         store.choices[key] = choice.isEmpty ? nil : choice
+        if choiceRoute == .live, let id = chat.selection.sessionId { applySoon(id) }
+    }
+
+    /// The model or the effort picked for a session running here goes into its terminal once the
+    /// picking pauses (the effort's bar crosses several levels).
+    private func applySoon(_ id: String) {
+        let picked = store.choices[id]
+        Task {
+            try? await Task.sleep(for: .milliseconds(600))
+            guard picked != nil, store.choices[id] == picked else { return }
+            if let failure = await applyChoice(id) { show(WindowToast(message: failure, tone: .error)) }
+        }
+    }
+
+    /// What is still picked for a session running here, applied now; nil, or why not (the session
+    /// then keeps what it has). One at a time: a pick made meanwhile follows.
+    private func applyChoice(_ id: String) async -> String? {
+        guard let chatModel else { return nil }
+        while let choice = store.choices[id] {
+            let change = store.liveChoices[id] ?? Task {
+                let failure = await chatModel.changeHostedChoice(id, to: choice)
+                let target = ChatTarget.session(sessionId: id)
+                if let info = await chatModel.composerInfo(target) { store.composerInfo[target] = info }
+                store.liveChoices[id] = nil
+                if failure != nil || store.choices[id] == choice { store.choices[id] = nil }
+                return failure
+            }
+            store.liveChoices[id] = change
+            if let failure = await change.value { return failure }
+        }
+        return nil
     }
 
     private func stepEffort(_ delta: Int) {
@@ -1197,10 +1234,11 @@ struct ChatHost<Model: WindowModel>: View {
         )
     }
 
-    /// Another permission mode for a session running in Mirador, asked by the user.
+    /// Another permission mode for a session running in Mirador, asked by the user. Its button
+    /// shows it; « Accès complet » started Claude Code again: that is said.
     private func changeMode(_ id: String, to mode: PermissionModeKind) {
         let label = permissionModes.first { $0.mode == mode }?.label ?? ""
-        hostedAction(id, success: tr("La session continue : \(label).")) {
+        hostedAction(id, success: mode == .fullAccess ? tr("La session continue : \(label).") : nil) {
             await $0.changeHostedMode(id, to: mode)
         }
     }
@@ -1775,6 +1813,11 @@ struct ChatHost<Model: WindowModel>: View {
                     store.composeErrors[id] = error.message
                     return
                 }
+            }
+            // The message goes with the model just picked, or waits for another ↩.
+            if let failure = await applyChoice(id) {
+                store.composeErrors[id] = failure
+                return
             }
             if let failure = await chatModel.sendToHosted(message, toSession: id) {
                 store.composeErrors[id] = failure

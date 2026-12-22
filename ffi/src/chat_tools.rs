@@ -500,9 +500,10 @@ impl MiradorCore {
         let models = compose::models();
         let alias = model.as_deref().and_then(compose::model_alias);
         let mut capabilities = compose::capabilities(route);
-        if hosted {
-            capabilities.model_and_effort = false;
-            capabilities.model_and_effort_help = compose::hosted_model_help();
+        if hosted && let ChatTarget::Session { session_id } = &target {
+            let fixed = self.handle.fixed_model(session_id);
+            capabilities.model_and_effort = fixed.is_none();
+            capabilities.model_and_effort_help = fixed.unwrap_or_else(compose::hosted_model_help);
         }
         let (launch_models, launch_default) = match target {
             ChatTarget::Session { .. } => (Vec::new(), None),

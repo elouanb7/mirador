@@ -362,7 +362,7 @@ enum WindowsCheck {
         main.chat.close()
     }
 
-    private static func press(_ characters: String, code: UInt16 = 10, _ modifiers: NSEvent.ModifierFlags = [], in window: NSWindow) {
+    static func press(_ characters: String, code: UInt16 = 10, _ modifiers: NSEvent.ModifierFlags = [], in window: NSWindow) {
         // The arrows come as the system gives them, for the field's own commands.
         let arrows: [UInt16: Int] = [123: NSLeftArrowFunctionKey, 124: NSRightArrowFunctionKey, 125: NSDownArrowFunctionKey, 126: NSUpArrowFunctionKey]
         let arrow = arrows[code].flatMap(UnicodeScalar.init).map { String(Character($0)) }

@@ -137,8 +137,9 @@ pub async fn session_account_label(
     .await
 }
 
-/// Another permission mode for a session Mirador runs, picked in the chat: between two turns, its
-/// process stops, then takes the same conversation up again in that mode.
+/// Another permission mode for a session Mirador runs, picked in the chat, even while Claude works;
+/// for « Accès complet », between two turns, its process stops, then takes the same conversation up
+/// again.
 #[tauri::command]
 pub async fn change_hosted_mode(
     mirador: State<'_, Mirador>,
@@ -147,6 +148,20 @@ pub async fn change_hosted_mode(
 ) -> CommandResult<()> {
     off_main(&mirador, move |core| {
         core.change_hosted_mode(session_id, mode)
+    })
+    .await
+}
+
+/// Another model, effort or Ultracode for a session Mirador runs, picked in the chat, even while
+/// Claude works.
+#[tauri::command]
+pub async fn change_hosted_choice(
+    mirador: State<'_, Mirador>,
+    session_id: String,
+    choice: ffi::ChatSessionChoice,
+) -> CommandResult<()> {
+    off_main(&mirador, move |core| {
+        core.change_hosted_choice(session_id, choice)
     })
     .await
 }

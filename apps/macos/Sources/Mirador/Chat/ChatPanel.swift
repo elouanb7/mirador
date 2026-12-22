@@ -973,7 +973,8 @@ struct ChatPanel: View {
         guard let selected, !permissionModes.isEmpty else { return nil }
         return HostedModeMenu(
             mode: selected.mode, label: selected.modeLabel, options: permissionModes,
-            isLocked: selected.state == .running || selected.state == .waiting || hosted.dialog != nil,
+            isWorking: selected.state == .running,
+            isLocked: selected.state == .waiting || hosted.dialog != nil,
             onChoose: { actions.hosted.changeMode(id, $0) })
     }
 

@@ -155,7 +155,7 @@ export function ModeLine(props: { option: PermissionModeOption; inCopy: boolean;
     <div className="mi-task-line is-top" role="group" aria-label={t("Autorisations")}>
       {full ? <Icon name="unlock" size={12} w={1.5} /> : <span className="mi-task-line-room" aria-hidden="true" />}
       <p className={cx("mi-task-line-text", full && "is-strong")}>
-        {(full ? notice : null) ?? t("{0} : {1}.", option.label, option.detail)}
+        {(full ? notice : null) ?? `${option.label} · ${option.detail}`}
       </p>
       <Button variant="quiet" size="sm" title={t("Revenir au réglage de Claude Code")} onClick={props.onReset}>
         {t("Retirer")}

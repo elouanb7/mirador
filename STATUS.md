@@ -10,13 +10,19 @@
 - [ ] Trier les branches et les worktrees : liste prête (18 branches déjà dans `main`, 4 worktrees d'agents déjà dans la 0.3), à décider avec Elouan
 ## En cours : Windows et Linux, les écrans qui manquent (accord d'Elouan du 21 décembre ; la 0.3.2 n'est pas publiée)
 - [x] Banc d'aperçus, champ de la nouvelle tâche, page Linear, « À relire » et « Publier », « Suivi », file et alertes (branche `windows-linux-screens`)
-- [ ] Réglages : onglet « Outils d'IA » (mises à jour outil par outil), « Clés API » en deux groupes, comptes et modèles d'OpenRouter, textes allégés
-- [ ] Mode API au lancement et dans le chat (modèles par compte, « · API », coût estimé)
-- [ ] Copies d'un projet sur la page du workspace ; encadré de mise à jour refait, point bleu sur Réglages
-- [ ] Linear : « Nouvelle issue » à droite, listes de choix comme sur le Mac
-- [ ] Copies sous Windows (chemins `\\?\`)
+- [x] Réglages : onglet « Outils d'IA » (mises à jour outil par outil), « Clés API » en deux groupes, comptes et modèles d'OpenRouter, textes allégés
+- [x] Mode API au lancement et dans le chat (modèles par compte, « · API », coût estimé)
+- [x] Copies d'un projet sur la page du workspace ; encadré de mise à jour refait, point bleu sur Réglages
+- [x] Linear : « Nouvelle issue » à droite, listes de choix comme sur le Mac
+- [x] Copies sous Windows (chemins `\\?\`)
 - [ ] README, `docs/decisions.md`, contrôles sur les trois systèmes, fusion dans `version-0.3.2`
 - [ ] Terminal à côté de l'agent : arrêté par Elouan, à reprendre s'il le veut
+## En cours : changer le mode, le modèle et l'effort pendant que Claude travaille (demande d'Elouan du 22 décembre)
+- [x] Vérifié avec le vrai Claude Code sur un faux serveur : possible en plein tour, pour la session seulement, sans rien accorder
+- [x] Majuscules des descriptions, pointeur texte sur la dernière ligne du champ
+- [x] Cœur : pilote du terminal, vérifié touche par touche, et essais contre un faux Claude Code
+- [x] Mac, puis Windows et Linux : commandes débloquées
+- [x] Contrôle avec le vrai Claude Code, `docs/decisions.md`, README
 ## Fait récemment
 - 22 décembre, poussé dans `version-0.3.2` (914 tests Rust) : **mode API** : une session lancée dans Mirador peut être payée avec une clé (Anthropic, DeepSeek, Kimi, Meta, Z.ai ; GPT, Mistral, Grok et les autres par OpenRouter), l'abonnement restant le compte d'office ; **mise à jour automatique outil par outil** ; **moins de textes dans l'app**, puis tri des « ? » à la demande d'Elouan (une dizaine gardés, « Choix du projet » garde ses textes affichés), Clés API en deux groupes « Modèles d'IA » et « Autres services » ; boutons de « Suivi » alignés, logo de Linear à la taille des autres icônes.
 - 22 décembre, poussé dans `version-0.3.2` (903 tests Rust) : **les outils d'IA mis à jour depuis Mirador** (Réglages › Outils d'IA : version, « Mettre à jour », tout seul en option, douze outils) ; **listes déroulantes à nous** (sans bulle), propriétés d'une issue alignées, logo de Linear, textes des boutons qui ne bougent plus entre Tableau et Liste sur un écran non Retina, un workspace du nom de l'équipe ou du projet Linear prend ses issues. Plus tôt le même jour : **« Nouvelle issue » Linear** refaite, à droite comme une issue ouverte et non plus au milieu, listes de choix dessinées par Mirador (plus de première ligne vide), brouillon gardé ; **tarifs d'Opus 5.6 et de Sonnet 5.6** (le « + ? » de l'équivalent API) ; « Lancer » d'une carte ne change qu'à son propre survol, sans bouger.

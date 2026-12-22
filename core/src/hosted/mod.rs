@@ -5,6 +5,8 @@
 //!
 //! - Every message is typed by the user in Mirador's composer and written into the terminal
 //!   ([`input`]); Mirador writes nothing on its own, answers no dialog on its own.
+//! - The mode, the model, the effort and Ultracode picked by the user in the chat are changed in
+//!   the terminal too, with the keys the user would press, even while Claude works ([`live`]).
 //! - Replies show from the transcript, permissions and questions come through the hooks, as
 //!   for the editor's sessions: the session id given to `claude --session-id` ([`command`])
 //!   links the process to both.
@@ -29,6 +31,7 @@ pub mod history;
 pub mod input;
 #[cfg(unix)]
 pub mod keeper;
+pub mod live;
 pub mod login_env;
 pub mod screen;
 pub mod takeover;
@@ -37,6 +40,8 @@ pub mod waiting;
 pub use command::Spawn;
 pub use screen::{DialogAction, DialogKind, Key, ShownDialog};
 
+use crate::chat_tools::compose::SessionChoice;
+use crate::model::PermissionMode;
 use crate::server::ChangeListener;
 use portable_pty::{ChildKiller, CommandBuilder, MasterPty, PtySize, native_pty_system};
 use std::collections::HashMap;
@@ -92,6 +97,16 @@ pub enum HostedError {
     Write(String),
     #[error("{}", tr!("La session ne s’est pas arrêtée."))]
     StillRunning,
+    #[error("{}", tr!("Claude Code attend une réponse ou démarre encore : rien n’a changé."))]
+    NotReady,
+    #[error("{}", tr!("Claude Code n’a pas montré l’écran attendu : le changement n’est pas fait."))]
+    UnknownScreen,
+    #[error("{}", tr!("Claude Code ne propose pas le mode « {0} » à cette session.", .0))]
+    ModeNotOffered(&'static str),
+    #[error("{}", tr!("Claude Code ne propose pas ce modèle à ce compte ({0}).", .0))]
+    ModelNotOffered(String),
+    #[error("{}", tr!("Cet effort n’existe pas pour ce modèle."))]
+    EffortNotOffered,
 }
 
 /// How a hosted session ended.
@@ -176,6 +191,10 @@ struct Process {
     started_at: i64,
     pid: Option<u32>,
     writer: Mutex<Box<dyn Write + Send>>,
+    /// Held by whoever types: a message, a dialog's key and a change ([`live`]) never mix.
+    keyboard: Mutex<()>,
+    /// The permission mode it was started in, when Mirador picked it.
+    started_in: Option<PermissionMode>,
     /// Mirador's own terminal only; a kept session gets its signals by its pid.
     killer: Mutex<Option<Box<dyn ChildKiller + Send + Sync>>>,
     /// Kept open while it runs (its size, and the terminal itself on Windows).
@@ -284,6 +303,8 @@ impl HostedSessions {
             started_at: crate::util::now_ms(),
             pid: child.process_id(),
             writer: Mutex::new(writer),
+            keyboard: Mutex::new(()),
+            started_in: command::mode_in(&spawn.args),
             killer: Mutex::new(Some(child.clone_killer())),
             master: Mutex::new(Some(pair.master)),
             kept: false,
@@ -354,6 +375,8 @@ impl HostedSessions {
             started_at: manifest.started_at,
             pid: Some(manifest.pid).filter(|pid| *pid != 0),
             writer: Mutex::new(Box::new(writer)),
+            keyboard: Mutex::new(()),
+            started_in: manifest.started_in,
             killer: Mutex::new(None),
             master: Mutex::new(None),
             kept: true,
@@ -438,6 +461,8 @@ impl HostedSessions {
             started_at: manifest.started_at,
             pid: None,
             writer: Mutex::new(Box::new(std::io::sink())),
+            keyboard: Mutex::new(()),
+            started_in: manifest.started_in,
             killer: Mutex::new(None),
             master: Mutex::new(None),
             kept: true,
@@ -532,6 +557,7 @@ impl HostedSessions {
     /// Enter would answer it).
     pub fn send(&self, session_id: &str, text: &str) -> Result<(), HostedError> {
         let process = self.running_process(session_id)?;
+        let _keyboard = lock(&process.keyboard);
         let bytes = {
             let screen = lock(&process.screen);
             // Answered or not: while it shows, an Enter would go into it.
@@ -549,8 +575,42 @@ impl HostedSessions {
     /// « Interrompre » : Échap, as in the terminal (Claude stops its turn; the session stays).
     pub fn interrupt(&self, session_id: &str) -> Result<(), HostedError> {
         let process = self.running_process(session_id)?;
+        let _keyboard = lock(&process.keyboard);
         let mut writer = lock(&process.writer);
         write_all(&mut writer, input::ESCAPE)
+    }
+
+    /// Another permission mode, on the user's click, while Claude works or rests ([`live`]):
+    /// refused while a dialog waits. About half a second: off the interface's thread.
+    pub fn change_mode(&self, session_id: &str, mode: PermissionMode) -> Result<(), HostedError> {
+        let process = self.running_process(session_id)?;
+        let _keyboard = lock(&process.keyboard);
+        process.refuse_dialog()?;
+        let full_access = process.started_in == Some(PermissionMode::FullAccess);
+        live::change_mode(&*process, mode, full_access)
+    }
+
+    /// Another model, effort or Ultracode for this session only, on the user's click, while Claude
+    /// works or rests ([`live`]). About a second: off the interface's thread.
+    pub fn change_choice(
+        &self,
+        session_id: &str,
+        choice: &SessionChoice,
+    ) -> Result<(), HostedError> {
+        let process = self.running_process(session_id)?;
+        let _keyboard = lock(&process.keyboard);
+        process.refuse_dialog()?;
+        let picked = live::Picked {
+            model: choice.model.as_deref(),
+            effort: choice.effort.as_deref(),
+        };
+        if picked != live::Picked::default() {
+            live::change_model(&*process, picked)?;
+        }
+        match choice.ultracode {
+            Some(on) => live::change_ultracode(&*process, on),
+            None => Ok(()),
+        }
     }
 
     /// A dialog's button, clicked by the user: its key, if the dialog `dialog_id` still waits.
@@ -563,6 +623,7 @@ impl HostedSessions {
         action: usize,
     ) -> Result<(), HostedError> {
         let process = self.running_process(session_id)?;
+        let _keyboard = lock(&process.keyboard);
         let key = {
             let mut screen = lock(&process.screen);
             let dialog = screen
@@ -730,7 +791,32 @@ impl Drop for HostedSessions {
     }
 }
 
+impl live::Terminal for Process {
+    fn text(&self) -> String {
+        lock(&self.screen).text()
+    }
+
+    fn takes_paste(&self) -> bool {
+        lock(&self.screen).bracketed_paste()
+    }
+
+    fn write(&self, bytes: &[u8]) -> Result<(), HostedError> {
+        if lock(&self.exit).is_some() {
+            return Err(HostedError::Exited);
+        }
+        write_all(&mut lock(&self.writer), bytes)
+    }
+}
+
 impl Process {
+    /// While a dialog shows, answered or not, a key would go into it.
+    fn refuse_dialog(&self) -> Result<(), HostedError> {
+        match lock(&self.screen).shown() {
+            Some(dialog) => Err(HostedError::DialogShown(dialog.kind.title())),
+            None => Ok(()),
+        }
+    }
+
     /// It ended (`code`: `None` for a signal): told to whoever waits, to the exit listener and
     /// to the interfaces. The terminal goes with it.
     fn end(

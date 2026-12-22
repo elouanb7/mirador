@@ -114,9 +114,12 @@ protocol ChatModel: DictationServices {
     /// « Continuer dans Mirador »: the editor's conversation goes on in a terminal Mirador owns
     /// (its idle tab in the editor is asked to leave first). Nil, or why not.
     func continueInMirador(_ sessionId: String) async -> String?
-    /// Another permission mode for a session running in Mirador, between two turns: Claude Code
-    /// stops and takes the same conversation up again. Nil, or why not.
+    /// Another permission mode for a session running in Mirador, even while Claude works; for
+    /// « Accès complet », between two turns, Claude Code stops and takes the same conversation up
+    /// again. Nil, or why not.
     func changeHostedMode(_ sessionId: String, to mode: PermissionModeKind) async -> String?
+    /// Another model, effort or Ultracode for it, even while Claude works. Nil, or why not.
+    func changeHostedChoice(_ sessionId: String, to choice: ChatSessionChoice) async -> String?
     /// What « Accès complet » would mean for the session, where it works.
     func hostedFullAccessNotice(_ sessionId: String) async -> String
 }
@@ -151,6 +154,7 @@ extension ChatModel {
     func resumeHostedInEditor(_ sessionId: String) async -> String? { nil }
     func continueInMirador(_ sessionId: String) async -> String? { nil }
     func changeHostedMode(_ sessionId: String, to mode: PermissionModeKind) async -> String? { nil }
+    func changeHostedChoice(_ sessionId: String, to choice: ChatSessionChoice) async -> String? { nil }
     func hostedFullAccessNotice(_ sessionId: String) async -> String { fullAccessNotice(inCopy: false) }
 }
 
@@ -387,6 +391,10 @@ extension AppModel: ChatModel {
 
     func changeHostedMode(_ sessionId: String, to mode: PermissionModeKind) async -> String? {
         await hostedCall { try $0.changeHostedMode(sessionId: sessionId, mode: mode) }
+    }
+
+    func changeHostedChoice(_ sessionId: String, to choice: ChatSessionChoice) async -> String? {
+        await hostedCall { try $0.changeHostedChoice(sessionId: sessionId, choice: choice) }
     }
 
     func hostedFullAccessNotice(_ sessionId: String) async -> String {

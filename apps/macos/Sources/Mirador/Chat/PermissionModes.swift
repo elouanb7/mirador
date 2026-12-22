@@ -80,7 +80,7 @@ struct ChatModeLine: View {
                 .foregroundStyle(Palette.ink2)
                 .opacity(isFullAccess ? 1 : 0)
                 .accessibilityHidden(true)
-            Text(isFullAccess ? fullAccessNotice(inCopy: isInCopy) : tr("\(option.label) : \(option.detail)."))
+            Text(isFullAccess ? fullAccessNotice(inCopy: isInCopy) : "\(option.label) · \(option.detail)")
                 .font(.calloutText)
                 .foregroundStyle(isFullAccess ? Palette.ink : Palette.ink2)
                 .fixedSize(horizontal: false, vertical: true)
@@ -99,17 +99,34 @@ struct ChatModeLine: View {
     private var isFullAccess: Bool { option.mode == .fullAccess }
 }
 
-/// The mode of a session running in Mirador, and the list that changes it: Claude Code stops
-/// between two turns and takes the same conversation up again. « Autorisations : Auto », in words:
-/// a closed padlock would read as a mode that cannot be changed. The open one is « Accès complet ».
+/// The mode of a session running in Mirador, and the list that changes it, even while Claude works.
+/// « Autorisations : Auto », in words: a closed padlock would read as a mode that cannot be changed.
+/// The open one is « Accès complet », which starts Claude Code again: between two turns only.
 struct HostedModeMenu: View {
     let mode: PermissionModeKind?
     /// « Auto »; empty until Claude Code has told it.
     let label: String
     let options: [PermissionModeOption]
-    /// Claude works or waits: not now.
+    var isWorking = false
+    /// Claude waits for the user: not now.
     let isLocked: Bool
     let onChoose: (PermissionModeKind) -> Void
+    /// « Auto » alone, where « Autorisations : Auto » has no room.
+    private var isShort = false
+
+    init(
+        mode: PermissionModeKind?, label: String, options: [PermissionModeOption], isWorking: Bool = false,
+        isLocked: Bool, onChoose: @escaping (PermissionModeKind) -> Void
+    ) {
+        (self.mode, self.label, self.options) = (mode, label, options)
+        (self.isWorking, self.isLocked, self.onChoose) = (isWorking, isLocked, onChoose)
+    }
+
+    var short: Self {
+        var menu = self
+        menu.isShort = true
+        return menu
+    }
 
     var body: some View {
         Menu {
@@ -117,9 +134,9 @@ struct HostedModeMenu: View {
                 if let other = option.mode {
                     Toggle(isOn: Binding(get: { other == mode }, set: { if $0 { onChoose(other) } })) {
                         Text(option.label)
-                        Text(option.unavailable ?? option.detail)
+                        Text(unavailable(option) ?? option.detail)
                     }
-                    .disabled(option.unavailable != nil)
+                    .disabled(unavailable(option) != nil)
                 }
             }
         } label: {
@@ -143,14 +160,20 @@ struct HostedModeMenu: View {
         .fixedSize()
         .disabled(isLocked)
         .help(isLocked
-            ? tr("Le mode d’autorisation se change une fois le tour de Claude fini")
-            : tr("Mode d’autorisation de la session : Claude Code redémarre et reprend la même conversation"))
+            ? tr("Claude attend ta réponse : le mode se change juste après")
+            : tr("Mode d’autorisation de la session, changé tout de suite"))
         .accessibilityLabel(label.isEmpty ? tr("Autorisations") : tr("Autorisations : \(label)"))
+    }
+
+    private func unavailable(_ option: PermissionModeOption) -> String? {
+        if let reason = option.unavailable { return reason }
+        guard isWorking, option.mode == .fullAccess, mode != .fullAccess else { return nil }
+        return tr("Une fois le tour de Claude fini")
     }
 
     private var title: String {
         if label.isEmpty { return tr("Autorisations") }
-        return mode == .fullAccess ? label : tr("Autorisations : \(label)")
+        return mode == .fullAccess || isShort ? label : tr("Autorisations : \(label)")
     }
 }
 

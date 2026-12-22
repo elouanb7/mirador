@@ -28,7 +28,7 @@ extension WindowPreviews {
         var inProject = pick
         inProject.mode = .fullAccess
         var turnedOff = pick
-        turnedOff.modes[4].unavailable = "désactivé par les réglages de Claude Code"
+        turnedOff.modes[4].unavailable = "Désactivé par les réglages de Claude Code"
 
         try write("modes-launch-menu-\(suffix).png", scheme: scheme, to: directory) {
             HStack(alignment: .top, spacing: Theme.Space.s4) {
@@ -108,18 +108,18 @@ extension WindowPreviews {
 enum PermissionModeSamples {
     static let options: [PermissionModeOption] = [
         PermissionModeOption(
-            mode: nil, label: "Réglage de Claude Code (Auto)", detail: "comme dans un terminal", unavailable: nil),
+            mode: nil, label: "Réglage de Claude Code (Auto)", detail: "Comme dans un terminal", unavailable: nil),
         PermissionModeOption(
             mode: .supervised, label: "Supervisé",
-            detail: "demande avant de modifier un fichier ou de lancer une commande", unavailable: nil),
+            detail: "Demande avant de modifier un fichier ou de lancer une commande", unavailable: nil),
         PermissionModeOption(
             mode: .acceptEdits, label: "Modifications acceptées",
-            detail: "les fichiers changent sans demander, les commandes demandent", unavailable: nil),
+            detail: "Les fichiers changent sans demander, les commandes demandent", unavailable: nil),
         PermissionModeOption(
             mode: .auto, label: "Auto", detail: "Claude Code juge chaque action et demande pour les risquées",
             unavailable: nil),
         PermissionModeOption(
-            mode: .fullAccess, label: "Accès complet", detail: "rien n’est demandé", unavailable: nil),
+            mode: .fullAccess, label: "Accès complet", detail: "Rien n’est demandé", unavailable: nil),
     ]
 
     static let hosted = HostedSessionView(

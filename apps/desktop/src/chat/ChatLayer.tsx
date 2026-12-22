@@ -35,8 +35,8 @@ import type {
 } from "../types";
 import type { LinearIssueTask } from "../linear/types";
 import { isCommandKey, shortcutText } from "../state";
-import { ChatComposerCard, ChatSendButton, ComposeErrorLine } from "./ChatComposer";
-import type { ComposerActions, ComposerTools } from "./ChatComposer";
+import { canChoose, ChatComposerCard, ChatSendButton, ComposeErrorLine } from "./ChatComposer";
+import type { ChoiceRoute, ComposerActions, ComposerTools } from "./ChatComposer";
 import { findStep, newFind, withHits, type ChatFind } from "./ChatFind";
 import { ImagePreviewLayer } from "./ChatImages";
 import { ChatPanel, type ComposerMode } from "./ChatPanel";
@@ -614,10 +614,19 @@ export function ChatLayer(props: {
     // `infoTarget` is rebuilt at each render; its key says when it changed.
   }, [open, selection.kind, infoKey, runsHere, language]);
 
-  /** A new conversation in Mirador starts with the model and the effort picked here. */
-  const canChoose = selection.kind === "new" && task.place === "mirador";
-  const choice: SessionChoice = selection.kind === "new" ? task.choice : UNCHANGED;
   const info = infoKey ? (composerInfo[infoKey] ?? null) : null;
+  /** The models and the efforts picked for sessions Mirador runs, on their way into their terminals. */
+  const [livePicks, setLivePicks] = useState<Record<string, SessionChoice>>({});
+  const liveChanges = useRef(new Map<string, Promise<string | null>>());
+  /** A new conversation in Mirador starts with the model and the effort picked here; a session it runs takes them at once. */
+  const choiceRoute = ((): ChoiceRoute => {
+    if (selection.kind === "new") return task.place === "mirador" ? "launch" : "unavailable";
+    if (sessionId === null || !runsHere || !info?.modelAndEffort) return "unavailable";
+    return selected?.state === "waiting" || hosted[sessionId]?.dialog ? "afterAnswer" : "live";
+  })();
+  const launches = choiceRoute === "launch";
+  const choice: SessionChoice =
+    selection.kind === "new" ? task.choice : (sessionId !== null && livePicks[sessionId]) || UNCHANGED;
 
   /** The list a button or a command opens; `@` before a project is chosen: the projects first. */
   const openList = (kind: PopupKind, query = "", token: TokenRange | null = null): ChatPopup => {
@@ -627,10 +636,10 @@ export function ChatLayer(props: {
       return { ...newPopup("projects", query, token), projects, hasLoaded: true };
     }
     const next = newPopup(kind, query, token);
-    if (!canChoose || !info) return next;
+    if (!canChoose(choiceRoute) || !info) return next;
     if (kind === "model") {
-      const models = offeredModels(info, canChoose);
-      const current = currentModel(info, choice, canChoose);
+      const models = offeredModels(info, launches);
+      const current = currentModel(info, choice, launches);
       const selected = models.findIndex((model) => sameModel(model, current));
       return { ...next, models, selected: Math.max(0, selected) };
     }
@@ -760,10 +769,14 @@ export function ChatLayer(props: {
     }
     if (popup.kind === "model") {
       const { alias, account } = popup.models[row];
-      task.choose({ model: alias, account });
+      if (choiceRoute === "live") changeLive({ model: alias, account });
+      else task.choose({ model: alias, account });
     } else if (popup.kind === "effort") {
-      if (popup.options[row] === ULTRACODE) task.choose({ ultracode: choice.ultracode ? null : true });
-      else task.choose({ effort: popup.options[row] });
+      const level = popup.options[row];
+      const ultracode = !(choice.ultracode ?? info?.ultracode ?? false);
+      if (choiceRoute === "live") changeLive(level === ULTRACODE ? { ultracode } : { effort: level });
+      else if (level === ULTRACODE) task.choose({ ultracode: ultracode || null });
+      else task.choose({ effort: level });
     } else if (popup.kind === "files") {
       const file = popup.files[row];
       if (popup.token) setDraft(draftKey, replaceRange(draft, popup.token, ""));
@@ -895,6 +908,36 @@ export function ChatLayer(props: {
   // MARK: Sessions sans éditeur
 
   /**
+   * The model, the effort or Ultracode picked for the session Mirador runs, written into its terminal
+   * at once, even while Claude works. One at a time; the button shows the pick meanwhile.
+   */
+  const changeLive = (picked: Partial<SessionChoice>) => {
+    if (sessionId === null) return;
+    const id = sessionId;
+    const target: ChatTarget = { kind: "session", sessionId: id };
+    setLivePicks((previous) => ({ ...previous, [id]: { ...(previous[id] ?? UNCHANGED), ...picked } }));
+    const change: Promise<string | null> = (liveChanges.current.get(id) ?? Promise.resolve(null)).then(async () => {
+      const failure = await launchApi
+        .changeHostedChoice(id, { ...UNCHANGED, ...picked })
+        .then(() => null)
+        .catch(errorText);
+      const now = await api.composerInfo(target).catch(() => null);
+      if (now) setComposerInfo((previous) => ({ ...previous, [targetKey(target)]: now }));
+      if (liveChanges.current.get(id) === change) {
+        liveChanges.current.delete(id);
+        setLivePicks((previous) => {
+          const next = { ...previous };
+          delete next[id];
+          return next;
+        });
+      }
+      if (failure) onToast(failure, "error");
+      return failure;
+    });
+    liveChanges.current.set(id, change);
+  };
+
+  /**
    * ↩ in a session Mirador runs: put together by the core (files as `@path`), then written into
    * its terminal (pasted, then Enter). Only what the user typed, and only on ↩ or a click.
    */
@@ -912,6 +955,9 @@ export function ChatLayer(props: {
     try {
       const message =
         files.length > 0 ? await api.composeMessage({ kind: "session", sessionId: id }, text, mentions, joined) : text;
+      // The message goes with the model just picked, or waits for another ↩.
+      const failure = await liveChanges.current.get(id);
+      if (failure) return showError(id, failure);
       await api.sendToHosted(id, message);
       setDraft(id, "");
       setAttachments((previous) => ({ ...previous, [id]: [] }));
@@ -952,11 +998,15 @@ export function ChatLayer(props: {
   };
   const interruptHosted = (id: string) => hostedAction(id, () => api.interruptHosted(id));
   const stopHosted = (id: string) => hostedAction(id, () => api.stopHosted(id));
-  /** Another permission mode: Claude Code stops and takes the same conversation up again. */
+  /** Another permission mode. Its button shows it; « Accès complet » started Claude Code again: that is said. */
   const changeHostedMode = (id: string, mode: PermissionMode) => {
     const label = task.modes.find((m) => m.mode === mode)?.label ?? "";
     const change = () =>
-      hostedAction(id, () => launchApi.changeHostedMode(id, mode), t("La session continue : {0}.", label));
+      hostedAction(
+        id,
+        () => launchApi.changeHostedMode(id, mode),
+        mode === "fullAccess" ? t("La session continue : {0}.", label) : undefined,
+      );
     if (mode !== "fullAccess") return change();
     launchApi
       .hostedFullAccessNotice(id)
@@ -1005,7 +1055,7 @@ export function ChatLayer(props: {
     // Before a project is chosen, the files wait with the draft and go with the request.
     canAttach: selection.kind === "new" || composerTarget !== null,
     choice,
-    canChoose,
+    choiceRoute,
   };
 
   const session = sessionId === null ? undefined : state.snapshot.sessions.find((s) => s.sessionId === sessionId);
@@ -1186,7 +1236,8 @@ export function ChatLayer(props: {
                   mode={session.mode}
                   label={session.modeLabel}
                   options={task.modes}
-                  locked={now.busy || dialog !== null || selected?.state === "running" || selected?.state === "waiting"}
+                  working={selected?.state === "running"}
+                  locked={now.busy || dialog !== null || selected?.state === "waiting"}
                   onChoose={(mode) => changeHostedMode(id, mode)}
                 />
               ) : null
@@ -1217,7 +1268,7 @@ export function ChatLayer(props: {
     : task.folder.isolated
       ? t("une copie de ce projet")
       : t("ce projet");
-  const launchHelp = canChoose
+  const launchHelp = launches
     ? t("Claude Code démarre dans {0}, sans éditeur, la demande pour premier message (↩)", launchFolder)
     : t("{0} s’ouvre dans {1}, avec la demande pré-remplie (↩)", launchEditor, launchFolder);
 
@@ -1225,7 +1276,7 @@ export function ChatLayer(props: {
     selection.kind === "new"
       ? {
           kind: "new",
-          inMirador: canChoose,
+          inMirador: launches,
           composer: (
             <div className="mi-chat-new-composer">
               <ChatComposerCard

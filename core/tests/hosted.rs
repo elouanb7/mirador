@@ -5,6 +5,7 @@
 #![cfg(unix)]
 
 use mirador_core::answer::Answer;
+use mirador_core::chat_tools::compose::SessionChoice;
 use mirador_core::detect::DetectConfig;
 use mirador_core::hosted::{self, DialogKind, Spawn};
 use mirador_core::model::{Channel, PermissionMode, RequestKind, SessionState, Snapshot};
@@ -146,13 +147,26 @@ fn a_session_changes_mode_without_ending() {
     let session = || handle.snapshot().unwrap().session(id).cloned().unwrap();
     handle.host(spawn.clone(), "Corrige le panier").unwrap();
     assert_eq!(session().mode, None, "none picked, none told yet");
-    // Claude works: not now.
+    // Claude works: its process is not stopped for « Accès complet », nor for a mode its screen
+    // does not tell (the stand-in draws none).
+    let before = handle.hosted().running_pids();
     let refused = handle
-        .change_hosted_mode(id, PermissionMode::Supervised)
+        .change_hosted_mode(id, PermissionMode::FullAccess)
         .unwrap_err();
     assert!(refused.contains("tour"), "{refused}");
+    let choice = SessionChoice {
+        effort: Some("low".into()),
+        ..SessionChoice::default()
+    };
+    for refused in [
+        handle.change_hosted_mode(id, PermissionMode::Supervised),
+        handle.change_hosted_choice(id, &choice),
+    ] {
+        assert!(refused.unwrap_err().contains("rien n’a changé"));
+    }
+    assert_eq!(handle.hosted().running_pids(), before, "left alone");
+    assert_eq!(session().mode, None);
 
-    let before = handle.hosted().running_pids();
     spawn.args.extend([
         "--permission-mode".to_string(),
         "bypassPermissions".to_string(),

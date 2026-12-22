@@ -94,7 +94,17 @@ function withKeys({ byDefault = null, label = null }) {
   };
 }
 const keys = (options) => `(${withKeys})(${JSON.stringify(options)})`;
+/** Runs in the page: what is picked while Claude works is heard, and takes a moment. */
+function hearsChanges() {
+  const soon = () => new Promise((done) => setTimeout(() => done(null), 1500));
+  return { change_hosted_mode: soon, change_hosted_choice: soon };
+}
+const called = async (view, command) =>
+  (await view.evaluate(`window.benchCalls.filter(([name]) => name === ${JSON.stringify(command)})`)).map(
+    ([, args]) => args,
+  );
 const MODEL = ".mi-chat-toolbar > .mi-chat-menu-btn:nth-last-child(3)";
+const EFFORT = ".mi-chat-toolbar > .mi-chat-menu-btn:nth-last-child(2)";
 const modelIs = (view, label) =>
   view.until(`document.querySelector(${JSON.stringify(MODEL)})?.innerText.trim() === ${JSON.stringify(label)}`, label);
 const openModels = async (view) => {
@@ -198,6 +208,41 @@ export const SCENES = [
         "the end of the turn",
       );
       await view.click("css=.mi-hosted-controls .mi-chip-btn");
+    },
+  },
+  {
+    // The mode, the model and the effort change while Claude works; « Accès complet » waits.
+    name: "launch-live",
+    answers: `(${hearsChanges})()`,
+    play: async (view) => {
+      await write(view, `${REQUEST}. Prends ton temps.`);
+      await view.press("Enter");
+      const mode = ".mi-hosted-controls .mi-chip-btn:not(:disabled)";
+      await view.until(`document.querySelector(${JSON.stringify(mode)})`, "the mode, while Claude works");
+      await view.sleep(600);
+      await view.click(`css=${mode}`);
+      await view.until("document.body.innerText.includes('Une fois le tour de Claude fini')", "full access waits");
+      await view.click("Modifications acceptées");
+      await view.until("document.querySelector('.mi-hosted-controls .mi-chip-btn:disabled')", "the change");
+      await view.until(`document.querySelector(${JSON.stringify(mode)})`, "the change made");
+      await openModels(view);
+      await view.click("Sonnet 5.6");
+      await modelIs(view, "Sonnet 5.6");
+      await view.click(`css=${EFFORT}`);
+      await view.until("document.querySelector('.mi-chat-popup.is-effort')", "the efforts");
+      await view.click("Max");
+      await view.sleep(300);
+      const [{ mode: asked }] = await called(view, "change_hosted_mode");
+      const [first] = await called(view, "change_hosted_choice");
+      if (asked !== "acceptEdits" || first.choice.model !== "sonnet" || first.choice.effort !== null)
+        throw new Error(`asked ${asked}, then ${JSON.stringify(first)}`);
+      // One at a time: the effort goes once the model is in.
+      await view.sleep(1500);
+      const changes = await called(view, "change_hosted_choice");
+      if (changes.length !== 2 || changes[1].choice.effort !== "max")
+        throw new Error(`changed ${JSON.stringify(changes)}`);
+      await view.click(`css=${EFFORT}`);
+      await view.until("document.querySelector('.mi-chat-popup.is-effort')", "the efforts, still there");
     },
   },
   {

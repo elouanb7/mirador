@@ -88,7 +88,7 @@ function entries(props: Parameters<typeof LaunchButton>[0]): MenuEntry[] {
     { heading: t("Lancer dans") },
     {
       label: "Mirador",
-      detail: t("sans éditeur"),
+      detail: t("Sans éditeur"),
       icon: <Mark size={15} tone="mono" />,
       checked: inMirador,
       help: t(
@@ -98,7 +98,7 @@ function entries(props: Parameters<typeof LaunchButton>[0]): MenuEntry[] {
     },
     ...task.editors.map((editor, index) => ({
       label: editor.name,
-      detail: index === 0 ? (hasProject ? t("celui du projet") : t("celui des Réglages")) : null,
+      detail: index === 0 ? (hasProject ? t("Celui du projet") : t("Celui des Réglages")) : null,
       icon: <Icon name="editor" size={15} w={1.4} />,
       checked: !inMirador && task.editor?.id === editor.id,
       help: t("{0} s’ouvre dans le projet, la demande pré-remplie ; l’envoi se fait depuis {0}", editor.name),

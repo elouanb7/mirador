@@ -150,6 +150,7 @@ fn a_keeper_gone_with_a_restart_ends_its_session() {
         started_at: 1,
         pid: 999_999,
         keeper_pid: 999_998,
+        started_in: None,
         ended: None,
     };
     std::fs::write(
