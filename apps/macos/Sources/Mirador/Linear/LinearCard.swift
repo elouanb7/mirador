@@ -276,8 +276,7 @@ struct LinearIssueCard: View {
                         issue: issue, workspaces: workspaces, picked: picked, isSmall: true,
                         fills: true, onPick: { actions.pick(issue.id, $0) }
                     )
-                    LinearCardAction(
-                        issue: issue, picked: picked, isHovered: isHovered, actions: actions)
+                    LinearCardAction(issue: issue, picked: picked, actions: actions)
                 }
                 .frame(height: Theme.Size.controlMd)
             }
@@ -338,13 +337,15 @@ private struct LinearCardMarks: View {
     }
 }
 
-/// At the bottom right of a card: « Lancer » (in ink under the pointer), or the way to its
-/// session or its pull request.
+/// At the bottom right of a card: « Lancer » (in ink when the pointer is on it, not on the card),
+/// or the way to its session or its pull request.
 struct LinearCardAction: View {
     let issue: LinearIssueView
     let picked: Int64?
-    let isHovered: Bool
     let actions: LinearActions
+
+    /// The pointer is on « Lancer » itself.
+    @State private var isLaunchHovered = false
 
     /// The user's choice wins over the core's route.
     private var target: Int64? { picked ?? issue.workspaceId }
@@ -374,9 +375,11 @@ struct LinearCardAction: View {
             Button {
                 actions.launch(issue, target)
             } label: {
-                Label(tr("Lancer"), systemImage: "play.fill")
+                // One weight in both looks: ink text is heavier, and the button would grow.
+                Label(tr("Lancer"), systemImage: "play.fill").fontWeight(.regular)
             }
-            .buttonStyle(.window(isHovered ? .ink : .secondary, size: .sm))
+            .buttonStyle(.window(isLaunchHovered ? .ink : .secondary, size: .sm))
+            .onHover { isLaunchHovered = $0 }
             .fixedSize()
             .help(LinearLaunch.help)
         }
