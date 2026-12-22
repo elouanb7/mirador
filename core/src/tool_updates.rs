@@ -23,13 +23,16 @@ use std::collections::HashMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::Mutex;
+use std::sync::mpsc::Receiver;
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 const LATEST_TIMEOUT: Duration = Duration::from_secs(15);
 const VERSION_TIMEOUT: Duration = Duration::from_secs(15);
 /// A tool weighs hundreds of megabytes, on any connection.
 const UPDATE_TIMEOUT: Duration = Duration::from_secs(20 * 60);
+/// For the end of what a program wrote, once it is over.
+const LAST_WORDS_TIMEOUT: Duration = Duration::from_secs(2);
 /// How old the last version read may get before Mirador asks again (milliseconds), and how long
 /// « tout seul » waits after a failure on the same version.
 pub const LATEST_MAX_AGE_MS: i64 = 6 * 60 * 60 * 1000;
@@ -404,11 +407,7 @@ pub struct ToolUpdates {
 
 impl ToolUpdates {
     fn with<T>(&self, tool: &Tool, change: impl FnOnce(&mut Known) -> T) -> T {
-        let mut known = self
-            .known
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        change(known.entry(tool.id).or_default())
+        change(locked(&self.known).entry(tool.id).or_default())
     }
 
     /// The tools with a command line on this machine. Reads what is known: quick.
@@ -736,18 +735,8 @@ fn run(mut command: Command, timeout: Duration) -> Result<String, String> {
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|error| error.to_string())?;
-    // Read aside: a full pipe would hold the program.
-    let read = |pipe: Option<Box<dyn Read + Send>>| {
-        std::thread::spawn(move || {
-            let mut bytes = Vec::new();
-            if let Some(mut pipe) = pipe {
-                let _ = pipe.read_to_end(&mut bytes);
-            }
-            String::from_utf8_lossy(&bytes).into_owned()
-        })
-    };
-    let stdout = read(child.stdout.take().map(|pipe| Box::new(pipe) as _));
-    let stderr = read(child.stderr.take().map(|pipe| Box::new(pipe) as _));
+    let stdout = Output::read(child.stdout.take());
+    let stderr = Output::read(child.stderr.take());
     let started = Instant::now();
     let status = loop {
         match child.try_wait() {
@@ -763,14 +752,51 @@ fn run(mut command: Command, timeout: Duration) -> Result<String, String> {
             Err(error) => return Err(error.to_string()),
         }
     };
-    let printed = stdout.join().unwrap_or_default();
+    let printed = stdout.text();
     if status.success() {
         return Ok(printed);
     }
-    let errors = stderr.join().unwrap_or_default();
+    let errors = stderr.text();
     Err(last_line(&errors)
         .or_else(|| last_line(&printed))
         .unwrap_or_default())
+}
+
+/// What a program writes, read aside: a full pipe would hold it.
+struct Output {
+    bytes: Arc<Mutex<Vec<u8>>>,
+    ended: Receiver<()>,
+}
+
+impl Output {
+    fn read(pipe: Option<impl Read + Send + 'static>) -> Self {
+        let bytes = Arc::new(Mutex::new(Vec::new()));
+        let (tell, ended) = std::sync::mpsc::channel();
+        if let Some(mut pipe) = pipe {
+            let bytes = Arc::clone(&bytes);
+            std::thread::spawn(move || {
+                let mut chunk = [0; 8192];
+                while let Ok(count @ 1..) = pipe.read(&mut chunk) {
+                    locked(&bytes).extend_from_slice(&chunk[..count]);
+                }
+                let _ = tell.send(());
+            });
+        }
+        Self { bytes, ended }
+    }
+
+    /// Everything written, the program over. What it left running (a service started again
+    /// after its update) may hold the pipe for hours: not waited for.
+    fn text(&self) -> String {
+        let _ = self.ended.recv_timeout(LAST_WORDS_TIMEOUT);
+        String::from_utf8_lossy(&locked(&self.bytes)).into_owned()
+    }
+}
+
+fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// The last line with words in it, without the terminal's colors, cut to a sentence's length.
@@ -1183,6 +1209,13 @@ mod tests {
             Err("nope".to_string())
         );
         assert!(run(sh("exec sleep 30"), Duration::from_millis(100)).is_err());
+        // What it leaves running holds its output: its words come all the same.
+        let started = Instant::now();
+        assert_eq!(
+            run(sh("sleep 20 & echo done"), soon).as_deref(),
+            Ok("done\n")
+        );
+        assert!(started.elapsed() < Duration::from_secs(10));
     }
 
     /// The versions of this machine's tools, for real (starts them with `--version`, asks the
