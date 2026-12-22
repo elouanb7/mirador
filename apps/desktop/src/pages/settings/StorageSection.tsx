@@ -9,7 +9,7 @@ import type { SettingsView, StorageItemView, StorageKind, StorageReport } from "
 import { Button } from "../../components/Button";
 import type { Confirmation } from "../../components/Dialog";
 import { Icon } from "../../components/Icon";
-import { Busy, Group, Help, Row, Section } from "../../components/Layout";
+import { Busy, Group, Row, Section } from "../../components/Layout";
 import { Select } from "../../components/Select";
 import { t, tn } from "../../i18n";
 import { storageAnchor } from "../SettingsSearch";
@@ -217,11 +217,6 @@ export function StorageSection(props: {
               <StorageRow key={item.kind} item={item} control={null} />
             ))}
           </Group>
-          <Help>
-            {t(
-              "Mirador ne fait que lire ces conversations. Leur durée de conservation est un réglage de Claude Code : cleanupPeriodDays, dans ~/.claude/settings.json.",
-            )}
-          </Help>
         </Section>
       ) : null}
     </>

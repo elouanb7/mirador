@@ -122,11 +122,11 @@ pub fn read(root: &Path) -> Option<RepositoryState> {
 /// only opens the dialog that installs them: `xcode-select` tells, without a dialog.
 pub fn is_available() -> bool {
     let mut command = if cfg!(target_os = "macos") {
-        let mut command = Command::new("/usr/bin/xcode-select");
+        let mut command = crate::util::command("/usr/bin/xcode-select");
         command.arg("-p");
         command
     } else {
-        let mut command = Command::new("git");
+        let mut command = crate::util::command("git");
         command.arg("--version");
         command
     };
@@ -284,7 +284,7 @@ pub fn github_repository(folder: &Path) -> Option<String> {
 
 /// What `git` prints in `folder`; `None` when it fails, is missing, or takes too long.
 fn git(folder: &Path, args: &[&str]) -> Option<String> {
-    let mut command = Command::new("git");
+    let mut command = crate::util::command("git");
     command
         .args(["-c", "core.fsmonitor=false", "-c", "core.quotepath=false"])
         .args(args)
@@ -370,7 +370,6 @@ mod tests {
     }
 
     /// Runs `git` in `folder` with an identity of its own, away from the user's configuration.
-    #[cfg(not(windows))]
     fn run(folder: &Path, args: &[&str]) {
         let status = Command::new("git")
             .args(["-c", "user.name=Test", "-c", "user.email=test@example.com"])
@@ -391,12 +390,10 @@ mod tests {
         assert!(status.success(), "git {args:?}");
     }
 
-    // Not on Windows: git refuses the paths `canonicalize` gives there (see `isolation`).
-    #[cfg(not(windows))]
     #[test]
     fn reads_a_repository_its_worktree_and_its_branches() {
         let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().canonicalize().unwrap();
+        let root = crate::paths::canonical(dir.path()).unwrap();
         let (remote, app, copy) = (root.join("remote.git"), root.join("app"), root.join("copy"));
         std::fs::create_dir(&app).unwrap();
         run(&root, &["init", "--bare", "remote.git"]);
@@ -435,8 +432,8 @@ mod tests {
         assert_eq!(state.checkouts.len(), 1, "the repository itself is clean");
         let checkout = &state.checkouts[0];
         assert_eq!(
-            checkout.folder.canonicalize().unwrap(),
-            copy.canonicalize().unwrap()
+            crate::paths::canonical(&checkout.folder).unwrap(),
+            crate::paths::canonical(&copy).unwrap()
         );
         assert_eq!(checkout.branch.as_deref(), Some("feature"));
         assert!(checkout.is_worktree && checkout.last_change_at.is_some());
@@ -452,8 +449,10 @@ mod tests {
         std::fs::create_dir(app.join("src")).unwrap();
         let folders = [app.join("src"), root.join("nowhere"), copy];
         let states = read_all(&folders);
-        let canonical =
-            |s: &Option<RepositoryState>| s.as_ref().map(|s| s.root.canonicalize().unwrap());
+        let canonical = |s: &Option<RepositoryState>| {
+            s.as_ref()
+                .map(|s| crate::paths::canonical(&s.root).unwrap())
+        };
         assert_eq!(canonical(&states[0]), Some(app.clone()));
         assert_eq!(states[1], None);
         assert_eq!(canonical(&states[2]), Some(app));

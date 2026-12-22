@@ -9,16 +9,19 @@ use mirador_core::model::Workspace;
 use mirador_core::pull_requests::PullRequestState;
 use mirador_core::wrap_up::{FolderValidation, RepositoryWork};
 use mirador_core::{present, tr, trn};
+use serde::{Deserialize, Serialize};
 use std::path::Path;
 
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+#[serde(rename_all = "camelCase")]
 pub struct ValidationItemView {
     pub text: String,
     pub is_validated: bool,
 }
 
 /// The « À valider » of one folder's `STATUS.md`.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+#[serde(rename_all = "camelCase")]
 pub struct ValidationGroupView {
     pub workspace_id: i64,
     /// The workspace's name, then its folder's when they differ: « Atelier · portail ».
@@ -43,7 +46,8 @@ pub fn validation_reply_draft(text: String) -> String {
 }
 
 /// Files not committed, or a branch to push.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+#[serde(rename_all = "camelCase")]
 pub struct WorkLineView {
     /// The branch, or « Sans branche ».
     pub branch: String,
@@ -56,7 +60,8 @@ pub struct WorkLineView {
 }
 
 /// The work left in one repository.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+#[serde(rename_all = "camelCase")]
 pub struct WorkLeftView {
     pub workspace_id: i64,
     pub title: String,
@@ -67,7 +72,8 @@ pub struct WorkLeftView {
 }
 
 /// An open pull request of the user's.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+#[serde(rename_all = "camelCase")]
 pub struct PullRequestView {
     pub workspace_id: i64,
     /// The project, as the other sections name it.
@@ -90,7 +96,8 @@ pub struct PullRequestView {
     pub copy_folder: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+#[serde(rename_all = "camelCase")]
 pub struct PullRequestsView {
     /// False when GitHub could not be asked: no `gh`, signed out, offline.
     pub is_available: bool,

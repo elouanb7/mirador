@@ -71,6 +71,7 @@ pub mod dictation;
 pub mod editor_windows;
 pub mod editors;
 pub mod engine;
+pub mod extension_windows;
 pub mod follow_up;
 pub mod git_state;
 pub mod hook_event;

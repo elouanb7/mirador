@@ -86,7 +86,8 @@ pub struct ConversationLinksView {
 }
 
 /// A file Claude changed in a conversation.
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize, uniffi::Record)]
+#[serde(rename_all = "camelCase")]
 pub struct ChangedFileView {
     /// Relative to the session's folder, else `~/…`.
     pub name: String,
@@ -225,7 +226,10 @@ pub struct ChatComposerInfo {
 }
 
 /// How freely a session works: Claude Code's permission modes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, uniffi::Enum)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize, uniffi::Enum,
+)]
+#[serde(rename_all = "camelCase")]
 pub enum PermissionModeKind {
     Supervised,
     AcceptEdits,
@@ -262,7 +266,8 @@ impl From<PermissionModeKind> for PermissionMode {
 }
 
 /// A line of « Autorisations », in « Lancer »'s list.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, uniffi::Record)]
+#[serde(rename_all = "camelCase")]
 pub struct PermissionModeOption {
     /// `None`: Claude Code's own setting, the first line.
     pub mode: Option<PermissionModeKind>,
@@ -293,7 +298,10 @@ pub fn full_access_notice(in_copy: bool) -> String {
 }
 
 /// The model, the effort and Ultracode picked in the composer; `None`: left as they are.
-#[derive(Debug, Clone, Default, PartialEq, Eq, uniffi::Record)]
+#[derive(
+    Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize, uniffi::Record,
+)]
+#[serde(rename_all = "camelCase")]
 pub struct ChatSessionChoice {
     /// `opus`.
     pub model: Option<String>,
@@ -303,6 +311,7 @@ pub struct ChatSessionChoice {
     /// Who pays a session started in Mirador: a provider's account (`deepseek`), or
     /// `subscription`; `None`: « Compte par défaut ».
     #[uniffi(default = None)]
+    #[serde(default)]
     pub account: Option<String>,
     /// How freely a session started in Mirador works; `None`: Claude Code's own setting. Not
     /// for a conversation already open.
@@ -491,9 +500,10 @@ impl MiradorCore {
         let models = compose::models();
         let alias = model.as_deref().and_then(compose::model_alias);
         let mut capabilities = compose::capabilities(route);
-        if hosted {
-            capabilities.model_and_effort = false;
-            capabilities.model_and_effort_help = compose::hosted_model_help();
+        if hosted && let ChatTarget::Session { session_id } = &target {
+            let fixed = self.handle.fixed_model(session_id);
+            capabilities.model_and_effort = fixed.is_none();
+            capabilities.model_and_effort_help = fixed.unwrap_or_else(compose::hosted_model_help);
         }
         let (launch_models, launch_default) = match target {
             ChatTarget::Session { .. } => (Vec::new(), None),

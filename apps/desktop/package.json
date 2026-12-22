@@ -16,6 +16,7 @@
     "tauri": "tauri",
     "app:dev": "node scripts/build-hook.mjs && tauri dev",
     "app:build": "node scripts/build-hook.mjs --release && tauri build",
+    "bench": "node scripts/bench/run.mjs",
     "format": "prettier --write src vite.config.ts scripts",
     "format:check": "prettier --check src vite.config.ts scripts"
   },

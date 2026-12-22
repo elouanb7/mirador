@@ -165,10 +165,6 @@ pub struct AppSettings {
     /// and Claude Haiku suggest a short reply, shown in the chat's field (`reply_suggestion`).
     /// Sends Claude's closing lines out: off by default.
     pub suggest_replies: bool,
-    /// « Sessions sans éditeur » while they were a trial: the Windows and Linux interface still
-    /// shows « Lancer dans Mirador » only when it is on. The Mac offers them always (« Lancer »
-    /// starts in Mirador, its menu opens the editor instead) and the core no longer checks it.
-    pub hosted_sessions: bool,
     /// « Dictée » : who turns the composer's dictation into text. Apple's speech recognition,
     /// on the Mac, by default (nothing leaves the machine); a cloud engine with its key.
     pub dictation_engine: dictation::Engine,
@@ -227,7 +223,6 @@ impl Default for AppSettings {
             session_account: None,
             openrouter_models: Vec::new(),
             suggest_replies: false,
-            hosted_sessions: false,
             dictation_engine: dictation::Engine::Apple,
             dictation_review: true,
             check_for_updates: true,
@@ -280,8 +275,8 @@ impl AppSettings {
         self
     }
 
-    /// An interface that only knows `fallback_picker` (the Windows and Linux app, an older Mac
-    /// app) changed it and left the switches as they were: its choice goes to the switches.
+    /// An interface that only knows `fallback_picker` (an app older than the switches) changed it
+    /// and left the switches as they were: its choice goes to the switches.
     /// « Aucun » turns Haiku and Ollama off, the others turn one on and the other off; Jev and
     /// Apple's model are left alone.
     pub fn with_legacy_picker(mut self, previous: &AppSettings) -> Self {
@@ -511,7 +506,6 @@ mod tests {
         let without_model = AppSettings::from_json(&without_model.to_string());
         assert_eq!(without_model.session_account, None, "nothing to start with");
         assert!(!s.suggest_replies, "sends Claude's lines out: asked for");
-        assert!(!s.hosted_sessions, "Windows and Linux: still a trial there");
         assert_eq!(s.dictation_engine, dictation::Engine::Apple, "on the Mac");
         assert!(s.dictation_review, "runs once an Anthropic key is saved");
         assert!(
@@ -593,12 +587,10 @@ mod tests {
         assert!(!settings.live_thumbnails);
         assert!(!settings.follow_up_messages);
         assert!(!settings.suggest_replies);
-        assert!(!settings.hosted_sessions);
         let on = AppSettings {
             live_thumbnails: true,
             follow_up_messages: true,
             suggest_replies: true,
-            hosted_sessions: true,
             ..AppSettings::default()
         };
         assert_eq!(AppSettings::from_json(&on.to_json()), on);

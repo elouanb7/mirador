@@ -57,7 +57,7 @@ struct ChatHostedActions {
     var continueHere: (String) -> Void = { _ in }
     /// A dialog's button: the session, the dialog it answers (its number), the button's index.
     var answer: (String, UInt64, Int) -> Void = { _, _, _ in }
-    /// Another permission mode, between two turns.
+    /// Another permission mode, even while Claude works.
     var changeMode: (String, PermissionModeKind) -> Void = { _, _ in }
 }
 
@@ -125,16 +125,32 @@ struct ChatHostedControls: View {
     let onStop: () -> Void
 
     var body: some View {
+        // Narrow (the detached window): where the session stands goes to the icon, then the mode
+        // says its name alone. The buttons keep their words.
+        ViewThatFits(in: .horizontal) {
+            row(tellsState: true, mode: mode)
+            row(tellsState: false, mode: mode)
+            row(tellsState: false, mode: mode?.short)
+        }
+        .disabled(state.isBusy)
+        .padding(.horizontal, 4)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func row(tellsState: Bool, mode: HostedModeMenu?) -> some View {
         HStack(alignment: .center, spacing: Theme.Space.s2) {
             Image(systemName: "terminal")
                 .font(.system(size: 11))
                 .foregroundStyle(Palette.ink3)
-                .accessibilityHidden(true)
-            Text(state.line)
-                .font(.system(size: 11))
-                .foregroundStyle(Palette.ink3)
-                .lineLimit(1)
-                .truncationMode(.tail)
+                .help(tellsState ? "" : state.line)
+                .accessibilityLabel(state.line)
+                .accessibilityHidden(tellsState)
+            if tellsState {
+                Text(state.line)
+                    .font(.system(size: 11))
+                    .foregroundStyle(Palette.ink3)
+                    .lineLimit(1)
+            }
             mode
             Spacer(minLength: Theme.Space.s2)
             if state.isBusy {
@@ -142,15 +158,14 @@ struct ChatHostedControls: View {
             }
             Button(tr("Interrompre"), action: onInterrupt)
                 .buttonStyle(.window(.quiet, size: .sm))
+                .fixedSize()
                 .keyboardShortcut(".", modifiers: .command)
                 .help(tr("Interrompre le tour de Claude, comme Échap dans son terminal (⌘.)"))
             Button(tr("Arrêter"), action: onStop)
                 .buttonStyle(.window(.secondary, size: .sm))
+                .fixedSize()
                 .help(tr("Arrêter la session : Claude Code se ferme comme à la fermeture de son terminal"))
         }
-        .disabled(state.isBusy)
-        .padding(.horizontal, 4)
-        .fixedSize(horizontal: false, vertical: true)
     }
 }
 

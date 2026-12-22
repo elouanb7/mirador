@@ -139,7 +139,8 @@ pub struct ChatImageView {
     pub size_label: Option<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, uniffi::Enum)]
+#[serde(rename_all = "camelCase")]
 pub enum DiffKind {
     Added,
     Removed,
@@ -149,7 +150,8 @@ pub enum DiffKind {
 }
 
 /// One line of an edit, without its `+`, `-` or ` `.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, uniffi::Record)]
+#[serde(rename_all = "camelCase")]
 pub struct DiffLineView {
     pub kind: DiffKind,
     pub text: String,
@@ -314,7 +316,7 @@ impl MiradorCore {
         self.handle.usage().map(usage_view)
     }
 
-    /// Where the plan's usage comes from, one sentence for Réglages › Intégrations: « Usage du
+    /// Where the plan's usage comes from, one sentence for Réglages › Outils d'IA: « Usage du
     /// forfait : relevé par la ligne d'état. » (`hook_path`: as for `claude_integration`).
     pub fn claude_usage_label(&self, hook_path: String) -> String {
         let asks_claude_code = self

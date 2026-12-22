@@ -46,6 +46,11 @@ enum ChatSwitchBench {
             KeysCheck.run(to: directory)
             return
         }
+        // MIRADOR_CHECK_LIVE=1: the model and the effort of a session at work in Mirador, alone.
+        if ProcessInfo.processInfo.environment["MIRADOR_CHECK_LIVE"] == "1" {
+            LiveChoiceCheck.run(to: directory)
+            return
+        }
         // MIRADOR_CHECK_LINEAR=1: the Linear page, its cards carried and clicked, alone.
         if ProcessInfo.processInfo.environment["MIRADOR_CHECK_LINEAR"] != nil {
             LinearCheck.run(to: directory)
@@ -728,8 +733,46 @@ final class BenchChatModel: WindowModel, ChatModel {
         }
     }
 
+    /// The one Mirador runs, at work, for `LiveChoiceCheck`: what it was asked, in order.
+    var atWork: String?
+    var live = ChatToolSamples.info()
+    var liveFailure: String?
+    private(set) var liveCalls: [String] = []
+    private(set) var liveAtOnce = 0
+    func hostedSession(_ sessionId: String) async -> HostedSessionView? {
+        guard sessionId == atWork else { return nil }
+        var view = PermissionModeSamples.hosted
+        view.sessionId = sessionId
+        return view
+    }
+    func changeHostedChoice(_ sessionId: String, to choice: ChatSessionChoice) async -> String? {
+        liveCalls.append([choice.model, choice.effort, choice.ultracode.map { "ultracode \($0)" }]
+            .compactMap { $0 }.joined(separator: " + "))
+        liveAtOnce += 1
+        defer { liveAtOnce -= 1 }
+        if liveAtOnce > 1 { liveCalls.append("two at once") }
+        try? await Task.sleep(for: .milliseconds(500))
+        if let liveFailure { return liveFailure }
+        if let model = live.models.first(where: { $0.alias == choice.model }) {
+            (live.currentModel, live.currentModelAlias) = (model.label, model.alias)
+        }
+        live.currentEffort = choice.effort ?? live.currentEffort
+        live.ultracode = choice.ultracode ?? live.ultracode
+        return nil
+    }
+    func sendToHosted(_ text: String, toSession sessionId: String) async -> String? {
+        liveCalls.append("« \(text) »")
+        return nil
+    }
+
     func conversations() async -> [ConversationView]? {
-        let list = benchConversations.map(\.view)
+        let list = benchConversations.map { conversation in
+            var view = conversation.view
+            guard view.sessionId == atWork else { return view }
+            (view.hosted, view.launchedInMirador, view.state) = (true, true, .running)
+            (view.mode, view.modeLabel) = (.acceptEdits, "Modifications acceptées")
+            return view
+        }
         return await core(1) { list.map(Fresh.conversation) }
     }
 
@@ -828,7 +871,7 @@ final class BenchChatModel: WindowModel, ChatModel {
     }
 
     func composerInfo(_ target: ChatTarget) async -> ChatComposerInfo? {
-        if case .session = target { return ChatToolSamples.info() }
+        if case .session(let id) = target { return id == atWork ? live : ChatToolSamples.info() }
         return ChatToolSamples.info(newSession: true)
     }
     func chatFiles(_ target: ChatTarget, query: String) async -> [WorkspaceFileView] {

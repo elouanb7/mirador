@@ -1319,7 +1319,7 @@ fn capitalized(word: &str) -> String {
 fn hours_minutes(minutes: u32) -> String {
     match minutes {
         0..60 => format!("{minutes} min"),
-        _ if minutes % 60 == 0 => format!("{} h", minutes / 60),
+        _ if minutes.is_multiple_of(60) => format!("{} h", minutes / 60),
         _ => tr!("{0} h {1}", minutes / 60, format!("{:02}", minutes % 60)),
     }
 }

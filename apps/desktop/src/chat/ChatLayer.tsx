@@ -4,10 +4,10 @@
 // the conversation, Alt ↑ and ↓ go from request to request, Ctrl Alt F folds the tools. While open,
 // it reads the conversations every 2 s and when the core announces a change, and does what the
 // panel asks: launch a new conversation, list files and commands, join files, answer what the
-// conversation on screen waits for. Every action follows a click or a key; nothing is sent to
-// Claude from here, but for « Sessions sans éditeur » (essai, off by default): a session Mirador
-// runs gets the message the user typed and sent (↩), and no screen of it is answered without a
-// click. The microphone only writes in the field (ChatDictation).
+// conversation on screen waits for. A new conversation starts in Mirador, or in an editor with its
+// request pre-filled (launch/). Every action follows a click or a key: a session Mirador runs gets
+// the message the user typed and sent (↩), and no screen of it is answered without a click. The
+// microphone only writes in the field (ChatDictation).
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, errorText, performRequest } from "../api";
 import type { Confirmation } from "../components/Dialog";
@@ -26,14 +26,17 @@ import type {
   HostedSessionView,
   LinkFilter,
   OneOffSettingsView,
+  PermissionMode,
   RequestAction,
   RequestView,
   Platform,
   TerminalDialogView,
+  WorkspaceChoice,
 } from "../types";
+import type { LinearIssueTask } from "../linear/types";
 import { isCommandKey, shortcutText } from "../state";
-import { ChatComposerCard, ChatProjectRow, ChatSendButton, ComposeErrorLine } from "./ChatComposer";
-import type { ComposerActions, ComposerTools } from "./ChatComposer";
+import { canChoose, ChatComposerCard, ChatSendButton, ComposeErrorLine } from "./ChatComposer";
+import type { ChoiceRoute, ComposerActions, ComposerTools } from "./ChatComposer";
 import { findStep, newFind, withHits, type ChatFind } from "./ChatFind";
 import { ImagePreviewLayer } from "./ChatImages";
 import { ChatPanel, type ComposerMode } from "./ChatPanel";
@@ -42,28 +45,36 @@ import { DictationIssueLine, useDictation } from "./ChatDictation";
 import {
   ChatHostedControls,
   ChatHostedStopped,
-  ChatLaunchPlaceRow,
   ChatTerminalDialogCard,
+  HostedModeMenu,
   HostedResumeButton,
   hostedState,
   sessionsOutliveMirador,
   stoppedHostedState,
-  storedLaunchPlace,
-  storeLaunchPlace,
   type HostedState,
-  type LaunchPlace,
 } from "./ChatHosted";
+import { launchApi } from "./launch/api";
+import { CopyLaunchLine } from "./launch/CopyLaunchLine";
+import { LaunchButton } from "./launch/LaunchButton";
+import { ProjectChip } from "./launch/ProjectChip";
+import { CopyLine, IssueChip, IssueToolsLine, ModeLine } from "./launch/TaskLines";
+import { UNCHANGED, type SessionChoice, type TaskDraft } from "./launch/types";
+import { useLaunch } from "./launch/useLaunch";
+import { useNewTask } from "./launch/useNewTask";
 import {
   attachmentId,
+  currentModel,
   isChoosable,
   MESSAGE_PAGE,
   moved,
   NEW_DRAFT,
   NEW_SELECTION,
   newPopup,
+  offeredModels,
   pagesHolding,
   panelSize,
   rowCount,
+  sameModel,
   sameSelection,
   sessionOf,
   storedFocusView,
@@ -71,6 +82,7 @@ import {
   storeFocusView,
   storeLinksPanelOpen,
   targetKey,
+  ULTRACODE,
   type ChatAttachment,
   type ChatOpenRequest,
   type ChatPopup,
@@ -82,9 +94,11 @@ import {
   type ScrollRequest,
   type TokenRange,
 } from "./model";
-import { useProjectSuggestion } from "./useProjectSuggestion";
+import { pickerKey, useProjectSuggestion } from "./useProjectSuggestion";
 import { useSessionTasks } from "../components/TaskProgress";
 import { currentLanguage, t } from "../i18n";
+import type { Shell } from "../shell";
+import { ConversationAlerts } from "../wrapup/SessionNotes";
 
 /** Between two reads while the chat is open. */
 const READ_INTERVAL = 2000;
@@ -115,6 +129,7 @@ function replaceRange(text: string, range: TokenRange, replacement: string): str
 }
 
 export function ChatLayer(props: {
+  shell: Shell;
   state: AppState;
   open: boolean;
   /** What opened it (a conversation, a new one in a project), with a counter so the same one re-triggers. */
@@ -124,7 +139,7 @@ export function ChatLayer(props: {
   /** « Clés API » or « Réglages › Dictée », from a dictation that could not start. */
   onOpenSettings?: (fix: DictationFix) => void;
   onToast: (message: string, tone?: "info" | "error") => void;
-  /** « Continuer dans Mirador », « Reprendre dans Cursor » while Claude works: asked first. */
+  /** « Continuer dans Mirador », « Accès complet », a project's commands: asked first. */
   onConfirm: (confirmation: Confirmation) => void;
 }) {
   const { state, open, onClose, onToast } = props;
@@ -162,14 +177,14 @@ export function ChatLayer(props: {
   const [noWorkspace, setNoWorkspace] = useState(false);
   /** The folder and the editor of « Sans workspace », read when it is picked. */
   const [scratch, setScratch] = useState<OneOffSettingsView | null>(null);
-  const [launching, setLaunching] = useState(false);
   /** Sessions sans éditeur: the sessions Mirador runs or ran in this run, by session. */
   const [hosted, setHosted] = useState<Record<string, HostedSessionView | null>>({});
+  /** « API · DeepSeek » for those a previous run of Mirador started, when a key paid. */
+  const [accounts, setAccounts] = useState<Record<string, string | null>>({});
   /** A message on its way into a hosted session's terminal. */
   const [hostedSending, setHostedSending] = useState<Record<string, boolean>>({});
   /** « Interrompre », « Arrêter », « Reprendre… » or a screen's button under way. */
   const [hostedBusy, setHostedBusy] = useState<Record<string, boolean>>({});
-  const [launchPlace, setLaunchPlace] = useState<LaunchPlace>(storedLaunchPlace);
   /** « Réponse proposée » for a hosted session, by session (null: none). */
   const [replySuggestions, setReplySuggestions] = useState<Record<string, string | null>>({});
   const [viewport, setViewport] = useState(() => ({ width: window.innerWidth, height: window.innerHeight }));
@@ -204,23 +219,41 @@ export function ChatLayer(props: {
   const sessionId = sessionOf(selection);
   const draftKey = sessionId ?? NEW_DRAFT;
   const focusComposer = useCallback(() => setFocusRequest((n) => n + 1), []);
-
-  const select = useCallback((next: ChatSelection) => {
-    if (!sameSelection(latest.current.selection, next)) {
-      setMessageLimit(MESSAGE_PAGE);
-      latest.current.messageLimit = MESSAGE_PAGE;
-      setPopup(null);
-      setFind(null);
-      setChangesOpen(false);
-    }
-    latest.current.selection = next;
-    setSelection(next);
-    const id = sessionOf(next);
-    setSelected(id === null ? null : (latest.current.conversations.find((c) => c.sessionId === id) ?? null));
-    // « Nouvelle conversation » again: the launched request is left to the editor.
-    if (next.kind === "new") setLaunched(null);
-    setFocusRequest((n) => n + 1);
+  const showError = useCallback((key: string, message: string | null) => {
+    setComposeErrors((previous) => {
+      if (message === null && !(key in previous)) return previous;
+      const next = { ...previous };
+      if (message === null) delete next[key];
+      else next[key] = message;
+      return next;
+    });
   }, []);
+  /** The request waiting for its session or its copy; the reads under way see it at once. */
+  const waitFor = useCallback((next: LaunchedRequest | null) => {
+    latest.current.launched = next;
+    setLaunched(next);
+  }, []);
+
+  const select = useCallback(
+    (next: ChatSelection) => {
+      if (!sameSelection(latest.current.selection, next)) {
+        setMessageLimit(MESSAGE_PAGE);
+        latest.current.messageLimit = MESSAGE_PAGE;
+        setPopup(null);
+        setFind(null);
+        setChangesOpen(false);
+      }
+      latest.current.selection = next;
+      setSelection(next);
+      const id = sessionOf(next);
+      setSelected(id === null ? null : (latest.current.conversations.find((c) => c.sessionId === id) ?? null));
+      // « Nouvelle conversation » again: the launched request is left to the editor. One waiting for
+      // its copy stays listed until it goes.
+      if (next.kind === "new" && latest.current.launched?.copy === null) waitFor(null);
+      setFocusRequest((n) => n + 1);
+    },
+    [waitFor],
+  );
 
   /**
    * The conversations, the selected one's messages, model and links; read by the core off the main
@@ -236,7 +269,8 @@ export function ChatLayer(props: {
       try {
         do {
           readAgain.current = false;
-          const launch = latest.current.launched;
+          // Not gone yet while its copy is prepared: no session to look for.
+          const launch = latest.current.launched?.copy === null ? latest.current.launched : null;
           const list = await api
             .conversations(
               launch
@@ -258,8 +292,7 @@ export function ChatLayer(props: {
             if (found) setSelected((previous) => (same(previous, found) ? previous : found));
             // The core followed the launch: its session appeared, or it was left unsent.
             if (launch && latest.current.launched === launch && list.launched && list.launched.status !== "waiting") {
-              setLaunched(null);
-              latest.current.launched = null;
+              waitFor(null);
               if (latest.current.selection.kind === "launched") {
                 select(
                   list.launched.status === "found"
@@ -277,6 +310,11 @@ export function ChatLayer(props: {
               const view = await api.hostedSession(id).catch(() => undefined);
               if (view !== undefined) {
                 setHosted((previous) => (same(previous[id], view) ? previous : { ...previous, [id]: view }));
+              }
+              // One of a previous run: only who pays is known.
+              if (view === null) {
+                const account = await api.sessionAccountLabel(id).catch(() => null);
+                setAccounts((previous) => (previous[id] === account ? previous : { ...previous, [id]: account }));
               }
             }
             const limit = latest.current.messageLimit;
@@ -311,7 +349,7 @@ export function ChatLayer(props: {
         reading.current = false;
       }
     },
-    [select],
+    [select, waitFor],
   );
 
   // Every 2 s while open, at once when the selection changes.
@@ -336,18 +374,30 @@ export function ChatLayer(props: {
   // Its requests are answered here while the window is in front: the floating window leaves them out.
   useFocusedConversation(shownSessionId);
 
-  // Opened from elsewhere: a conversation, a new one in a project, or as it was left.
+  const attachIssue = useRef<(issue: LinearIssueTask) => void>(() => undefined);
+  // Opened from elsewhere: a conversation, a new one in a project, or as it was left. A draft goes
+  // after what its field holds; the user reads it and sends it.
   useEffect(() => {
     const request = props.request?.value;
     if (!request) return;
+    const write = (key: string, draft: string | undefined) => {
+      if (!draft) return;
+      setDrafts((previous) => {
+        const written = (previous[key] ?? "").trimEnd();
+        return { ...previous, [key]: written === "" ? draft : `${written}\n\n${draft}` };
+      });
+    };
     if (request.kind === "conversation") {
       select({ kind: "session", sessionId: request.sessionId });
+      write(request.sessionId, request.draft);
     } else if (request.kind === "new") {
       select(NEW_SELECTION);
+      write(NEW_DRAFT, request.draft);
       if (request.workspaceId !== null) {
         setPicked(request.workspaceId);
         setNoWorkspace(false);
       }
+      if (request.issue) attachIssue.current(request.issue);
     } else {
       setFocusRequest((n) => n + 1);
     }
@@ -498,13 +548,16 @@ export function ChatLayer(props: {
 
   const draft = drafts[draftKey] ?? "";
   const newDraft = drafts[NEW_DRAFT] ?? "";
-  const suggested = useProjectSuggestion(newDraft, picked, state.workspaces, state.settings?.fallbackPicker ?? "off");
+  const suggested = useProjectSuggestion(newDraft, picked, state.workspaces, pickerKey(state.settings));
   // « Sans workspace » chosen: no project selected.
   const pick = noWorkspace ? { ...suggested, selected: null } : suggested;
   const workspaceOf = (id: number | null) => (id === null ? undefined : state.workspaces.find((w) => w.id === id));
-  const launchEditor = noWorkspace
-    ? (scratch?.editorName ?? state.editorLabel)
-    : (workspaceOf(pick.selected)?.launchEditorName ?? state.editorLabel);
+  /** What the user picked for it: Mirador or an editor, a copy, a permission mode, a model. */
+  const task = useNewTask({ open, active: open && selection.kind === "new", workspaceId: pick.selected });
+  const launchEditor =
+    task.editor?.name ??
+    (noWorkspace ? scratch?.editorName : workspaceOf(pick.selected)?.launchEditorName) ??
+    state.editorLabel;
 
   useEffect(() => {
     if (!noWorkspace) return undefined;
@@ -529,6 +582,9 @@ export function ChatLayer(props: {
         : selection.kind === "new" && pick.selected !== null
           ? { kind: "workspace", workspaceId: pick.selected }
           : null;
+  /** A project is known, as of now: a pick in the list counts before the next render. */
+  const hasTarget = useRef(false);
+  hasTarget.current = composerTarget !== null;
   /** The models and efforts do not depend on the project: a new conversation shows them before one is chosen. */
   const infoTarget: ChatTarget | null =
     selection.kind === "new"
@@ -557,6 +613,43 @@ export function ChatLayer(props: {
     };
     // `infoTarget` is rebuilt at each render; its key says when it changed.
   }, [open, selection.kind, infoKey, runsHere, language]);
+
+  const info = infoKey ? (composerInfo[infoKey] ?? null) : null;
+  /** The models and the efforts picked for sessions Mirador runs, on their way into their terminals. */
+  const [livePicks, setLivePicks] = useState<Record<string, SessionChoice>>({});
+  const liveChanges = useRef(new Map<string, Promise<string | null>>());
+  /** A new conversation in Mirador starts with the model and the effort picked here; a session it runs takes them at once. */
+  const choiceRoute = ((): ChoiceRoute => {
+    if (selection.kind === "new") return task.place === "mirador" ? "launch" : "unavailable";
+    if (sessionId === null || !runsHere || !info?.modelAndEffort) return "unavailable";
+    return selected?.state === "waiting" || hosted[sessionId]?.dialog ? "afterAnswer" : "live";
+  })();
+  const launches = choiceRoute === "launch";
+  const choice: SessionChoice =
+    selection.kind === "new" ? task.choice : (sessionId !== null && livePicks[sessionId]) || UNCHANGED;
+
+  /** The list a button or a command opens; `@` before a project is chosen: the projects first. */
+  const openList = (kind: PopupKind, query = "", token: TokenRange | null = null): ChatPopup => {
+    if (kind === "files" && !hasTarget.current) {
+      const found = new Set(pick.choices.map((c) => c.id));
+      const projects: WorkspaceChoice[] = [...pick.choices, ...pick.all.filter((c) => !found.has(c.id))];
+      return { ...newPopup("projects", query, token), projects, hasLoaded: true };
+    }
+    const next = newPopup(kind, query, token);
+    if (!canChoose(choiceRoute) || !info) return next;
+    if (kind === "model") {
+      const models = offeredModels(info, launches);
+      const current = currentModel(info, choice, launches);
+      const selected = models.findIndex((model) => sameModel(model, current));
+      return { ...next, models, selected: Math.max(0, selected) };
+    }
+    if (kind === "effort") {
+      const options = info.efforts.map((e) => e.level);
+      const selected = Math.max(0, options.indexOf(choice.effort ?? info.currentEffort ?? ""));
+      return { ...next, options: [...options, ULTRACODE], selected };
+    }
+    return next;
+  };
 
   // The open list's rows, for what was typed, after a pause in the typing.
   const listTarget = composerTarget ?? infoTarget;
@@ -591,12 +684,7 @@ export function ChatLayer(props: {
 
   const setDraft = (key: string, text: string) => {
     setDrafts((previous) => ({ ...previous, [key]: text }));
-    setComposeErrors((previous) => {
-      if (!(key in previous)) return previous;
-      const next = { ...previous };
-      delete next[key];
-      return next;
-    });
+    showError(key, null);
   };
 
   // « Dictée » : in the composer on screen (the new conversation's, or a session Mirador runs).
@@ -638,11 +726,7 @@ export function ChatLayer(props: {
       for (const item of items) if (!list.some((a) => a.path === item.path)) list.push(item);
       return { ...previous, [key]: list };
     });
-    setComposeErrors((previous) => {
-      const next = { ...previous };
-      delete next[key];
-      return next;
-    });
+    showError(key, null);
   };
 
   /** The word under the caret: `@…` opens the files, `/…` at the start the commands; elsewhere the typed list closes. */
@@ -651,17 +735,19 @@ export function ChatLayer(props: {
       setPopup((current) => (current && (current.token !== null || fromEdit) ? null : current));
       return;
     }
-    const kind: PopupKind = token.kind === "mention" ? "files" : "commands";
-    if (kind === "files" && composerTarget === null) return;
+    const kind: PopupKind = token.kind === "command" ? "commands" : hasTarget.current ? "files" : "projects";
     const range = { start: token.start, end: token.end };
     setPopup((current) => {
       if (current && current.kind === kind) {
         if (current.query !== token.query)
-          return { ...current, query: token.query, selected: 0, hasLoaded: false, token: range };
+          // The projects stay as they are: what is typed is the file's name.
+          return kind === "projects"
+            ? { ...current, query: token.query, token: range }
+            : { ...current, query: token.query, selected: 0, hasLoaded: false, token: range };
         if (current.token?.start === range.start && current.token?.end === range.end) return current;
         return { ...current, token: range };
       }
-      return newPopup(kind, token.query, range);
+      return openList(kind === "commands" ? "commands" : "files", token.query, range);
     });
   };
 
@@ -670,16 +756,39 @@ export function ChatLayer(props: {
     if (!popup) return;
     const row = index ?? popup.selected;
     if (!isChoosable(popup, row)) {
-      // Nothing to choose (no match, the model, the effort): ↩ closes the list; the next one sends.
-      if (rowCount(popup) === 0 || popup.kind === "model" || popup.kind === "effort") setPopup(null);
+      // Nothing to choose (no match, what is only shown): ↩ closes the list; the next one sends.
+      if (rowCount(popup) === 0) setPopup(null);
       return;
     }
-    if (popup.kind === "files") {
+    if (popup.kind === "projects") {
+      setPicked(popup.projects[row].id);
+      setNoWorkspace(false);
+      hasTarget.current = true;
+      setPopup(newPopup("files", popup.query, popup.token));
+      return;
+    }
+    if (popup.kind === "model") {
+      const { alias, account } = popup.models[row];
+      if (choiceRoute === "live") changeLive({ model: alias, account });
+      else task.choose({ model: alias, account });
+    } else if (popup.kind === "effort") {
+      const level = popup.options[row];
+      const ultracode = !(choice.ultracode ?? info?.ultracode ?? false);
+      if (choiceRoute === "live") changeLive(level === ULTRACODE ? { ultracode } : { effort: level });
+      else if (level === ULTRACODE) task.choose({ ultracode: ultracode || null });
+      else task.choose({ effort: level });
+    } else if (popup.kind === "files") {
       const file = popup.files[row];
       if (popup.token) setDraft(draftKey, replaceRange(draft, popup.token, ""));
       attach([{ id: attachmentId(), kind: "mention", path: file.path, name: file.path }], draftKey);
     } else if (popup.kind === "commands") {
       const name = popup.commands[row].name;
+      if (name === "/model" || name === "/effort") {
+        // Mirador's own list, rather than a command that opens one in the editor.
+        if (popup.token) setDraft(draftKey, replaceRange(draft, popup.token, ""));
+        setPopup(openList(name === "/model" ? "model" : "effort"));
+        return;
+      }
       if (popup.token) {
         const spaced = draft.charAt(popup.token.end) === " ";
         setDraft(draftKey, replaceRange(draft, popup.token, spaced ? name : `${name} `));
@@ -696,7 +805,7 @@ export function ChatLayer(props: {
   const composerActions: ComposerActions = {
     token: receiveToken,
     openPopup: (kind) => {
-      setPopup(newPopup(kind));
+      setPopup(openList(kind));
       focusComposer();
     },
     closePopup: () => setPopup(null),
@@ -712,7 +821,7 @@ export function ChatLayer(props: {
           else failure ??= errorText(result.reason);
         }
         attach(items, key);
-        if (failure) setComposeErrors((previous) => ({ ...previous, [key]: failure }));
+        if (failure) showError(key, failure);
       });
     },
     attachPaths: (paths) => {
@@ -725,7 +834,7 @@ export function ChatLayer(props: {
             key,
           ),
         )
-        .catch((error) => setComposeErrors((previous) => ({ ...previous, [key]: errorText(error) })));
+        .catch((error) => showError(key, errorText(error)));
     },
     removeAttachment: (id) =>
       setAttachments((previous) => ({
@@ -735,114 +844,97 @@ export function ChatLayer(props: {
   };
 
   const newAttachments = attachments[NEW_DRAFT] ?? [];
-  const canLaunch =
-    (noWorkspace || pick.selected !== null) && !launching && (newDraft.trim() !== "" || newAttachments.length > 0);
-
-  /**
-   * ↩ on a new conversation: the editor opens in the project (or the scratch folder of « Sans
-   * workspace ») with the request pre-filled (its files as `@path`); the user sends it there. The
-   * chat waits for its session, then shows it.
-   */
-  const launch = async () => {
-    const workspaceId = noWorkspace ? null : pick.selected;
-    const text = newDraft.trim();
-    if (!canLaunch) return;
-    const files = newAttachments;
-    const mentions = files.filter((a) => a.kind === "mention").map((a) => a.path);
-    const joined = files.filter((a) => a.kind !== "mention").map((a) => a.path);
-    const suggestedId = pick.suggested;
-    const workspace = workspaceOf(workspaceId);
-    const folder = noWorkspace ? (scratch ?? (await api.oneOffSettings().catch(() => null)))?.scratchFolder : null;
-    const editorName = workspace?.launchEditorName ?? (noWorkspace ? scratch?.editorName : null) ?? state.editorLabel;
-    const target: ChatTarget = workspaceId === null ? { kind: "scratch" } : { kind: "workspace", workspaceId };
-    setLaunching(true);
-    let request = text;
-    if (files.length > 0) {
-      try {
-        request = await api.composeMessage(target, text, mentions, joined);
-      } catch (error) {
-        setLaunching(false);
-        setComposeErrors((previous) => ({ ...previous, [NEW_DRAFT]: errorText(error) }));
-        return;
-      }
-    }
-    const next: LaunchedRequest = {
-      text: request,
-      workspaceId,
-      workspaceName: workspace?.name ?? (noWorkspace ? t("Sans workspace") : ""),
-      folder: folder ?? null,
-      editorName,
-      at: Date.now(),
-      known: conversations.map((c) => c.sessionId),
-    };
-    select({ kind: "launched" });
-    setLaunched(next);
-    latest.current.launched = next;
-    setAttachments((previous) => ({ ...previous, [NEW_DRAFT]: [] }));
-    setDraft(NEW_DRAFT, "");
-    setPicked(null);
-    setNoWorkspace(false);
-    try {
-      if (workspaceId === null) await api.launchWithoutWorkspace(request);
-      else await api.launch(workspaceId, request, suggestedId);
-      onToast(t("{0} s’ouvre avec la demande pré-remplie, prête à être envoyée.", editorName));
-    } catch (error) {
-      // The editor did not open (the toast says why): the request goes back to the composer.
-      setLaunched(null);
-      latest.current.launched = null;
-      select(NEW_SELECTION);
-      setDraft(NEW_DRAFT, text);
-      if (workspaceId === null) setNoWorkspace(true);
-      else setPicked(workspaceId);
-      setAttachments((previous) => ({ ...previous, [NEW_DRAFT]: files }));
-      onToast(errorText(error), "error");
-    } finally {
-      setLaunching(false);
-    }
-  };
-
-  // MARK: Sessions sans éditeur
-
-  const trialOn = state.settings?.hostedSessions === true;
-  const inMirador = trialOn && launchPlace === "mirador";
-
-  /**
-   * ↩ on a new conversation, « Lancer dans Mirador » : Claude Code starts in a terminal Mirador
-   * owns, in the project (or the scratch folder), the request (its files as `@path`) as its first
-   * message; the chat shows its session at once. On failure, the request stays in the composer.
-   */
-  const launchInMirador = async () => {
-    if (!canLaunch) return;
-    const workspaceId = noWorkspace ? null : pick.selected;
-    const text = newDraft.trim();
-    const files = newAttachments;
-    const mentions = files.filter((a) => a.kind === "mention").map((a) => a.path);
-    const joined = files.filter((a) => a.kind !== "mention").map((a) => a.path);
-    const target: ChatTarget = workspaceId === null ? { kind: "scratch" } : { kind: "workspace", workspaceId };
-    const suggestedId = pick.suggested;
-    setLaunching(true);
-    setComposeErrors((previous) => {
-      const next = { ...previous };
-      delete next[NEW_DRAFT];
-      return next;
-    });
-    try {
-      const request = files.length > 0 ? await api.composeMessage(target, text, mentions, joined) : text;
-      const id = await api.launchHosted(target, request, suggestedId);
+  attachIssue.current = task.attachIssue;
+  const { launching, canLaunch, launch, copyActions } = useLaunch({
+    task,
+    draft: { text: newDraft, attachments: newAttachments, workspaceId: pick.selected, picks: task.picks },
+    suggestedId: pick.suggested,
+    isComplete:
+      (noWorkspace || pick.selected !== null) &&
+      (newDraft.trim() !== "" || newAttachments.length > 0) &&
+      (!task.folder.isolated || task.copy !== null),
+    projectName: workspaceOf(pick.selected)?.name ?? (noWorkspace ? t("Sans workspace") : ""),
+    scratchFolder: async () => (scratch ?? (await api.oneOffSettings().catch(() => null)))?.scratchFolder ?? null,
+    known: () => latest.current.conversations.map((c) => c.sessionId),
+    launched: () => latest.current.launched,
+    setLaunched: waitFor,
+    showLaunched: () => select({ kind: "launched" }),
+    showSession: async (id, ifShown = false) => {
+      const view = await api.hostedSession(id).catch(() => null);
+      setHosted((previous) => ({ ...previous, [id]: view }));
+      latest.current.hosted = { ...latest.current.hosted, [id]: view };
+      if (ifShown) waitFor(null);
+      if (!ifShown || latest.current.selection.kind === "launched") select({ kind: "session", sessionId: id });
+      void read();
+    },
+    clear: () => {
       setAttachments((previous) => ({ ...previous, [NEW_DRAFT]: [] }));
       setDraft(NEW_DRAFT, "");
       setPicked(null);
       setNoWorkspace(false);
-      const view = await api.hostedSession(id).catch(() => null);
-      setHosted((previous) => ({ ...previous, [id]: view }));
-      latest.current.hosted = { ...latest.current.hosted, [id]: view };
-      select({ kind: "session", sessionId: id });
-      void read();
-    } catch (error) {
-      setComposeErrors((previous) => ({ ...previous, [NEW_DRAFT]: errorText(error) }));
-    } finally {
-      setLaunching(false);
-    }
+      task.reset();
+    },
+    giveBack: (back: TaskDraft) => {
+      select(NEW_SELECTION);
+      const written = (draftsNow.current[NEW_DRAFT] ?? "").trimEnd();
+      attach(back.attachments, NEW_DRAFT);
+      if (written !== "") {
+        setDraft(NEW_DRAFT, back.text === "" ? written : `${written}\n\n${back.text}`);
+        return;
+      }
+      setDraft(NEW_DRAFT, back.text);
+      setPicked(back.workspaceId);
+      setNoWorkspace(back.workspaceId === null);
+      task.restore(back.picks);
+    },
+    setError: (message) => showError(NEW_DRAFT, message),
+    confirm: props.onConfirm,
+    toast: onToast,
+  });
+  /** A pick in the field's lists: what was wrong may not be any more, and the keyboard goes back. */
+  const pickedForTask = () => {
+    showError(NEW_DRAFT, null);
+    focusComposer();
+  };
+  /** « Réglage » of the copies: the file opens in the project's editor, made first when missing. */
+  const openCopySettings = (repository: string, personal: boolean) => {
+    if (pick.selected === null) return;
+    launchApi
+      .openCopySettings(pick.selected, repository, personal)
+      .then(() => task.readSettings(repository))
+      .catch((error) => showError(NEW_DRAFT, errorText(error)));
+  };
+
+  // MARK: Sessions sans éditeur
+
+  /**
+   * The model, the effort or Ultracode picked for the session Mirador runs, written into its terminal
+   * at once, even while Claude works. One at a time; the button shows the pick meanwhile.
+   */
+  const changeLive = (picked: Partial<SessionChoice>) => {
+    if (sessionId === null) return;
+    const id = sessionId;
+    const target: ChatTarget = { kind: "session", sessionId: id };
+    setLivePicks((previous) => ({ ...previous, [id]: { ...(previous[id] ?? UNCHANGED), ...picked } }));
+    const change: Promise<string | null> = (liveChanges.current.get(id) ?? Promise.resolve(null)).then(async () => {
+      const failure = await launchApi
+        .changeHostedChoice(id, { ...UNCHANGED, ...picked })
+        .then(() => null)
+        .catch(errorText);
+      const now = await api.composerInfo(target).catch(() => null);
+      if (now) setComposerInfo((previous) => ({ ...previous, [targetKey(target)]: now }));
+      if (liveChanges.current.get(id) === change) {
+        liveChanges.current.delete(id);
+        setLivePicks((previous) => {
+          const next = { ...previous };
+          delete next[id];
+          return next;
+        });
+      }
+      if (failure) onToast(failure, "error");
+      return failure;
+    });
+    liveChanges.current.set(id, change);
   };
 
   /**
@@ -859,20 +951,19 @@ export function ChatLayer(props: {
     const joined = files.filter((a) => a.kind !== "mention").map((a) => a.path);
     sending.add(id);
     setHostedSending((previous) => ({ ...previous, [id]: true }));
-    setComposeErrors((previous) => {
-      const next = { ...previous };
-      delete next[id];
-      return next;
-    });
+    showError(id, null);
     try {
       const message =
         files.length > 0 ? await api.composeMessage({ kind: "session", sessionId: id }, text, mentions, joined) : text;
+      // The message goes with the model just picked, or waits for another ↩.
+      const failure = await liveChanges.current.get(id);
+      if (failure) return showError(id, failure);
       await api.sendToHosted(id, message);
       setDraft(id, "");
       setAttachments((previous) => ({ ...previous, [id]: [] }));
       setReplySuggestions((previous) => ({ ...previous, [id]: null }));
     } catch (error) {
-      setComposeErrors((previous) => ({ ...previous, [id]: errorText(error) }));
+      showError(id, errorText(error));
     } finally {
       sending.delete(id);
       setHostedSending((previous) => {
@@ -907,6 +998,29 @@ export function ChatLayer(props: {
   };
   const interruptHosted = (id: string) => hostedAction(id, () => api.interruptHosted(id));
   const stopHosted = (id: string) => hostedAction(id, () => api.stopHosted(id));
+  /** Another permission mode. Its button shows it; « Accès complet » started Claude Code again: that is said. */
+  const changeHostedMode = (id: string, mode: PermissionMode) => {
+    const label = task.modes.find((m) => m.mode === mode)?.label ?? "";
+    const change = () =>
+      hostedAction(
+        id,
+        () => launchApi.changeHostedMode(id, mode),
+        mode === "fullAccess" ? t("La session continue : {0}.", label) : undefined,
+      );
+    if (mode !== "fullAccess") return change();
+    launchApi
+      .hostedFullAccessNotice(id)
+      .then((notice) =>
+        props.onConfirm({
+          title: t("Passer cette session en accès complet ?"),
+          message: notice,
+          action: t("Passer en accès complet"),
+          destructive: true,
+          run: change,
+        }),
+      )
+      .catch((error) => onToast(errorText(error), "error"));
+  };
   const answerHosted = (id: string, dialog: TerminalDialogView, index: number) =>
     hostedAction(id, () => api.answerHostedDialog(id, dialog.id, index));
 
@@ -920,8 +1034,7 @@ export function ChatLayer(props: {
       return;
     }
     if (selection.kind === "new") {
-      if (inMirador) void launchInMirador();
-      else void launch();
+      launch();
     } else if (sessionId !== null && runsHere) {
       void sendToHosted(sessionId);
     }
@@ -936,10 +1049,13 @@ export function ChatLayer(props: {
   // MARK: What the panel shows
 
   const tools: ComposerTools = {
-    info: infoKey ? (composerInfo[infoKey] ?? null) : null,
+    info,
     attachments: attachments[draftKey] ?? [],
     popup,
-    canAttach: composerTarget !== null,
+    // Before a project is chosen, the files wait with the draft and go with the request.
+    canAttach: selection.kind === "new" || composerTarget !== null,
+    choice,
+    choiceRoute,
   };
 
   const session = sessionId === null ? undefined : state.snapshot.sessions.find((s) => s.sessionId === sessionId);
@@ -1002,7 +1118,7 @@ export function ChatLayer(props: {
     const view = hosted[sessionId];
     if (view?.running) return hostedState(view, hostedSending[sessionId] === true, busy);
     if (!selected || selected.sessionId !== sessionId || !selected.launchedInMirador || selected.inEditor) return null;
-    return view ? hostedState(view, false, busy) : stoppedHostedState(opensIn, busy);
+    return view ? hostedState(view, false, busy) : stoppedHostedState(opensIn, accounts[sessionId] ?? null, busy);
   })();
   const resumeHosted = (id: string) => {
     const editorName = hosted[id]?.editorName ?? session?.opensIn ?? t("L’éditeur");
@@ -1067,7 +1183,15 @@ export function ChatLayer(props: {
     if (!now.running) {
       return {
         kind: "hosted",
-        composer: <ChatHostedStopped state={now} onResume={() => resumeHosted(id)} />,
+        composer: (
+          <ChatHostedStopped
+            state={now}
+            onContinue={() =>
+              hostedAction(id, () => api.continueInMirador(id), t("La conversation continue dans Mirador."))
+            }
+            onResume={() => resumeHosted(id)}
+          />
+        ),
         dialog: null,
         headerAction: null,
       };
@@ -1106,6 +1230,18 @@ export function ChatLayer(props: {
           />
           <ChatHostedControls
             state={now}
+            mode={
+              task.modes.length > 0 && session ? (
+                <HostedModeMenu
+                  mode={session.mode}
+                  label={session.modeLabel}
+                  options={task.modes}
+                  working={selected?.state === "running"}
+                  locked={now.busy || dialog !== null || selected?.state === "waiting"}
+                  onChoose={(mode) => changeHostedMode(id, mode)}
+                />
+              ) : null
+            }
             interruptShortcut={shortcutText(state.platform, ".")}
             onInterrupt={() => interruptHosted(id)}
             onStop={() => stopHosted(id)}
@@ -1127,13 +1263,22 @@ export function ChatLayer(props: {
     };
   };
 
+  const launchFolder = noWorkspace
+    ? (scratch?.scratchFolder ?? t("le dossier libre"))
+    : task.folder.isolated
+      ? t("une copie de ce projet")
+      : t("ce projet");
+  const launchHelp = launches
+    ? t("Claude Code démarre dans {0}, sans éditeur, la demande pour premier message (↩)", launchFolder)
+    : t("{0} s’ouvre dans {1}, avec la demande pré-remplie (↩)", launchEditor, launchFolder);
+
   const composer: ComposerMode =
     selection.kind === "new"
       ? {
           kind: "new",
-          inMirador,
+          inMirador: launches,
           composer: (
-            <div className={trialOn ? "mi-chat-new-composer has-place" : "mi-chat-new-composer"}>
+            <div className="mi-chat-new-composer">
               <ChatComposerCard
                 text={newDraft}
                 onText={(text) => typeDraft(NEW_DRAFT, text)}
@@ -1145,67 +1290,61 @@ export function ChatLayer(props: {
                 onSubmit={submit}
                 onEscape={escape}
                 dictation={dictationFor(NEW_DRAFT)}
+                leadingChip={
+                  task.issue ? <IssueChip issue={task.issue} onRemove={() => task.attachIssue(null)} /> : null
+                }
+                accessory={
+                  <ProjectChip
+                    pick={pick}
+                    noWorkspace={noWorkspace}
+                    noWorkspaceFolder={scratch?.scratchFolder ?? null}
+                    inCopy={task.folder.isolated}
+                    disabled={launching}
+                    onPick={(id) => {
+                      setPicked(id);
+                      setNoWorkspace(false);
+                      pickedForTask();
+                    }}
+                    onPickNoWorkspace={() => {
+                      setNoWorkspace(true);
+                      pickedForTask();
+                    }}
+                  />
+                }
                 send={
-                  inMirador ? (
-                    <ChatSendButton
-                      title={t("Lancer dans Mirador")}
-                      opensElsewhere={false}
-                      help={t(
-                        "Claude Code démarre dans {0}, sans éditeur, la demande pour premier message (↩)",
-                        noWorkspace ? (scratch?.scratchFolder ?? t("le dossier libre")) : t("ce projet"),
-                      )}
-                      enabled={canLaunch}
-                      sending={launching}
-                      onClick={submit}
-                    />
-                  ) : (
-                    <ChatSendButton
-                      title={t("Lancer dans {0}", launchEditor)}
-                      help={t(
-                        "{0} s’ouvre dans {1}, avec la demande pré-remplie (↩)",
-                        launchEditor,
-                        noWorkspace ? (scratch?.scratchFolder ?? t("le dossier libre")) : t("ce projet"),
-                      )}
-                      enabled={canLaunch}
-                      sending={launching}
-                      onClick={submit}
-                    />
-                  )
+                  <LaunchButton
+                    task={task}
+                    editorName={launchEditor}
+                    hasProject={pick.selected !== null}
+                    help={launchHelp}
+                    enabled={canLaunch}
+                    sending={launching}
+                    onLaunch={submit}
+                    onPicked={pickedForTask}
+                  />
                 }
               />
-              <ChatProjectRow
-                pick={pick}
-                onPick={(id) => {
-                  setPicked(id);
-                  setNoWorkspace(false);
-                  focusComposer();
-                }}
-                noWorkspace={noWorkspace}
-                noWorkspaceFolder={scratch?.scratchFolder ?? null}
-                onPickNoWorkspace={() => {
-                  setNoWorkspace(true);
-                  focusComposer();
-                }}
-              />
-              {trialOn ? (
-                <ChatLaunchPlaceRow
-                  place={launchPlace}
-                  editorName={launchEditor}
-                  outlives={sessionsOutliveMirador(state.platform)}
-                  onChoose={(place) => {
-                    storeLaunchPlace(place);
-                    setLaunchPlace(place);
-                    focusComposer();
-                  }}
+              {task.folder.isolated ? (
+                <CopyLine
+                  task={task}
+                  projectName={workspaceOf(pick.selected)?.name ?? ""}
+                  onOpenSettings={openCopySettings}
                 />
               ) : null}
+              {task.mode ? (
+                <ModeLine option={task.mode} inCopy={task.folder.isolated} onReset={() => task.chooseMode(null)} />
+              ) : null}
+              {task.missingIssueTools ? <IssueToolsLine tools={task.missingIssueTools} /> : null}
               {composeErrors[NEW_DRAFT] ? <ComposeErrorLine text={composeErrors[NEW_DRAFT]} /> : null}
               {dictationIssue}
             </div>
           ),
         }
       : selection.kind === "launched"
-        ? { kind: "launched" }
+        ? {
+            kind: "launched",
+            copy: launched?.copy ? <CopyLaunchLine copy={launched.copy} actions={copyActions} /> : null,
+          }
         : sessionId !== null && hostedNow
           ? hostedComposer(sessionId, hostedNow)
           : selected?.inEditor
@@ -1225,6 +1364,7 @@ export function ChatLayer(props: {
       <div className="mi-chat-veil" aria-hidden="true" onMouseDown={onClose} />
       <div className="mi-chat-frame" style={{ width: size.width, height: size.height }}>
         <ChatPanel
+          notes={<ConversationAlerts shell={props.shell} sessionId={sessionId} />}
           conversations={conversations}
           hasLoadedConversations={hasLoaded}
           selection={selection}
@@ -1265,7 +1405,7 @@ export function ChatLayer(props: {
           newShortcut={shortcutText(state.platform, "N")}
           onSelect={select}
           onOpenInEditor={(id) => api.openSession(id).catch((error) => onToast(errorText(error), "error"))}
-          onContinueInMirador={trialOn ? continueInMirador : undefined}
+          onContinueInMirador={continueInMirador}
           continuing={sessionId !== null && hostedBusy[sessionId] === true}
           onOpenIntegrations={() => {
             onClose();

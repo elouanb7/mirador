@@ -22,8 +22,8 @@ pub struct DictationEngineView {
     pub engine: Engine,
     /// « ElevenLabs Scribe », « Wispr Flow ».
     pub name: String,
-    /// What it is, what leaves the machine, and the key when it is missing.
-    pub detail: String,
+    /// Where the voice goes, in a few words.
+    pub summary: String,
     /// Usable now: its key saved.
     pub available: bool,
     /// The key it needs, for « Enregistrer la clé ».
@@ -41,12 +41,8 @@ pub struct DictationSettingView {
     pub chosen: Option<Engine>,
     /// « Relecture par Haiku ».
     pub review_title: String,
-    /// What it does, what is sent where, or which key is missing.
-    pub review_detail: String,
     /// An Anthropic key is saved.
     pub review_available: bool,
-    /// Superwhisper has no API: its own shortcut types into the field.
-    pub superwhisper_note: String,
 }
 
 pub(crate) fn engine(view: ffi::DictationEngine) -> Engine {
@@ -74,16 +70,14 @@ fn setting(view: ffi::DictationSettingView, chosen: Engine) -> DictationSettingV
             .map(|choice| DictationEngineView {
                 engine: engine(choice.engine),
                 name: choice.name,
-                detail: choice.detail,
+                summary: choice.summary,
                 available: choice.available,
-                key: choice.key.and_then(keys::kind),
+                key: choice.key.map(keys::kind),
             })
             .collect(),
         chosen: Engine::in_use(chosen, APPLE_SPEECH),
         review_title: view.review_title,
-        review_detail: view.review_detail,
         review_available: view.review_available,
-        superwhisper_note: view.superwhisper_note,
     }
 }
 

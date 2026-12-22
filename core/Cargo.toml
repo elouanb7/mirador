@@ -41,6 +41,16 @@ base64 = "0.23"
 # The system's preferred languages, for « Langue » set to « Système » (MIT or Apache-2.0).
 sys-locale = "0.3"
 
+[target.'cfg(windows)'.dependencies]
+# Whether a process still runs, what started it, and a link handed to the system (MIT or Apache-2.0).
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_Threading",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
 [target.'cfg(unix)'.dependencies]
 # A hosted session that ignores SIGHUP is stopped with SIGKILL.
 libc = "0.2"

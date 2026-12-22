@@ -59,16 +59,16 @@ struct SidebarView: View {
             List(selection: $selection) {
                 Section {
                     SidebarOverviewRow()
-                        .tag(WindowDestination.overview)
+                        .sidebarPage(.overview, selection: selection)
                     SidebarAnchorRows(pendingCount: pendingCount, sessionCount: sessionCount, onJump: onJump)
                     SidebarReviewRow(count: reviewCount)
-                        .tag(WindowDestination.review)
+                        .sidebarPage(.review, selection: selection)
                     SidebarWrapUpRow(count: validationCount)
-                        .tag(WindowDestination.wrapUp)
+                        .sidebarPage(.wrapUp, selection: selection)
                     SidebarActivityRow()
-                        .tag(WindowDestination.activity)
+                        .sidebarPage(.activity, selection: selection)
                     SidebarLinearRow(count: linearCount)
-                        .tag(WindowDestination.linear)
+                        .sidebarPage(.linear, selection: selection)
                 }
                 let shared = Self.sharedNames(workspaces)
                 let pinned = Self.ordered(shown.filter(\.pinned))
@@ -99,6 +99,7 @@ struct SidebarView: View {
                 }
             }
             .listStyle(.sidebar)
+            .background(OwnSelectionMark())
             // Over the list, never under it in the stack: a row more there, and the list takes the
             // height of all its rows, its top out of the window and out of reach.
             .overlay(alignment: .bottom) {
@@ -160,7 +161,7 @@ struct SidebarView: View {
 
     private func row(_ workspace: WorkspaceView, showsClient: Bool) -> some View {
         SidebarWorkspaceRow(workspace: workspace, showsClient: showsClient)
-            .tag(WindowDestination.workspace(workspace.id))
+            .sidebarPage(.workspace(workspace.id), selection: selection)
             .workspaceMenu(workspace, actions: actions)
     }
 
@@ -174,6 +175,82 @@ struct SidebarView: View {
     static func sharedNames(_ workspaces: [WorkspaceView]) -> Set<String> {
         let counts = Dictionary(grouping: workspaces, by: \.name).mapValues(\.count)
         return Set(counts.filter { $0.value > 1 }.keys)
+    }
+}
+
+/// The open page's row: the grey of « Réglages » at the foot, whether the keyboard is in the
+/// sidebar or not. The system's mark turns to the accent there, where the icon and the count no
+/// longer read, and says nothing of use.
+private struct SidebarPage: ViewModifier {
+    let page: WindowDestination
+    let isSelected: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .environment(\.isSidebarPageOpen, isSelected)
+            .tag(page)
+            .listRowBackground(
+                RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous)
+                    .fill(isSelected ? Palette.controlFillHover : .clear)
+                    .padding(.horizontal, 10))
+    }
+}
+
+extension EnvironmentValues {
+    @Entry fileprivate var isSidebarPageOpen = false
+}
+
+/// A page's name on its row, a little heavier while the page is open. The weight goes on the text
+/// itself: without its mark, the system would leave the name of the last page in bold.
+struct SidebarPageName: View {
+    let name: String
+    @Environment(\.isSidebarPageOpen) private var isOpen
+
+    var body: some View { Text(name).fontWeight(isOpen ? .medium : .regular) }
+}
+
+private extension View {
+    func sidebarPage(_ page: WindowDestination, selection: WindowDestination?) -> some View {
+        modifier(SidebarPage(page: page, isSelected: selection == page))
+    }
+}
+
+/// Behind the sidebar's list: takes the system's mark off its selected row (`SidebarPage` draws
+/// it). The row is still selected, for the arrows and VoiceOver.
+private struct OwnSelectionMark: NSViewRepresentable {
+    func makeNSView(context: Context) -> Finder { Finder() }
+    func updateNSView(_ view: Finder, context: Context) { view.look() }
+
+    final class Finder: NSView {
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            look()
+        }
+
+        /// The list may come after this view.
+        func look() {
+            DispatchQueue.main.async { [weak self] in
+                guard let self, window != nil else { return }
+                var ancestor = superview
+                while let view = ancestor {
+                    if let table = Self.table(in: view) {
+                        if table.selectionHighlightStyle != .none { table.selectionHighlightStyle = .none }
+                        return
+                    }
+                    ancestor = view.superview
+                }
+            }
+        }
+
+        private static func table(in view: NSView) -> NSTableView? {
+            if let table = view as? NSTableView { return table }
+            for child in view.subviews {
+                if let found = table(in: child) { return found }
+            }
+            return nil
+        }
     }
 }
 
@@ -220,7 +297,7 @@ struct SidebarOverviewRow: View {
     var body: some View {
         HStack(spacing: Theme.Space.s2) {
             Label {
-                Text(tr("Vue d’ensemble"))
+                SidebarPageName(name: tr("Vue d’ensemble"))
             } icon: {
                 // The charte's grid (`components/bundle.js`, « overview »).
                 Image(systemName: "square.grid.2x2")
@@ -249,7 +326,7 @@ struct SidebarWorkspaceRow: View {
         HStack(spacing: Theme.Space.s2) {
             Label {
                 HStack(spacing: 5) {
-                    Text(workspace.name)
+                    SidebarPageName(name: workspace.name)
                     if let client {
                         Text(client).foregroundStyle(Palette.ink3)
                     }
@@ -276,7 +353,7 @@ struct SidebarActivityRow: View {
     var body: some View {
         HStack(spacing: Theme.Space.s2) {
             Label {
-                Text(tr("Activité"))
+                SidebarPageName(name: tr("Activité"))
             } icon: {
                 Image(systemName: "chart.bar")
                     .foregroundStyle(Palette.ink2)

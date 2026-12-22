@@ -2,7 +2,16 @@
 // launched, the files going with a draft, the list open above the composer. What a message
 // becomes, which session a launch became and what can reach Claude Code are the core's
 // (chat_tools); this file only keeps what the screen shows.
-import type { ChatTarget, SlashCommandView, WorkspaceFileView } from "../types";
+import type { LinearIssueTask } from "../linear/types";
+import type {
+  ChatTarget,
+  ComposerInfoView,
+  ModelOptionView,
+  SlashCommandView,
+  WorkspaceChoice,
+  WorkspaceFileView,
+} from "../types";
+import type { LaunchedCopy, SessionChoice } from "./launch/types";
 
 /** What the chat shows on its right side. */
 export type ChatSelection =
@@ -29,7 +38,7 @@ export interface LaunchedRequest {
   workspaceId: number | null;
   /** « Portail client », « Sans workspace ». */
   workspaceName: string;
-  /** The scratch folder (`~/…`) of « Sans workspace ». */
+  /** The scratch folder (`~/…`) of « Sans workspace », or the copy it works in. */
   folder: string | null;
   /** The editor the request opened in (« Cursor », « Kiro »). */
   editorName: string;
@@ -37,6 +46,8 @@ export interface LaunchedRequest {
   at: number;
   /** The conversations listed at launch: the request's session is a new one. */
   known: string[];
+  /** The project's commands prepare the copy it goes to: not gone yet. */
+  copy: LaunchedCopy | null;
 }
 
 /**
@@ -63,7 +74,11 @@ export function attachmentId(): string {
 /** The draft of a new conversation; a session's draft is keyed by its id. */
 export const NEW_DRAFT = "new";
 
-export type PopupKind = "files" | "commands" | "model" | "effort";
+/** `projects`: `@` before a project is chosen; the files of the one picked follow. */
+export type PopupKind = "files" | "projects" | "commands" | "model" | "effort";
+
+/** « Ultracode », under the efforts. */
+export const ULTRACODE = "ultracode";
 
 /** The typed `@…` or `/…` the choice replaces, in UTF-16 units of the draft. */
 export interface TokenRange {
@@ -80,13 +95,29 @@ export interface ChatPopup {
   token: TokenRange | null;
   files: WorkspaceFileView[];
   commands: SlashCommandView[];
+  projects: WorkspaceChoice[];
+  /** The models that can be picked here; empty when they are only shown. */
+  models: ModelOptionView[];
+  /** The same for the efforts. */
+  options: string[];
   /** The rows were read for `query` at least once. */
   hasLoaded: boolean;
   selected: number;
 }
 
 export function newPopup(kind: PopupKind, query = "", token: TokenRange | null = null): ChatPopup {
-  return { kind, query, token, files: [], commands: [], hasLoaded: false, selected: 0 };
+  return {
+    kind,
+    query,
+    token,
+    files: [],
+    commands: [],
+    projects: [],
+    models: [],
+    options: [],
+    hasLoaded: false,
+    selected: 0,
+  };
 }
 
 export function rowCount(popup: ChatPopup): number {
@@ -95,21 +126,41 @@ export function rowCount(popup: ChatPopup): number {
       return popup.files.length;
     case "commands":
       return popup.commands.length;
+    case "projects":
+      return popup.projects.length;
+    case "model":
+      return popup.models.length;
     default:
-      return 0;
+      return popup.options.length;
   }
+}
+
+/** The models of the list: for a launch in Mirador, those of each key saved as well. */
+export function offeredModels(info: ComposerInfoView, launches: boolean): ModelOptionView[] {
+  return launches && info.launchModels.length > 0 ? info.launchModels : info.models;
+}
+
+/** The same alias twice: the account tells who pays. */
+export function sameModel(a: ModelOptionView, b: ModelOptionView | null): boolean {
+  return b !== null && a.alias === b.alias && a.account === b.account;
+}
+
+/**
+ * The model the session will have: the one picked, else the session's, else the one of « Compte par
+ * défaut » when that is a key; null when nothing tells.
+ */
+export function currentModel(info: ComposerInfoView, choice: SessionChoice, launches: boolean): ModelOptionView | null {
+  const offered = offeredModels(info, launches);
+  if (choice.model !== null)
+    return offered.find((m) => m.alias === choice.model && m.account === choice.account) ?? null;
+  if (launches) return info.launchDefault;
+  return offered.find((m) => m.alias === info.currentModelAlias) ?? null;
 }
 
 /** A row ↩ can choose (a command the route cannot carry cannot be). */
 export function isChoosable(popup: ChatPopup, index: number): boolean {
-  switch (popup.kind) {
-    case "files":
-      return index >= 0 && index < popup.files.length;
-    case "commands":
-      return index >= 0 && index < popup.commands.length && popup.commands[index].unavailable === null;
-    default:
-      return false;
-  }
+  if (index < 0 || index >= rowCount(popup)) return false;
+  return popup.kind !== "commands" || popup.commands[index].unavailable === null;
 }
 
 /** The next choosable row from `selected`, `delta` rows away, wrapping around. */
@@ -226,5 +277,6 @@ function storeChoice(key: string, value: boolean): void {
 export type ChatOpenRequest =
   | { kind: "toggle" }
   | { kind: "open" }
-  | { kind: "conversation"; sessionId: string }
-  | { kind: "new"; workspaceId: number | null };
+  /** `draft`: written after what its field holds, for the user to read and send. */
+  | { kind: "conversation"; sessionId: string; draft?: string }
+  | { kind: "new"; workspaceId: number | null; draft?: string; issue?: LinearIssueTask };

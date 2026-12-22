@@ -226,10 +226,10 @@ pub async fn set_scratch_folder(
 pub async fn launch_without_workspace(
     mirador: State<'_, Mirador>,
     text: String,
+    editor_id: Option<String>,
 ) -> CommandResult<()> {
-    // The editor of Réglages: this screen has no editor menu yet.
     off_main(&mirador, move |core| {
-        core.launch_without_workspace(text, None)
+        core.launch_without_workspace(text, editor_id)
     })
     .await
 }
@@ -284,19 +284,6 @@ pub async fn suggest_project(
         .map(views::suggestion)
 }
 
-#[tauri::command]
-pub async fn settle_project(
-    mirador: State<'_, Mirador>,
-    text: String,
-    model_answer: Option<String>,
-) -> CommandResult<views::ProjectSuggestion> {
-    off_main(&mirador, move |core| {
-        core.settle_project(text, model_answer)
-    })
-    .await
-    .map(views::suggestion)
-}
-
 /// The cascade of « Choix du projet » (Jev, Claude Haiku, Ollama, as switched on): the
 /// preselected workspace when one answer is confident, otherwise three choices. Waits on the
 /// network.
@@ -310,15 +297,6 @@ pub async fn pick_project(
         .map(views::suggestion)
 }
 
-/// Before `pick_project`: the cascade's first pick, for `settle_project`.
-#[tauri::command]
-pub async fn pick_with_fallback(
-    mirador: State<'_, Mirador>,
-    text: String,
-) -> CommandResult<Option<String>> {
-    off_main(&mirador, move |core| Ok(core.pick_with_fallback(text))).await
-}
-
 /// « Lancer » : the workspace in the editor, the request filled in there (the user sends it).
 #[tauri::command]
 pub async fn launch(
@@ -326,10 +304,10 @@ pub async fn launch(
     workspace_id: i64,
     text: String,
     suggested_id: Option<i64>,
+    editor_id: Option<String>,
 ) -> CommandResult<()> {
     off_main(&mirador, move |core| {
-        // The project's editor: this screen has no editor menu yet.
-        core.launch(workspace_id, text, suggested_id, None)
+        core.launch(workspace_id, text, suggested_id, editor_id)
     })
     .await
 }
@@ -524,6 +502,12 @@ pub async fn add_allow_rules(
 #[tauri::command]
 pub fn show_main(app: AppHandle) {
     desktop::show_main(&app);
+}
+
+/// « Quitter quand même », after the question that sessions at work would stop.
+#[tauri::command]
+pub fn quit(app: AppHandle, stopping: bool) {
+    crate::hosted::quit(&app, stopping);
 }
 
 /// « Réduire » in the floating window: it comes back with the next request.

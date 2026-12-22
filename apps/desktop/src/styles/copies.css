@@ -1,0 +1,170 @@
+/* « Copies isolées » on a workspace's page (src/copies). */
+
+.mi-copies > * + * {
+  border-top: 1px solid var(--line);
+}
+.mi-copies-notice {
+  margin-top: 8px;
+  display: flex;
+}
+.mi-copy {
+  padding: 12px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.mi-copy-main {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+.mi-copy-words {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.mi-copy-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 500 13px/18px var(--font-sans);
+  color: var(--ink);
+}
+.mi-copy-line {
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--ink-3);
+}
+.mi-copy-line.is-state {
+  align-items: flex-start;
+  gap: 6px;
+  color: var(--ink-2);
+}
+.mi-copy-branch {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 12px/16px var(--font-mono);
+  color: var(--ink-2);
+}
+/* The branch gives way first: its whole name is in the tooltip. */
+.mi-copy-started {
+  flex: none;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mi-copy-session {
+  all: unset;
+  flex: none;
+  height: 16px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.mi-copy-session.is-waiting {
+  color: var(--signal-text);
+}
+.mi-copy-session:hover {
+  color: var(--ink);
+}
+.mi-copy-session:focus-visible {
+  border-radius: 4px;
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+.mi-copy-state {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.mi-copy-buttons {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.mi-copy-buttons > .mi-busy {
+  margin-right: 4px;
+}
+
+/* Under a copy: its preparation, a cleanup that failed, what « Supprimer » would lose. */
+.mi-copy-more {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.mi-copy-more > .mi-btn {
+  flex: none;
+}
+.mi-copy-more.is-question {
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.mi-copy-more-words {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--ink-2);
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.is-question > .mi-copy-more-words {
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--ink);
+}
+.mi-copy-more-words.is-error {
+  color: var(--danger);
+}
+.mi-copy-preparation {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.mi-copy-last {
+  /* Under the words: the ring, and the space after it. */
+  padding-left: 18px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 11px/16px var(--font-mono);
+  color: var(--ink-3);
+}
+
+/* Too narrow for both: the buttons go under the words, which keep the whole width. */
+@container section (max-width: 640px) {
+  .mi-copy-main {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 12px;
+  }
+  /* After the buttons, which then stay where they are. */
+  .mi-copy-buttons > .mi-busy {
+    order: 1;
+    margin: 0 0 0 4px;
+  }
+  .mi-copy-more {
+    flex-wrap: wrap;
+  }
+  .mi-copy-more > .mi-copy-more-words {
+    flex-basis: 100%;
+  }
+}

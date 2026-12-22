@@ -2,6 +2,10 @@
 // press: nothing here answers a request on its own.
 import { invoke } from "@tauri-apps/api/core";
 import type {
+  AiToolView,
+  OpenRouterChoice,
+  PickerStepView,
+  ToolVersionView,
   UpdateStatus,
   AddedRulesView,
   AllowRuleView,
@@ -52,6 +56,7 @@ import type {
   TagQueryView,
   TagView,
 } from "./types";
+import type { SessionChoice } from "./chat/launch/types";
 
 export const api = {
   state: () => invoke<AppState>("get_state"),
@@ -106,13 +111,12 @@ export const api = {
 
   // Command bar
   suggestProject: (text: string) => invoke<ProjectSuggestion>("suggest_project", { text }),
-  settleProject: (text: string, modelAnswer: string | null) =>
-    invoke<ProjectSuggestion>("settle_project", { text, modelAnswer }),
-  pickWithFallback: (text: string) => invoke<string | null>("pick_with_fallback", { text }),
   pickProject: (text: string) => invoke<ProjectSuggestion>("pick_project", { text }),
-  launch: (workspaceId: number, text: string, suggestedId: number | null) =>
-    invoke<void>("launch", { workspaceId, text, suggestedId }),
-  launchWithoutWorkspace: (text: string) => invoke<void>("launch_without_workspace", { text }),
+  /** `editorId`: another editor than the project's. */
+  launch: (workspaceId: number, text: string, suggestedId: number | null, editorId: string | null = null) =>
+    invoke<void>("launch", { workspaceId, text, suggestedId, editorId }),
+  launchWithoutWorkspace: (text: string, editorId: string | null = null) =>
+    invoke<void>("launch_without_workspace", { text, editorId }),
   /** « Ouvrir » on a session: its editor, or the chat when Mirador runs it (decided in Rust). */
   openSession: (sessionId: string) => invoke<void>("open_session", { sessionId }),
 
@@ -127,6 +131,8 @@ export const api = {
   updateStatus: () => invoke<UpdateStatus>("update_status"),
   checkForUpdate: () => invoke<void>("check_for_update"),
   installUpdate: () => invoke<void>("install_update"),
+  /** « Quitter quand même » ; `stopping`: with every session Mirador runs. */
+  quit: (stopping: boolean) => invoke<void>("quit", { stopping }),
   editors: () => invoke<EditorView[]>("editors"),
   claudeIntegration: () => invoke<IntegrationStatus>("claude_integration"),
   connectClaudeCode: (replaceNotifications: boolean, removeOtherApps: boolean) =>
@@ -156,6 +162,19 @@ export const api = {
   removeApiKey: (kind: ApiKeyKind) => invoke<void>("remove_api_key", { kind }),
   /** « Réessayer » after the system refused the keychain; true when the key could be read. */
   retryApiKey: (kind: ApiKeyKind) => invoke<boolean>("retry_api_key", { kind }),
+  /** OpenRouter's public list, by maker: waits on the network; nothing about the user is sent. */
+  openrouterModels: () => invoke<OpenRouterChoice[]>("openrouter_models"),
+  openrouterModelsLimit: () => invoke<number>("openrouter_models_limit"),
+  /** « Choix du projet » : the cascade, in its order. */
+  pickerSteps: () => invoke<PickerStepView[]>("picker_steps"),
+  // « Outils d’IA » (src-tauri/src/ai_tools.rs)
+  aiTools: () => invoke<AiToolView[]>("ai_tools"),
+  /** As last read: quick. */
+  toolVersions: () => invoke<ToolVersionView[]>("tool_versions"),
+  /** Reads them again: starts the tools with `--version`, may ask where they are published. */
+  checkToolUpdates: () => invoke<void>("check_tool_updates"),
+  /** The tool's own update, in the background: a new state tells when it starts and ends. */
+  updateTool: (id: string) => invoke<void>("update_tool", { id }),
   /** « Dictée » : the engines this platform offers, in the core's words. */
   dictationSetting: () => invoke<DictationSettingView>("dictation_setting"),
   // « Stockage » (src-tauri/src/storage.rs): each « Vider » only after a click and its confirmation.
@@ -218,8 +237,10 @@ export const api = {
 
   // Sessions sans éditeur (src-tauri/src/hosted.rs): each after a click or ↩, nothing on its own.
   /** « Lancer dans Mirador » : Claude Code in the project, the request as its first message; the session id. */
-  launchHosted: (target: ChatTarget, text: string, suggestedId: number | null) =>
-    invoke<string>("launch_hosted", { target, text, suggestedId }),
+  launchHosted: (target: ChatTarget, text: string, suggestedId: number | null, choice: SessionChoice) =>
+    invoke<string>("launch_hosted", { target, text, suggestedId, choice }),
+  /** « API · DeepSeek » for a session of Mirador's paid with a key, of a previous run too. */
+  sessionAccountLabel: (sessionId: string) => invoke<string | null>("session_account_label", { sessionId }),
   hostedSession: (sessionId: string) => invoke<HostedSessionView | null>("hosted_session", { sessionId }),
   sendToHosted: (sessionId: string, text: string) => invoke<void>("send_to_hosted", { sessionId, text }),
   interruptHosted: (sessionId: string) => invoke<void>("interrupt_hosted", { sessionId }),

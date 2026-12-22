@@ -5,7 +5,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { api } from "../api";
 import { compareNames, currentLanguage } from "../i18n";
-import type { FallbackPicker, ProjectSuggestion, WorkspaceChoice, WorkspaceView } from "../types";
+import type { ProjectSuggestion, SettingsView, WorkspaceChoice, WorkspaceView } from "../types";
 
 /** Below this many characters, no project is looked for. */
 export const SUGGESTION_THRESHOLD = 4;
@@ -26,11 +26,17 @@ export interface ProjectPick {
   suggested: number | null;
 }
 
+/** The steps switched on: a change of « Choix du projet » asks again. */
+export function pickerKey(settings: SettingsView | null): string {
+  return settings ? [settings.pickerJev, settings.pickerHaiku, settings.pickerOllama].join() : "";
+}
+
 export function useProjectSuggestion(
   text: string,
   picked: number | null,
   workspaces: WorkspaceView[],
-  fallbackPicker: FallbackPicker,
+  /** `pickerKey`. */
+  steps: string,
 ): ProjectPick {
   const trimmed = text.trim();
   const [suggestion, setSuggestion] = useState<ProjectSuggestion | null>(null);
@@ -66,7 +72,7 @@ export function useProjectSuggestion(
       current = false;
       window.clearTimeout(timer);
     };
-  }, [trimmed, fallbackPicker]);
+  }, [trimmed, steps]);
 
   const choices = useMemo(() => {
     const list = [...(suggestion?.choices ?? [])];

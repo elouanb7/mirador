@@ -464,6 +464,7 @@ pub fn close_main(window: &tauri::Window) {
     } else {
         let _ = window.hide();
     }
+    crate::linear::window_open(window.app_handle(), false);
 }
 
 // MARK: - Floating window
@@ -563,8 +564,8 @@ pub fn build_tray(app: &AppHandle) -> tauri::Result<()> {
             MENU_OPEN => show_main(app),
             MENU_PENDING => show_float(app),
             MENU_UPDATE => on_update_item(app),
-            MENU_QUIT => app.exit(0),
-            MENU_QUIT_STOPPING => crate::hosted::quit_stopping_sessions(app),
+            MENU_QUIT => crate::hosted::ask_to_quit(app, false),
+            MENU_QUIT_STOPPING => crate::hosted::ask_to_quit(app, true),
             _ => {}
         })
         .on_tray_icon_event(|tray, event| {

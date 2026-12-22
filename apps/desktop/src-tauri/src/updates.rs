@@ -37,6 +37,8 @@ pub struct UpdateStatus {
     pub downloading: Option<String>,
     /// The version downloaded, waiting for « Installer et relancer ».
     pub ready: Option<String>,
+    /// « Nouveautés » : that version's notes, on GitHub.
+    pub notes_url: Option<String>,
     /// The installer is running.
     pub installing: bool,
     /// The last check asked for found nothing newer.
@@ -77,6 +79,10 @@ fn change(app: &AppHandle, edit: impl FnOnce(&mut UpdateStatus)) {
         let mut status = updates.status.lock().unwrap_or_else(|e| e.into_inner());
         edit(&mut status);
         status.current = app.package_info().version.to_string();
+        status.notes_url = status
+            .ready
+            .as_deref()
+            .map(mirador_core::bug_report::release_notes_url);
         status.clone()
     };
     desktop::show_update_in_tray(app, status.ready.as_deref());

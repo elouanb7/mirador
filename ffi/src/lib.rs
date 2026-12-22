@@ -42,7 +42,7 @@ mod wrap_up;
 
 // The Tauri shell (apps/desktop) takes this crate as a Rust library: what it builds or matches.
 pub use chat_tools::{
-    ChatLinkFilter, ChatLinkKind, ChatLinkSender, ChatSessionChoice, ChatTarget,
+    ChatLinkFilter, ChatLinkKind, ChatLinkSender, ChatModelOption, ChatSessionChoice, ChatTarget,
     PermissionModeKind, SlashCommandSource,
 };
 pub use conversation::{ChatRole, DiffKind};
@@ -57,7 +57,20 @@ pub use i18n::{
     LanguageOption, interface_catalog, interface_language, interface_languages,
     set_system_languages,
 };
-pub use keys::{ApiKeyKind, ApiKeyView, OpenRouterChoice, OpenRouterModelView};
+// Réglages › Outils d'IA: the Tauri shell hands these views over as they are.
+pub use ai_tools::{AiToolView, ToolUpdateState, ToolVersionView};
+pub use keys::{
+    ApiKeyKind, ApiKeyView, OpenRouterChoice, OpenRouterModelView, PickerStepKind, PickerStepView,
+};
+// The Linear page: the Tauri shell's commands hand these views over as they are.
+pub use linear::{
+    LinearAttachment, LinearBoardView, LinearColumnOption, LinearColumnView, LinearComment,
+    LinearConnectionView, LinearFacet, LinearFacetKind, LinearFacetOption, LinearIssueDetail,
+    LinearIssueView, LinearKeyState, LinearKeyStatus, LinearLabel, LinearLinkOption, LinearPerson,
+    LinearPriority, LinearProjectOption, LinearRelatedIssue, LinearShown, LinearSort,
+    LinearSortOption, LinearStateKind, LinearWorkspaceSettings,
+};
+pub use linear_edit::{LinearIssueChoices, LinearIssueTask, LinearNewIssue, LinearNewIssueChoices};
 // « Activité » : the Tauri shell lays the recap out as JSON.
 pub use recap::{
     RecapComparisonView, RecapDayView, RecapFigureView, RecapHourView, RecapKind, RecapQuotaView,
@@ -66,15 +79,43 @@ pub use recap::{
 pub use reply_suggestion::ReplySuggestionSettingView;
 // « Sessions sans éditeur » : the Tauri shell answers a dialog by its kind.
 pub use hosted::{HostedSessionView, TerminalDialogKind, TerminalDialogView};
+// A new task: where it starts, in a copy or not (`src-tauri/src/launching.rs`).
+pub use chat_tools::{PermissionModeOption, full_access_notice, permission_mode_options};
+pub use isolation::{
+    CopyChoice, CopyCommandsView, CopyForTask, CopyLaunch, CopyLossView, CopyPlace,
+    CopyPreparationState, CopyPreparationView, CopySessionView, CopySettingsView, CopySourceView,
+    CopyTask, CopyView,
+};
+pub use linear_edit::{LinearAgentTools, linear_agent_tools};
 // « En cours » of a STATUS.md: the Tauri shell words its own view from it.
 pub use status_rule::{
     ClaudeRule, ClaudeRuleView, StatusRuleState, StatusRuleView, status_rule_at,
+};
+// « À relire » and « Publier »: the Tauri shell hands their views to the interface as they are.
+pub use conversation::DiffLineView;
+pub use linear_edit::{LinearIssueDraft, linear_draft_from_review};
+pub use publish::{
+    CopyPublicationView, CopyPullRequestView, MergeMethodKind, MergeView, PublishChoiceView,
+    PublishOrder, PublishProgressView, PublishStepState, PublishStepView, PublishTextView,
+    PullRequestStage, publish_choices, publish_text_request,
+};
+pub use review_sheet::{
+    CheckResult, ReviewCheckView, ReviewCommentView, ReviewFileView, ReviewScope, ReviewSheetView,
+    ReviewSummaryView, review_comments_message,
 };
 // Tags: the Tauri shell lays the tag views out as JSON.
 pub use tags::{TagChoiceView, TagQueryView, TagView, TagWorkspaceView, tag_query};
 // « Désinstaller Mirador ».
 pub use task_progress::{FolderStatusView, TaskProgressView, TaskStepView, tasks_for_session};
 pub use uninstall::UninstallView;
+// « Suivi », the queue of tasks and the alerts: the Tauri shell hands these views on as they are.
+pub use alerts::AlertView;
+pub use linear_edit::{linear_draft_from_alert, linear_draft_from_validation};
+pub use task_queue::{QueuedTaskView, TaskProposalView};
+pub use wrap_up::{
+    PullRequestView, PullRequestsView, ValidationGroupView, ValidationItemView, WorkLeftView,
+    WorkLineView, validation_reply_draft,
+};
 
 use mirador_core::answer::{self, Answer};
 use mirador_core::model::{self, AgentKind, Channel, Request, Session, Snapshot, Workspace};
@@ -118,7 +159,8 @@ pub enum RequestKind {
     Terminal,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, uniffi::Enum)]
+#[serde(rename_all = "camelCase")]
 pub enum SessionState {
     Running,
     Waiting,
@@ -1021,7 +1063,8 @@ impl MiradorCore {
 }
 
 /// A workspace offered by the command bar.
-#[derive(Debug, Clone, uniffi::Record)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, uniffi::Record)]
+#[serde(rename_all = "camelCase")]
 pub struct WorkspaceChoice {
     pub id: i64,
     pub name: String,
@@ -1553,10 +1596,6 @@ pub struct SettingsView {
     /// waiting, at work or to review; the pinned ones and the one open stay. Off by default.
     #[uniffi(default = false)]
     pub sidebar_hide_idle: bool,
-    /// « Sessions sans éditeur » while they were a trial: read by the Windows and Linux
-    /// interface only. The Mac offers them always.
-    #[uniffi(default = false)]
-    pub hosted_sessions: bool,
     /// « Dictée » : who turns the composer's dictation into text (Apple's on the Mac by
     /// default; ElevenLabs Scribe or Wispr Flow with their key).
     pub dictation_engine: DictationEngine,
@@ -1772,7 +1811,6 @@ fn settings_view(s: AppSettings) -> SettingsView {
         openrouter_models: s.openrouter_models.into_iter().map(Into::into).collect(),
         suggest_replies: s.suggest_replies,
         sidebar_hide_idle: s.sidebar_hide_idle,
-        hosted_sessions: s.hosted_sessions,
         dictation_engine: dictation::engine_view(s.dictation_engine),
         dictation_review: s.dictation_review,
         check_for_updates: s.check_for_updates,
@@ -1835,7 +1873,6 @@ fn app_settings(v: SettingsView) -> AppSettings {
         openrouter_models: v.openrouter_models.into_iter().map(Into::into).collect(),
         suggest_replies: v.suggest_replies,
         sidebar_hide_idle: v.sidebar_hide_idle,
-        hosted_sessions: v.hosted_sessions,
         dictation_engine: dictation::engine(v.dictation_engine),
         dictation_review: v.dictation_review,
         check_for_updates: v.check_for_updates,

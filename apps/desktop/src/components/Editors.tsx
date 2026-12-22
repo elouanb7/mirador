@@ -112,9 +112,6 @@ export function EditorRows(props: {
             />
             <div className={cx("mi-group-main", !isDefault && "mi-clickable")} onClick={toggle}>
               <div className="mi-group-title">{editor.name}</div>
-              {isDefault ? (
-                <div className="mi-group-sub">{t("Éditeur des nouvelles sessions, toujours suivi.")}</div>
-              ) : null}
             </div>
             <span className="mi-row mi-row--tight mi-row--nowrap">
               {editor.claudeExtension ? (
@@ -150,9 +147,7 @@ export function DefaultEditorRow(props: {
     <Row>
       <RowText
         title={t("Éditeur des nouvelles sessions")}
-        subtitle={t(
-          "Une demande lancée depuis Mirador s’y ouvre, pré-remplie ; un workspace déjà ouvert ailleurs garde son éditeur.",
-        )}
+        hint={t("Un workspace déjà ouvert ailleurs garde son éditeur.")}
       />
       <Select
         label={t("Éditeur des nouvelles sessions")}

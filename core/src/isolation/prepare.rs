@@ -274,7 +274,7 @@ pub fn status(copy: &IsolatedCopy) -> Status {
         Some(Preparation::Failed { reason, .. }) => Status::Failed(reason.clone()),
         Some(Preparation::Stopped { .. }) => Status::Stopped,
         Some(Preparation::Running { owner, .. }) => {
-            if *owner != std::process::id() && is_alive(*owner) {
+            if *owner != std::process::id() && crate::live_sessions::is_alive(*owner) {
                 Status::RunningElsewhere
             } else {
                 // Its Mirador quit, or stopped, before the end.
@@ -444,42 +444,43 @@ fn run_command(
     deadline: Instant,
 ) -> Result<(), Failure> {
     log.line(&format!("$ {command}"));
+    let not_started =
+        |e: std::io::Error| Failure::Failed(tr!("« {0} » n'a pas pu démarrer : {1}", command, e));
+    // One pipe: what it writes on its errors stays in its place among the rest.
+    let (mut output, writes) = std::io::pipe().map_err(not_started)?;
     let mut shell = shell(command);
     shell
         .current_dir(folder)
         .env_clear()
         .envs(env.iter().map(|(k, v)| (k, v)))
         .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
+        .stdout(writes.try_clone().map_err(not_started)?)
+        .stderr(writes);
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
         // Its own group: stopping it stops what it started.
         shell.process_group(0);
     }
-    let mut child = shell
-        .spawn()
-        .map_err(|e| Failure::Failed(tr!("« {0} » n'a pas pu démarrer : {1}", command, e)))?;
+    let mut child = shell.spawn().map_err(not_started)?;
+    // It holds the pipe's end too: the reading would never finish.
+    drop(shell);
     let (sender, finished) = std::sync::mpsc::channel::<()>();
-    let output = child.stdout.take();
     let lines = Arc::new(Mutex::new(Lines {
         log: log.file.try_clone().ok(),
         ..Lines::default()
     }));
     let writer = lines.clone();
     std::thread::spawn(move || {
-        if let Some(mut output) = output {
-            let mut buffer = [0u8; 4096];
-            while let Ok(read) = output.read(&mut buffer) {
-                if read == 0 {
-                    break;
-                }
-                writer
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .push(&buffer[..read]);
+        let mut buffer = [0u8; 4096];
+        while let Ok(read) = output.read(&mut buffer) {
+            if read == 0 {
+                break;
             }
+            writer
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push(&buffer[..read]);
         }
         writer.lock().unwrap_or_else(|e| e.into_inner()).finish();
         let _ = sender.send(());
@@ -521,17 +522,24 @@ fn run_command(
     Err(Failure::Failed(failure))
 }
 
-/// `sh -c` (`cmd /C` on Windows), what it writes on its errors with the rest.
+/// `sh -c`, or `cmd /C` on Windows.
+#[cfg(not(windows))]
 fn shell(command: &str) -> Command {
-    if cfg!(windows) {
-        let mut shell = Command::new("cmd");
-        shell.args(["/C", &format!("{command} 2>&1")]);
-        shell
-    } else {
-        let mut shell = Command::new("/bin/sh");
-        shell.args(["-c", &format!("exec 2>&1\n{command}")]);
-        shell
-    }
+    let mut shell = crate::util::command("/bin/sh");
+    shell.args(["-c", command]);
+    shell
+}
+
+/// `cmd` takes the rest of its line as it is, between the quotes `/S` removes: escaped as for any
+/// other program, the command's own quotes would reach it as `\"`. Its messages in UTF-8, and one
+/// line: it would stop at the first.
+#[cfg(windows)]
+fn shell(command: &str) -> Command {
+    use std::os::windows::process::CommandExt;
+    let command = command.lines().collect::<Vec<_>>().join(" & ");
+    let mut shell = crate::util::command("cmd");
+    shell.raw_arg(format!("/D /S /C \"chcp 65001>nul & {command}\""));
+    shell
 }
 
 /// The polite request to stop, then the hard way, to the command and what it started.
@@ -553,26 +561,15 @@ pub(super) fn stop(child: &mut Child) {
         // SAFETY: as above.
         unsafe { libc::kill(group, libc::SIGKILL) };
     }
+    // Nothing asks a program without a window to stop there: it goes with what it started.
+    #[cfg(windows)]
+    let _ = crate::util::command("taskkill")
+        .args(["/T", "/F", "/PID", &child.id().to_string()])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
     let _ = child.kill();
     let _ = child.wait();
-}
-
-/// The process `pid` still runs.
-fn is_alive(pid: u32) -> bool {
-    #[cfg(unix)]
-    {
-        let Ok(pid) = i32::try_from(pid) else {
-            return false;
-        };
-        // SAFETY: signal 0 only asks whether the process is there.
-        let answer = unsafe { libc::kill(pid, 0) };
-        answer == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = pid;
-        false
-    }
 }
 
 /// A command's output, cut into the lines a terminal would end up showing: a line rewritten

@@ -171,7 +171,7 @@ pub fn merge(sightings: Vec<Sighting>, config: &DetectConfig) -> Vec<Candidate> 
             SightingKind::Folder => vec![path.clone()],
             SightingKind::CodeWorkspace => manifest::code_workspace_folders(path)
                 .into_iter()
-                .filter_map(|f| std::fs::canonicalize(f).ok())
+                .filter_map(|f| crate::paths::canonical(f).ok())
                 .filter(|f| f.is_dir() && !ignored.contains(f))
                 .collect(),
         };
@@ -291,7 +291,7 @@ const OPENED_FOLDER_DEPTH: usize = 2;
 fn inner_repositories(dir: &Path, ignored: &IgnoreList) -> Vec<PathBuf> {
     let mut repos: Vec<PathBuf> = scan::repositories(dir, OPENED_FOLDER_DEPTH)
         .into_iter()
-        .filter_map(|p| std::fs::canonicalize(p).ok())
+        .filter_map(|p| crate::paths::canonical(p).ok())
         .filter(|p| p != dir && p.starts_with(dir) && !ignored.contains(p))
         .collect();
     repos.sort();
@@ -377,7 +377,7 @@ const GENERIC_PARENTS: &[&str] = &[
 /// The parent folder's name, when it is not a generic one, a scan root or the home folder.
 fn guess_client(path: &Path, config: &DetectConfig) -> Option<String> {
     let parent = path.parent()?;
-    let canonical = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    let canonical = |p: &Path| crate::paths::canonical(p).unwrap_or_else(|_| p.to_path_buf());
     if parent == canonical(&config.home)
         || parent.parent().is_none()
         || config.scan_roots.iter().any(|r| canonical(r) == parent)
@@ -396,7 +396,7 @@ struct IgnoreList {
 
 impl IgnoreList {
     fn new(config: &DetectConfig) -> Self {
-        let canonical = |p: &PathBuf| std::fs::canonicalize(p).unwrap_or_else(|_| p.clone());
+        let canonical = |p: &PathBuf| crate::paths::canonical(p).unwrap_or_else(|_| p.clone());
         let mut prefixes: Vec<PathBuf> = config.ignored.iter().map(canonical).collect();
         prefixes.push(canonical(&config.claude_home));
         // A code folder of the settings holds projects: it never is one, even opened.
@@ -415,7 +415,7 @@ impl IgnoreList {
 }
 
 fn normalize(path: &Path, kind: SightingKind, ignored: &IgnoreList) -> Option<PathBuf> {
-    let path = std::fs::canonicalize(repository_of_worktree(path)).ok()?;
+    let path = crate::paths::canonical(repository_of_worktree(path)).ok()?;
     let path = main_repository_of_git_worktree(&path).unwrap_or(path);
     let fits = match kind {
         SightingKind::Folder => path.is_dir(),
@@ -461,7 +461,7 @@ pub fn main_repository_of_git_worktree(path: &Path) -> Option<PathBuf> {
     let root = path.ancestors().find(|dir| dir.join(".git").exists())?;
     let text = std::fs::read_to_string(root.join(".git")).ok()?;
     let gitdir = text.lines().find_map(|line| line.strip_prefix("gitdir:"))?;
-    let gitdir = std::fs::canonicalize(root.join(gitdir.trim())).ok()?;
+    let gitdir = crate::paths::canonical(root.join(gitdir.trim())).ok()?;
     // <repository>/.git/worktrees/<name>
     let worktrees = gitdir.parent()?;
     let dot_git = worktrees.parent()?;
@@ -476,9 +476,10 @@ pub fn main_repository_of_git_worktree(path: &Path) -> Option<PathBuf> {
 /// dossier »): its git repository (the main one for a worktree), else the folder itself.
 pub fn project_folder(cwd: &Path) -> PathBuf {
     let cwd = repository_of_worktree(cwd);
-    let cwd = std::fs::canonicalize(&cwd).unwrap_or(cwd);
+    let cwd = crate::paths::canonical(&cwd).unwrap_or(cwd);
     let cwd = main_repository_of_git_worktree(&cwd).unwrap_or(cwd);
-    let home = std::fs::canonicalize(crate::paths::home()).unwrap_or_else(|_| crate::paths::home());
+    let home =
+        crate::paths::canonical(crate::paths::home()).unwrap_or_else(|_| crate::paths::home());
     cwd.ancestors()
         .take_while(|dir| *dir != home)
         .find(|dir| dir.join(".git").exists())
@@ -491,7 +492,7 @@ pub fn project_folder(cwd: &Path) -> PathBuf {
 /// narrower one wins: the one whose top folder is deepest.
 pub fn attach(workspaces: &[Workspace], cwd: &Path) -> Option<i64> {
     let cwd = repository_of_worktree(cwd);
-    let cwd = std::fs::canonicalize(&cwd).unwrap_or(cwd);
+    let cwd = crate::paths::canonical(&cwd).unwrap_or(cwd);
     let cwd = main_repository_of_git_worktree(&cwd).unwrap_or(cwd);
     let depth = |folder: &PathBuf| folder.components().count();
     workspaces
@@ -525,7 +526,7 @@ mod tests {
 
     fn fixture() -> Fixture {
         let dir = tempfile::tempdir().unwrap();
-        let root = fs::canonicalize(dir.path()).unwrap();
+        let root = crate::paths::canonical(dir.path()).unwrap();
         let home = root.join("home");
         fs::create_dir_all(&home).unwrap();
         let config = DetectConfig {
@@ -846,7 +847,7 @@ mod tests {
     #[test]
     fn attach_picks_the_longest_folder() {
         let dir = tempfile::tempdir().unwrap();
-        let root = fs::canonicalize(dir.path()).unwrap();
+        let root = crate::paths::canonical(dir.path()).unwrap();
         let outer = mkdir(&root.join("outer"));
         let inner = mkdir(&outer.join("inner"));
         let deep = mkdir(&inner.join("src/deep"));

@@ -11,7 +11,6 @@ export type NotchAppearance = "dark" | "light" | "app";
 export type AllowButtonStyle = "color" | "ink";
 /** VS Code and its forks (the Claude Code extension), JetBrains IDEs, terminals. */
 export type EditorFamily = "vscode" | "jetbrains" | "terminal";
-export type FallbackPicker = "off" | "ollama" | "haiku";
 export type Platform = "windows" | "linux" | "macos";
 
 export interface QuestionView {
@@ -108,7 +107,22 @@ export interface SessionView {
   pinned: boolean;
   /** Claude Code holds at least one bookmarked answer of it. */
   bookmarked: boolean;
+  /** Mirador runs it: a message can be sent from here. */
+  hosted: boolean;
+  /** How freely it works; null while Claude Code has not said. */
+  mode: PermissionMode | null;
+  /** « Accès complet »; empty while unknown. */
+  modeLabel: string;
+  /** « Codex », for a session that is not Claude Code's. */
+  agentLabel: string | null;
+  /** Mirador only reads it (Codex): nothing can be sent to it. */
+  readOnly: boolean;
+  /** It works in an isolated copy of its project. */
+  inCopy: boolean;
 }
+
+/** Claude Code's permission modes, as the user picks them (core `permission_modes`). */
+export type PermissionMode = "supervised" | "acceptEdits" | "auto" | "fullAccess" | "plan" | "dontAsk";
 
 export interface SessionTokensView {
   /** Every token of the conversation, subagents included. */
@@ -126,6 +140,8 @@ export interface SessionTokensView {
   costLines: TokenCostLineView[];
   /** What the API-equivalent cost means, and the date of the prices. */
   costNote: string;
+  /** « Équivalent API », or « Coût estimé » for a session paid with a key. */
+  costTitle: string;
   /** « 18,4 M », for a box of figures. */
   totalShort: string;
   /** « 142 k ». */
@@ -339,16 +355,24 @@ export interface SettingsView {
   launchAtLogin: boolean;
   showInDock: boolean;
   showInMenuBar: boolean;
-  fallbackPicker: FallbackPicker;
-  ollamaModel: string;
+  /** « Choix du projet » : the cascade's switches (the keywords are always on). */
+  pickerJev: boolean;
+  pickerHaiku: boolean;
+  pickerOllama: boolean;
   /** « Quotas demandés à Claude Code ». */
   usageFromClaudeCode: boolean;
+  /** « Afficher les sessions Codex ». */
+  showCodexSessions: boolean;
+  /** The AI tools Mirador keeps up to date by itself (`AiToolView.id`). */
+  autoUpdatedTools: string[];
+  /** « Compte par défaut » : an `ApiKeyView.account`; null for the Claude subscription. */
+  sessionAccount: string | null;
+  /** « Modèles d’OpenRouter », offered with its key. */
+  openrouterModels: OpenRouterModel[];
   /** « Réponse proposée » : at the end of Claude's turn, a reply to send (Jev, Claude Haiku). */
   suggestReplies: boolean;
   /** « Masquer les workspaces au repos » : the sidebar drops them (pinned and open ones stay). */
   sidebarHideIdle: boolean;
-  /** « Sessions sans éditeur (essai) » : the chat can start Claude Code in a terminal of Mirador. */
-  hostedSessions: boolean;
   /** « Dictée » : the engine chosen. Apple's is the stored default, offered on the Mac only. */
   dictationEngine: DictationEngine;
   /** « Relecture par Haiku » : Claude Haiku corrects the dictated text (with an Anthropic key). */
@@ -366,6 +390,8 @@ export interface UpdateStatus {
   downloading: string | null;
   /** The version downloaded, waiting for « Installer et relancer ». */
   ready: string | null;
+  /** « Nouveautés » : that version's notes, on GitHub. */
+  notesUrl: string | null;
   installing: boolean;
   /** The last check asked for found nothing newer. */
   upToDate: boolean;
@@ -383,32 +409,109 @@ export interface ReplySuggestionSettingView {
 /** Who turns the chat's dictation into text (core `dictation::Engine`). */
 export type DictationEngine = "apple" | "elevenlabs" | "wispr_flow";
 
-/** A key of « Clés API » (Linear's is not offered on this platform). */
-export type ApiKeyKind = "anthropic" | "typesafe" | "elevenlabs" | "wisprflow";
+/** A key of « Clés API ». */
+export type ApiKeyKind =
+  | "linear"
+  | "anthropic"
+  | "typesafe"
+  | "elevenlabs"
+  | "wisprflow"
+  | "deepseek"
+  | "kimi"
+  | "meta"
+  | "zai"
+  | "openrouter";
 
 /** A key in « Clés API », in the core's words. Never the key itself: only whether one is saved. */
 export interface ApiKeyView {
   kind: ApiKeyKind;
   name: string;
-  /** What it is for, and what leaves the machine with it. */
-  purpose: string;
+  /** What it is for, in a few words. */
+  usage: string;
   saved: boolean;
   /** In the keychain, but the system refused to hand it over: « Réessayer ». */
   locked: boolean;
   /** « Enregistrée dans le trousseau. », « Aucune clé. », or the last failure with it. */
   status: string;
+  /** No key, and nothing else to say: « Ajouter la clé » says it. */
+  isAbsent: boolean;
   /** The provider's page where a key is created (https only). */
   whereToGet: string | null;
   /** « Créer une clé », « Demander l’accès ». */
   getKeyLabel: string;
+  /** A session started in Mirador can be paid with it. */
+  runsSessions: boolean;
+  /** Its account, for « Compte par défaut » and a launch. */
+  account: string;
+}
+
+/** A model of OpenRouter kept in the settings. */
+export interface OpenRouterModel {
+  /** `mistralai/mistral-large-4-0`. */
+  id: string;
+  name: string;
+  /** Its window, in tokens. */
+  context: number;
+}
+
+/** A line of OpenRouter's list. */
+export interface OpenRouterChoice {
+  model: OpenRouterModel;
+  /** « OpenAI ». */
+  maker: string;
+  /** « 2 $ / 10 $ » per million tokens, sent then produced; empty when unknown. */
+  priceLabel: string;
+}
+
+/** A step of « Choix du projet », in the core's words. */
+export interface PickerStepView {
+  kind: "keywords" | "jev" | "haiku" | "ollama";
+  name: string;
+  enabled: boolean;
+  /** Can answer now: key saved, model present, last call worked. */
+  available: boolean;
+  /** What it sends where, or why it is unavailable. */
+  detail: string;
+}
+
+/** A tool of « Outils d’IA » (core `ai_tools`). */
+export interface AiToolView {
+  /** `claude-code`, `codex`, `gemini-cli`… */
+  id: string;
+  name: string;
+  /** Found on this computer. */
+  installed: boolean;
+  /** Not followed by Mirador yet. */
+  upcoming: boolean;
+  /** « Installé », « Non installé », « À venir ». */
+  state: string;
+  /** `~/.codex`; null for a tool to come. */
+  folder: string | null;
+}
+
+/** The version of a tool's command line, and its update. */
+export interface ToolVersionView {
+  /** As in `AiToolView`. */
+  id: string;
+  /** « unknown »: not read yet, or only the tool can tell. */
+  state: "unknown" | "upToDate" | "available" | "updating" | "failed";
+  /** « Version 2.1.336, la 2.1.355 est disponible ». */
+  label: string;
+  /** What the last update said, or why Mirador cannot update this copy. */
+  note: string | null;
+  error: string | null;
+  /** « Mettre à jour » has something to do. */
+  canUpdate: boolean;
+  /** « Automatique » can be offered. */
+  updatable: boolean;
 }
 
 /** An engine in « Dictée », in the core's words. */
 export interface DictationEngineView {
   engine: DictationEngine;
   name: string;
-  /** What it is, what leaves the machine, and the key when it is missing. */
-  detail: string;
+  /** Where the voice goes, in a few words. */
+  summary: string;
   /** Its key is saved. */
   available: boolean;
   /** The key it needs, for « Enregistrer la clé ». */
@@ -421,10 +524,8 @@ export interface DictationSettingView {
   /** The engine in use here; null before a cloud engine is chosen (none is chosen for the user). */
   chosen: DictationEngine | null;
   reviewTitle: string;
-  reviewDetail: string;
   /** An Anthropic key is saved. */
   reviewAvailable: boolean;
-  superwhisperNote: string;
 }
 
 export interface SignalPalette {
@@ -1107,6 +1208,8 @@ export interface HostedSessionView {
   screenTail: string[];
   /** The editor « Reprendre dans … » opens (« Cursor »). */
   editorName: string;
+  /** « API · DeepSeek » for a session paid with a key. */
+  accountLabel: string | null;
   startedAt: number;
 }
 
@@ -1186,8 +1289,27 @@ export interface SlashCommandView {
   unavailable: string | null;
 }
 
+export interface ModelOptionView {
+  /** `opus`, or another provider's id. */
+  alias: string;
+  /** « Opus 5.5 ». */
+  label: string;
+  /** « par défaut ». */
+  detail: string;
+  /** Who pays: goes with the alias in `SessionChoice`; null where only the subscription is offered. */
+  account: string | null;
+  /** « API · DeepSeek, facturé au token »: the title it goes under, with several accounts. */
+  section: string | null;
+  /** Paid with a key, by the token. */
+  billed: boolean;
+}
+
 export interface ComposerInfoView {
-  models: Array<{ alias: string; label: string; detail: string }>;
+  models: ModelOptionView[];
+  /** What a new session started in Mirador can run: `models`, then those of each key saved. */
+  launchModels: ModelOptionView[];
+  /** The one it gets without a pick, when « Compte par défaut » is a key. */
+  launchDefault: ModelOptionView | null;
   efforts: Array<{ level: string; label: string; rank: number }>;
   /** « Opus 5.5 »; null for a new session. */
   currentModel: string | null;
@@ -1197,6 +1319,10 @@ export interface ComposerInfoView {
   /** The model and the effort can be chosen from Mirador. */
   modelAndEffort: boolean;
   modelAndEffortHelp: string;
+  /** Ultracode was turned on in the session, as far as its transcript tells. */
+  ultracode: boolean;
+  /** How they go to a new session started in Mirador, where they always can. */
+  launchModelAndEffortHelp: string;
   attachments: boolean;
   attachmentsHelp: string;
   commandsHelp: string;

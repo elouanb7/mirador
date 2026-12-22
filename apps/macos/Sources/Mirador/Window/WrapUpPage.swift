@@ -560,7 +560,7 @@ struct SidebarWrapUpRow: View {
     var body: some View {
         HStack(spacing: Theme.Space.s2) {
             Label {
-                Text(tr("Suivi"))
+                SidebarPageName(name: tr("Suivi"))
             } icon: {
                 Image(systemName: "checkmark.circle")
                     .foregroundStyle(Palette.ink2)

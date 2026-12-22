@@ -3,7 +3,7 @@
 // (« État du projet ») and its « En cours » sections (the gauges); « Lignes de fin des réponses »,
 // an option, has it end its replies with « Fait — À valider — Suite » (the summary under a
 // session, « Réponse proposée »). The core reads the file and words each rule's state; nothing is
-// written without a click. Réglages › Intégrations shows them in full (each button asks first),
+// written without a click. Réglages › Outils d’IA shows them in full (each button asks first),
 // the first launch as one step.
 import { useState } from "react";
 import type { ClaudeRule, ClaudeRuleView, SessionState, StatusRuleView } from "../../types";
@@ -12,7 +12,7 @@ import { Check } from "../../components/Check";
 import { cx } from "../../components/cx";
 import type { Confirmation } from "../../components/Dialog";
 import { Icon } from "../../components/Icon";
-import { Group, Help, Row, RowText, Section } from "../../components/Layout";
+import { Group, Row, RowText, Section } from "../../components/Layout";
 import { StateGlyph } from "../../components/StatusBadge";
 import { t } from "../../i18n";
 import { CLOSING_LINES_TITLE, CLAUDE_RULES_TITLE, STATUS_RULE_TITLE } from "../SettingsSearch";
@@ -167,7 +167,7 @@ function RuleRow(props: {
   );
 }
 
-/** Réglages › Intégrations › « Règles dans CLAUDE.md » : each rule, its buttons (each one asks first). */
+/** Réglages › Outils d’IA › « Règles dans CLAUDE.md » : each rule, its buttons (each one asks first). */
 export function StatusRuleSection(props: {
   rule: StatusRuleView | null;
   error: string | null;
@@ -215,17 +215,6 @@ export function StatusRuleSection(props: {
           {props.error}
         </div>
       ) : null}
-      <Help>
-        {rule?.backupNote ??
-          t("Mirador ne modifie CLAUDE.md qu’après un clic, et le copie d’abord en CLAUDE.md.bak.<date>.")}
-        {/* « Pas encore ajoutée » already says it on the state line. */}
-        {rule?.state !== "missing"
-          ? " " +
-            t(
-              "Sans cette règle, Claude ne tient pas STATUS.md : pas d’état du projet sur la page d’un workspace, ni de jauge des tâches en cours.",
-            )
-          : null}
-      </Help>
     </Section>
   );
 }
@@ -280,7 +269,7 @@ export function StatusRuleSetupStep(props: {
             <div className="mi-status-rule-option-title">{t("Aussi les lignes de fin des réponses")}</div>
             <div className="mi-status-rule-step-text">
               {t(
-                "Claude finit ses réponses par « Fait — À valider — Suite » : le résumé sous la session et « Réponse proposée » en viennent. Retirables dans Réglages › Intégrations.",
+                "Claude finit ses réponses par « Fait — À valider — Suite » : le résumé sous la session et « Réponse proposée » en viennent. Retirables dans Réglages › Outils d’IA.",
               )}
             </div>
           </div>

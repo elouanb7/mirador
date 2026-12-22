@@ -49,6 +49,11 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::thread;
 use std::time::Duration;
 
+/// A session is not changed while Claude waits for the user: the keys would go to the request.
+fn answer_first() -> String {
+    tr!("Claude attend ta réponse : rien n’a changé, réponds d’abord.").to_string()
+}
+
 /// Why a request of a hosted session is not handed to an editor.
 pub fn hosted_request() -> &'static str {
     tr!("Cette demande vient d’une session lancée dans Mirador : elle se règle ici, dans le chat.")
@@ -130,6 +135,16 @@ enum Resolution {
     Elsewhere,
 }
 
+/// The model, the effort and Ultracode set in a session's terminal: Claude Code writes them in the
+/// conversation with its next answer only (Ultracode, not at all while it works).
+#[derive(Debug, Clone, Default)]
+struct LiveChoice {
+    /// An alias of `chat_tools::compose::models`.
+    model: Option<String>,
+    effort: Option<String>,
+    ultracode: Option<bool>,
+}
+
 struct State {
     engine: Engine,
     waiters: HashMap<i64, Sender<Resolution>>,
@@ -140,6 +155,8 @@ struct Shared {
     /// The sessions whose process stops to start again in another mode
     /// (`ServerHandle::change_hosted_mode`): that end closes nothing.
     changing_mode: Mutex<BTreeSet<String>>,
+    /// What the user changed in a session at work here, until its conversation tells it.
+    live_choices: Mutex<HashMap<String, LiveChoice>>,
     detect: DetectConfig,
     detecting: AtomicBool,
     on_change: Option<ChangeListener>,
@@ -319,6 +336,7 @@ impl Server {
             session_keys: OnceLock::new(),
             following_tools: AtomicBool::new(false),
             changing_mode: Mutex::default(),
+            live_choices: Mutex::default(),
             detect: config.detect,
             detecting: AtomicBool::new(false),
             on_change: config.on_change,
@@ -328,9 +346,11 @@ impl Server {
         shared
             .hosted
             .set_exit_listener(Arc::new(move |session_id: &str, exit: &hosted::Exit| {
-                if let Some(shared) = weak.upgrade()
-                    && !lock(&shared.changing_mode).remove(session_id)
-                {
+                let Some(shared) = weak.upgrade() else {
+                    return;
+                };
+                if !lock(&shared.changing_mode).remove(session_id) {
+                    lock(&shared.live_choices).remove(session_id);
                     shared.close_hosted_session(session_id, exit.taken_elsewhere);
                 }
             }));
@@ -1486,19 +1506,34 @@ impl ServerHandle {
         }
     }
 
-    /// Everything to resume a conversation, paid as it was started.
+    /// Everything to resume a conversation, paid as it was started, with the effort it had.
     fn resume_spawn(
         &self,
         folder: &Path,
         session_id: &str,
         mode: Option<crate::model::PermissionMode>,
     ) -> Result<hosted::Spawn, String> {
+        let (_, effort) = self
+            .conversation_model_parts(session_id)
+            .unwrap_or_default();
+        // Claude Code takes up the model of the last answer, not one picked since. Read on its own:
+        // in the expression below, the lock would still be held when the others take it.
+        let model = lock(&self.shared.live_choices)
+            .get(session_id)
+            .and_then(|live| live.model.clone());
+        let choice = chat_tools::compose::SessionChoice {
+            model,
+            effort,
+            ultracode: Some(self.conversation_ultracode(session_id)),
+            permission_mode: mode,
+            ..Default::default()
+        };
         let account = self.session_account(session_id);
         let key = match &account {
             Some(account) => Some(self.session_key(account)?),
             None => None,
         };
-        let mut spawn = hosted::command::claude_resume_spawn(folder, session_id, mode)
+        let mut spawn = hosted::command::claude_resume_spawn(folder, session_id, &choice)
             .map_err(|e| e.to_string())?;
         if let (Some(account), Some(key)) = (&account, &key) {
             account.pay(&mut spawn, key)?;
@@ -1542,10 +1577,11 @@ impl ServerHandle {
         Ok(())
     }
 
-    /// Another permission mode for a session running in Mirador, on the user's click: Claude
-    /// Code has no command for it, so its process stops between two turns, then resumes the
-    /// same conversation in `mode`. Refused while Claude works or waits. A few seconds at most:
-    /// off the interface's thread. Errors are sentences.
+    /// Another permission mode for a session running in Mirador, on the user's click: in its
+    /// terminal, while Claude works or rests (`hosted::live`). Claude Code offers « Accès complet »
+    /// there only to a session started in it: for the others the process stops between two turns,
+    /// then resumes the same conversation; likewise for a screen that is not recognised. Refused
+    /// while a request waits. A few seconds at most: off the interface's thread. Errors are sentences.
     pub fn change_hosted_mode(
         &self,
         session_id: &str,
@@ -1567,14 +1603,84 @@ impl ServerHandle {
             .hosted
             .status(session_id)
             .is_some_and(|status| status.dialog.is_some());
-        if has_dialog || matches!(session.state, SessionState::Running | SessionState::Waiting) {
-            return Err(
-                tr!("Claude travaille : le mode se change une fois son tour fini.").to_string(),
-            );
+        if has_dialog || session.state == SessionState::Waiting {
+            return Err(answer_first());
+        }
+        match self.shared.hosted.change_mode(session_id, mode) {
+            Ok(()) => {
+                self.shared.set_mode(session_id, mode);
+                self.shared.notify();
+                return Ok(());
+            }
+            Err(error) if session.state == SessionState::Running => {
+                return Err(if mode == crate::model::PermissionMode::FullAccess {
+                    chat_tools::compose::full_access_after_turn()
+                } else {
+                    error.to_string()
+                });
+            }
+            Err(_) => {}
         }
         // Everything that can fail is checked before the process stops.
         let spawn = self.resume_spawn(&session.cwd, session_id, Some(mode))?;
         self.restart_hosted(spawn, mode)
+    }
+
+    /// Another model, effort or Ultracode for a session running in Mirador, on the user's click,
+    /// while Claude works or rests (`hosted::live`): for this session only, from its next request to
+    /// the model. Refused while a request waits. About a second: off the interface's thread. Errors
+    /// are sentences.
+    pub fn change_hosted_choice(
+        &self,
+        session_id: &str,
+        choice: &chat_tools::compose::SessionChoice,
+    ) -> Result<(), String> {
+        use chat_tools::compose::SessionChoice;
+        if let Some(reason) = self.fixed_model(session_id) {
+            return Err(reason);
+        }
+        if self.hook_waits(session_id) {
+            return Err(answer_first());
+        }
+        let hosted = &self.shared.hosted;
+        if choice.model.is_some() || choice.effort.is_some() {
+            let picked = SessionChoice {
+                model: choice.model.clone(),
+                effort: choice.effort.clone(),
+                ..SessionChoice::default()
+            };
+            hosted
+                .change_choice(session_id, &picked)
+                .map_err(|e| e.to_string())?;
+            let mut live = lock(&self.shared.live_choices);
+            let live = live.entry(session_id.to_string()).or_default();
+            live.model = picked.model.or(live.model.take());
+            live.effort = picked.effort.or(live.effort.take());
+        }
+        if choice.ultracode.is_some() {
+            let picked = SessionChoice {
+                ultracode: choice.ultracode,
+                ..SessionChoice::default()
+            };
+            hosted
+                .change_choice(session_id, &picked)
+                .map_err(|e| e.to_string())?;
+            lock(&self.shared.live_choices)
+                .entry(session_id.to_string())
+                .or_default()
+                .ultracode = choice.ultracode;
+        }
+        self.shared.notify();
+        Ok(())
+    }
+
+    /// Why a session running in Mirador keeps the model and the effort it was started with: another
+    /// provider than Anthropic answers to Claude Code's names with models of its own.
+    pub fn fixed_model(&self, session_id: &str) -> Option<String> {
+        let account = self.session_account(session_id)?;
+        let provider = session_accounts::provider(&account.provider)?;
+        (provider != crate::api_keys::Provider::Anthropic)
+            .then(|| chat_tools::compose::fixed_model_help(provider.name()))
     }
 
     /// What « Accès complet » would mean for this session, where it works (a copy or not).
@@ -1784,7 +1890,9 @@ impl ServerHandle {
         reader
             .read(&path, cwd.as_deref(), 50)
             .map_err(|e| tr!("Conversation illisible : {0}", e))?;
-        let (model, effort) = reader.model_of(&path);
+        let told = reader.model_of(&path);
+        drop(reader);
+        let (model, effort) = self.shared.with_live_choice(session_id, told);
         Ok(conversation::model_line(
             model.as_deref(),
             effort.as_deref(),
@@ -1794,8 +1902,13 @@ impl ServerHandle {
     /// « Ultracode » was turned on in the session, as far as its transcript tells. After
     /// [`Self::conversation_model_parts`], which reads it.
     pub fn conversation_ultracode(&self, session_id: &str) -> bool {
-        self.transcript_of(session_id)
-            .is_ok_and(|(path, _)| lock(&self.shared.messages).ultracode_of(&path))
+        let live = lock(&self.shared.live_choices)
+            .get(session_id)
+            .and_then(|live| live.ultracode);
+        live.unwrap_or_else(|| {
+            self.transcript_of(session_id)
+                .is_ok_and(|(path, _)| lock(&self.shared.messages).ultracode_of(&path))
+        })
     }
 
     /// The model id and the effort of the session's latest answer, from its transcript
@@ -1809,7 +1922,9 @@ impl ServerHandle {
         reader
             .read(&path, cwd.as_deref(), 50)
             .map_err(|e| tr!("Conversation illisible : {0}", e))?;
-        Ok(reader.model_of(&path))
+        let told = reader.model_of(&path);
+        drop(reader);
+        Ok(self.shared.with_live_choice(session_id, told))
     }
 
     /// « Liens et fichiers » of a session, from its transcript: read whole the first time,
@@ -2631,6 +2746,46 @@ impl Shared {
     /// A session goes on (« Continuer dans Mirador », or another process took it from
     /// Mirador): no longer « ended », whatever the process that left reported.
     /// In `mode` when it changed (the next hook says it too).
+    /// `told`: the model and the effort the conversation tells. Those picked since show in their
+    /// place until an answer comes with them.
+    fn with_live_choice(
+        &self,
+        session_id: &str,
+        told: (Option<String>, Option<String>),
+    ) -> (Option<String>, Option<String>) {
+        use chat_tools::compose;
+        let mut choices = lock(&self.live_choices);
+        let Some(live) = choices.get_mut(session_id) else {
+            return told;
+        };
+        let (model, effort) = told;
+        if live.model.is_some() && live.model == model.as_deref().and_then(compose::model_alias) {
+            live.model = None;
+        }
+        if live.effort == effort {
+            live.effort = None;
+        }
+        let label = live.model.as_deref().and_then(|alias| {
+            let models = compose::models();
+            models
+                .into_iter()
+                .find(|m| m.alias == alias)
+                .map(|m| m.label)
+        });
+        (label.or(model), live.effort.clone().or(effort))
+    }
+
+    fn set_mode(&self, session_id: &str, mode: crate::model::PermissionMode) {
+        let state = self.lock();
+        let store = state.engine.store();
+        if let Ok(Some(mut session)) = store.session(session_id) {
+            session.mode = Some(mode);
+            if let Err(error) = store.save_session(&session) {
+                eprintln!("mirador: cannot note a session's mode: {error}");
+            }
+        }
+    }
+
     fn reopen_session(&self, session_id: &str, mode: Option<crate::model::PermissionMode>) {
         let state = self.lock();
         let store = state.engine.store();

@@ -144,6 +144,10 @@ enum ChatChoiceRoute: Equatable {
     case nextMessage
     /// The same, once Claude's turn under way is over.
     case afterTurn
+    /// In the terminal of the session Mirador runs, right away, even while Claude works.
+    case live
+    /// The same, once the user has answered what Claude waits for.
+    case afterAnswer
     /// The options of the session Mirador starts.
     case launch
     /// Not from here: the core says why.
@@ -216,7 +220,7 @@ struct ChatComposerTools: Equatable {
     var choice = ChatSessionChoice.unchanged
     var choiceRoute = ChatChoiceRoute.unavailable
 
-    var canChooseModel: Bool { choiceRoute != .unavailable }
+    var canChooseModel: Bool { choiceRoute != .unavailable && choiceRoute != .afterAnswer }
 
     /// The models of the list: at the launch, those of each key saved as well.
     var offeredModels: [ChatModelOption] {
@@ -260,7 +264,8 @@ struct ChatComposerTools: Equatable {
     /// How the choice goes, or why there is none.
     var choiceHelp: String {
         switch choiceRoute {
-        case .nextMessage, .unavailable: info?.modelAndEffortHelp ?? ""
+        case .nextMessage, .live, .unavailable: info?.modelAndEffortHelp ?? ""
+        case .afterAnswer: tr("Claude attend ta réponse : le modèle et l’effort se changent juste après.")
         case .afterTurn: tr("Claude travaille : le choix part avec le premier message envoyé après son tour, pour cette conversation seulement.")
         case .launch: info?.launchModelAndEffortHelp ?? ""
         }

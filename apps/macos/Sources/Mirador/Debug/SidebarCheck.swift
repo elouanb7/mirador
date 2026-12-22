@@ -101,6 +101,18 @@ enum SidebarCheck {
         print("Sidebar, a click on the notice beside its button: page \(SidebarCheckRoot.probe.selection == before ? "unchanged" : "changed")")
         click(at: 405)
         print("Sidebar, a click on « À relire »: \(SidebarCheckRoot.probe.selection == .review ? "opens it" : "nothing")")
+        // The keyboard is in the list now: its mark keeps the same grey, and the arrows move it.
+        let holdsKeys = window.firstResponder is NSTableView
+        picture("10-clicked")
+        if let down = NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: window.windowNumber, context: nil, characters: "\u{F701}", charactersIgnoringModifiers: "\u{F701}",
+            isARepeat: false, keyCode: 125) {
+            window.sendEvent(down)
+            wait(0.4)
+        }
+        print("Sidebar, ↓ after the click (keyboard in the list: \(holdsKeys)): \(SidebarCheckRoot.probe.selection == .wrapUp ? "« Suivi »" : "nothing")")
+        picture("11-arrow")
         var installs = 0
         AppUpdater.shared.showForPreview(.ready("0.3.0")) { installs += 1 }
         click(at: 228)

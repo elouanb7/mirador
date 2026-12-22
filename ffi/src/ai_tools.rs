@@ -4,9 +4,11 @@
 use super::{CoreError, MiradorCore, failed};
 use mirador_core::ai_tools::{self, AiTool, Places};
 use mirador_core::tool_updates::{State, ToolVersion};
+use serde::{Deserialize, Serialize};
 
 /// One tool of Réglages › Outils d'IA.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+#[serde(rename_all = "camelCase")]
 pub struct AiToolView {
     /// `claude-code`, `codex`, `gemini-cli`…
     pub id: String,
@@ -43,7 +45,8 @@ impl From<AiTool> for AiToolView {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
+#[serde(rename_all = "camelCase")]
 pub enum ToolUpdateState {
     /// The last version is not known: not read yet, or only the tool can tell.
     Unknown,
@@ -54,7 +57,8 @@ pub enum ToolUpdateState {
 }
 
 /// The version of a tool's command line, in Réglages › Outils d'IA.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+#[serde(rename_all = "camelCase")]
 pub struct ToolVersionView {
     /// As in [`AiToolView`].
     pub id: String,

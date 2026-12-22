@@ -330,6 +330,7 @@
   outline-offset: -2px;
 }
 .mi-nav-lead {
+  position: relative;
   flex: none;
   width: 16px;
   display: flex;
@@ -338,6 +339,12 @@
 }
 .mi-nav-icon {
   color: var(--ink-2);
+}
+.mi-nav-icon.is-logo {
+  width: 16px;
+  height: 16px;
+  display: grid;
+  place-items: center;
 }
 .mi-nav-label {
   flex: 1;
@@ -364,27 +371,80 @@
 .mi-update-notice {
   margin-top: 12px;
   padding: 12px;
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-lg);
   background: var(--card);
   border: 1px solid var(--panel-edge);
   display: flex;
   flex-direction: column;
+  gap: 12px;
+}
+.mi-update-notice-head {
+  display: flex;
   align-items: flex-start;
-  gap: 8px;
+  gap: 10px;
+}
+.mi-update-notice-head > svg {
+  flex: none;
+}
+.mi-update-notice-words {
+  flex: 1;
+  min-width: 0;
 }
 .mi-update-notice-title {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font: 500 13px/18px var(--font-sans);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 600 13px/16px var(--font-sans);
   color: var(--ink);
 }
-.mi-update-notice-icon {
-  color: var(--run);
-}
-.mi-update-notice-sub {
-  font: 400 11px/15px var(--font-sans);
+.mi-update-notice-sub,
+.mi-update-notice-link {
+  font: 400 11px/14px var(--font-sans);
   color: var(--ink-3);
+}
+.mi-update-notice-link {
+  appearance: none;
+  border: 0;
+  padding: 0;
+  background: none;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--ink-2);
+}
+.mi-update-notice-link:hover {
+  color: var(--ink);
+}
+.mi-update-notice-close {
+  all: unset;
+  flex: none;
+  cursor: pointer;
+  width: 18px;
+  height: 18px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  color: var(--ink-3);
+}
+.mi-update-notice-close:hover {
+  background: var(--hover);
+  color: var(--ink-2);
+}
+.mi-update-notice-link:focus-visible,
+.mi-update-notice-close:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+.mi-update-notice > .mi-btn {
+  width: 100%;
+  justify-content: center;
+}
+/* On an icon of the sidebar (« Réglages »). */
+.mi-update-dot.is-corner {
+  position: absolute;
+  top: -2px;
+  right: -3px;
 }
 .mi-side-foot {
   margin-top: 12px;
@@ -1769,8 +1829,72 @@ button.mi-strip-title:focus-visible {
 .mi-menu-item.is-destructive {
   color: var(--danger);
 }
-.mi-menu-item:hover,
-.mi-menu-item:focus-visible {
+/* Above its button, at the foot of the window; long, it scrolls. */
+.mi-menu.is-above {
+  top: auto;
+  bottom: calc(100% + 6px);
+}
+.mi-menu:has(.is-rich) {
+  width: max-content;
+  max-height: min(440px, 70vh);
+  overflow-y: auto;
+}
+.mi-menu-heading {
+  padding: 8px 8px 4px;
+  font: 500 11px/14px var(--font-sans);
+  color: var(--ink-3);
+}
+.mi-menu-rule {
+  flex: none;
+  height: 1px;
+  margin: 4px 8px;
+  background: var(--line);
+}
+/* An item with an icon, what it means, or ✓ at its end. */
+.mi-menu-item.is-rich {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  white-space: normal;
+}
+.mi-menu-icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 18px;
+  color: var(--ink-2);
+}
+.mi-menu-words {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.mi-menu-label {
+  line-height: 18px;
+}
+.mi-menu-detail {
+  font-size: 11px;
+  line-height: 15px;
+  color: var(--ink-3);
+}
+.mi-menu-check {
+  flex: none;
+  margin: 3px 0 0 8px;
+  color: var(--ink-2);
+  opacity: 0;
+}
+.mi-menu-check.is-on {
+  opacity: 1;
+}
+.mi-menu-item:disabled {
+  cursor: default;
+  background: none;
+  color: var(--ink-3);
+}
+.mi-menu-item:not(:disabled):hover,
+.mi-menu-item:not(:disabled):focus-visible {
   background: var(--sel);
   color: var(--ink);
 }
@@ -2326,4 +2450,27 @@ button.mi-strip-title:focus-visible {
   flex: none;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
+}
+
+/* ---------- A form over the window ---------- */
+.mi-sheet {
+  box-sizing: border-box;
+  width: min(460px, calc(100vw - 48px));
+  max-height: calc(100vh - 64px);
+  display: flex;
+  flex-direction: column;
+}
+.mi-sheet.is-wide {
+  width: min(640px, calc(100vw - 48px));
+}
+.mi-sheet-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  /* The focus ring of a field at the edge is not cut. */
+  margin: 0 -4px;
+  padding: 4px;
 }

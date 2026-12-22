@@ -243,6 +243,22 @@ CREATE TABLE dismissed_alerts (
 "#,
     // 20: the permission mode a session's last event told (`model::PermissionMode`).
     "ALTER TABLE sessions ADD COLUMN permission_mode TEXT;",
+    // 21: on Windows, the folders were kept as `\\?\C:\…` (`paths::canonical`). The lists are
+    // JSON: each `\` is written twice there. No path of another system starts so.
+    r#"
+UPDATE workspaces SET folders =
+    replace(replace(folders, '"\\\\?\\UNC\\', '"\\\\'), '"\\\\?\\', '"');
+UPDATE OR IGNORE workspaces SET key = '\\' || substr(key, 9) WHERE substr(key, 1, 8) = '\\?\UNC\';
+UPDATE OR IGNORE workspaces SET key = substr(key, 5) WHERE substr(key, 1, 4) = '\\?\';
+UPDATE workspaces SET code_workspace = '\\' || substr(code_workspace, 9)
+    WHERE substr(code_workspace, 1, 8) = '\\?\UNC\';
+UPDATE workspaces SET code_workspace = substr(code_workspace, 5)
+    WHERE substr(code_workspace, 1, 4) = '\\?\';
+UPDATE OR IGNORE validated_items SET folder = '\\' || substr(folder, 9)
+    WHERE substr(folder, 1, 8) = '\\?\UNC\';
+UPDATE OR IGNORE validated_items SET folder = substr(folder, 5)
+    WHERE substr(folder, 1, 4) = '\\?\';
+"#,
 ];
 
 pub struct Store {
@@ -1713,6 +1729,48 @@ mod tests {
         route.organization = Some("org-atelier".into());
         store.set_linear_route(&route).unwrap();
         assert_eq!(store.linear_route(1).unwrap().unwrap(), route);
+    }
+
+    #[test]
+    fn migration_21_spells_windows_folders_as_windows_does() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("mirador.db");
+        let old = base_at_version(&path, 20);
+        old.execute_batch(
+            r#"
+INSERT INTO workspaces (id, key, name, folders, code_workspace, updated_at) VALUES
+    (1, '\\?\C:\code\atelier', 'atelier', '["\\\\?\\C:\\code\\atelier","\\\\?\\C:\\code\\site"]',
+     '\\?\C:\code\atelier.code-workspace', 0),
+    (2, '\\?\UNC\nas\code', 'nas', '["\\\\?\\UNC\\nas\\code"]', NULL, 0),
+    (3, '/w/a', 'a', '["/w/a"]', NULL, 0);
+INSERT INTO validated_items (folder, item, validated_at) VALUES ('\\?\C:\code\atelier', 'x', 1);
+"#,
+        )
+        .unwrap();
+        drop(old);
+        let store = Store::open(&path).unwrap();
+        let workspaces = store.workspaces().unwrap();
+        let of = |id: i64| workspaces.iter().find(|w| w.id == id).unwrap();
+        let paths = |list: &[&str]| list.iter().map(PathBuf::from).collect::<Vec<_>>();
+        assert_eq!(of(1).key, r"C:\code\atelier");
+        assert_eq!(of(1).folders, paths(&[r"C:\code\atelier", r"C:\code\site"]));
+        assert_eq!(
+            of(1).code_workspace,
+            Some(PathBuf::from(r"C:\code\atelier.code-workspace"))
+        );
+        assert_eq!(of(2).key, r"\\nas\code");
+        assert_eq!(of(2).folders, paths(&[r"\\nas\code"]));
+        assert_eq!(
+            (of(3).key.as_str(), &of(3).folders),
+            ("/w/a", &paths(&["/w/a"]))
+        );
+        let ticked =
+            store
+                .connection()
+                .query_row("SELECT folder FROM validated_items", [], |row| {
+                    row.get::<_, String>(0)
+                });
+        assert_eq!(ticked.unwrap(), r"C:\code\atelier");
     }
 
     #[test]

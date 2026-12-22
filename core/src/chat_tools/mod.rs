@@ -48,7 +48,7 @@ pub(crate) fn relative_to(path: &Path, folder: &Path) -> Option<String> {
 
 /// The folder as the system resolves it (symbolic links, `/private/tmp`), else as given.
 pub(crate) fn resolved(path: &Path) -> PathBuf {
-    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+    crate::paths::canonical(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
 /// Image files Claude Code reads as images.

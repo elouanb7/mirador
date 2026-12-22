@@ -6,10 +6,12 @@ use super::conversation::{DiffLineView, diff_line_views};
 use super::publish::PublishTextView;
 use super::{CoreError, MiradorCore, failed};
 use mirador_core::{checks, present, review_sheet};
+use serde::{Deserialize, Serialize};
 use std::path::Path;
 
 /// How much of a conversation a review covers.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, uniffi::Enum)]
+#[serde(rename_all = "camelCase")]
 pub enum ReviewScope {
     LastRequest,
     Conversation,
@@ -17,7 +19,8 @@ pub enum ReviewScope {
     Copy,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
+#[serde(rename_all = "camelCase")]
 pub enum CheckResult {
     Passed,
     Failed,
@@ -26,7 +29,8 @@ pub enum CheckResult {
 }
 
 /// What a finished task hands over for review.
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, uniffi::Record)]
+#[serde(rename_all = "camelCase")]
 pub struct ReviewSheetView {
     /// The last request, with what the user added while the agent worked.
     pub request: Option<String>,
@@ -59,7 +63,8 @@ pub struct ReviewSheetView {
     pub editor: String,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, uniffi::Record)]
+#[serde(rename_all = "camelCase")]
 pub struct ReviewCheckView {
     /// « Tests », « Compilation », « Analyse du code ».
     pub kind_label: String,
@@ -82,7 +87,8 @@ pub struct ReviewCheckView {
     pub time: String,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, uniffi::Record)]
+#[serde(rename_all = "camelCase")]
 pub struct ReviewFileView {
     /// Relative to the session's folder, else `~/…`.
     pub name: String,
@@ -101,7 +107,8 @@ pub struct ReviewFileView {
 }
 
 /// A task's review in a line, for the list.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+#[serde(rename_all = "camelCase")]
 pub struct ReviewSummaryView {
     pub files_label: String,
     pub added: u32,
@@ -113,7 +120,8 @@ pub struct ReviewSummaryView {
 }
 
 /// What the user noted on a file, or on one of its lines.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+#[serde(rename_all = "camelCase")]
 pub struct ReviewCommentView {
     /// The file as the sheet names it.
     pub file: String,

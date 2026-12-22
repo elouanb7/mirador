@@ -1,0 +1,391 @@
+/* A new conversation's field (src/chat/launch): its project and « Lancer » in the toolbar, what the
+   task has of its own under it (a copy, a permission mode, a Linear issue), and the copy being
+   prepared. Values from docs/charte/tokens.css. */
+
+/* ---------- The toolbar ---------- */
+/* Tight, the words go before the buttons do. */
+.mi-chat-toolbar {
+  container: composer / inline-size;
+  /* Too narrow for one line: the model, the effort and « Lancer » go under the tools. */
+  flex-wrap: wrap;
+  row-gap: 6px;
+}
+.mi-project-chip {
+  min-width: 0;
+  max-width: 220px;
+}
+.mi-project-chip.is-chosen {
+  font-weight: 500;
+  color: var(--ink);
+}
+/* The user's turn. */
+.mi-project-chip.is-turn {
+  color: var(--signal-text);
+}
+.mi-project-chip > svg {
+  flex: none;
+}
+.mi-project-chip-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mi-chat-menu-btn:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+.mi-chat-toolbar > .mi-menu-anchor {
+  min-width: 0;
+}
+
+/* « Lancer dans Mirador ↑ | ⌄ » */
+.mi-launch {
+  height: 30px;
+  display: inline-flex;
+  align-items: stretch;
+  border-radius: 8px;
+  background: var(--control-fill);
+  color: var(--ink-3);
+}
+.mi-launch.is-live {
+  background: var(--ink);
+  color: var(--paper);
+}
+.mi-launch-main,
+.mi-launch-more {
+  all: unset;
+  box-sizing: border-box;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.mi-launch-main {
+  min-width: 30px;
+  gap: 6px;
+  padding: 0 8px 0 10px;
+  border-radius: 8px 0 0 8px;
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.mi-launch-more {
+  height: 30px;
+  width: 24px;
+  border-radius: 0 8px 8px 0;
+}
+.mi-launch-main:disabled,
+.mi-launch-more:disabled {
+  cursor: default;
+}
+.mi-launch-main:not(:disabled):hover,
+.mi-launch-more:not(:disabled):hover,
+.mi-launch-more.is-open {
+  background: color-mix(in srgb, currentColor 14%, transparent);
+}
+.mi-launch-rule {
+  width: 1px;
+  margin: 7px 0;
+  background: currentColor;
+  opacity: 0.25;
+}
+.mi-launch .mi-busy {
+  border-color: color-mix(in srgb, var(--paper) 35%, transparent);
+  border-top-color: var(--paper);
+}
+.mi-launch-menu {
+  width: 320px;
+  max-width: calc(100vw - 48px);
+  color: var(--ink);
+}
+
+/* Under the field of a session Mirador runs: its key goes before its words. */
+.mi-chat-new-composer {
+  container: composer-area / inline-size;
+}
+@container composer-area (max-width: 560px) {
+  .mi-hosted-controls .mi-keycap {
+    display: none;
+  }
+}
+
+/* Alone on its line, « Lancer » goes to the right. */
+.mi-chat-send-slot {
+  margin-left: auto;
+}
+@container composer (max-width: 600px) {
+  .mi-project-chip {
+    max-width: 150px;
+  }
+}
+/* Between one line and two, « Lancer » loses its words to stay on the line; narrower, it goes
+   under the tools anyway, with its words. */
+@container composer (440px < width <= 600px) {
+  .mi-launch-title {
+    display: none;
+  }
+  .mi-launch-main {
+    padding: 0;
+  }
+}
+
+/* ---------- The projects' list ---------- */
+.mi-menu.is-panel {
+  padding: 6px;
+}
+.mi-project-list {
+  width: 300px;
+  max-width: calc(100vw - 48px);
+}
+.mi-project-list-filter {
+  height: 30px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 4px;
+  padding: 0 10px;
+  border-radius: 7px;
+  background: var(--control-fill);
+  color: var(--ink-3);
+}
+.mi-project-list-filter > svg {
+  flex: none;
+}
+.mi-project-list-filter > input {
+  all: unset;
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  color: var(--ink);
+}
+.mi-project-list-filter > input::placeholder {
+  color: var(--ink-3);
+}
+.mi-project-list-rows {
+  max-height: 264px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+}
+.mi-project-list-rows > .mi-chat-popup-row {
+  flex: none;
+}
+.mi-project-list-name {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mi-project-list .mi-chat-popup-aside {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mi-project-list-empty {
+  margin: 0;
+  padding: 8px 10px;
+  font-size: 12px;
+  color: var(--ink-3);
+}
+.mi-project-list-foot {
+  display: flex;
+  flex-direction: column;
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px solid var(--line);
+}
+
+/* A second line under a list's row. */
+.mi-chat-popup-under {
+  display: block;
+  font-size: 11px;
+  line-height: 15px;
+  color: var(--ink-3);
+}
+
+/* ---------- Under the field ---------- */
+.mi-task-lines,
+.mi-copy-launch {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 0 4px;
+}
+.mi-task-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-height: 24px;
+  color: var(--ink-3);
+}
+.mi-chat-new-composer > .mi-task-line {
+  padding: 0 4px;
+}
+.mi-task-line > svg {
+  flex: none;
+}
+/* The icon's room, on a line without one: its text lines up with the others. */
+.mi-task-line-room {
+  flex: none;
+  width: 12px;
+}
+/* At the end of the line, or of the next one when it wraps. */
+.mi-task-line-end {
+  margin-left: auto;
+}
+.mi-task-line-end + .mi-btn {
+  margin-left: 0;
+}
+.mi-task-line.is-top {
+  flex-wrap: nowrap;
+  align-items: flex-start;
+}
+.mi-task-line.is-top > svg {
+  margin-top: 6px;
+}
+/* Its words line up with the line above, after its icon. */
+.mi-task-line.is-under,
+.mi-task-lines > .mi-task-note {
+  padding-left: 20px;
+}
+.mi-task-line-words,
+.mi-task-line-text {
+  min-width: 0;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--ink-2);
+}
+.mi-task-line-words {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mi-task-line-words.is-error {
+  color: var(--danger);
+}
+.mi-task-line-text {
+  flex: 1;
+  margin: 0;
+  padding: 4px 0;
+}
+.mi-task-line-text > p {
+  margin: 0;
+}
+.mi-task-line-text.is-strong {
+  color: var(--ink);
+}
+.mi-task-note {
+  margin: 0;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--ink-3);
+}
+.mi-task-note.is-strong {
+  color: var(--ink-2);
+}
+.mi-task-command {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  margin-top: 6px;
+  padding: 2px 4px 2px 8px;
+  border-radius: 6px;
+  background: var(--sunken);
+}
+.mi-task-command > code {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font: 11px/16px var(--font-mono);
+  color: var(--ink-2);
+  user-select: text;
+}
+.mi-task-command > button {
+  flex: none;
+}
+
+/* « portail ⌄ », « depuis main ⌄ », a session's permission mode. */
+.mi-chip-btn {
+  all: unset;
+  box-sizing: border-box;
+  cursor: pointer;
+  height: 22px;
+  max-width: 260px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 8px;
+  border-radius: 6px;
+  background: var(--control-fill);
+  font-size: 12px;
+  color: var(--ink);
+  white-space: nowrap;
+}
+.mi-chip-btn > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mi-chip-btn > svg {
+  flex: none;
+  color: var(--ink-3);
+}
+.mi-chip-btn:not(:disabled):hover,
+.mi-chip-btn.is-on {
+  background: var(--control-fill-hover);
+}
+.mi-chip-btn:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+/* ---------- The issue, beside the files ---------- */
+.mi-chat-chip-name.is-strong {
+  flex: none;
+  font-weight: 600;
+}
+.mi-issue-chip-title {
+  min-width: 0;
+  max-width: 320px;
+  font-size: 12px;
+  color: var(--ink-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ---------- The copy being prepared ---------- */
+.mi-copy-launch-last {
+  margin: 0;
+  padding-left: 20px;
+  font: 11px/16px var(--font-mono);
+  color: var(--ink-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mi-copy-launch > .mi-task-note {
+  padding-left: 20px;
+}
+.mi-copy-launch-failure {
+  margin: 0;
+  max-height: 160px;
+  overflow-y: auto;
+  font-size: 12px;
+  line-height: 17px;
+  color: var(--danger);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.mi-copy-launch-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}

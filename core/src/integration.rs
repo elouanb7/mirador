@@ -1,4 +1,4 @@
-//! « Brancher Claude Code » (Réglages › Intégrations): Mirador's hooks in the user's Claude
+//! « Brancher Claude Code » (Réglages › Outils d'IA): Mirador's hooks in the user's Claude
 //! Code settings, its status line (the plan's usage, the user's own status line kept inside),
 //! the other notch apps found there, and a notification hook Mirador would replace (only if
 //! the user agrees).
@@ -43,7 +43,7 @@ pub struct IntegrationStatus {
 }
 
 impl IntegrationStatus {
-    /// One sentence for Réglages › Intégrations.
+    /// One sentence for Réglages › Outils d'IA.
     pub fn label(&self) -> String {
         match (self.installed, self.up_to_date) {
             (true, true) => tr!("Claude Code est connecté à Mirador.").to_string(),
@@ -74,15 +74,9 @@ impl IntegrationStatus {
             tr!(
                 "Quotas en attente : Claude Code les donne à la ligne d'état dans les sessions du terminal. L'extension de Cursor ne semble pas la lancer."
             )
-        } else if cfg!(target_os = "macos") {
-            // The Mac has « Outils d'IA »; Windows and Linux keep Claude Code in Intégrations
-            // until their interface gets the tab.
-            tr!(
-                "Quotas non relevés : « Connecter Claude Code » (Réglages › Outils d’IA) installe la ligne d'état qui les lit."
-            )
         } else {
             tr!(
-                "Quotas non relevés : « Connecter Claude Code » (Réglages › Intégrations) installe la ligne d'état qui les lit."
+                "Quotas non relevés : « Connecter Claude Code » (Réglages › Outils d’IA) installe la ligne d'état qui les lit."
             )
         }
     }

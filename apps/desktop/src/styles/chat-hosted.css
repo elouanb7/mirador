@@ -1,15 +1,6 @@
-/* The chat's « Sessions sans éditeur » (essai) and « Dictée » : the place a new conversation starts
-   in, the controls of a session Mirador runs, the « Mirador » mark of its row, and the microphone's
-   status and messages. Values from docs/charte/tokens.css. */
-
-/* ---------- « Lancer dans » ---------- */
-/* « Projet » and « Lancer dans » share their label column: the chips line up (the Mac's 72 pt). */
-.mi-chat-new-composer.has-place .mi-chat-project-label {
-  min-width: 72px;
-}
-.mi-chat-project-status.is-strong {
-  color: var(--ink-2);
-}
+/* The chat's « Sessions sans éditeur » and « Dictée » : the controls of a session Mirador runs, the
+   « Mirador » mark of its row, and the microphone's status and messages. Values from
+   docs/charte/tokens.css. */
 
 /* ---------- The conversation list ---------- */
 /* A session Mirador runs: the chat is its window. */
@@ -31,7 +22,6 @@
   flex: none;
 }
 .mi-hosted-status {
-  flex: 1;
   min-width: 0;
   font-size: 12px;
   color: var(--ink-2);

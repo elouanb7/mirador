@@ -36,7 +36,7 @@ fn options(settings: &[Value]) -> Vec<ModeOption> {
     let own = permissions("defaultMode").and_then(PermissionMode::parse);
     let turned_off = |key: &str| {
         (permissions(key) == Some("disable"))
-            .then(|| tr!("désactivé par les réglages de Claude Code").to_string())
+            .then(|| tr!("Désactivé par les réglages de Claude Code").to_string())
     };
     let mut list = vec![ModeOption {
         mode: None,
@@ -44,18 +44,18 @@ fn options(settings: &[Value]) -> Vec<ModeOption> {
             Some(mode) => tr!("Réglage de Claude Code ({0})", mode.label()),
             None => tr!("Réglage de Claude Code").to_string(),
         },
-        detail: tr!("comme dans un terminal").to_string(),
+        detail: tr!("Comme dans un terminal").to_string(),
         unavailable: None,
     }];
     let offered = [
         (
             PermissionMode::Supervised,
-            tr!("demande avant de modifier un fichier ou de lancer une commande"),
+            tr!("Demande avant de modifier un fichier ou de lancer une commande"),
             None,
         ),
         (
             PermissionMode::AcceptEdits,
-            tr!("les fichiers changent sans demander, les commandes demandent"),
+            tr!("Les fichiers changent sans demander, les commandes demandent"),
             None,
         ),
         (
@@ -65,7 +65,7 @@ fn options(settings: &[Value]) -> Vec<ModeOption> {
         ),
         (
             PermissionMode::FullAccess,
-            tr!("rien n’est demandé"),
+            tr!("Rien n’est demandé"),
             turned_off("disableBypassPermissionsMode"),
         ),
     ];

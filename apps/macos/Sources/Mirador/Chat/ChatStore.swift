@@ -158,6 +158,8 @@ final class ChatStore {
     /// The sessions with an action under way (« Interrompre », « Arrêter », « Reprendre… », a
     /// dialog's button): their buttons wait.
     var hostedBusy: Set<String> = []
+    /// A model or an effort picked for a session running here, on its way into its terminal.
+    @ObservationIgnored var liveChoices: [String: Task<String?, Never>] = [:]
     /// The sessions a launched request became: each is one request's, whichever tab waits.
     @ObservationIgnored var adoptedSessions: Set<String> = []
     /// The copies requests were launched in (`~/…`): a session there is no other request's.

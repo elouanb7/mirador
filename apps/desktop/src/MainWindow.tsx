@@ -5,10 +5,18 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { api, errorText, performRequest } from "./api";
-import { t } from "./i18n";
+import { t, tn } from "./i18n";
 import type { AppState, RequestAction, RequestView, SessionState, SettingsView, WorkspaceView } from "./types";
-import { COMMAND_BAR_EVENT, isCommandKey, OPEN_CONVERSATION_EVENT, platformClass, shortcutText } from "./state";
+import {
+  COMMAND_BAR_EVENT,
+  isCommandKey,
+  OPEN_CONVERSATION_EVENT,
+  platformClass,
+  QUIT_QUESTION_EVENT,
+  shortcutText,
+} from "./state";
 import { OPEN_UPDATES_EVENT, UPDATES_ANCHOR } from "./updates";
+import type { Shell } from "./shell";
 import { ChatLayer } from "./chat/ChatLayer";
 import type { ChatOpenRequest } from "./chat/model";
 import type { DictationFix } from "./types";
@@ -19,15 +27,21 @@ import { Icon } from "./components/Icon";
 import { Mark } from "./components/Mark";
 import { MenuButton } from "./components/Menu";
 import { NewTaskButton } from "./components/NewTaskButton";
+import { PageBar } from "./components/PageBar";
 import { Sidebar, type Destination, type TodaySection } from "./components/Sidebar";
 import { StateGlyph } from "./components/StatusBadge";
 import { Toast, type ToastMessage } from "./components/Toast";
+import { LinearScreen } from "./linear/LinearScreen";
+import { NewIssuePanel } from "./linear/NewIssuePanel";
+import { useNewIssue } from "./linear/useNewIssue";
 import { ActivityPage, RecapControls, useRecap } from "./pages/ActivityPage";
 import { Overview } from "./pages/Overview";
 import { SettingsPage, type SettingsTab } from "./pages/SettingsPage";
 import type { SettingsAnchor } from "./pages/SettingsSearch";
 import { SetupScreen } from "./pages/SetupScreen";
 import { WorkspacePage } from "./pages/WorkspacePage";
+import { ReviewScreen } from "./review/ReviewScreen";
+import { WrapUpScreen } from "./wrapup/WrapUpScreen";
 
 /**
  * The first setup: shown while the core says it was not gone through (« auto »), asked again
@@ -54,6 +68,7 @@ export function MainWindow(props: { state: AppState }) {
     count: number;
     anchor?: SettingsAnchor;
   } | null>(null);
+  const newIssue = useNewIssue();
   const toastTimer = useRef<number | undefined>(undefined);
   const main = useRef<HTMLElement>(null);
   // « Activité »: its period stays chosen while another page is open; read only while it shows.
@@ -91,6 +106,24 @@ export function MainWindow(props: { state: AppState }) {
       void unlisten.then((stop) => stop());
     };
   }, [openChat]);
+
+  // The tray's « Quitter », while sessions that would stop with Mirador work or wait.
+  useEffect(() => {
+    const unlisten = listen<{ count: number; stopping: boolean }>(QUIT_QUESTION_EVENT, ({ payload }) =>
+      setConfirmation({
+        title: tn(payload.count, "Une session travaille dans Mirador", "{0} sessions travaillent dans Mirador"),
+        message: t(
+          "Claude Code y travaille ou attend une réponse. Quitter Mirador arrête ces sessions ; leur conversation est gardée et se reprend ensuite dans Mirador ou dans l’éditeur.",
+        ),
+        action: t("Quitter quand même"),
+        destructive: true,
+        run: () => void api.quit(payload.stopping),
+      }),
+    );
+    return () => {
+      void unlisten.then((stop) => stop());
+    };
+  }, []);
 
   // The tray's « Rechercher une mise à jour… » : Réglages › Général, « Mises à jour » lit up.
   useEffect(() => {
@@ -160,15 +193,28 @@ export function MainWindow(props: { state: AppState }) {
   };
   const startSession = (workspaceId: number) => openChat({ kind: "new", workspaceId });
   const openConversation = (sessionId: string) => openChat({ kind: "conversation", sessionId });
-  const openIntegrations = () => {
+  const openSettings = (tab: SettingsTab, anchor?: SettingsAnchor) => {
+    closeChat();
     setDestination({ page: "settings" });
-    setSettingsTarget((t) => ({ tab: "integrations", count: (t?.count ?? 0) + 1 }));
+    setSettingsTarget((t) => ({ tab, count: (t?.count ?? 0) + 1, anchor }));
   };
+  const openIntegrations = () => openSettings("tools");
 
-  const openDictationSettings = (fix: DictationFix) => {
-    setDestination({ page: "settings" });
-    const tab = DICTATION_TABS[fix];
-    setSettingsTarget((t) => ({ tab, count: (t?.count ?? 0) + 1 }));
+  const openDictationSettings = (fix: DictationFix) => openSettings(DICTATION_TABS[fix]);
+
+  const shell: Shell = {
+    state,
+    navigate,
+    openSettings,
+    openConversation,
+    canReceiveMessage: (sessionId) =>
+      state.snapshot.sessions.some((s) => s.sessionId === sessionId && s.hosted && !s.readOnly),
+    writeIn: (sessionId, draft) => openChat({ kind: "conversation", sessionId, draft }),
+    startTask: (task) => openChat({ kind: "new", ...task }),
+    newIssue: newIssue.write,
+    confirm: setConfirmation,
+    toast: show,
+    fail: (error) => fail(errorText(error)),
   };
 
   const settings = state.settings;
@@ -219,6 +265,8 @@ export function MainWindow(props: { state: AppState }) {
   );
   let back = false;
   let page;
+  /** A page that draws its own toolbar. */
+  let screen = null;
 
   if (state.startError) {
     title = "Mirador";
@@ -256,6 +304,12 @@ export function MainWindow(props: { state: AppState }) {
         onOpenWorkspace={(id) => navigate({ page: "workspace", id })}
       />
     );
+  } else if (destination.page === "review") {
+    screen = <ReviewScreen shell={shell} />;
+  } else if (destination.page === "wrapup") {
+    screen = <WrapUpScreen shell={shell} />;
+  } else if (destination.page === "linear") {
+    screen = <LinearScreen shell={shell} />;
   } else if (workspace) {
     title = workspace.name;
     subtitle = workspace.client;
@@ -272,6 +326,7 @@ export function MainWindow(props: { state: AppState }) {
     page = (
       <WorkspacePage
         key={workspace.id}
+        shell={shell}
         state={state}
         workspace={workspace}
         onRequest={onRequest}
@@ -284,6 +339,7 @@ export function MainWindow(props: { state: AppState }) {
   } else {
     page = (
       <Overview
+        shell={shell}
         state={state}
         detecting={detecting}
         section={section}
@@ -328,26 +384,18 @@ export function MainWindow(props: { state: AppState }) {
       <div className="mi-window" inert={chatOpen}>
         <Sidebar state={state} destination={destination} onNavigate={navigate} onShowSection={showSection} />
         <main className="mi-main" ref={main}>
-          <header className="mi-bar">
-            {back ? (
-              <button
-                type="button"
-                className="mi-bar-back"
-                aria-label={t("Retour à la vue d’ensemble")}
-                title={t("Vue d’ensemble")}
-                onClick={() => navigate({ page: "today" })}
-              >
-                <Icon name="back" size={16} w={1.5} />
-              </button>
-            ) : null}
-            <h1 className="mi-bar-title">{title}</h1>
-            {subtitle ? <span className="mi-bar-sub">{subtitle}</span> : null}
-            <div className="mi-bar-actions">{actions}</div>
-          </header>
-          <div className="mi-content">{page}</div>
+          {screen ?? (
+            <>
+              <PageBar title={title} subtitle={subtitle} onBack={back ? () => navigate({ page: "today" }) : undefined}>
+                {actions}
+              </PageBar>
+              <div className="mi-content">{page}</div>
+            </>
+          )}
         </main>
       </div>
       <ChatLayer
+        shell={shell}
         state={state}
         open={chatOpen && canChat}
         request={chatRequest}
@@ -357,6 +405,15 @@ export function MainWindow(props: { state: AppState }) {
         onToast={show}
         onConfirm={setConfirmation}
       />
+      {newIssue.open ? (
+        <NewIssuePanel
+          key={newIssue.open.id}
+          shell={shell}
+          issue={newIssue.open}
+          newIssue={newIssue}
+          overChat={chatOpen && canChat}
+        />
+      ) : null}
       <Toast toast={toast} />
       <Dialog confirmation={confirmation} onClose={() => setConfirmation(null)} />
     </div>

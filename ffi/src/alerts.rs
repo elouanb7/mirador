@@ -4,9 +4,11 @@
 use super::{CoreError, MiradorCore, failed};
 use mirador_core::alerts::Dismissal;
 use mirador_core::util::now_ms;
+use serde::{Deserialize, Serialize};
 
 /// Something worth a look. It informs only: nothing was interrupted or sent.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+#[serde(rename_all = "camelCase")]
 pub struct AlertView {
     /// `None`: the plan's use, no session's alone.
     pub session_id: Option<String>,

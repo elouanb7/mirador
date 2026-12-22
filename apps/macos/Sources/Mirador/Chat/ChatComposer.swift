@@ -198,6 +198,7 @@ struct ChatComposerCard<Send: View>: View {
                     dictation: dictation
                 )
                 .frame(height: height)
+                .pointerStyle(.horizontalText)
                 if isDictating {
                     // The words heard are in the field itself.
                 } else if text.isEmpty, let suggestion {
@@ -592,7 +593,7 @@ struct ChatLaunchMenu: View {
                 PopupRow(isSelected: false, isEnabled: true, action: onChooseMirador) {
                     row(
                         icon: AnyView(AppIconTile(name: "Mirador", bundleIdentifier: Bundle.main.bundleIdentifier, size: 20)),
-                        title: "Mirador", detail: tr("sans éditeur"), isOn: place == .mirador)
+                        title: "Mirador", detail: tr("Sans éditeur"), isOn: place == .mirador)
                 }
                 .help(tr("Claude Code démarre dans Mirador, dans un terminal qu’il garde pour lui ; la conversation se suit dans le chat"))
                 ForEach(Array(pick.editors.enumerated()), id: \.element.id) { index, editor in
@@ -626,7 +627,7 @@ struct ChatLaunchMenu: View {
 
     /// Why the first editor comes first.
     private var firstEditorDetail: String {
-        pick.hasProject ? tr("celui du projet") : tr("celui des Réglages")
+        pick.hasProject ? tr("Celui du projet") : tr("Celui des Réglages")
     }
 
     /// « Dans une copie isolée »: ✓ when picked; greyed, with why, without a project or a git
@@ -765,7 +766,7 @@ struct ComposerTextView: NSViewRepresentable {
     }
 
     func makeNSView(context: Context) -> NSScrollView {
-        let scroll = NSScrollView()
+        let scroll = ComposerScrollView()
         scroll.drawsBackground = false
         scroll.borderType = .noBorder
         scroll.hasVerticalScroller = true
@@ -1054,6 +1055,20 @@ struct ComposerTextView: NSViewRepresentable {
                 DispatchQueue.main.async { [weak self] in self?.parent.height = next }
             }
         }
+    }
+}
+
+/// The field's window on its text. A new line grows the text first and this window a moment later:
+/// the text view then hears nothing, and kept the text pointer to the lines it had before (an
+/// arrow on the last one).
+final class ComposerScrollView: NSScrollView {
+    override func setFrameSize(_ newSize: NSSize) {
+        let old = frame.size
+        super.setFrameSize(newSize)
+        guard old != newSize, let text = documentView else { return }
+        text.updateTrackingAreas()
+        window?.invalidateCursorRects(for: contentView)
+        window?.invalidateCursorRects(for: text)
     }
 }
 

@@ -1055,7 +1055,7 @@ struct SidebarReviewRow: View {
     var body: some View {
         HStack(spacing: Theme.Space.s2) {
             Label {
-                Text(tr("À relire"))
+                SidebarPageName(name: tr("À relire"))
             } icon: {
                 Image(systemName: "doc.text.magnifyingglass")
                     .foregroundStyle(Palette.ink2)

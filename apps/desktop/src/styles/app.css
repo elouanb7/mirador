@@ -89,6 +89,58 @@ textarea,
   gap: 8px;
   min-height: 22px;
 }
+/* A title and its « ? » (components/Hint.tsx). */
+.mi-section-name,
+.mi-group-name,
+.mi-subsection-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.mi-subsection-name {
+  margin-top: 6px;
+}
+.mi-subsection-name > .mi-subsection-title {
+  margin: 0;
+}
+.mi-hint {
+  flex: none;
+  display: inline-flex;
+}
+.mi-hint-btn {
+  all: unset;
+  cursor: pointer;
+  width: 16px;
+  height: 16px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  color: var(--ink-3);
+}
+.mi-hint-btn:hover,
+.mi-hint-btn.is-open {
+  color: var(--ink-2);
+}
+.mi-hint-btn:focus-visible {
+  outline: 2px solid var(--focus-ring);
+}
+.mi-popover.mi-hint-bubble {
+  box-sizing: border-box;
+  width: 304px;
+  max-width: calc(100vw - 16px);
+  border-radius: var(--radius-lg);
+  font: 12px/17px var(--font-sans);
+  color: var(--ink);
+}
+/* An update waits: on « Réglages » and on its tab, in the « en cours » color (only a request is
+   orange). */
+.mi-update-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--run);
+}
 .mi-subsection-title {
   margin: 6px 0 0;
   padding-left: 4px;
@@ -105,7 +157,8 @@ textarea,
 }
 
 /* ---------- Menus ---------- */
-.mi-btn--secondary.is-selected {
+.mi-btn--secondary.is-selected,
+.mi-btn--secondary.is-selected:hover:not(:disabled) {
   background: var(--run);
   color: var(--on-run);
 }

@@ -1,10 +1,11 @@
 // A workspace's page (the mockup « Workspace »): its card (callsign, folders, tags, editor,
-// sessions), what waits in it, its sessions in a table, the state of the project read from its
-// STATUS.md. The toolbar holds « Nouvelle session », « Ouvrir dans… » and « ⋯ » (MainWindow).
+// sessions), what waits in it, its sessions in a table, its isolated copies, the state of the project
+// read from its STATUS.md. The toolbar holds « Nouvelle session », « Ouvrir dans… » and « ⋯ » (MainWindow).
 // No window thumbnails here: the desktop app does not capture the editors' windows.
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { api, errorText } from "../api";
 import { t, tn } from "../i18n";
+import type { Shell } from "../shell";
 import type { AppState, Platform, RequestAction, RequestView, SessionView, WorkspaceView } from "../types";
 import { Button } from "../components/Button";
 import { cx } from "../components/cx";
@@ -15,10 +16,16 @@ import { SessionTokens } from "../components/SessionTokens";
 import { StateGlyph } from "../components/StatusBadge";
 import { TagChips, TagPickerButton, withoutTag } from "../components/TagPicker";
 import { Callsign, ControlSection, Panel, rowAction, stopRow } from "../components/Tower";
+import { CopiesSection } from "../copies/CopiesSection";
+import { SessionRowNotes } from "../wrapup/SessionNotes";
+import { TaskQueueSection } from "../wrapup/TaskQueueSection";
+import { LinearToLaunch } from "../linear/LinearToLaunch";
+import { WorkspaceLinearSection } from "../linear/Settings";
 import { PendingSection } from "./Overview";
 import { ProjectStatusSection } from "./ProjectStatusSection";
 
 export function WorkspacePage(props: {
+  shell: Shell;
   state: AppState;
   workspace: WorkspaceView;
   onRequest: (request: RequestView, action: RequestAction) => void;
@@ -75,6 +82,7 @@ export function WorkspacePage(props: {
           section `h-journee`. */}
 
       <SessionsSection
+        shell={props.shell}
         sessions={sessions}
         workspace={workspace}
         onOpenSession={props.onOpenSession}
@@ -82,8 +90,19 @@ export function WorkspacePage(props: {
         onError={props.onError}
       />
 
+      {/* The copies its tasks were launched in; nothing without one. */}
+      <CopiesSection shell={props.shell} workspaceId={workspace.id} sessions={sessions} />
+
+      {/* The tasks written ahead for it, then the user's Linear issues that go here. */}
+      <TaskQueueSection shell={props.shell} workspace={workspace}>
+        <LinearToLaunch shell={props.shell} workspaceId={workspace.id} />
+      </TaskQueueSection>
+
       {/* Each folder's STATUS.md, « En cours » first (ProjectStatusSection.tsx). */}
       <ProjectStatusSection workspace={workspace} onOpenSession={props.onOpenConversation} />
+
+      {/* Its Linear team and project, once a Linear key is saved. */}
+      <WorkspaceLinearSection workspaceId={workspace.id} onError={props.onError} />
     </div>
   );
 }
@@ -184,6 +203,7 @@ const SESSIONS_PER_PAGE = 10;
  * its right-click, « Renommer… » and « Épingler ».
  */
 function SessionsSection(props: {
+  shell: Shell;
   sessions: SessionView[];
   workspace: WorkspaceView;
   onOpenSession: (sessionId: string) => void;
@@ -208,54 +228,56 @@ function SessionsSection(props: {
       ) : (
         <Panel className="mi-table mi-table--ws-sessions">
           {paged.items.map((session) => (
-            <div
-              key={session.sessionId}
-              className="mi-table-row is-tall is-button"
-              title={naming.renaming === session.sessionId ? undefined : t("Ouvrir la conversation")}
-              {...rowAction(() => {
-                if (naming.renaming !== session.sessionId) props.onOpenConversation(session.sessionId);
-              })}
-              onContextMenu={(event) => naming.openMenu(event, session)}
-            >
-              <span className={cx("mi-cell is-call is-state", session.state === "waiting" && "is-waiting")}>
-                <StateGlyph state={session.state} />
-                {session.stateLabel}
-              </span>
-              <span className="mi-cell is-title is-stacked">
-                {naming.renaming === session.sessionId ? (
-                  naming.field(session.sessionId, sessionTitle(session, props.workspace))
-                ) : (
-                  <span className="mi-session-title-line">
-                    <span className="mi-ellipsis">
-                      {naming.title(session.sessionId, sessionTitle(session, props.workspace))}
+            <Fragment key={session.sessionId}>
+              <div
+                className="mi-table-row is-tall is-button"
+                title={naming.renaming === session.sessionId ? undefined : t("Ouvrir la conversation")}
+                {...rowAction(() => {
+                  if (naming.renaming !== session.sessionId) props.onOpenConversation(session.sessionId);
+                })}
+                onContextMenu={(event) => naming.openMenu(event, session)}
+              >
+                <span className={cx("mi-cell is-call is-state", session.state === "waiting" && "is-waiting")}>
+                  <StateGlyph state={session.state} />
+                  {session.stateLabel}
+                </span>
+                <span className="mi-cell is-title is-stacked">
+                  {naming.renaming === session.sessionId ? (
+                    naming.field(session.sessionId, sessionTitle(session, props.workspace))
+                  ) : (
+                    <span className="mi-session-title-line">
+                      <span className="mi-ellipsis">
+                        {naming.title(session.sessionId, sessionTitle(session, props.workspace))}
+                      </span>
+                      <SessionMarks pinned={session.pinned} bookmarked={session.bookmarked} />
                     </span>
-                    <SessionMarks pinned={session.pinned} bookmarked={session.bookmarked} />
-                  </span>
-                )}
-                <span className="mi-cell-when">{session.lastActivityLabel}</span>
-              </span>
-              <span className="mi-cell is-wide is-quiet">
-                <span className="mi-ellipsis">{session.summary ?? ""}</span>
-              </span>
-              <span className="mi-cell is-num" onClick={stopRow}>
-                {session.tokens ? <SessionTokens tokens={session.tokens} label={session.tokens.totalShort} /> : "—"}
-              </span>
-              <span className="mi-cell is-num is-medium">{session.tokens?.costShort ?? "—"}</span>
-              <span className="mi-cell is-num is-medium">{session.durationLabel ?? "—"}</span>
-              <span className="mi-cell is-end" onClick={stopRow}>
-                {/* The editor's icon, as on the Overview's workspace rows. */}
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  className="mi-btn--icon"
-                  title={t("Ouvrir dans {0}", session.opensIn)}
-                  ariaLabel={t("Ouvrir dans {0}", session.opensIn)}
-                  onClick={() => props.onOpenSession(session.sessionId)}
-                >
-                  <Icon name="editor" size={15} w={1.4} />
-                </Button>
-              </span>
-            </div>
+                  )}
+                  <span className="mi-cell-when">{session.lastActivityLabel}</span>
+                </span>
+                <span className="mi-cell is-wide is-quiet">
+                  <span className="mi-ellipsis">{session.summary ?? ""}</span>
+                </span>
+                <span className="mi-cell is-num" onClick={stopRow}>
+                  {session.tokens ? <SessionTokens tokens={session.tokens} label={session.tokens.totalShort} /> : "—"}
+                </span>
+                <span className="mi-cell is-num is-medium">{session.tokens?.costShort ?? "—"}</span>
+                <span className="mi-cell is-num is-medium">{session.durationLabel ?? "—"}</span>
+                <span className="mi-cell is-end" onClick={stopRow}>
+                  {/* The editor's icon, as on the Overview's workspace rows. */}
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    className="mi-btn--icon"
+                    title={t("Ouvrir dans {0}", session.opensIn)}
+                    ariaLabel={t("Ouvrir dans {0}", session.opensIn)}
+                    onClick={() => props.onOpenSession(session.sessionId)}
+                  >
+                    <Icon name="editor" size={15} w={1.4} />
+                  </Button>
+                </span>
+              </div>
+              <SessionRowNotes shell={props.shell} sessionId={session.sessionId} />
+            </Fragment>
           ))}
         </Panel>
       )}

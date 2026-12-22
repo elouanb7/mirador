@@ -31,7 +31,7 @@ fn the_gauge_follows_the_boxes_claude_ticks() {
     let project = dir.path().join("app");
     std::fs::create_dir(&project).unwrap();
     // Sessions are matched on the real path (`/private/var/…` for `/var/…` on macOS).
-    let project = std::fs::canonicalize(&project).unwrap();
+    let project = mirador_core::paths::canonical(&project).unwrap();
     let folder = project.to_string_lossy().into_owned();
     let db_path = dir.path().join("status.db");
     Store::open(&db_path)

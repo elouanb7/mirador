@@ -583,7 +583,7 @@ fn steps(
     let deadline = Instant::now() + PUBLISH_TIMEOUT;
     let env = prepare::command_environment(copy);
     let git = |args: &[&str]| {
-        let mut command = Command::new("git");
+        let mut command = crate::util::command("git");
         command
             .args(["-c", "core.fsmonitor=false"])
             .args(args)
@@ -628,7 +628,7 @@ fn steps(
         return Ok(None);
     };
     run.set(Step::PullRequest, StepState::Running);
-    let mut command = Command::new(gh);
+    let mut command = crate::util::command(gh);
     command
         .args(["pr", "create", "--repo", &repository])
         .args(["--base", &copy.base, "--head", &branch])
@@ -829,6 +829,6 @@ pub fn proposed_text(answer: &str) -> Option<ProposedText> {
     (!text.commit.is_empty() || !text.title.is_empty()).then_some(text)
 }
 
-#[cfg(all(test, not(windows)))]
+#[cfg(test)]
 #[path = "publish_tests.rs"]
 mod tests;

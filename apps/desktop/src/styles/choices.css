@@ -1,0 +1,132 @@
+/* A list of choices under its button: components/Choices.tsx. */
+.mi-choices {
+  min-width: 0;
+  display: inline-flex;
+}
+.mi-popover.mi-choices-bubble {
+  box-sizing: border-box;
+  max-width: calc(100vw - 16px);
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  border-radius: var(--radius-lg);
+  user-select: none;
+  -webkit-user-select: none;
+}
+.mi-choices-bubble-head {
+  min-height: 28px;
+  padding-left: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.mi-choices-bubble-title {
+  font: 600 12px/16px var(--font-sans);
+  color: var(--ink-2);
+}
+.mi-choices-bubble-field {
+  flex: none;
+}
+.mi-choices-bubble-list {
+  position: relative;
+  max-height: 340px;
+  overflow-y: auto;
+  outline: none;
+}
+.mi-choices-bubble-section {
+  padding: 8px 8px 3px;
+  font: 500 11px/14px var(--font-sans);
+  color: var(--ink-3);
+}
+.mi-choices-bubble-nothing {
+  padding: 7px 8px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--ink-3);
+}
+.mi-choices-bubble-notice {
+  min-height: 30px;
+  padding: 4px 8px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--ink-3);
+}
+.mi-choices-bubble-notice .mi-error {
+  color: var(--danger);
+}
+.mi-choice {
+  box-sizing: border-box;
+  min-height: 30px;
+  padding: 4px 8px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border-radius: var(--radius-sm);
+  font: 13px/18px var(--font-sans);
+  color: var(--ink);
+  cursor: pointer;
+}
+.mi-choice.is-active {
+  background: var(--sel);
+}
+.mi-choice-box {
+  flex: none;
+  box-sizing: border-box;
+  width: 16px;
+  height: 16px;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--field-border);
+  border-radius: 4px;
+  color: var(--on-run);
+}
+.mi-choice-box.is-on {
+  border-color: var(--run);
+  background: var(--run);
+}
+.mi-choice-mark {
+  flex: none;
+  width: 18px;
+  display: grid;
+  place-items: center;
+  color: var(--ink-2);
+}
+.mi-choice-words {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.mi-choice-note {
+  font-size: 11px;
+  line-height: 14px;
+  color: var(--ink-3);
+}
+.mi-choice-detail {
+  flex: none;
+  font-size: 11px;
+  line-height: 14px;
+  color: var(--ink-3);
+}
+.mi-choice-detail.is-mono {
+  font-family: var(--font-mono);
+}
+.mi-choice-check {
+  flex: none;
+  color: var(--ink-2);
+}
+
+.mi-choice-cut {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

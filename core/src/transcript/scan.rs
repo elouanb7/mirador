@@ -341,7 +341,7 @@ pub(crate) fn with_real_paths(folders: &[PathBuf]) -> Vec<PathBuf> {
     let mut all: Vec<PathBuf> = Vec::new();
     for folder in folders {
         all.push(folder.clone());
-        if let Ok(real) = folder.canonicalize() {
+        if let Ok(real) = crate::paths::canonical(folder) {
             if &real != folder {
                 all.push(real);
             }

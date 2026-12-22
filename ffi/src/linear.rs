@@ -15,13 +15,15 @@ use mirador_core::linear::service::{ConnectionView, KeyState, KeyStatus};
 use mirador_core::linear::{self, LinearService, Route, User};
 use mirador_core::model::Workspace;
 use mirador_core::util::now_ms;
+use serde::{Deserialize, Serialize};
 use std::sync::{Arc, OnceLock};
 
 /// One service per process, like the core it reads.
 static SERVICE: OnceLock<Arc<LinearService>> = OnceLock::new();
 
 /// Linear's category of a state: what its column and its cards look like.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, uniffi::Enum)]
+#[serde(rename_all = "camelCase")]
 pub enum LinearStateKind {
     Triage,
     Backlog,
@@ -33,7 +35,8 @@ pub enum LinearStateKind {
     Other,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, uniffi::Enum)]
+#[serde(rename_all = "camelCase")]
 pub enum LinearPriority {
     None,
     Urgent,
@@ -42,7 +45,8 @@ pub enum LinearPriority {
     Low,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+#[serde(rename_all = "camelCase")]
 pub struct LinearLabel {
     pub name: String,
     /// `#rrggbb`, like every color here: Linear's.
@@ -50,7 +54,8 @@ pub struct LinearLabel {
 }
 
 /// A member of a Linear workspace, or the integration that wrote a comment (no id then).
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+#[serde(rename_all = "camelCase")]
 pub struct LinearPerson {
     pub id: String,
     pub name: String,
@@ -60,7 +65,8 @@ pub struct LinearPerson {
     pub color: String,
 }
 
-#[derive(Debug, Clone, uniffi::Record)]
+#[derive(Debug, Clone, Serialize, Deserialize, uniffi::Record)]
+#[serde(rename_all = "camelCase")]
 pub struct LinearIssueView {
     /// Linear's id, for `linear_issue_task`, `linear_issue_detail` and the changes.
     pub id: String,
@@ -118,7 +124,8 @@ pub struct LinearIssueView {
 }
 
 /// An issue named by another: its parent, a sub-issue.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+#[serde(rename_all = "camelCase")]
 pub struct LinearRelatedIssue {
     /// For `linear_issue_detail`.
     pub id: String,
@@ -130,7 +137,8 @@ pub struct LinearRelatedIssue {
     pub state_color: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+#[serde(rename_all = "camelCase")]
 pub struct LinearComment {
     pub id: String,
     pub author: LinearPerson,
@@ -141,7 +149,8 @@ pub struct LinearComment {
 }
 
 /// A pull request, a design, a link.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+#[serde(rename_all = "camelCase")]
 pub struct LinearAttachment {
     pub title: String,
     pub subtitle: Option<String>,
@@ -149,7 +158,8 @@ pub struct LinearAttachment {
 }
 
 /// An issue in full, in its panel.
-#[derive(Debug, Clone, uniffi::Record)]
+#[derive(Debug, Clone, Serialize, Deserialize, uniffi::Record)]
+#[serde(rename_all = "camelCase")]
 pub struct LinearIssueDetail {
     pub issue: LinearIssueView,
     /// Markdown; empty without one. The addresses of its images (and of the comments') are good
@@ -169,7 +179,8 @@ pub struct LinearIssueDetail {
 }
 
 /// The page's order.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, uniffi::Enum)]
+#[serde(rename_all = "camelCase")]
 pub enum LinearSort {
     Updated,
     Priority,
@@ -177,7 +188,8 @@ pub enum LinearSort {
     Team,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+#[serde(rename_all = "camelCase")]
 pub struct LinearSortOption {
     pub sort: LinearSort,
     /// « Dernière modification ».
@@ -185,7 +197,8 @@ pub struct LinearSortOption {
 }
 
 /// What the user chose to see: the options' ids, as the board gave them; empty lists: all.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+#[serde(rename_all = "camelCase")]
 pub struct LinearShown {
     pub organizations: Vec<String>,
     pub teams: Vec<String>,
@@ -199,7 +212,8 @@ pub struct LinearShown {
     pub hidden_columns: Vec<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, uniffi::Enum)]
+#[serde(rename_all = "camelCase")]
 pub enum LinearFacetKind {
     /// The Linear workspaces, when several are read.
     Organization,
@@ -210,7 +224,8 @@ pub enum LinearFacetKind {
     Assignee,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+#[serde(rename_all = "camelCase")]
 pub struct LinearFacetOption {
     pub id: String,
     /// « Produit », « Portail client », « Sans projet ».
@@ -227,7 +242,8 @@ pub struct LinearFacetOption {
 }
 
 /// A filter of the page, several choices at once.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+#[serde(rename_all = "camelCase")]
 pub struct LinearFacet {
     pub kind: LinearFacetKind,
     /// « Équipe ».
@@ -239,7 +255,8 @@ pub struct LinearFacet {
 }
 
 /// A column: a state of the teams' workflows (the states of one name merged).
-#[derive(Debug, Clone, uniffi::Record)]
+#[derive(Debug, Clone, Serialize, Deserialize, uniffi::Record)]
+#[serde(rename_all = "camelCase")]
 pub struct LinearColumnView {
     /// For `load_more_linear` and `move_linear_issue`.
     pub key: String,
@@ -257,7 +274,8 @@ pub struct LinearColumnView {
 }
 
 /// A column to show or not.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+#[serde(rename_all = "camelCase")]
 pub struct LinearColumnOption {
     /// For `LinearShown::hidden_columns`.
     pub key: String,
@@ -267,7 +285,8 @@ pub struct LinearColumnOption {
     pub shown: bool,
 }
 
-#[derive(Debug, Clone, uniffi::Record)]
+#[derive(Debug, Clone, Serialize, Deserialize, uniffi::Record)]
+#[serde(rename_all = "camelCase")]
 pub struct LinearBoardView {
     /// A key is saved (or the keychain is still being read).
     pub connected: bool,
@@ -291,7 +310,8 @@ pub struct LinearBoardView {
     pub empty_message: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
+#[serde(rename_all = "camelCase")]
 pub enum LinearKeyState {
     /// The keychain has not been read yet.
     Unknown,
@@ -300,7 +320,8 @@ pub enum LinearKeyState {
 }
 
 /// « Réglages › Intégrations › Linear ».
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+#[serde(rename_all = "camelCase")]
 pub struct LinearKeyStatus {
     pub state: LinearKeyState,
     /// « Aucune clé enregistrée. », « Connecté à Atelier Nord et Studio Bleu. »
@@ -310,7 +331,8 @@ pub struct LinearKeyStatus {
 }
 
 /// A Linear workspace and its key, in « Réglages › Clés API ».
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+#[serde(rename_all = "camelCase")]
 pub struct LinearConnectionView {
     /// For `remove_linear_key`.
     pub id: String,
@@ -323,7 +345,8 @@ pub struct LinearConnectionView {
 }
 
 /// A choice of « Relié à »: a Linear workspace, or one of its teams.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+#[serde(rename_all = "camelCase")]
 pub struct LinearLinkOption {
     pub organization: String,
     /// The Linear workspace's name, over its choices.
@@ -336,7 +359,8 @@ pub struct LinearLinkOption {
 }
 
 /// A choice of « Projet ».
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+#[serde(rename_all = "camelCase")]
 pub struct LinearProjectOption {
     pub organization: String,
     pub section: String,
@@ -345,7 +369,8 @@ pub struct LinearProjectOption {
 }
 
 /// A workspace's Linear settings, on its page.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+#[serde(rename_all = "camelCase")]
 pub struct LinearWorkspaceSettings {
     pub workspace_id: i64,
     /// The Linear workspace's id; empty: none chosen.

@@ -2,7 +2,7 @@
 // waiting first, in the core's order), the selected one on the right with its header, its thread,
 // what it waits for (answered there) and the composer, and « Images et liens » or « Modifications »
 // beside the thread when open. Every conversation is a Claude Code session: Mirador shows it and hands a new
-// request to the editor; with « Sessions sans éditeur » on, Mirador may also run it itself.
+// request to the editor, or runs it itself.
 import { useRef, type ReactNode } from "react";
 import { api } from "../api";
 import type {
@@ -31,6 +31,7 @@ import { ChatFindBar, ChatIconButton, FindWords, FocusIcon, SearchIcon, type Cha
 import { ChatLinksPanel } from "./ChatLinksPanel";
 import { ConversationRequests } from "./ChatRequests";
 import { ChatThread } from "./ChatThread";
+import { launchedPlaceLabel } from "./launch/CopyLaunchLine";
 import type { ChatSelection, LaunchedRequest, PromptStep, ReadingShortcuts, ScrollRequest } from "./model";
 import { sessionOf } from "./model";
 import { t, tn } from "../i18n";
@@ -38,8 +39,8 @@ import { t, tn } from "../i18n";
 /** What the bottom of the chat offers for the selection. */
 export type ComposerMode =
   /**
-   * A request for a new session: the composer, the project, ↩ opens the editor pre-filled; or,
-   * `inMirador`, starts Claude Code in Mirador (Sessions sans éditeur).
+   * A request for a new session: ↩ starts Claude Code in Mirador (`inMirador`), or opens the editor
+   * with the request pre-filled.
    */
   | { kind: "new"; composer: ReactNode; inMirador?: boolean }
   /**
@@ -49,8 +50,8 @@ export type ComposerMode =
   | { kind: "followUpOff" }
   /** A session run in a terminal: read only. */
   | { kind: "terminal" }
-  /** A launched request waits in the editor: nothing to type here. */
-  | { kind: "launched" }
+  /** A launched request waits in the editor, or for its `copy`: nothing to type here. */
+  | { kind: "launched"; copy: ReactNode | null }
   /**
    * A session Mirador runs (Sessions sans éditeur): the composer writes into its terminal, with
    * « Interrompre » and « Arrêter » under it; once stopped, « Reprendre dans Cursor ». `dialog`: a
@@ -105,8 +106,8 @@ export function ChatPanel(props: {
   newShortcut: string;
   onSelect: (selection: ChatSelection) => void;
   onOpenInEditor: (sessionId: string) => void;
-  /** « Continuer dans Mirador », for the editor's conversations (Sessions sans éditeur on). */
-  onContinueInMirador?: (sessionId: string) => void;
+  /** « Continuer dans Mirador », for the editor's conversations. */
+  onContinueInMirador: (sessionId: string) => void;
   /** « Continuer dans Mirador » is under way for the selected conversation. */
   continuing?: boolean;
   onOpenIntegrations: () => void;
@@ -122,6 +123,8 @@ export function ChatPanel(props: {
   onFindQuery: (query: string) => void;
   onFindStep: (delta: number) => void;
   onError: (message: string) => void;
+  /** Between the header and the thread: the conversation's alerts. */
+  notes?: ReactNode;
 }) {
   const { selection, selected, find, shortcuts } = props;
   const sessionId = sessionOf(selection);
@@ -179,7 +182,9 @@ export function ChatPanel(props: {
                 <h2 className="mi-chat-title">{props.launched?.text ?? t("Nouvelle conversation")}</h2>
                 {props.launched ? (
                   <span className="mi-chat-subtitle">
-                    {t("{0} · pré-remplie dans {1}", props.launched.workspaceName, props.launched.editorName)}
+                    {props.launched.copy === null
+                      ? t("{0} · pré-remplie dans {1}", props.launched.workspaceName, props.launched.editorName)
+                      : `${props.launched.workspaceName} · ${launchedPlaceLabel(props.launched)}`}
                   </span>
                 ) : null}
               </>
@@ -247,17 +252,15 @@ export function ChatPanel(props: {
                 props.composer.headerAction
               ) : selected.inEditor ? (
                 <>
-                  {props.onContinueInMirador ? (
-                    <button
-                      type="button"
-                      className="mi-chat-fill-btn"
-                      disabled={props.continuing}
-                      title={t("Poursuivre cette conversation dans Mirador, sans la fenêtre de {0}", props.opensIn)}
-                      onClick={() => props.onContinueInMirador?.(selected.sessionId)}
-                    >
-                      {props.continuing ? t("Passage dans Mirador…") : t("Continuer dans Mirador")}
-                    </button>
-                  ) : null}
+                  <button
+                    type="button"
+                    className="mi-chat-fill-btn"
+                    disabled={props.continuing}
+                    title={t("Poursuivre cette conversation dans Mirador, sans la fenêtre de {0}", props.opensIn)}
+                    onClick={() => props.onContinueInMirador(selected.sessionId)}
+                  >
+                    {props.continuing ? t("Passage dans Mirador…") : t("Continuer dans Mirador")}
+                  </button>
                   <button
                     type="button"
                     className="mi-chat-fill-btn"
@@ -283,6 +286,7 @@ export function ChatPanel(props: {
         </header>
         <div className="mi-chat-body">
           <div className="mi-chat-center">
+            {props.notes}
             <div className="mi-chat-scroll-area">
               <FindWords.Provider value={find?.query.trim() ?? ""}>
                 <Main {...props} older={older} />
@@ -505,6 +509,7 @@ function ComposerArea(props: {
         </div>
       );
     case "launched":
+      if (props.mode.copy !== null) return <>{props.mode.copy}</>;
       return (
         <div className="mi-chat-info">
           <Busy />
@@ -669,7 +674,7 @@ function ConversationList(props: Parameters<typeof ChatPanel>[0] & { naming: Ses
               </span>
               <span className="mi-chat-row-text">
                 <span className="mi-chat-row-title">{launched.text}</span>
-                <span className="mi-chat-row-meta">{t("pré-remplie dans {0}", launched.editorName)}</span>
+                <span className="mi-chat-row-meta">{launchedPlaceLabel(launched)}</span>
               </span>
             </button>
           ) : null}
@@ -714,7 +719,7 @@ function ConversationList(props: Parameters<typeof ChatPanel>[0] & { naming: Ses
         <div className="mi-chat-usage is-missing">
           <p>{props.usageMissing}</p>
           <button type="button" className="mi-chat-usage-link" onClick={props.onOpenIntegrations}>
-            {t("Réglages › Intégrations")}
+            {t("Réglages › Outils d’IA")}
           </button>
         </div>
       ) : null}

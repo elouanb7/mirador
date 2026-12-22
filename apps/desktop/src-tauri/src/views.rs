@@ -71,12 +71,35 @@ pub enum EditorFamily {
     Terminal,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum FallbackPicker {
-    Off,
-    Ollama,
-    Haiku,
+/// A model of OpenRouter kept in the settings (`ffi::OpenRouterModelView`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OpenRouterModel {
+    /// `mistralai/mistral-large-4-0`.
+    pub id: String,
+    /// « Mistral Large 4 ».
+    pub name: String,
+    /// Its window, in tokens.
+    pub context: u64,
+}
+
+impl From<ffi::OpenRouterModelView> for OpenRouterModel {
+    fn from(model: ffi::OpenRouterModelView) -> Self {
+        Self {
+            id: model.id,
+            name: model.name,
+            context: model.context,
+        }
+    }
+}
+
+impl From<OpenRouterModel> for ffi::OpenRouterModelView {
+    fn from(model: OpenRouterModel) -> Self {
+        Self {
+            id: model.id,
+            name: model.name,
+            context: model.context,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -173,6 +196,18 @@ pub struct SessionView {
     pub pinned: bool,
     /// Claude Code holds at least one bookmarked answer of it.
     pub bookmarked: bool,
+    /// Mirador runs it: a message can be sent from here.
+    pub hosted: bool,
+    /// How freely it works; `None` while Claude Code has not said.
+    pub mode: Option<ffi::PermissionModeKind>,
+    /// « Accès complet »; empty while unknown.
+    pub mode_label: String,
+    /// « Codex », for a session that is not Claude Code's.
+    pub agent_label: Option<String>,
+    /// Mirador only reads it (Codex): nothing can be sent to it.
+    pub read_only: bool,
+    /// It works in an isolated copy of its project.
+    pub in_copy: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -192,6 +227,8 @@ pub struct SessionTokensView {
     pub cost_lines: Vec<TokenCostLineView>,
     /// What the API-equivalent cost means, and the date of the prices.
     pub cost_note: String,
+    /// « Équivalent API », or « Coût estimé » for a session paid with a key.
+    pub cost_title: String,
     /// « 18,4 M », for a box of figures.
     pub total_short: String,
     /// « 142 k ».
@@ -352,19 +389,28 @@ pub struct SettingsView {
     pub launch_at_login: bool,
     pub show_in_dock: bool,
     pub show_in_menu_bar: bool,
-    pub fallback_picker: FallbackPicker,
-    pub ollama_model: String,
+    /// « Choix du projet » : the cascade's switches (the keywords are always on, Apple's model
+    /// runs on the Mac only).
+    pub picker_jev: bool,
+    pub picker_haiku: bool,
+    pub picker_ollama: bool,
     /// « Quotas demandés à Claude Code ».
     pub usage_from_claude_code: bool,
+    /// « Afficher les sessions Codex ».
+    pub show_codex_sessions: bool,
+    /// The AI tools Mirador keeps up to date by itself (`AiToolView.id`).
+    pub auto_updated_tools: Vec<String>,
+    /// « Compte par défaut » : `ApiKeyView.account`; `None` for the Claude subscription.
+    #[serde(default)]
+    pub session_account: Option<String>,
+    /// « Modèles d'OpenRouter », offered with its key.
+    pub openrouter_models: Vec<OpenRouterModel>,
     /// « Réponse proposée » : at the end of Claude's turn, a reply to send, from Jev and Claude
     /// Haiku (off by default).
     pub suggest_replies: bool,
     /// « Masquer les workspaces au repos » : the sidebar keeps those with something waiting, at
     /// work or to review; the pinned ones and the one open stay.
     pub sidebar_hide_idle: bool,
-    /// « Sessions sans éditeur (essai) » : the chat can start Claude Code in a terminal Mirador
-    /// owns, without an editor window. Off by default.
-    pub hosted_sessions: bool,
     /// « Dictée » : who turns the chat's dictation into text (`apple`, `elevenlabs`,
     /// `wispr_flow`). Apple's is the stored default and does not run here: no engine until a
     /// cloud one is chosen (`dictation_setting`'s `chosen`).
@@ -673,6 +719,7 @@ pub fn session(view: ffi::SessionView, now: i64) -> SessionView {
                 })
                 .collect(),
             cost_note: t.cost_note,
+            cost_title: t.cost_title,
             total_short: t.total_short,
             context_short: t.context_short,
             cost_short: t.cost_short,
@@ -686,6 +733,12 @@ pub fn session(view: ffi::SessionView, now: i64) -> SessionView {
         title: view.title,
         pinned: view.pinned,
         bookmarked: view.bookmarked,
+        hosted: view.hosted,
+        mode: view.mode,
+        mode_label: view.mode_label,
+        agent_label: view.agent_label,
+        read_only: view.read_only,
+        in_copy: view.in_copy,
     }
 }
 
@@ -871,16 +924,20 @@ pub fn settings(view: ffi::SettingsView) -> SettingsView {
         launch_at_login: view.launch_at_login,
         show_in_dock: view.show_in_dock,
         show_in_menu_bar: view.show_in_menu_bar,
-        fallback_picker: match view.fallback_picker {
-            ffi::FallbackPicker::Off => FallbackPicker::Off,
-            ffi::FallbackPicker::Ollama => FallbackPicker::Ollama,
-            ffi::FallbackPicker::Haiku => FallbackPicker::Haiku,
-        },
-        ollama_model: view.ollama_model,
+        picker_jev: view.picker_jev,
+        picker_haiku: view.picker_haiku,
+        picker_ollama: view.picker_ollama,
         usage_from_claude_code: view.usage_from_claude_code,
+        show_codex_sessions: view.show_codex_sessions,
+        auto_updated_tools: view.auto_updated_tools,
+        session_account: view.session_account,
+        openrouter_models: view
+            .openrouter_models
+            .into_iter()
+            .map(OpenRouterModel::from)
+            .collect(),
         suggest_replies: view.suggest_replies,
         sidebar_hide_idle: view.sidebar_hide_idle,
-        hosted_sessions: view.hosted_sessions,
         dictation_engine: crate::dictation_settings::engine(view.dictation_engine),
         dictation_review: view.dictation_review,
         check_for_updates: view.check_for_updates,
@@ -922,16 +979,20 @@ pub fn apply_settings(target: &mut ffi::SettingsView, from: SettingsView) {
     target.launch_at_login = from.launch_at_login;
     target.show_in_dock = from.show_in_dock;
     target.show_in_menu_bar = from.show_in_menu_bar;
-    target.fallback_picker = match from.fallback_picker {
-        FallbackPicker::Off => ffi::FallbackPicker::Off,
-        FallbackPicker::Ollama => ffi::FallbackPicker::Ollama,
-        FallbackPicker::Haiku => ffi::FallbackPicker::Haiku,
-    };
-    target.ollama_model = from.ollama_model;
+    target.picker_jev = from.picker_jev;
+    target.picker_haiku = from.picker_haiku;
+    target.picker_ollama = from.picker_ollama;
     target.usage_from_claude_code = from.usage_from_claude_code;
+    target.show_codex_sessions = from.show_codex_sessions;
+    target.auto_updated_tools = from.auto_updated_tools;
+    target.session_account = from.session_account;
+    target.openrouter_models = from
+        .openrouter_models
+        .into_iter()
+        .map(ffi::OpenRouterModelView::from)
+        .collect();
     target.suggest_replies = from.suggest_replies;
     target.sidebar_hide_idle = from.sidebar_hide_idle;
-    target.hosted_sessions = from.hosted_sessions;
     target.dictation_engine = crate::dictation_settings::ffi_engine(from.dictation_engine);
     target.dictation_review = from.dictation_review;
     target.check_for_updates = from.check_for_updates;

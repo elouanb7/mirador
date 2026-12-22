@@ -3,13 +3,12 @@
 // Apple's runs in the Mac app only), what leaves the machine and which key is missing; the keys
 // themselves are in « Clés API ». The dictated text goes into the field, never further.
 import type { ApiKeyKind, DictationEngine, DictationEngineView, DictationSettingView, SettingsView } from "../../types";
-import { Button } from "../../components/Button";
-import { Icon } from "../../components/Icon";
-import { Busy, Group, Help, Row, RowText, Section } from "../../components/Layout";
+import { Busy, Group, Row, RowText, Section } from "../../components/Layout";
 import { Toggle } from "../../components/Toggle";
 import { cx } from "../../components/cx";
 import { t } from "../../i18n";
 import { DICTATION_ENGINES_ANCHOR, DICTATION_REVIEW_SUBTITLE, DICTATION_REVIEW_TITLE } from "../SettingsSearch";
+import { KeyButton } from "./PickerSection";
 import "../../styles/settings.css";
 
 export function DictationSection(props: {
@@ -60,18 +59,11 @@ export function DictationSection(props: {
             )}
           </Group>
         </div>
-        {setting && setting.chosen === null ? (
-          <Help>{t("Aucun moteur choisi : le micro du chat attend un moteur en ligne et sa clé.")}</Help>
-        ) : null}
-        <Help>
-          {t("Le texte dicté s’écrit dans le champ du chat, au curseur ; rien ne part sans ↩.")}{" "}
-          {setting?.superwhisperNote ?? ""}
-        </Help>
       </Section>
       <Section title={t("Relecture")} trailing={<span className="mi-section-aside">{t("Après chaque dictée")}</span>}>
         <Group>
           <Row>
-            <RowText title={reviewTitle} subtitle={setting?.reviewDetail ?? t(DICTATION_REVIEW_SUBTITLE)} />
+            <RowText title={reviewTitle} subtitle={t(DICTATION_REVIEW_SUBTITLE)} />
             {!reviewAvailable ? <KeyButton onClick={() => props.onOpenKey("anthropic")} /> : null}
             <Toggle
               label={reviewTitle}
@@ -86,18 +78,8 @@ export function DictationSection(props: {
   );
 }
 
-/** « Enregistrer la clé » : leads to the key's row in « Clés API ». */
-export function KeyButton(props: { label?: string; onClick: () => void }) {
-  return (
-    <Button size="sm" variant="secondary" onClick={props.onClick}>
-      <Icon name="key" size={12} />
-      {props.label ?? t("Enregistrer la clé")}
-    </Button>
-  );
-}
-
 /**
- * An engine: a round mark (one engine at a time), its name and what it sends where, in the core's
+ * An engine: a round mark (one engine at a time), its name and where the voice goes, in the core's
  * words; « Enregistrer la clé » when its key is missing. A cloud engine can be chosen before its key
  * is saved: the microphone then says what is missing.
  */
@@ -116,14 +98,14 @@ function DictationEngineRow(props: {
         role="radio"
         aria-checked={props.chosen}
         aria-label={engine.name}
-        aria-description={engine.detail}
+        aria-description={engine.summary}
         className="mi-engine"
         onClick={props.onChoose}
       >
         <span className={cx("mi-radio", props.chosen && "is-on")} aria-hidden="true" />
         <span className="mi-group-main">
           <span className="mi-group-title">{engine.name}</span>
-          <span className="mi-group-sub">{engine.detail}</span>
+          <span className="mi-group-sub">{engine.summary}</span>
         </span>
       </button>
       {!engine.available && props.onOpenKey ? <KeyButton onClick={props.onOpenKey} /> : null}

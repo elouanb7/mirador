@@ -20,7 +20,8 @@
 //! - A keeper started by an older Mirador runs on from its own binary; the file's `protocol`
 //!   tells whether this Mirador can talk to it.
 
-use super::{Spawn, screen};
+use super::{Spawn, command, screen};
+use crate::model::PermissionMode;
 use crate::terminals::{History, Size, frame};
 use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 use serde::{Deserialize, Serialize};
@@ -57,6 +58,9 @@ pub struct Manifest {
     /// Claude Code's: the leader of its process group, which gets the signals.
     pub pid: u32,
     pub keeper_pid: u32,
+    /// The permission mode Claude Code was started in, when Mirador picked it.
+    #[serde(default)]
+    pub started_in: Option<PermissionMode>,
     /// `None` while Claude Code runs.
     #[serde(default)]
     pub ended: Option<Ended>,
@@ -346,6 +350,7 @@ impl Keeper {
             started_at: crate::util::now_ms(),
             pid: child.process_id().unwrap_or(0),
             keeper_pid: std::process::id(),
+            started_in: command::mode_in(&spawn.args),
             ended: None,
         };
         let keeper = Self {
@@ -629,6 +634,7 @@ mod tests {
             started_at: 5,
             pid: 42,
             keeper_pid: 43,
+            started_in: Some(PermissionMode::FullAccess),
             ended: None,
         };
         write_manifest(dir.path(), &manifest).unwrap();

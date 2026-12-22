@@ -1,18 +1,23 @@
-// « Clés API » (the Mac's `ApiKeysTab`): one row per key the core offers on this platform
-// (Anthropic for Claude Haiku, TypeSafe for Jev, ElevenLabs and Wispr Flow for the dictation), in
-// its words. The core checks a key with its service before it saves it in the system's keychain;
-// it is never shown again, never written to a file: a saved key can only be replaced or removed.
+// « Clés API » (the Mac's `ApiKeysTab`): the keys that can pay for a session (Anthropic, DeepSeek,
+// Kimi, Meta, Z.ai, OpenRouter) with « Compte par défaut », then those that help Mirador (Linear,
+// TypeSafe for Jev, ElevenLabs and Wispr Flow for the dictation). Linear has a key per Linear
+// workspace, listed under it. The core checks a key with its service before it saves it in the
+// system's keychain; it is never shown again, never written to a file: a saved key can only be
+// replaced or removed.
 import { useEffect, useRef, useState } from "react";
 import { api, errorText } from "../../api";
-import type { ApiKeyKind, ApiKeyView } from "../../types";
+import type { ApiKeyKind, ApiKeyView, SettingsView } from "../../types";
 import { Button } from "../../components/Button";
 import type { Confirmation } from "../../components/Dialog";
 import { Icon } from "../../components/Icon";
-import { Busy, Group, Help, Row, Section } from "../../components/Layout";
+import { Busy, Group, Row, Section } from "../../components/Layout";
 import { StateGlyph } from "../../components/StatusBadge";
 import { cx } from "../../components/cx";
 import { t } from "../../i18n";
+import { LinearConnections } from "../../linear/Settings";
+import { useLinear } from "../../linear/store";
 import { apiKeyAnchor } from "../SettingsSearch";
+import { OpenRouterModelsRow, SessionAccountRow, sessionAccounts } from "./SessionAccounts";
 import "../../styles/settings.css";
 
 /** A jump to a key's row (« Enregistrer la clé » elsewhere, a search result); a new serial each time. */
@@ -24,40 +29,64 @@ export interface ApiKeyEditRequest {
 export function ApiKeysSection(props: {
   /** null while the core is read. */
   keys: ApiKeyView[] | null;
+  settings: SettingsView;
+  change: (edit: Partial<SettingsView>) => void;
   /** The row a jump leads to: its editor opens when it has no key. */
   editRequest: ApiKeyEditRequest | null;
   onConfirm: (confirmation: Confirmation) => void;
   /** After a save, a removal or a new try: reads the keys again. */
   onChanged: () => Promise<void>;
 }) {
+  const { keys, settings, change } = props;
+  const row = (view: ApiKeyView) => (
+    <ApiKeyRow
+      key={view.kind}
+      view={view}
+      editRequest={props.editRequest?.kind === view.kind ? props.editRequest.serial : null}
+      onConfirm={props.onConfirm}
+      onChanged={props.onChanged}
+    />
+  );
+  const accounts = sessionAccounts(keys ?? [], settings);
   return (
-    <Section title={t("Clés API")}>
-      <Group>
-        {props.keys ? (
-          props.keys.map((view) => (
-            <ApiKeyRow
-              key={view.kind}
-              view={view}
-              editRequest={props.editRequest?.kind === view.kind ? props.editRequest.serial : null}
-              onConfirm={props.onConfirm}
-              onChanged={props.onChanged}
-            />
-          ))
-        ) : (
-          <Row>
-            <div className="mi-group-sub mi-settings-note">
-              <Busy />
-              {t("Lecture du trousseau…")}
-            </div>
-          </Row>
+    <>
+      <Section
+        title={t("Modèles d’IA")}
+        hint={t(
+          "Une session lancée avec une de ces clés est facturée au token par son fournisseur, à la place de l’abonnement. Anthropic ne garantit Claude Code qu’avec ses propres modèles.",
         )}
-      </Group>
-      <Help>
-        {t(
-          "Les clés restent dans le trousseau du système, jamais dans un fichier. Chacune est vérifiée auprès de son service avant d’être enregistrée.",
-        )}
-      </Help>
-    </Section>
+      >
+        <Group>
+          {keys ? (
+            <>
+              {accounts.length > 0 ? (
+                <SessionAccountRow accounts={accounts} settings={settings} change={change} />
+              ) : null}
+              {keys
+                .filter((view) => view.runsSessions)
+                .flatMap((view) => [
+                  row(view),
+                  view.kind === "openrouter" && view.saved ? (
+                    <OpenRouterModelsRow key="openrouter-models" settings={settings} change={change} />
+                  ) : null,
+                ])}
+            </>
+          ) : (
+            <Row>
+              <div className="mi-group-sub mi-settings-note">
+                <Busy />
+                {t("Lecture du trousseau…")}
+              </div>
+            </Row>
+          )}
+        </Group>
+      </Section>
+      {keys ? (
+        <Section title={t("Autres services")}>
+          <Group>{keys.filter((view) => !view.runsSessions).map(row)}</Group>
+        </Section>
+      ) : null}
+    </>
   );
 }
 
@@ -91,6 +120,10 @@ function ApiKeyRow(props: {
   const [error, setError] = useState<string | null>(null);
   const field = useRef<HTMLInputElement>(null);
   const candidate = text.trim();
+  // Linear: a key per Linear workspace.
+  const connectionCount = useLinear((linear) => linear.page?.connections.length ?? 0);
+  const hasSeveral = view.kind === "linear" && view.saved;
+  const listsConnections = view.kind === "linear" && connectionCount > 0;
 
   const edit = () => {
     if (view.locked || busy) return;
@@ -193,7 +226,21 @@ function ApiKeyRow(props: {
     actions = (
       <span className="mi-key-actions">
         <span className={cx("mi-row mi-row--nowrap", editing && "is-hidden")}>
-          {view.saved ? (
+          {hasSeveral ? (
+            <>
+              {getKeyLink}
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={busy}
+                title={t("La clé d’un autre workspace Linear, ou une nouvelle clé pour l’un de ceux-ci.")}
+                onClick={edit}
+              >
+                <Icon name="key" size={12} />
+                {t("Ajouter une clé")}
+              </Button>
+            </>
+          ) : view.saved ? (
             <>
               <Button size="sm" variant="secondary" disabled={busy} onClick={edit}>
                 {t("Remplacer")}
@@ -217,17 +264,36 @@ function ApiKeyRow(props: {
     );
   }
 
+  const words = (
+    <div>
+      <div className="mi-group-title">{view.name}</div>
+      <div className="mi-group-sub">{view.usage}</div>
+    </div>
+  );
   return (
     <Row align="start" anchor={apiKeyAnchor(view.kind)}>
       <div className="mi-group-main mi-key">
-        <div>
-          <div className="mi-group-title">{view.name}</div>
-          <div className="mi-group-sub">{view.purpose}</div>
-        </div>
-        <div className={cx("mi-key-status", view.saved && "is-saved")}>
-          <StateGlyph state={view.saved ? "review" : view.locked ? "error" : "idle"} />
-          <span>{view.status}</span>
-        </div>
+        {listsConnections ? (
+          <>
+            {/* Its lines take the whole width: their buttons line up with those above. */}
+            <div className="mi-key-head">
+              {words}
+              {actions}
+            </div>
+            <LinearConnections disabled={busy} onConfirm={props.onConfirm} onError={setError} />
+          </>
+        ) : (
+          <>
+            {words}
+            {/* No key: « Ajouter la clé » says it. */}
+            {view.isAbsent ? null : (
+              <div className={cx("mi-key-status", view.saved && "is-saved")}>
+                <StateGlyph state={view.saved ? "review" : view.locked ? "error" : "idle"} />
+                <span>{view.status}</span>
+              </div>
+            )}
+          </>
+        )}
         {editing ? (
           <div className="mi-key-editor">
             {/* The look of « Rechercher »: a key icon, then the key as dots. */}
@@ -279,7 +345,7 @@ function ApiKeyRow(props: {
           </div>
         ) : null}
       </div>
-      {actions}
+      {listsConnections ? null : actions}
     </Row>
   );
 }

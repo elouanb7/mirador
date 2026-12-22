@@ -1,0 +1,484 @@
+/* « Suivi », « File de tâches » and the alerts (src/wrapup). */
+
+/* A small square button without its own surface: a tool in a row. */
+.mi-icon-btn {
+  all: unset;
+  box-sizing: border-box;
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  color: var(--ink-3);
+  cursor: pointer;
+}
+.mi-icon-btn:hover:not(:disabled) {
+  background: var(--control-fill);
+  color: var(--ink);
+}
+.mi-icon-btn:disabled {
+  cursor: default;
+  opacity: 0.35;
+}
+.mi-icon-btn:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 0;
+}
+
+/* The menu of a right click, where the pointer is (components/PointerMenu.tsx). */
+.mi-menu.mi-pointer-menu {
+  position: fixed;
+  z-index: 80;
+  min-width: 180px;
+}
+
+/* ---------- « Suivi »: a panel of ruled lines ---------- */
+.mi-wrapup-list > * + *:not(.mi-wrapup-work-line) {
+  border-top: 1px solid var(--line);
+}
+/* The marks (a box, a chevron, a branch) in one column, the words after them in the next. */
+.mi-wrapup-mark,
+.mi-wrapup-box {
+  flex: none;
+  width: 18px;
+  display: inline-flex;
+  justify-content: center;
+}
+.mi-wrapup-mark {
+  align-self: center;
+  color: var(--ink-3);
+}
+.mi-wrapup-when {
+  flex: none;
+  margin-left: auto;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--ink-3);
+  white-space: nowrap;
+}
+
+.mi-wrapup-project {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  padding: 12px 16px;
+}
+.mi-wrapup-project-name {
+  all: unset;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 500 13px/18px var(--font-sans);
+  color: var(--ink);
+  cursor: pointer;
+}
+.mi-wrapup-project-name:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.mi-wrapup-project-name:focus-visible {
+  border-radius: 4px;
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+.mi-wrapup-project-folder {
+  flex: 0 100 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--ink-3);
+}
+
+.mi-wrapup-fold {
+  all: unset;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 34px;
+  padding: 6px 16px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--ink-3);
+  cursor: pointer;
+}
+.mi-wrapup-fold:hover {
+  background: var(--hover);
+}
+.mi-wrapup-fold:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+.mi-wrapup-chevron.is-open {
+  transform: rotate(90deg);
+}
+
+/* ---------- « À valider » ---------- */
+.mi-wrapup-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 16px;
+}
+.mi-wrapup-item:hover {
+  background: var(--hover);
+}
+.mi-wrapup-box {
+  all: unset;
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  /* On the first line of the words, whatever the height of the buttons beside it. */
+  margin-top: 3px;
+  border-radius: 50%;
+  color: var(--ink-3);
+  cursor: pointer;
+}
+.mi-wrapup-ring {
+  box-sizing: border-box;
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border: 1.4px solid currentColor;
+  border-radius: 50%;
+}
+.mi-wrapup-item:hover .mi-wrapup-box {
+  color: var(--ink-2);
+}
+.mi-wrapup-item.is-validated .mi-wrapup-ring {
+  border-color: var(--done);
+  background: var(--done);
+  color: var(--panel);
+}
+.mi-wrapup-box:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+.mi-wrapup-text {
+  flex: 1;
+  min-width: 0;
+  margin: 3px 0;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--ink);
+}
+.mi-wrapup-text.is-whole {
+  display: block;
+}
+.mi-wrapup-item.is-validated .mi-wrapup-text {
+  color: var(--ink-3);
+}
+.mi-wrapup-actions {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+/* A mark alone in a chip: round, as tall as « Répondre » beside it. */
+.mi-chip.is-icon {
+  flex: none;
+  width: 24px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+}
+
+/* ---------- Pull requests ---------- */
+.mi-wrapup-pull:hover {
+  background: var(--hover);
+}
+.mi-wrapup-pull-line {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  padding-right: 16px;
+}
+.mi-wrapup-pull-page {
+  all: unset;
+  box-sizing: border-box;
+  flex: 1;
+  min-width: 0;
+  min-height: 40px;
+  padding: 6px 0 6px 16px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--ink-3);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.mi-wrapup-pull-line > .mi-btn {
+  flex: none;
+  margin-left: 12px;
+}
+.mi-wrapup-pull-page:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+.mi-wrapup-pull-title {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--ink);
+}
+/* Short of room, the repository goes first: its number and the title tell which one it is. */
+.mi-wrapup-pull-project {
+  flex: 0 100 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mi-wrapup-pull-number {
+  flex: none;
+  margin-left: -4px;
+}
+.mi-wrapup-pull-state {
+  flex: none;
+  margin-left: auto;
+  color: var(--ink-2);
+}
+.mi-wrapup-pull-state.is-merged {
+  color: var(--done);
+}
+.mi-wrapup-pull-state.is-blocked {
+  color: var(--danger);
+}
+.mi-wrapup-pull-state + .mi-wrapup-when {
+  margin-left: 0;
+}
+.mi-wrapup-pull-busy {
+  flex: none;
+  display: inline-flex;
+  padding-left: 12px;
+}
+.mi-wrapup-pull-words {
+  /* Under the title: the mark, and the space after it. */
+  padding: 0 16px 10px 42px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--ink-3);
+  overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.mi-wrapup-pull-words.is-error {
+  color: var(--danger);
+}
+
+/* ---------- « Non publié » ---------- */
+.mi-wrapup-work {
+  padding-bottom: 12px;
+}
+.mi-wrapup-work .mi-wrapup-project {
+  padding-bottom: 8px;
+}
+.mi-wrapup-work-line {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  padding: 2px 16px;
+  line-height: 18px;
+}
+.mi-wrapup-branch {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 12px/18px var(--font-mono);
+  color: var(--ink);
+}
+.mi-wrapup-detail {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+
+/* ---------- « File de tâches » ---------- */
+.mi-tasks > * + * {
+  border-top: 1px solid var(--line);
+}
+.mi-tasks-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
+  box-sizing: border-box;
+  padding: 7px 12px;
+}
+.mi-tasks-row:not(.is-field):hover {
+  background: var(--hover);
+}
+.mi-tasks-row > .mi-btn {
+  flex: none;
+}
+.mi-tasks-place {
+  flex: none;
+  width: 20px;
+  display: inline-flex;
+  justify-content: flex-end;
+  font: 12px/18px var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-3);
+}
+.mi-tasks-text {
+  flex: 1;
+  min-width: 0;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--ink);
+}
+.mi-tasks-tools {
+  flex: none;
+  display: inline-flex;
+  gap: 2px;
+  opacity: 0;
+}
+.mi-tasks-row:hover .mi-tasks-tools,
+.mi-tasks-row:focus-within .mi-tasks-tools {
+  opacity: 1;
+}
+.mi-tasks-tools .mi-icon-btn {
+  color: var(--ink-2);
+}
+.mi-tasks-input {
+  flex: 1;
+  min-width: 0;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  outline: none;
+  resize: none;
+  /* One to six lines; longer, it scrolls. */
+  min-height: 18px;
+  max-height: 108px;
+  background: transparent;
+  color: var(--ink);
+  font: 13px/18px var(--font-sans);
+}
+.mi-tasks-input::placeholder {
+  color: var(--ink-3);
+}
+.mi-tasks-row.is-field:focus-within {
+  background: var(--hover);
+}
+
+/* ---------- Alerts and the next task ---------- */
+.mi-note {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 28px;
+  color: var(--ink-2);
+}
+.mi-note > .mi-icon,
+.mi-note > .mi-btn {
+  flex: none;
+}
+.mi-note > .mi-btn {
+  margin-left: auto;
+}
+.mi-note-text {
+  min-width: 0;
+  padding: 4px 0;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  line-height: 16px;
+}
+.mi-note.is-compact .mi-note-text {
+  display: block;
+  padding: 0;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+button.mi-note-text {
+  all: unset;
+  box-sizing: border-box;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 12px;
+  line-height: 16px;
+  cursor: pointer;
+}
+button.mi-note-text:hover {
+  color: var(--ink);
+}
+button.mi-note-text:focus-visible {
+  border-radius: 4px;
+  outline: 2px solid var(--focus-ring);
+}
+.mi-note-more {
+  flex: none;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--ink-3);
+}
+.mi-notes {
+  padding: 8px 8px 8px 16px;
+}
+
+/* Under a session's row, inside its table: the first column goes on beside the notes. */
+.mi-table-notes {
+  display: grid;
+  grid-template-columns: 120px minmax(0, 1fr);
+}
+.mi-table-notes-lead {
+  background: var(--inset);
+}
+.mi-table-notes-list {
+  min-width: 0;
+  padding: 0 8px 4px 16px;
+}
+@container section (max-width: 680px) {
+  .mi-table--sessions .mi-table-notes {
+    grid-template-columns: 104px minmax(0, 1fr);
+  }
+  .mi-table--ws-sessions .mi-table-notes {
+    grid-template-columns: 112px minmax(0, 1fr);
+  }
+}
+
+/* At the head of a conversation, on the thread's column. */
+.mi-notes-conversation {
+  flex: none;
+  padding: 4px max(24px, calc((100% - 720px) / 2));
+  background: var(--inset);
+  border-bottom: 1px solid var(--line);
+}

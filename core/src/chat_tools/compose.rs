@@ -27,8 +27,8 @@
 //!   only », leaving the user's defaults alone (checked with the `claude` of the extension
 //!   2.1.347, in stream-json as the extension runs it);
 //! - a session started in Mirador's terminal takes them at launch (`claude --model --effort`),
-//!   for that session only. Once it runs, `/model` typed in a terminal would also become the
-//!   default of every session: not offered;
+//!   for that session only. Once it runs, they change on the screen of `/model`, for this session
+//!   only (`hosted::live`): `/model opus` typed in a terminal would become everyone's default;
 //! - the extension's link has no parameter for them: a new conversation opens in the editor
 //!   with the user's defaults, then they change in the conversation.
 
@@ -230,9 +230,23 @@ pub fn capabilities(route: Route) -> Capabilities {
     }
 }
 
-/// Why a session running in Mirador's terminal keeps its model and its effort.
+/// How they go to a session running in Mirador's terminal.
 pub fn hosted_model_help() -> String {
-    tr!("Se choisissent au lancement : dans un terminal, /model deviendrait aussi le réglage de toutes les sessions.").to_string()
+    tr!("Pour cette conversation seulement, tout de suite, même pendant que Claude travaille.")
+        .to_string()
+}
+
+/// Why a session paid with another provider's key keeps its model and its effort.
+pub fn fixed_model_help(provider: &str) -> String {
+    tr!(
+        "Se choisissent au lancement pour une session payée avec une clé {0}.",
+        provider
+    )
+}
+
+/// « Accès complet » picked while Claude works.
+pub fn full_access_after_turn() -> String {
+    tr!("Une fois le tour de Claude fini : Claude Code redémarre pour l’accès complet.").to_string()
 }
 
 /// How they go to a session started in Mirador's terminal.

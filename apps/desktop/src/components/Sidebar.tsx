@@ -1,14 +1,18 @@
 // The sidebar, a glass panel at the left of the window: « Vue d’ensemble » and its sections (« En
-// attente », « Sessions »), « Activité » (the recap of a week or a month), the workspaces (pinned
+// attente », « Sessions »), « À relire », « Suivi », « Activité » and « Linear », the workspaces (pinned
 // first, then in the core's order) with the shape of their state, « Non classé » when sessions run
 // outside every workspace, then « Forfait Claude » and « Réglages » at the foot. The signal
 // counter appears only when something waits.
 // With « Masquer les workspaces au repos », those at rest go, unless pinned or open.
-import type { ReactNode } from "react";
+import { useState, type ReactElement, type ReactNode } from "react";
 import { api } from "../api";
 import { t } from "../i18n";
+import { useLinearCount } from "../linear/hooks";
+import { LinearLogo } from "../linear/LinearLogo";
 import type { AppState, UpdateStatus, UsageView, WorkspaceView } from "../types";
+import { toolWaits, useToolVersions } from "../tools";
 import { useUpdateStatus } from "../updates";
+import { useValidationCount } from "../wrapup/hooks";
 import { Button } from "./Button";
 import { cx } from "./cx";
 import { Icon, type IconName } from "./Icon";
@@ -16,7 +20,13 @@ import { Mark } from "./Mark";
 import { SignalCount, StateGlyph } from "./StatusBadge";
 
 export type Destination =
-  { page: "today" } | { page: "activity" } | { page: "workspace"; id: number } | { page: "settings" };
+  | { page: "today" }
+  | { page: "review" }
+  | { page: "wrapup" }
+  | { page: "activity" }
+  | { page: "linear" }
+  | { page: "workspace"; id: number }
+  | { page: "settings" };
 
 /** A section of « Vue d’ensemble » the sidebar scrolls to. */
 export type TodaySection = "en-attente" | "sessions" | "non-classe";
@@ -40,6 +50,16 @@ export function Sidebar(props: {
   // The one-off sessions are not in « Non classé ».
   const unsorted = snapshot.sessions.filter((s) => s.workspaceId === null && !s.oneOff).length;
   const update = useUpdateStatus();
+  const toolUpdate = toolWaits(useToolVersions(state));
+  /** « Plus tard » : the version whose notice is hidden, until a newer one. */
+  const [postponed, setPostponed] = useState(() => localStorage.getItem(POSTPONED_KEY));
+  const postpone = (version: string) => {
+    localStorage.setItem(POSTPONED_KEY, version);
+    setPostponed(version);
+  };
+  const validationCount = useValidationCount(state);
+  const linearCount = useLinearCount(state);
+  const count = (value: number) => (value > 0 ? <span className="mi-nav-count">{value}</span> : null);
 
   const item = (workspace: WorkspaceView) => {
     const active = destination.page === "workspace" && destination.id === workspace.id;
@@ -90,16 +110,35 @@ export function Sidebar(props: {
           <NavItem
             icon="terminal"
             label={t("Sessions")}
-            trailing={
-              snapshot.sessions.length > 0 ? <span className="mi-nav-count">{snapshot.sessions.length}</span> : null
-            }
+            trailing={count(snapshot.sessions.length)}
             onClick={() => props.onShowSection("sessions")}
+          />
+          <NavItem
+            icon="review"
+            label={t("À relire")}
+            trailing={count(snapshot.reviewCount)}
+            active={destination.page === "review"}
+            onClick={() => props.onNavigate({ page: "review" })}
+          />
+          <NavItem
+            icon="list"
+            label={t("Suivi")}
+            trailing={count(validationCount)}
+            active={destination.page === "wrapup"}
+            onClick={() => props.onNavigate({ page: "wrapup" })}
           />
           <NavItem
             icon="chart"
             label={t("Activité")}
             active={destination.page === "activity"}
             onClick={() => props.onNavigate({ page: "activity" })}
+          />
+          <NavItem
+            icon={<LinearLogo size={14} />}
+            label="Linear"
+            trailing={count(linearCount)}
+            active={destination.page === "linear"}
+            onClick={() => props.onNavigate({ page: "linear" })}
           />
         </div>
         {pinned.length > 0 ? (
@@ -124,13 +163,22 @@ export function Sidebar(props: {
           </div>
         ) : null}
       </div>
-      {update?.ready ? <UpdateNotice status={update} /> : null}
+      {update?.ready && update.ready !== postponed ? (
+        <UpdateNotice status={update} version={update.ready} onPostpone={postpone} />
+      ) : null}
       <div className="mi-side-foot">
         {state.usage ? <PlanUsage usage={state.usage} /> : null}
         <NavItem
           icon="sliders"
           label={t("Réglages")}
           quiet
+          waits={
+            update?.ready
+              ? t("Une mise à jour de Mirador attend dans Réglages")
+              : toolUpdate
+                ? t("Une nouvelle version d’un outil d’IA attend dans Réglages › Outils d’IA")
+                : null
+          }
           active={destination.page === "settings"}
           onClick={() => props.onNavigate({ page: "settings" })}
         />
@@ -140,11 +188,14 @@ export function Sidebar(props: {
 }
 
 function NavItem(props: {
-  icon: IconName;
+  /** A name of ours, or another service's logo. */
+  icon: IconName | ReactElement;
   label: string;
   active?: boolean;
   quiet?: boolean;
   trailing?: ReactNode;
+  /** A dot on the icon: what waits there. */
+  waits?: string | null;
   onClick: () => void;
 }) {
   return (
@@ -152,10 +203,16 @@ function NavItem(props: {
       type="button"
       className={cx("mi-nav", props.active && "is-active", props.quiet && "is-quiet")}
       aria-current={props.active ? "page" : undefined}
+      title={props.waits ?? undefined}
       onClick={props.onClick}
     >
       <span className="mi-nav-lead">
-        <Icon name={props.icon} size={16} w={1.5} className="mi-nav-icon" />
+        {typeof props.icon === "string" ? (
+          <Icon name={props.icon} size={16} w={1.5} className="mi-nav-icon" />
+        ) : (
+          <span className="mi-nav-icon is-logo">{props.icon}</span>
+        )}
+        {props.waits ? <span className="mi-update-dot is-corner" /> : null}
       </span>
       <span className="mi-nav-label">{props.label}</span>
       {props.trailing}
@@ -163,22 +220,51 @@ function NavItem(props: {
   );
 }
 
+const POSTPONED_KEY = "mirador.update.postponed";
+
 /**
  * A version downloaded in the background (src-tauri/src/updates.rs), at the foot of the sidebar
- * where it is seen: « Installer et relancer ».
+ * where it is seen: its notes, « Installer et relancer », and « Plus tard » (×), which hides it
+ * until a newer one; the dot on « Réglages » stays.
  */
-function UpdateNotice(props: { status: UpdateStatus }) {
-  const { status } = props;
+function UpdateNotice(props: { status: UpdateStatus; version: string; onPostpone: (version: string) => void }) {
+  const { status, version } = props;
+  const notes = status.notesUrl;
   return (
-    <div className="mi-update-notice" role="status">
-      <div className="mi-update-notice-title">
-        <Icon name="refresh" size={14} className="mi-update-notice-icon" />
-        {t("Mirador {0} est prêt", status.ready ?? "")}
+    <div className="mi-update-notice" role="status" aria-label={t("Mise à jour de Mirador")}>
+      <div className="mi-update-notice-head">
+        <Mark size={28} />
+        <div className="mi-update-notice-words">
+          <div className="mi-update-notice-title">{t("Mirador {0}", version)}</div>
+          {status.installing ? (
+            <div className="mi-update-notice-sub">{t("Installation…")}</div>
+          ) : notes ? (
+            <button
+              type="button"
+              className="mi-update-notice-link"
+              title={t("Les notes de la version {0}, sur GitHub", version)}
+              onClick={() => void api.openLink(notes)}
+            >
+              {t("Nouveautés")}
+              <Icon name="out" size={9} w={1.8} />
+            </button>
+          ) : null}
+        </div>
+        <button
+          type="button"
+          className="mi-update-notice-close"
+          title={t("Plus tard : la mise à jour reste dans Réglages")}
+          aria-label={t("Plus tard")}
+          onClick={() => props.onPostpone(version)}
+        >
+          <Icon name="close" size={10} w={2} />
+        </button>
       </div>
-      <div className="mi-update-notice-sub">{t("Téléchargé : un clic l’installe et relance Mirador.")}</div>
-      <Button size="sm" variant="accent" disabled={status.installing} onClick={() => void api.installUpdate()}>
-        {status.installing ? t("Installation…") : t("Installer et relancer")}
-      </Button>
+      {status.installing ? null : (
+        <Button size="sm" variant="accent" onClick={() => void api.installUpdate()}>
+          {t("Installer et relancer")}
+        </Button>
+      )}
     </div>
   );
 }

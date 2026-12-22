@@ -5,6 +5,7 @@
 #![cfg(unix)]
 
 use mirador_core::answer::Answer;
+use mirador_core::chat_tools::compose::SessionChoice;
 use mirador_core::detect::DetectConfig;
 use mirador_core::hosted::{self, DialogKind, Spawn};
 use mirador_core::model::{Channel, PermissionMode, RequestKind, SessionState, Snapshot};
@@ -146,13 +147,26 @@ fn a_session_changes_mode_without_ending() {
     let session = || handle.snapshot().unwrap().session(id).cloned().unwrap();
     handle.host(spawn.clone(), "Corrige le panier").unwrap();
     assert_eq!(session().mode, None, "none picked, none told yet");
-    // Claude works: not now.
+    // Claude works: its process is not stopped for « Accès complet », nor for a mode its screen
+    // does not tell (the stand-in draws none).
+    let before = handle.hosted().running_pids();
     let refused = handle
-        .change_hosted_mode(id, PermissionMode::Supervised)
+        .change_hosted_mode(id, PermissionMode::FullAccess)
         .unwrap_err();
     assert!(refused.contains("tour"), "{refused}");
+    let choice = SessionChoice {
+        effort: Some("low".into()),
+        ..SessionChoice::default()
+    };
+    for refused in [
+        handle.change_hosted_mode(id, PermissionMode::Supervised),
+        handle.change_hosted_choice(id, &choice),
+    ] {
+        assert!(refused.unwrap_err().contains("rien n’a changé"));
+    }
+    assert_eq!(handle.hosted().running_pids(), before, "left alone");
+    assert_eq!(session().mode, None);
 
-    let before = handle.hosted().running_pids();
     spawn.args.extend([
         "--permission-mode".to_string(),
         "bypassPermissions".to_string(),
@@ -428,5 +442,39 @@ fn continue_in_mirador_leaves_a_working_or_terminal_conversation_alone() {
     );
     terminal.kill().unwrap();
     terminal.wait().unwrap();
+    assert!(handle.hosted().running().is_empty());
+}
+
+/// The way to `claude --resume`, up to the folder it needs: nothing starts here. It asks the session
+/// for its model, its effort and Ultracode in turn, and must not wait for itself.
+#[test]
+fn continue_in_mirador_gets_to_the_folder_and_says_it_is_gone() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = std::sync::Arc::new(start(&dir));
+    let id = "0b1c2d3e-0000-4000-8000-000000000041";
+    let address = dir.path().join("m.sock").to_string_lossy().into_owned();
+    let stream = transport::connect(&address).unwrap();
+    write_message(
+        &stream,
+        &ClientMessage::Hook {
+            event: serde_json::json!({
+                "session_id": id,
+                "cwd": dir.path().join("gone"),
+                "hook_event_name": "SessionStart",
+            }),
+            entrypoint: Some("claude-vscode".into()),
+            host: None,
+        },
+    )
+    .unwrap();
+    assert!(snapshot_has(&handle, |s| s.session(id).is_some()));
+
+    let (tell, told) = std::sync::mpsc::channel();
+    let asked = handle.clone();
+    std::thread::spawn(move || tell.send(asked.continue_in_mirador(id)));
+    let answer = told
+        .recv_timeout(Duration::from_secs(20))
+        .expect("it answers");
+    assert!(answer.unwrap_err().contains("gone"));
     assert!(handle.hosted().running().is_empty());
 }

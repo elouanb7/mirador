@@ -8,7 +8,6 @@ use crate::editors::Family;
 use std::ffi::OsString;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 pub use crate::editors::Editor;
 
@@ -17,7 +16,7 @@ pub use crate::editors::Editor;
 pub fn open_workspace(editor: &Editor, path: &Path) -> io::Result<()> {
     let terminal = editor.family == crate::editors::Family::Terminal;
     let mut command = if cfg!(target_os = "macos") {
-        let mut c = Command::new("open");
+        let mut c = crate::util::command("open");
         match editor.bundle_id() {
             Some(bundle) => c.arg("-b").arg(bundle),
             None => c.arg("-a").arg(&editor.name),
@@ -28,7 +27,7 @@ pub fn open_workspace(editor: &Editor, path: &Path) -> io::Result<()> {
         c
     } else {
         let cli = editor.cli.clone().unwrap_or_else(|| editor.id.clone());
-        let mut c = Command::new(if cfg!(windows) {
+        let mut c = crate::util::command(if cfg!(windows) {
             format!("{cli}.cmd")
         } else {
             cli
@@ -77,7 +76,7 @@ pub fn open_file(
         FileCall::Link(link) => return open_link(&link),
         FileCall::Command { program, args } => (program, args),
     };
-    let status = Command::new(program)
+    let status = crate::util::command(program)
         .args(args)
         // Set when Mirador was started from an editor's terminal: the command would talk to
         // that window alone.
@@ -259,18 +258,10 @@ pub fn extension_link(
     Ok(url.as_str().replace('+', "%20"))
 }
 
-/// Hands a link to the system (`open` on macOS, `xdg-open` on Linux, `start` on Windows).
+/// Hands a link to the system (`open` on macOS, `xdg-open` on Linux, the shell's own call on
+/// Windows: a command line would cut it at its first `&`).
 pub fn open_link(link: &str) -> io::Result<()> {
-    let status = if cfg!(target_os = "macos") {
-        Command::new("open").arg(link).status()?
-    } else if cfg!(windows) {
-        Command::new("cmd")
-            .args(["/C", "start", "", link])
-            .status()?
-    } else {
-        Command::new("xdg-open").arg(link).status()?
-    };
-    if status.success() {
+    if hand_over(link)? {
         Ok(())
     } else {
         Err(io::Error::other(tr!(
@@ -278,6 +269,37 @@ pub fn open_link(link: &str) -> io::Result<()> {
             link
         )))
     }
+}
+
+#[cfg(not(windows))]
+fn hand_over(link: &str) -> io::Result<bool> {
+    let program = if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
+    };
+    Ok(crate::util::command(program).arg(link).status()?.success())
+}
+
+#[cfg(windows)]
+fn hand_over(link: &str) -> io::Result<bool> {
+    use windows_sys::Win32::UI::Shell::ShellExecuteW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    let wide = |text: &str| -> Vec<u16> { text.encode_utf16().chain([0]).collect() };
+    let (open, link) = (wide("open"), wide(link));
+    // SAFETY: both strings end with a zero and outlive the call; the others may be null.
+    let answer = unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            open.as_ptr(),
+            link.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    // Above 32: done; the rest are errors.
+    Ok(answer as isize > 32)
 }
 
 #[cfg(test)]
