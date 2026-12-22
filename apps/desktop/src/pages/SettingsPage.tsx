@@ -1,10 +1,10 @@
 // « Réglages » : a column of tabs at the left (the mockup « Réglages »), one tab shown at a time,
 // the last one kept. Général, Fenêtre flottante, Éditeurs, Choix du projet and Dictée write the
 // core's settings; Workspaces pins, hides or shows again what detection found; Intégrations plugs
-// Mirador into Claude Code (after a confirmation, and a .bak copy made by the core) and offers the
-// STATUS.md rule for ~/.claude/CLAUDE.md (`settings/StatusRuleSection`, same care); Clés API
-// saves the keys in the system's keychain (`settings/ApiKeysSection`; no Linear key: the desktop
-// app has no Linear page); Stockage measures what each place takes and empties the images and
+// Mirador into Claude Code (after a confirmation, and a .bak copy made by the core), offers the
+// STATUS.md rule for ~/.claude/CLAUDE.md (`settings/StatusRuleSection`, same care) and says which
+// Linear workspaces are read; Clés API saves the keys in the system's keychain
+// (`settings/ApiKeysSection`); Stockage measures what each place takes and empties the images and
 // the cache (`settings/StorageSection`, after a confirmation); Règles lists what Claude Code no
 // longer asks about. « Rechercher »
 // (Ctrl F), above the tabs, finds a setting, a workspace or a project's rules, and leads to its
@@ -65,6 +65,7 @@ import {
 import { UPDATES_ANCHOR, useUpdateStatus } from "../updates";
 import { AddRulesForm } from "./settings/AddRulesForm";
 import { ApiKeysSection, type ApiKeyEditRequest } from "./settings/ApiKeysSection";
+import { LinearConnectionSection } from "../linear/Settings";
 import { DictationSection, KeyButton } from "./settings/DictationSection";
 import { HostedSessionsSection } from "./settings/HostedSessionsSection";
 import { StatusRuleSection } from "./settings/StatusRuleSection";
@@ -358,6 +359,7 @@ export function SettingsPage(props: {
           onInstall={(rules) => writeStatusRule(api.installClaudeRules(rules))}
           onRemove={(rules) => writeStatusRule(api.removeClaudeRules(rules))}
         />
+        <LinearConnectionSection onOpenKeys={() => openKey("linear")} />
       </>
     );
   } else if (tab === "keys") {

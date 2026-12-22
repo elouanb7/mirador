@@ -123,6 +123,8 @@ export function ChatPanel(props: {
   onFindQuery: (query: string) => void;
   onFindStep: (delta: number) => void;
   onError: (message: string) => void;
+  /** Between the header and the thread: the conversation's alerts. */
+  notes?: ReactNode;
 }) {
   const { selection, selected, find, shortcuts } = props;
   const sessionId = sessionOf(selection);
@@ -284,6 +286,7 @@ export function ChatPanel(props: {
         </header>
         <div className="mi-chat-body">
           <div className="mi-chat-center">
+            {props.notes}
             <div className="mi-chat-scroll-area">
               <FindWords.Provider value={find?.query.trim() ?? ""}>
                 <Main {...props} older={older} />

@@ -76,7 +76,7 @@ fn setting(view: ffi::DictationSettingView, chosen: Engine) -> DictationSettingV
                 name: choice.name,
                 detail: choice.detail,
                 available: choice.available,
-                key: choice.key.and_then(keys::kind),
+                key: choice.key.map(keys::kind),
             })
             .collect(),
         chosen: Engine::in_use(chosen, APPLE_SPEECH),

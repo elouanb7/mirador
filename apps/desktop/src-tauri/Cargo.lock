@@ -2772,6 +2772,7 @@ name = "mirador-desktop"
 version = "0.3.2"
 dependencies = [
  "cpal",
+ "keyring",
  "mirador-core",
  "mirador-ffi",
  "serde",

@@ -396,6 +396,7 @@ export function MainWindow(props: { state: AppState }) {
         </main>
       </div>
       <ChatLayer
+        shell={shell}
         state={state}
         open={chatOpen && canChat}
         request={chatRequest}

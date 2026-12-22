@@ -1,0 +1,254 @@
+// A bubble of choices under a button: the filters of the page (several at once), the order, the
+// workspace of an issue, its priority, who has it, the lists of « Nouvelle issue ». Its field, when
+// there is much to choose from, filters them; ↑ ↓ move, ↩ picks, Échap closes.
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import { Button } from "../components/Button";
+import { cx } from "../components/cx";
+import { Icon } from "../components/Icon";
+import { useAnchoredPopover } from "../components/TagPicker";
+import { t } from "../i18n";
+
+export interface Choice {
+  id: string;
+  title: string;
+  /** Under the title. */
+  note?: string;
+  /** At the right, quiet: a team's key, when a workspace was last used. */
+  detail?: string | null;
+  mono?: boolean;
+  mark?: ReactNode;
+  selected?: boolean;
+}
+
+export interface ChoiceSection {
+  title?: string | null;
+  choices: Choice[];
+}
+
+/** More than this, and a field finds one. */
+const SEARCHES_FROM = 8;
+
+function folded(text: string): string {
+  return text
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase();
+}
+
+/** `words` is in `text`, case and accents aside. */
+export function holds(text: string | null | undefined, words: string): boolean {
+  return Boolean(text) && folded(text ?? "").includes(folded(words.trim()));
+}
+
+/** The choices holding `words`; a section left empty goes. */
+function matching(sections: ChoiceSection[], words: string): ChoiceSection[] {
+  if (words.trim() === "") return sections;
+  return sections
+    .map((section) => ({
+      ...section,
+      choices: section.choices.filter((c) => holds(c.title, words) || holds(c.detail, words)),
+    }))
+    .filter((section) => section.choices.length > 0);
+}
+
+export function ChoicesButton(props: {
+  /** Draws the button. */
+  trigger: (open: boolean, toggle: () => void) => ReactNode;
+  /** The bubble's title; also its name when `titled` is false. */
+  title: string;
+  titled?: boolean;
+  /** « Tout afficher », at the right of the title: shown while it undoes something. */
+  clear?: { label: string; enabled: boolean; run: () => void };
+  sections: ChoiceSection[];
+  /** Filters `sections` itself, instead of by their words. */
+  find?: (words: string) => ChoiceSection[];
+  /** The field's words; « Rechercher » by default, shown from eight choices. */
+  placeholder?: string;
+  /** Under an empty search. */
+  nothing?: (words: string) => string;
+  /** Ticks several: checkboxes, and the bubble stays. */
+  several?: boolean;
+  width?: number;
+  align?: "start" | "end";
+  className?: string;
+  onChoose: (id: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const anchor = useRef<HTMLSpanElement>(null);
+  const toggle = () => setOpen(!open);
+  // In a card, whose own click opens it: a click here (or in the bubble, a portal) is not the card's.
+  const own = (event: { stopPropagation: () => void }) => event.stopPropagation();
+  return (
+    <>
+      <span ref={anchor} className={cx("mi-linear-choices", props.className)} onClick={own} onPointerDown={own}>
+        {props.trigger(open, toggle)}
+      </span>
+      {open ? (
+        <div onClick={own} onPointerDown={own} onContextMenu={own} style={{ display: "contents" }}>
+          <Choices {...props} anchor={anchor} onClose={() => setOpen(false)} />
+        </div>
+      ) : null}
+    </>
+  );
+}
+
+function Choices(
+  props: Parameters<typeof ChoicesButton>[0] & { anchor: React.RefObject<HTMLSpanElement | null>; onClose: () => void },
+) {
+  const { anchor, onClose, several = false } = props;
+  const [words, setWords] = useState("");
+  const [at, setAt] = useState<number | null>(null);
+  const box = useRef<HTMLDivElement>(null);
+  const field = useRef<HTMLInputElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+  const listId = useId();
+  const place = useAnchoredPopover(true, anchor, box, onClose, props.align);
+
+  const total = props.sections.reduce((count, section) => count + section.choices.length, 0);
+  const searches = Boolean(props.find) || total >= SEARCHES_FROM;
+  const sections = props.find ? props.find(words) : matching(props.sections, words);
+  const flat = useMemo(() => sections.flatMap((section) => section.choices), [sections]);
+  // At rest, the one chosen; nothing in a list of boxes, until ↓ or a search.
+  const rest = words
+    ? 0
+    : several
+      ? null
+      : Math.max(
+          0,
+          flat.findIndex((choice) => choice.selected),
+        );
+  const active = at === null ? rest : Math.min(at, flat.length - 1);
+
+  // Placed first: focused before, the field would scroll the page to where the bubble is not yet.
+  const isPlaced = place !== null;
+  useEffect(() => {
+    if (isPlaced) (field.current ?? list.current)?.focus({ preventScroll: true });
+  }, [isPlaced]);
+  useEffect(() => {
+    list.current?.querySelector(".is-active")?.scrollIntoView({ block: "nearest" });
+  }, [active, isPlaced]);
+
+  const choose = (choice: Choice) => {
+    if (!several) {
+      onClose();
+      anchor.current?.querySelector<HTMLElement>("button")?.focus({ preventScroll: true });
+    }
+    props.onChoose(choice.id);
+  };
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (event.nativeEvent.isComposing || (event.target as HTMLElement).closest("button")) return;
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      if (flat.length === 0) return;
+      const step = event.key === "ArrowDown" ? 1 : -1;
+      setAt(active === null ? (step > 0 ? 0 : flat.length - 1) : (active + step + flat.length) % flat.length);
+    } else if (event.key === "Enter" || (event.key === " " && event.target === list.current)) {
+      event.preventDefault();
+      if (active !== null && flat[active]) choose(flat[active]);
+    } else if (event.key === "Tab") {
+      onClose();
+    }
+  };
+
+  let index = -1;
+  return createPortal(
+    <div
+      ref={box}
+      className="mi-root mi-popover mi-linear-bubble"
+      role="dialog"
+      aria-label={props.title}
+      style={{
+        width: props.width ?? 280,
+        visibility: isPlaced ? undefined : "hidden",
+        ...(place ?? { top: 0, left: 0 }),
+      }}
+      onKeyDown={onKeyDown}
+    >
+      {props.titled === false ? null : (
+        <div className="mi-linear-bubble-head">
+          <span className="mi-linear-bubble-title">{props.title}</span>
+          {props.clear?.enabled ? (
+            <Button size="sm" variant="quiet" onClick={props.clear.run}>
+              {props.clear.label}
+            </Button>
+          ) : null}
+        </div>
+      )}
+      {searches ? (
+        <label className="mi-tag-search mi-linear-bubble-field">
+          <Icon name="search" size={12} />
+          <input
+            ref={field}
+            value={words}
+            placeholder={props.placeholder ?? t("Rechercher")}
+            aria-label={props.placeholder ?? t("Rechercher")}
+            role="combobox"
+            aria-expanded="true"
+            aria-controls={listId}
+            aria-activedescendant={active === null ? undefined : `${listId}-${active}`}
+            autoComplete="off"
+            spellCheck={false}
+            onChange={(event) => {
+              setWords(event.target.value);
+              setAt(null);
+            }}
+          />
+        </label>
+      ) : null}
+      <div
+        ref={list}
+        id={listId}
+        className="mi-linear-bubble-list"
+        role="listbox"
+        aria-label={props.title}
+        aria-multiselectable={several || undefined}
+        aria-activedescendant={active === null ? undefined : `${listId}-${active}`}
+        tabIndex={searches ? undefined : -1}
+      >
+        {flat.length === 0 ? (
+          <div className="mi-linear-bubble-nothing">{props.nothing?.(words) ?? t("Aucun résultat")}</div>
+        ) : null}
+        {sections.map((section, sectionIndex) => (
+          <div key={sectionIndex} role="group" aria-label={section.title ?? undefined}>
+            {section.title ? <div className="mi-linear-bubble-section">{section.title}</div> : null}
+            {section.choices.map((choice) => {
+              index += 1;
+              const own = index;
+              return (
+                <div
+                  key={choice.id}
+                  id={`${listId}-${own}`}
+                  role="option"
+                  aria-selected={Boolean(choice.selected)}
+                  className={cx("mi-linear-option", own === active && "is-active")}
+                  onMouseMove={() => (own === active ? undefined : setAt(own))}
+                  // The field keeps the keyboard.
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => choose(choice)}
+                >
+                  {several ? (
+                    <span className={cx("mi-linear-box", choice.selected && "is-on")}>
+                      {choice.selected ? <Icon name="check" size={10} w={2.4} /> : null}
+                    </span>
+                  ) : null}
+                  {choice.mark ? <span className="mi-linear-option-mark">{choice.mark}</span> : null}
+                  <span className="mi-linear-option-words">
+                    <span className="mi-linear-cut">{choice.title}</span>
+                    {choice.note ? <span className="mi-linear-option-note mi-linear-cut">{choice.note}</span> : null}
+                  </span>
+                  {!several && choice.selected ? (
+                    <Icon name="check" size={12} w={2} className="mi-linear-option-check" />
+                  ) : choice.detail ? (
+                    <span className={cx("mi-linear-option-detail", choice.mono && "is-mono")}>{choice.detail}</span>
+                  ) : null}
+                </div>
+              );
+            })}
+          </div>
+        ))}
+      </div>
+    </div>,
+    document.body,
+  );
+}

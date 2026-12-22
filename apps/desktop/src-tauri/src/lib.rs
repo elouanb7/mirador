@@ -188,6 +188,22 @@ macro_rules! commands {
             review::publish_copy,
             review::publish_progress,
             review::cancel_publish,
+            linear::linear_page,
+            linear::refresh_linear,
+            linear::load_more_linear,
+            linear::move_linear_issue,
+            linear::linear_issue_detail,
+            linear::linear_issue_choices,
+            linear::set_linear_priority,
+            linear::assign_linear_issue,
+            linear::linear_issue_task,
+            linear::linear_new_issue_choices,
+            linear::linear_new_issue_projects,
+            linear::create_linear_issue,
+            linear::save_linear_key,
+            linear::remove_linear_key,
+            linear::linear_workspace_settings,
+            linear::set_linear_workspace_settings,
             $($app)*
         ]
     };
@@ -253,6 +269,10 @@ pub fn run() {
             // Back to the front: the system's accent may have changed meanwhile.
             if let WindowEvent::Focused(true) = event {
                 system_accent::refresh(window.app_handle());
+                // Here rather than in `show_main`: the taskbar brings a minimized window back.
+                if window.label() == desktop::MAIN {
+                    linear::window_open(window.app_handle(), true);
+                }
             }
         })
         .invoke_handler(commands![

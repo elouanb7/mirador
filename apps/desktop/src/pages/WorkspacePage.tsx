@@ -18,6 +18,8 @@ import { TagChips, TagPickerButton, withoutTag } from "../components/TagPicker";
 import { Callsign, ControlSection, Panel, rowAction, stopRow } from "../components/Tower";
 import { SessionRowNotes } from "../wrapup/SessionNotes";
 import { TaskQueueSection } from "../wrapup/TaskQueueSection";
+import { LinearToLaunch } from "../linear/LinearToLaunch";
+import { WorkspaceLinearSection } from "../linear/Settings";
 import { PendingSection } from "./Overview";
 import { ProjectStatusSection } from "./ProjectStatusSection";
 
@@ -87,12 +89,16 @@ export function WorkspacePage(props: {
         onError={props.onError}
       />
 
-      {/* The tasks written ahead for it. Its children go under the field, in the same panel: the place
-          of the Linear issues to launch here (« LinearToLaunch »). */}
-      <TaskQueueSection shell={props.shell} workspace={workspace} />
+      {/* The tasks written ahead for it, then the user's Linear issues that go here. */}
+      <TaskQueueSection shell={props.shell} workspace={workspace}>
+        <LinearToLaunch shell={props.shell} workspaceId={workspace.id} />
+      </TaskQueueSection>
 
       {/* Each folder's STATUS.md, « En cours » first (ProjectStatusSection.tsx). */}
       <ProjectStatusSection workspace={workspace} onOpenSession={props.onOpenConversation} />
+
+      {/* Its Linear team and project, once a Linear key is saved. */}
+      <WorkspaceLinearSection workspaceId={workspace.id} onError={props.onError} />
     </div>
   );
 }

@@ -105,7 +105,8 @@ textarea,
 }
 
 /* ---------- Menus ---------- */
-.mi-btn--secondary.is-selected {
+.mi-btn--secondary.is-selected,
+.mi-btn--secondary.is-selected:hover:not(:disabled) {
   background: var(--run);
   color: var(--on-run);
 }

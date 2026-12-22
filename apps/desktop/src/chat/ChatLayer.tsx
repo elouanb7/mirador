@@ -94,6 +94,8 @@ import {
 import { useProjectSuggestion } from "./useProjectSuggestion";
 import { useSessionTasks } from "../components/TaskProgress";
 import { currentLanguage, t } from "../i18n";
+import type { Shell } from "../shell";
+import { ConversationAlerts } from "../wrapup/SessionNotes";
 
 /** Between two reads while the chat is open. */
 const READ_INTERVAL = 2000;
@@ -124,6 +126,7 @@ function replaceRange(text: string, range: TokenRange, replacement: string): str
 }
 
 export function ChatLayer(props: {
+  shell: Shell;
   state: AppState;
   open: boolean;
   /** What opened it (a conversation, a new one in a project), with a counter so the same one re-triggers. */
@@ -1297,6 +1300,7 @@ export function ChatLayer(props: {
       <div className="mi-chat-veil" aria-hidden="true" onMouseDown={onClose} />
       <div className="mi-chat-frame" style={{ width: size.width, height: size.height }}>
         <ChatPanel
+          notes={<ConversationAlerts shell={props.shell} sessionId={sessionId} />}
           conversations={conversations}
           hasLoadedConversations={hasLoaded}
           selection={selection}
