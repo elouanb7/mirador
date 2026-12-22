@@ -16,9 +16,13 @@
 //! - The hours came later (migration 14): it forgot every signature, so the next sync reads each
 //!   transcript still there once more and gives its days their hours. The days of the
 //!   transcripts already deleted keep their figures without hours (`hours: None`).
+//! - The cost is kept with the day, so a model Mirador learns to price later would stay unpriced
+//!   in the sessions already over: when the price table changes ([`PRICES_KEY`]), the sessions
+//!   with an unpriced day are read once more. The other sessions keep the cost they had.
 //! - Left out, as the sessions shown: `claude -p` and the Agent SDK (`sdk-…` entry points), and
 //!   the sessions in the ignored folders (temporary folders: Mirador's own calls to Haiku).
 
+use crate::pricing::PRICES_DATE;
 use crate::store::{Store, StoreError};
 use crate::timeline::ACTIVITY_GAP_MS;
 use crate::transcript::lines_forward;
@@ -26,7 +30,7 @@ use crate::transcript::scan::session_id_of;
 use crate::transcript::tokens::{ActivityMinute, TokenMeter};
 use chrono::{NaiveDate, TimeZone, Timelike};
 use serde::Deserialize;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
@@ -41,6 +45,9 @@ const BATCH_FILES: usize = 40;
 const BATCH_TIME: Duration = Duration::from_secs(2);
 /// During a long sync, the apps are told at most this often that the history grew.
 const PROGRESS_EVERY: Duration = Duration::from_secs(10);
+
+/// Setting: the date of the price table the kept days were last read with.
+const PRICES_KEY: &str = "history.prices_date";
 
 /// The minutes of a local day Claude was at work, one bit each (1 440 bits, 180 bytes).
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -372,10 +379,20 @@ fn sync_in<Tz: TimeZone>(
         listed: listed.len(),
         ..SyncReport::default()
     };
-    let known = access.with_store(|store| store.usage_signatures())?;
+    let (known, new_prices, unpriced) = access.with_store(|store| {
+        let new_prices = store.setting(PRICES_KEY)?.as_deref() != Some(PRICES_DATE);
+        let unpriced = if new_prices {
+            store.unpriced_sessions()?
+        } else {
+            HashSet::new()
+        };
+        Ok::<_, StoreError>((store.usage_signatures()?, new_prices, unpriced))
+    })?;
     let mut changed: Vec<Listed> = listed
         .into_iter()
-        .filter(|t| known.get(&path_key(&t.path)) != Some(&t.signature))
+        .filter(|t| {
+            known.get(&path_key(&t.path)) != Some(&t.signature) || unpriced.contains(&t.session_id)
+        })
         .collect();
     // The latest first: the current weeks fill before the old months.
     changed.sort_by_key(|t| std::cmp::Reverse(t.signature.modified));
@@ -422,6 +439,10 @@ fn sync_in<Tz: TimeZone>(
     }
     if !batch.is_empty() {
         report.changed |= save(access, batch)?;
+    }
+    // Last: a sync cut short reads them again next time.
+    if new_prices {
+        access.with_store(|store| store.set_setting(PRICES_KEY, PRICES_DATE))?;
     }
     Ok(report)
 }
@@ -1004,6 +1025,48 @@ mod tests {
         assert_eq!((gone[0].tokens, gone[0].hours), (70, None));
         // Once is enough.
         assert_eq!(sync_utc(&store, &source).read, 0);
+    }
+
+    #[test]
+    fn new_prices_reach_the_sessions_already_over() {
+        let dir = tempfile::tempdir().unwrap();
+        let projects = dir.path().join("projects");
+        let session = |name: &str, model: &str| {
+            let line = answer("m1", "2026-12-07T09:00:30Z", 90, "/w/a", false);
+            write(
+                &projects.join(format!("-w-a/{name}.jsonl")),
+                &[
+                    prompt("2026-12-07T09:00:00Z", "/w/a", "cli"),
+                    line.replace("claude-opus-5-5", model),
+                ],
+            );
+        };
+        session("aaaa-1", "claude-opus-5-5");
+        session("bbbb-2", "claude-opus-5-5");
+        session("cccc-3", "claude-of-tomorrow");
+        let store = Store::open_in_memory().unwrap();
+        let source = Source::new(projects, &[]);
+        assert_eq!(sync_utc(&store, &source).read, 3);
+        let priced = store.session_days("aaaa-1").unwrap();
+        assert!(!priced[0].unpriced && priced[0].cost > 0.0);
+        // A model without a price is not read again and again.
+        assert_eq!(sync_utc(&store, &source).read, 0);
+
+        // As a Mirador that did not know its model kept the first one.
+        store
+            .connection()
+            .execute(
+                "UPDATE day_usage SET cost = 0.0, unpriced = 1 WHERE session_id = 'aaaa-1'",
+                [],
+            )
+            .unwrap();
+        assert_eq!(sync_utc(&store, &source).read, 0, "same prices: as kept");
+        store.set_setting(PRICES_KEY, "1er décembre 2026").unwrap();
+        let report = sync_utc(&store, &source);
+        assert_eq!((report.read, report.changed), (2, true), "not bbbb-2");
+        assert_eq!(store.session_days("aaaa-1").unwrap(), priced);
+        assert!(store.session_days("cccc-3").unwrap()[0].unpriced);
+        assert_eq!(sync_utc(&store, &source).read, 0, "once is enough");
     }
 
     #[test]
