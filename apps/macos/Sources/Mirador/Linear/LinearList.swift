@@ -172,8 +172,7 @@ struct LinearIssueRow: View {
                 LinearWorkspaceChip(
                     issue: issue, workspaces: workspaces, picked: picked, isSmall: true,
                     onPick: { actions.pick(issue.id, $0) })
-                LinearCardAction(
-                    issue: issue, picked: picked, isHovered: isHovered, actions: actions)
+                LinearCardAction(issue: issue, picked: picked, actions: actions)
             }
             .frame(width: 252, alignment: .trailing)
         }
