@@ -228,7 +228,9 @@ export function ReviewScreen(props: { shell: Shell }) {
           <div className="mi-review-detail" key={session.sessionId}>
             <TaskHeader
               session={session}
-              canPublish={publishing?.copy != null}
+              // Known at once for a copy: a button that comes late may wrap the title, and move all
+              // that is under it.
+              canPublish={publishing ? publishing.copy != null : session.inCopy}
               canMarkRead={session.state === "review" || publishing?.askedAt != null}
               onOpenConversation={publishActions.openConversation}
               onMarkRead={markRead}
