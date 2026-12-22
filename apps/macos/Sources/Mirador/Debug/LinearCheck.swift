@@ -254,7 +254,7 @@ enum LinearCheck {
         wait(0.02)
     }
 
-    private static func click(_ point: CGPoint, in window: NSWindow) {
+    static func click(_ point: CGPoint, in window: NSWindow) {
         send(.leftMouseDown, point, in: window)
         send(.leftMouseUp, point, in: window)
     }
@@ -278,7 +278,7 @@ enum LinearCheck {
         send(.leftMouseUp, last, in: window)
     }
 
-    private static func type(_ character: String, in window: NSWindow, keyCode: UInt16 = 10) {
+    static func type(_ character: String, in window: NSWindow, keyCode: UInt16 = 10) {
         guard let event = NSEvent.keyEvent(
             with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
             windowNumber: window.windowNumber, context: nil, characters: character,
@@ -289,7 +289,7 @@ enum LinearCheck {
         wait(0.03)
     }
 
-    private static func wait(_ seconds: Double) {
+    static func wait(_ seconds: Double) {
         RunLoop.main.run(until: Date().addingTimeInterval(seconds))
     }
 }

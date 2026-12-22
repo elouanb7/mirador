@@ -94,7 +94,7 @@ private enum CodexSamples {
             TokenCostLineView(label: "gpt-5.5-codex · envoyés", amount: "96\u{a0}k", cost: "tarif inconnu"),
         ],
         costNote: "Mirador ne connaît pas les tarifs de ce modèle : il compte ses tokens sans en estimer le coût.",
-        totalShort: "1,2\u{a0}M", contextShort: "62\u{a0}k", costShort: "—", model: "gpt-5.5-codex")
+        costTitle: "Équivalent API", totalShort: "1,2\u{a0}M", contextShort: "62\u{a0}k", costShort: "—", model: "gpt-5.5-codex")
 
     static func session(
         _ id: String, in workspace: WorkspaceView?, title: String, state: SessionState, stateLabel: String,

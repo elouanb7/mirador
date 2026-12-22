@@ -90,6 +90,8 @@ protocol ChatModel: DictationServices {
     /// Where a session Mirador started in this run stands (running, its terminal's dialog, how
     /// it ended); nil for the others. Off the main thread.
     func hostedSession(_ sessionId: String) async -> HostedSessionView?
+    /// « API · DeepSeek » for a session paid with a key, running or not; nil: the subscription.
+    func sessionAccountLabel(_ sessionId: String) async -> String?
     /// « Lancer dans Mirador »: Claude Code in the project (or the scratch folder), the request
     /// as its first message, with the model and the effort picked. The new session's id, or why
     /// it could not start.
@@ -136,6 +138,7 @@ extension ChatModel {
 
     // The previews' models run no session.
     func hostedSession(_ sessionId: String) async -> HostedSessionView? { nil }
+    func sessionAccountLabel(_ sessionId: String) async -> String? { nil }
     func launchHosted(
         _ target: ChatTarget, text: String, suggested: Int64?, choice: ChatSessionChoice
     ) async -> Result<String, ChatComposeError> {
@@ -333,6 +336,11 @@ extension AppModel: ChatModel {
     func hostedSession(_ sessionId: String) async -> HostedSessionView? {
         guard let core else { return nil }
         return await Task.detached { core.hostedSession(sessionId: sessionId) }.value
+    }
+
+    func sessionAccountLabel(_ sessionId: String) async -> String? {
+        guard let core else { return nil }
+        return await Task.detached { core.sessionAccountLabel(sessionId: sessionId) }.value
     }
 
     func launchHosted(

@@ -305,7 +305,7 @@ impl MiradorCore {
         self.handle
             .tokens_of(&session_id)
             .filter(|t| t.used.answers > 0)
-            .map(|t| super::tokens_view(&t))
+            .map(|t| super::tokens_view(&t, self.handle.session_account(&session_id).as_ref()))
     }
 
     /// The plan's usage limits, as the status line last received them; `None` when none

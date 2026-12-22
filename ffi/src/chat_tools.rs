@@ -2,9 +2,11 @@
 //! `mirador_core::chat_tools`; this file only crosses the bridge.
 
 use super::{CoreError, MiradorCore, failed};
+use mirador_core::api_keys::{KeyState, Provider};
 use mirador_core::chat_tools::{self, Route, commands, compose, files, links};
 use mirador_core::model::PermissionMode;
-use mirador_core::{conversation, permission_modes, tr};
+use mirador_core::settings::AppSettings;
+use mirador_core::{conversation, permission_modes, session_accounts, tr};
 use std::path::{Path, PathBuf};
 
 /// Where a chat message goes.
@@ -158,12 +160,23 @@ pub struct SlashCommandView {
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct ChatModelOption {
-    /// `opus`.
+    /// `opus`, or another provider's id (`kimi-k3[1m]`).
     pub alias: String,
     /// « Opus 5.5 ».
     pub label: String,
     /// « par défaut ».
     pub detail: String,
+    /// Who pays: goes with the alias in `ChatSessionChoice`. `None` where only the subscription
+    /// is offered.
+    #[uniffi(default = None)]
+    pub account: Option<String>,
+    /// The title it goes under (« Abonnement Claude », « API · DeepSeek, facturé au token »),
+    /// when there are several accounts.
+    #[uniffi(default = None)]
+    pub section: Option<String>,
+    /// Paid with a key, by the token.
+    #[uniffi(default = false)]
+    pub billed: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -186,6 +199,13 @@ pub struct ChatComposerInfo {
     pub current_model: Option<String>,
     /// The matching alias of `models`, when one matches.
     pub current_model_alias: Option<String>,
+    /// What a new session started in Mirador can run: `models`, then those of each key saved.
+    #[uniffi(default = [])]
+    pub launch_models: Vec<ChatModelOption>,
+    /// The one of `launch_models` a new session gets without a pick, when « Compte par défaut »
+    /// is a key.
+    #[uniffi(default = None)]
+    pub launch_default: Option<ChatModelOption>,
     /// The session's effort level (`xhigh`).
     pub current_effort: Option<String>,
     /// Ultracode was turned on in the session, as far as its transcript tells.
@@ -280,6 +300,10 @@ pub struct ChatSessionChoice {
     /// `xhigh`.
     pub effort: Option<String>,
     pub ultracode: Option<bool>,
+    /// Who pays a session started in Mirador: a provider's account (`deepseek`), or
+    /// `subscription`; `None`: « Compte par défaut ».
+    #[uniffi(default = None)]
+    pub account: Option<String>,
     /// How freely a session started in Mirador works; `None`: Claude Code's own setting. Not
     /// for a conversation already open.
     #[uniffi(default = None)]
@@ -292,6 +316,7 @@ impl From<ChatSessionChoice> for compose::SessionChoice {
             model: choice.model,
             effort: choice.effort,
             ultracode: choice.ultracode,
+            account: choice.account,
             permission_mode: choice.permission_mode.map(Into::into),
         }
     }
@@ -302,6 +327,64 @@ impl From<ChatSessionChoice> for compose::SessionChoice {
 #[uniffi::export]
 pub fn session_choice_commands(choice: ChatSessionChoice) -> Vec<String> {
     compose::SessionChoice::from(choice).commands()
+}
+
+fn model_option(model: compose::ModelOption) -> ChatModelOption {
+    ChatModelOption {
+        alias: model.alias,
+        label: model.label,
+        detail: model.detail,
+        account: None,
+        section: None,
+        billed: false,
+    }
+}
+
+/// The models a new session can run, by account: the subscription's, then those of `providers`
+/// (the keys saved). One account has no title. And the one a session gets without a pick, when
+/// the settings' default account is a key.
+fn models_by_account(
+    providers: &[Provider],
+    settings: &AppSettings,
+) -> (Vec<ChatModelOption>, Option<ChatModelOption>) {
+    let mut offered: Vec<ChatModelOption> =
+        compose::models().into_iter().map(model_option).collect();
+    if !providers.is_empty() {
+        for model in &mut offered {
+            model.account = Some(session_accounts::SUBSCRIPTION.to_string());
+            model.section = Some(tr!("Abonnement Claude").to_string());
+        }
+    }
+    for provider in providers {
+        offered.extend(
+            session_accounts::models(*provider, settings)
+                .into_iter()
+                .map(|model| ChatModelOption {
+                    account: Some(provider.account().to_string()),
+                    section: Some(tr!("API · {0}, facturé au token", provider.name())),
+                    billed: true,
+                    ..model_option(model)
+                }),
+        );
+    }
+    let default = settings.session_account.as_ref().and_then(|account| {
+        offered
+            .iter()
+            .find(|model| model.account.as_ref() == Some(account))
+            .cloned()
+    });
+    (offered, default)
+}
+
+impl MiradorCore {
+    fn launch_models(&self) -> (Vec<ChatModelOption>, Option<ChatModelOption>) {
+        let keys = self.api_key_service();
+        let saved: Vec<Provider> = Provider::ALL
+            .into_iter()
+            .filter(|p| p.runs_sessions() && keys.state(*p) == KeyState::Present)
+            .collect();
+        models_by_account(&saved, &self.handle.app_settings().unwrap_or_default())
+    }
 }
 
 #[uniffi::export]
@@ -412,15 +495,14 @@ impl MiradorCore {
             capabilities.model_and_effort = false;
             capabilities.model_and_effort_help = compose::hosted_model_help();
         }
+        let (launch_models, launch_default) = match target {
+            ChatTarget::Session { .. } => (Vec::new(), None),
+            ChatTarget::Workspace { .. } | ChatTarget::Scratch => self.launch_models(),
+        };
         ChatComposerInfo {
-            models: models
-                .into_iter()
-                .map(|m| ChatModelOption {
-                    alias: m.alias,
-                    label: m.label,
-                    detail: m.detail,
-                })
-                .collect(),
+            models: models.into_iter().map(model_option).collect(),
+            launch_models,
+            launch_default,
             efforts: compose::efforts()
                 .into_iter()
                 .map(|e| ChatEffortOption {
@@ -622,4 +704,53 @@ fn link_view(link: links::ChatLink) -> ChatLinkView {
 /// `chat_tools::commands::sendable`).
 pub(crate) fn sends_command(text: &str, folder: Option<&Path>) -> bool {
     chat_tools::commands::sendable(text, folder)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn without_a_key_the_model_list_is_the_plain_one() {
+        let (offered, default) = models_by_account(&[], &AppSettings::default());
+        assert_eq!(offered.len(), compose::models().len());
+        assert!(
+            offered
+                .iter()
+                .all(|m| m.account.is_none() && m.section.is_none())
+        );
+        assert_eq!(default, None);
+    }
+
+    #[test]
+    fn each_key_brings_its_models_under_its_name() {
+        let mut settings = AppSettings {
+            session_account: Some("zai".into()),
+            ..AppSettings::default()
+        };
+        let keys = [Provider::Anthropic, Provider::Zai, Provider::OpenRouter];
+        let (offered, default) = models_by_account(&keys, &settings);
+        let mut sections: Vec<&str> = offered
+            .iter()
+            .filter_map(|m| m.section.as_deref())
+            .collect();
+        sections.dedup();
+        // No model picked in OpenRouter's list yet: nothing to offer.
+        assert_eq!(
+            sections,
+            [
+                "Abonnement Claude",
+                "API · Anthropic, facturé au token",
+                "API · Z.ai, facturé au token"
+            ]
+        );
+        assert_eq!(default.unwrap().alias, "glm-5.4[1m]");
+        // The same alias twice: the account tells who pays.
+        let opus: Vec<_> = offered.iter().filter(|m| m.alias == "opus").collect();
+        assert_eq!(opus[0].account.as_deref(), Some("subscription"));
+        assert_eq!(opus[1].account.as_deref(), Some("anthropic"));
+        assert!(!opus[0].billed && opus[1].billed);
+        settings.session_account = None;
+        assert_eq!(models_by_account(&keys, &settings).1, None);
+    }
 }

@@ -55,6 +55,8 @@ Mirador watches every Claude Code session on your machine. When one needs you, t
 
 **Decide how freely each agent works.** On the Mac, the Launch button's menu also sets the permissions of a session started in Mirador: Claude Code's own setting, Supervised, Edits accepted, Auto or Full access. The choice is for that session only, and the next one starts from Claude Code's setting again. Full access starts in an isolated copy unless you say otherwise, and stays marked wherever the session is listed. You can change the mode later, between two turns, under the message field.
 
+**Use your Claude plan, or an API key.** Your plan is the default. On the Mac, you can also save a key from Anthropic, DeepSeek, Kimi, Meta (Muse), Z.ai (GLM) or OpenRouter, which has GPT, Mistral, Grok, Gemini and most others behind one key. Their models then join the list when you launch a session in Mirador, each under the account that pays (see [API keys](#api-keys)).
+
 **Keep a terminal beside the agent.** On the Mac, <kbd>⌃⌥T</kbd> opens your own shell under a conversation, in its project or its isolated copy, to start a server or run the tests by hand while the agent works. Open several in tabs; the sessions of one copy share them. A server keeps running when you quit Mirador, <kbd>⌥⌘Q</kbd> stops it, and deleting a copy tells you first what would stop. The agent doesn't see these terminals, and Mirador types nothing in them.
 
 **Line up the next tasks.** Write them down per project while an agent works. When it finishes, Mirador offers the next one, and starts it when you click. It also points out an agent that looks stuck: the same command failing again and again, the same edit going back and forth, a conversation that is almost full.
@@ -140,6 +142,23 @@ Mirador is developed and tested on Apple silicon, on a MacBook Pro with a notch.
 ### Claude Code
 
 Mirador works with the Claude Code you already use, on your existing Claude plan. **You don't need an API key.** Install the `claude` command-line tool as well as the editor extension: plan usage and sessions without an editor rely on it. Mirador was first tested with Claude Code 2.1.333.
+
+#### API keys
+
+To pay for some sessions by the token instead, save a key in **Settings › API keys** (Mac only for now). The session is still the real Claude Code, started with that key:
+
+| Key | Models |
+| --- | --- |
+| Anthropic | Claude |
+| DeepSeek, Kimi, Meta, Z.ai | Their own: DeepSeek, Kimi K3, Muse, GLM |
+| OpenRouter | The ones you pick in its list: GPT, Mistral, Grok, Gemini and others |
+
+- **You choose who pays.** The model list shows your plan first, then each key, marked as billed by the token. **Default account** sets what a new session uses when you pick nothing; it is your plan until you change it. If a key is missing or refused, the session doesn't start: Mirador never falls back to another account.
+- **A session keeps its account** when you stop it and continue it in Mirador, and shows it under the message field. If you resume it in your editor, it goes on with the account Claude Code uses there.
+- **Only Claude models are supported by Anthropic in Claude Code.** DeepSeek, Kimi, Meta and Z.ai each document how to use theirs with it; OpenRouter only guarantees Anthropic's. OpenAI, Mistral and xAI offer no address Claude Code can talk to, which is why they go through OpenRouter.
+- **Costs**: Mirador knows the prices of Claude models only. For the others, look at the provider's own page.
+
+This was checked with the real `claude` against a test server, not yet with a paid session. If you use it, please [say how it went](https://github.com/elouanb7/mirador/issues).
 
 ### Codex
 
@@ -284,7 +303,7 @@ by_default = "busy"                       # start new tasks in a copy: "busy", "
 - **Your data stays on your machine.** Mirador has no server, no account and no telemetry. Its history is a SQLite file in `~/Library/Application Support/Mirador` (`%APPDATA%\Mirador` on Windows, `~/.local/share/mirador` on Linux).
 - **Your Claude Code files are only changed on request**, with a backup first for `settings.json` and `CLAUDE.md`.
 - **A repository's own commands never run unasked.** Before a copy runs the setup or teardown commands of a project's `.mirador/config.toml`, Mirador shows them and asks, the first time and again whenever they change.
-- **API keys live in the system keychain**, never in a file.
+- **API keys live in the system keychain**, never in a file. A session paid with a key gets it through its environment, and only that provider receives it, whatever your Claude Code settings say.
 
 Two features use Claude Code in the background, on your plan. You can turn both off in Settings:
 
@@ -302,9 +321,12 @@ Everything below is optional, and only runs once you save a key:
 | Service | What for | What it receives |
 | --- | --- | --- |
 | Linear | Your issues, and the ones to start with Claude | Issue reads, and the changes and new issues you make |
-| Anthropic | Faster project picking, suggested replies, dictation cleanup | Your request and workspace list, the end of Claude's message, the dictated text |
+| Anthropic | Faster project picking, suggested replies, dictation cleanup; the sessions you launch with this key | Your request and workspace list, the end of Claude's message, the dictated text; what these sessions read and write |
+| DeepSeek, Kimi, Meta, Z.ai, OpenRouter | The sessions you launch with their key | What these sessions read and write |
 | TypeSafe | Project picking, suggested replies | Your request and workspace list, the end of Claude's message |
 | ElevenLabs or Wispr Flow | Dictation | The audio of each dictation |
+
+When you add a model from OpenRouter, Mirador reads its public list of models. The request says nothing about you.
 
 Project picking can also run locally, with Apple's on-device model or [Ollama](https://ollama.com).
 
@@ -314,7 +336,7 @@ Project picking can also run locally, with Apple's on-device model or [Ollama](h
 No. It sits next to them. Claude Code does the work, your editor shows the code, and Mirador tells you who needs you.
 
 **Is Claude's work billed differently?**
-No. Your sessions run in Claude Code, on your plan. The amounts in Mirador only show what the same tokens would cost through the API.
+No, unless you choose to. Your sessions run in Claude Code, on your plan, and the amounts in Mirador only show what the same tokens would cost through the API. A session you launch with an [API key](#api-keys) is billed by the token, by that key's provider.
 
 **A command ran without showing up in the notch. Why?**
 Claude Code only asks when it needs to. Commands that your rules or the session's permission mode (Auto, Full access) already allow never reach Mirador.

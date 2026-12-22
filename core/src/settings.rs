@@ -3,11 +3,14 @@
 //! `settings` table; a missing or unreadable field falls back to its default alone, so a value
 //! written by a newer Mirador never resets the others.
 
+use crate::api_keys::Provider;
 use crate::currency::Currency;
 use crate::dictation;
 use crate::i18n::Language;
 use crate::palette;
 use crate::picker::{DEFAULT_OLLAMA_MODEL, FallbackPicker};
+use crate::session_accounts;
+use crate::session_accounts::openrouter::{MAX_PICKED, OpenRouterModel};
 use crate::store::{Store, StoreError};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -153,6 +156,11 @@ pub struct AppSettings {
     /// new version of these is installed as soon as it is seen. None by default: it changes what
     /// the user installed.
     pub auto_updated_tools: Vec<String>,
+    /// « Compte par défaut » (Réglages › Clés API) : the provider whose key pays for the sessions
+    /// started in Mirador ([`crate::session_accounts`]); `None`, the default: the subscription.
+    pub session_account: Option<String>,
+    /// The models picked in OpenRouter's list, offered with its key.
+    pub openrouter_models: Vec<OpenRouterModel>,
     /// « Réponse proposée » : when Claude ends its turn with « Fait / À valider / Suite », Jev
     /// and Claude Haiku suggest a short reply, shown in the chat's field (`reply_suggestion`).
     /// Sends Claude's closing lines out: off by default.
@@ -216,6 +224,8 @@ impl Default for AppSettings {
             usage_from_claude_code: true,
             show_codex_sessions: true,
             auto_updated_tools: Vec::new(),
+            session_account: None,
+            openrouter_models: Vec::new(),
             suggest_replies: false,
             hosted_sessions: false,
             dictation_engine: dictation::Engine::Apple,
@@ -350,6 +360,15 @@ impl AppSettings {
         let mut seen = std::collections::HashSet::new();
         self.auto_updated_tools
             .retain(|id| crate::tool_updates::tool(id).is_some() && seen.insert(id.clone()));
+        let mut seen = std::collections::HashSet::new();
+        self.openrouter_models
+            .retain(|model| model.is_valid() && seen.insert(model.id.clone()));
+        self.openrouter_models.truncate(MAX_PICKED);
+        // An account that has no model to start a session with is no default.
+        self.session_account = self.session_account.filter(|id| {
+            session_accounts::provider(id)
+                .is_some_and(|p| p != Provider::OpenRouter || !self.openrouter_models.is_empty())
+        });
         self
     }
 
@@ -473,6 +492,24 @@ mod tests {
         let chosen = json!({ "auto_updated_tools": ["codex", "nothing-known", "codex"] });
         let chosen = AppSettings::from_json(&chosen.to_string());
         assert_eq!(chosen.auto_updated_tools, ["codex"]);
+        assert_eq!(
+            s.session_account, None,
+            "the subscription, unless asked for"
+        );
+        let chosen = json!({
+            "session_account": "linear",
+            "openrouter_models": [
+                { "id": "x-ai/grok-4.7", "name": "Grok 4.7", "context": 1000000 },
+                { "id": "x-ai/grok-4.7", "name": "Twice", "context": 1000000 },
+                { "id": "--dangerous", "name": "No", "context": 1 },
+            ],
+        });
+        let chosen = AppSettings::from_json(&chosen.to_string());
+        assert_eq!(chosen.session_account, None, "its key runs no session");
+        assert_eq!(chosen.openrouter_models.len(), 1);
+        let without_model = json!({ "session_account": "openrouter" });
+        let without_model = AppSettings::from_json(&without_model.to_string());
+        assert_eq!(without_model.session_account, None, "nothing to start with");
         assert!(!s.suggest_replies, "sends Claude's lines out: asked for");
         assert!(!s.hosted_sessions, "Windows and Linux: still a trial there");
         assert_eq!(s.dictation_engine, dictation::Engine::Apple, "on the Mac");

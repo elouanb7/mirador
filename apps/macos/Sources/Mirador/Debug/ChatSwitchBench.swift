@@ -41,6 +41,11 @@ enum ChatSwitchBench {
             QuestionCheck.run(to: directory)
             return
         }
+        // MIRADOR_CHECK_KEYS=1: the accounts of « Clés API » and the models of a launch, alone.
+        if ProcessInfo.processInfo.environment["MIRADOR_CHECK_KEYS"] == "1" {
+            KeysCheck.run(to: directory)
+            return
+        }
         // MIRADOR_CHECK_LINEAR=1: the Linear page, its cards carried and clicked, alone.
         if ProcessInfo.processInfo.environment["MIRADOR_CHECK_LINEAR"] != nil {
             LinearCheck.run(to: directory)

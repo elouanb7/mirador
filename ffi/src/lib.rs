@@ -57,7 +57,7 @@ pub use i18n::{
     LanguageOption, interface_catalog, interface_language, interface_languages,
     set_system_languages,
 };
-pub use keys::{ApiKeyKind, ApiKeyView};
+pub use keys::{ApiKeyKind, ApiKeyView, OpenRouterChoice, OpenRouterModelView};
 // « Activité » : the Tauri shell lays the recap out as JSON.
 pub use recap::{
     RecapComparisonView, RecapDayView, RecapFigureView, RecapHourView, RecapKind, RecapQuotaView,
@@ -318,6 +318,9 @@ pub struct SessionTokensView {
     pub cost_lines: Vec<TokenCostLineView>,
     /// What the figure means, and the date of the prices.
     pub cost_note: String,
+    /// « Équivalent API », or « Coût estimé » for a session paid with a key.
+    #[uniffi(default = "")]
+    pub cost_title: String,
     /// « 18,4 M », for a box of figures.
     #[uniffi(default = "")]
     pub total_short: String,
@@ -1535,6 +1538,13 @@ pub struct SettingsView {
     /// are installed as soon as they are seen. None by default.
     #[uniffi(default = [])]
     pub auto_updated_tools: Vec<String>,
+    /// « Compte par défaut » (Réglages › Clés API) : the account (`ApiKeyView::account`) whose key
+    /// pays for the sessions started in Mirador; `None`, the default: the subscription.
+    #[uniffi(default = None)]
+    pub session_account: Option<String>,
+    /// The models picked in OpenRouter's list.
+    #[uniffi(default = [])]
+    pub openrouter_models: Vec<OpenRouterModelView>,
     /// « Réponse proposée » : a short reply in the chat's field when Claude ends with « Fait / À
     /// valider / Suite » (Jev, then Claude Haiku; `reply_suggestion`). Off by default.
     #[uniffi(default = false)]
@@ -1758,6 +1768,8 @@ fn settings_view(s: AppSettings) -> SettingsView {
         usage_from_claude_code: s.usage_from_claude_code,
         show_codex_sessions: s.show_codex_sessions,
         auto_updated_tools: s.auto_updated_tools,
+        session_account: s.session_account,
+        openrouter_models: s.openrouter_models.into_iter().map(Into::into).collect(),
         suggest_replies: s.suggest_replies,
         sidebar_hide_idle: s.sidebar_hide_idle,
         hosted_sessions: s.hosted_sessions,
@@ -1819,6 +1831,8 @@ fn app_settings(v: SettingsView) -> AppSettings {
         usage_from_claude_code: v.usage_from_claude_code,
         show_codex_sessions: v.show_codex_sessions,
         auto_updated_tools: v.auto_updated_tools,
+        session_account: v.session_account,
+        openrouter_models: v.openrouter_models.into_iter().map(Into::into).collect(),
         suggest_replies: v.suggest_replies,
         sidebar_hide_idle: v.sidebar_hide_idle,
         hosted_sessions: v.hosted_sessions,
@@ -1908,17 +1922,19 @@ impl MiradorCore {
     /// Each session's tokens, as the core last read them.
     fn fill_tokens(&self, sessions: &mut [SessionView]) {
         let tokens = self.handle.session_tokens();
+        let accounts = self.handle.session_accounts();
         for session in sessions {
             session.tokens = tokens
                 .get(&session.session_id)
                 .filter(|t| t.used.answers > 0)
-                .map(tokens_view);
+                .map(|t| tokens_view(t, accounts.get(&session.session_id)));
         }
     }
 }
 
 pub(crate) fn tokens_view(
     tokens: &mirador_core::transcript::tokens::SessionTokens,
+    account: Option<&mirador_core::session_accounts::SessionAccount>,
 ) -> SessionTokensView {
     SessionTokensView {
         total: tokens.used.total(),
@@ -1936,7 +1952,15 @@ pub(crate) fn tokens_view(
                 cost: l.cost,
             })
             .collect(),
-        cost_note: tokens.cost_note(),
+        cost_title: match account {
+            Some(_) => tr!("Coût estimé"),
+            None => tr!("Équivalent API"),
+        }
+        .to_string(),
+        cost_note: match account {
+            Some(account) => tokens.billed_note(account.provider_name()),
+            None => tokens.cost_note(),
+        },
         total_short: tokens.total_short(),
         context_short: tokens.context_short(),
         cost_short: tokens.cost_short(),
@@ -2629,6 +2653,14 @@ mod tests {
             notch_sound_name: "Glass".into(),
             sidebar_hide_idle: true,
             auto_updated_tools: vec!["cursor-agent".into(), "codex".into()],
+            session_account: Some("openrouter".into()),
+            openrouter_models: vec![
+                mirador_core::session_accounts::openrouter::OpenRouterModel {
+                    id: "x-ai/grok-4.7".into(),
+                    name: "Grok 4.7".into(),
+                    context: 500_000,
+                },
+            ],
             suggest_replies: true,
             dictation_engine: mirador_core::dictation::Engine::WisprFlow,
             dictation_review: false,
@@ -2644,6 +2676,8 @@ mod tests {
         assert!(view.raise_editor_for_prompts);
         assert!(view.sidebar_hide_idle);
         assert_eq!(view.auto_updated_tools, ["cursor-agent", "codex"]);
+        assert_eq!(view.session_account.as_deref(), Some("openrouter"));
+        assert_eq!(view.openrouter_models[0].id, "x-ai/grok-4.7");
         assert!(view.suggest_replies);
         assert!(!view.check_for_updates);
         assert_eq!(view.signal_color.as_deref(), Some("#3f9a5c"));
@@ -2664,6 +2698,7 @@ mod tests {
         assert!(!defaults.raise_editor_for_prompts);
         assert!(!defaults.follow_system_accent);
         assert!(defaults.auto_updated_tools.is_empty());
+        assert_eq!(defaults.session_account, None, "the subscription");
         assert!(!defaults.suggest_replies);
         assert_eq!(defaults.dictation_engine, DictationEngine::Apple);
         assert!(defaults.dictation_review);

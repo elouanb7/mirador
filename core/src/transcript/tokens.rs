@@ -318,6 +318,22 @@ impl SessionTokens {
         }
         cost_note()
     }
+
+    /// The same for a session paid with a key of `provider`: an estimate of the bill.
+    pub fn billed_note(&self, provider: &str) -> String {
+        if self.unpriced() {
+            return self.cost_note();
+        }
+        let meaning = tr!(
+            "Session payée au token : estimation aux tarifs publics d'Anthropic du {0}. Le montant facturé se lit chez {1}.",
+            crate::i18n::translate(pricing::PRICES_DATE),
+            provider
+        );
+        match currency::status() {
+            Some(status) => format!("{meaning} {status}"),
+            None => meaning,
+        }
+    }
 }
 
 /// What the « équivalent API » means.

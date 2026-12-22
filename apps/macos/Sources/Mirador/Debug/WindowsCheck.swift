@@ -105,7 +105,7 @@ enum WindowsCheck {
         print("Chat window, Échap twice: search \(chat.find == nil ? "closed" : "open"), chat \(chat.isOpen ? "open" : "closed"), visible \(window.isVisible)")
 
         // The model, then the effort: each its list, a click beside closes it.
-        let models = ["opus", "fable", "sonnet", "haiku"]
+        let models = ChatToolSamples.info().models
         chat.popup = ChatPopup(kind: .model, models: models, selected: 0)
         wait(0.4)
         for key: UInt16 in [125, 125] { press("", code: key, in: window) }

@@ -46,14 +46,15 @@ pub struct ApiKeyView {
     pub get_key_label: String,
 }
 
-/// The desktop's kind of a core key; `None` for Linear (no Linear page here).
+/// The desktop's kind of a core key; `None` for Linear (no Linear page here) and for those that
+/// only pay for sessions, which this interface does not offer yet.
 pub(crate) fn kind(kind: ffi::ApiKeyKind) -> Option<ApiKeyKind> {
     match kind {
-        ffi::ApiKeyKind::Linear => None,
         ffi::ApiKeyKind::Anthropic => Some(ApiKeyKind::Anthropic),
         ffi::ApiKeyKind::TypeSafe => Some(ApiKeyKind::TypeSafe),
         ffi::ApiKeyKind::ElevenLabs => Some(ApiKeyKind::ElevenLabs),
         ffi::ApiKeyKind::WisprFlow => Some(ApiKeyKind::WisprFlow),
+        _ => None,
     }
 }
 
@@ -134,6 +135,8 @@ mod tests {
             is_absent: true,
             where_to_get: where_to_get.into(),
             get_key_label: "Créer une clé".into(),
+            runs_sessions: false,
+            account: "anthropic".into(),
         }
     }
 

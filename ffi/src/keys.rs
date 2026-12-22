@@ -12,6 +12,7 @@ use mirador_core::picker::cascade::{
     LiveModels, PickOutcome, PickRequest, PickerConfig, PickerService, Step, StepOutcome,
 };
 use mirador_core::picker::{self, MAX_MODEL_WORKSPACES, PickInput};
+use mirador_core::session_accounts::openrouter::{self, OpenRouterModel};
 use mirador_core::util::now_ms;
 use std::sync::{Arc, OnceLock};
 
@@ -28,6 +29,12 @@ pub enum ApiKeyKind {
     ElevenLabs,
     /// Wispr Flow, for the dictation (a key Wispr hands out on request).
     WisprFlow,
+    /// This one and those below pay for sessions started in Mirador, nothing else.
+    DeepSeek,
+    Kimi,
+    Meta,
+    Zai,
+    OpenRouter,
 }
 
 /// A key in « Réglages › Clés API ».
@@ -52,6 +59,53 @@ pub struct ApiKeyView {
     /// The button that opens it: « Créer une clé », « Demander l'accès » (Wispr Flow).
     #[uniffi(default = "Créer une clé")]
     pub get_key_label: String,
+    /// A session started in Mirador can be paid with it (« Compte par défaut », the model list).
+    #[uniffi(default = false)]
+    pub runs_sessions: bool,
+    /// Its account, for `SettingsView::session_account` and `ChatSessionChoice::account`.
+    #[uniffi(default = "")]
+    pub account: String,
+}
+
+/// A model of OpenRouter kept in the settings, offered with its key.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct OpenRouterModelView {
+    /// `mistralai/mistral-large-4-0`.
+    pub id: String,
+    /// « Mistral Large 4 ».
+    pub name: String,
+    /// Its window, in tokens.
+    pub context: u64,
+}
+
+impl From<OpenRouterModel> for OpenRouterModelView {
+    fn from(model: OpenRouterModel) -> Self {
+        Self {
+            id: model.id,
+            name: model.name,
+            context: model.context,
+        }
+    }
+}
+
+impl From<OpenRouterModelView> for OpenRouterModel {
+    fn from(model: OpenRouterModelView) -> Self {
+        Self {
+            id: model.id,
+            name: model.name,
+            context: model.context,
+        }
+    }
+}
+
+/// A line of OpenRouter's list.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct OpenRouterChoice {
+    pub model: OpenRouterModelView,
+    /// « OpenAI ».
+    pub maker: String,
+    /// « 2 $ / 10 $ » per million tokens, sent then produced; empty when unknown.
+    pub price_label: String,
 }
 
 /// Which step of the cascade a row is: a stable identifier, whatever the words.
@@ -82,8 +136,7 @@ pub struct PickerStepView {
 
 #[uniffi::export]
 impl MiradorCore {
-    /// « Réglages › Clés API »: Linear, Anthropic, TypeSafe, ElevenLabs, Wispr Flow. No network,
-    /// no keychain: the keys
+    /// « Réglages › Clés API »: those that run sessions first. No network, no keychain: the keys
     /// are read in the background once, then the listener is told.
     pub fn api_keys(&self) -> Vec<ApiKeyView> {
         let keys = self.api_key_service();
@@ -118,6 +171,8 @@ impl MiradorCore {
                     status,
                     where_to_get: provider.where_to_get().to_string(),
                     get_key_label: provider.get_key_label().to_string(),
+                    runs_sessions: provider.runs_sessions(),
+                    account: provider.account().to_string(),
                 }
             })
             .collect()
@@ -160,6 +215,7 @@ impl MiradorCore {
             return self.linear().remove_keys().map_err(failed);
         }
         self.api_key_service().remove(provider).map_err(failed)?;
+        self.forget_default_account(provider);
         if let Some(step) = step(provider) {
             self.picker_service().forget_failure(step);
         }
@@ -202,6 +258,26 @@ impl MiradorCore {
         self.project_suggestion(&text, &workspaces, &outcome.suggestion)
     }
 
+    /// The most models of OpenRouter the settings keep.
+    pub fn openrouter_models_limit(&self) -> u32 {
+        openrouter::MAX_PICKED as u32
+    }
+
+    /// OpenRouter's public list, to pick the models offered with its key: those that can call
+    /// tools, by maker. Nothing about the user is sent. Waits on the network: off the main
+    /// thread.
+    pub fn openrouter_models(&self) -> Result<Vec<OpenRouterChoice>, CoreError> {
+        let listed = openrouter::list(&UreqClient::default()).map_err(failed)?;
+        Ok(listed
+            .into_iter()
+            .map(|listed| OpenRouterChoice {
+                price_label: listed.price_label(),
+                maker: listed.maker,
+                model: listed.model.into(),
+            })
+            .collect())
+    }
+
     /// Told by the Mac app at start: whether Apple's model can run on this Mac (« Choix du
     /// projet » says so).
     pub fn set_apple_model_available(&self, available: bool) {
@@ -212,6 +288,23 @@ impl MiradorCore {
 }
 
 impl MiradorCore {
+    /// Without its key, « Compte par défaut » goes back to the subscription.
+    fn forget_default_account(&self, provider: Provider) {
+        if let Ok(mut settings) = self.handle.app_settings() {
+            if settings.session_account.as_deref() == Some(provider.account()) {
+                settings.session_account = None;
+                let _ = self.handle.update_app_settings(settings);
+            }
+        }
+    }
+
+    /// Hands the keys to the core when a session is about to need one.
+    pub(crate) fn ready_keys(&self, is_needed: bool) {
+        if is_needed {
+            self.handle.use_api_keys(self.api_key_service());
+        }
+    }
+
     /// `mirador pick`: the cascade on a request (Apple's model aside: it runs in Swift), each
     /// step's answer in words.
     pub(crate) fn pick_report(&self, text: &str) -> Result<String, String> {
@@ -314,6 +407,11 @@ fn provider(kind: ApiKeyKind) -> Provider {
         ApiKeyKind::TypeSafe => Provider::TypeSafe,
         ApiKeyKind::ElevenLabs => Provider::ElevenLabs,
         ApiKeyKind::WisprFlow => Provider::WisprFlow,
+        ApiKeyKind::DeepSeek => Provider::DeepSeek,
+        ApiKeyKind::Kimi => Provider::Kimi,
+        ApiKeyKind::Meta => Provider::Meta,
+        ApiKeyKind::Zai => Provider::Zai,
+        ApiKeyKind::OpenRouter => Provider::OpenRouter,
     }
 }
 
@@ -324,6 +422,11 @@ pub(crate) fn kind(provider: Provider) -> ApiKeyKind {
         Provider::TypeSafe => ApiKeyKind::TypeSafe,
         Provider::ElevenLabs => ApiKeyKind::ElevenLabs,
         Provider::WisprFlow => ApiKeyKind::WisprFlow,
+        Provider::DeepSeek => ApiKeyKind::DeepSeek,
+        Provider::Kimi => ApiKeyKind::Kimi,
+        Provider::Meta => ApiKeyKind::Meta,
+        Provider::Zai => ApiKeyKind::Zai,
+        Provider::OpenRouter => ApiKeyKind::OpenRouter,
     }
 }
 
@@ -342,7 +445,7 @@ fn step(provider: Provider) -> Option<Step> {
     match provider {
         Provider::TypeSafe => Some(Step::Jev),
         Provider::Anthropic => Some(Step::Haiku),
-        Provider::Linear | Provider::ElevenLabs | Provider::WisprFlow => None,
+        _ => None,
     }
 }
 
@@ -353,15 +456,10 @@ mod tests {
 
     #[test]
     fn kinds_and_providers_match() {
-        for kind_ in [
-            ApiKeyKind::Linear,
-            ApiKeyKind::Anthropic,
-            ApiKeyKind::TypeSafe,
-            ApiKeyKind::ElevenLabs,
-            ApiKeyKind::WisprFlow,
-        ] {
-            assert_eq!(kind(provider(kind_)), kind_);
+        for named in Provider::ALL {
+            assert_eq!(provider(kind(named)), named);
         }
+        assert_eq!(step(Provider::OpenRouter), None);
         assert_eq!(step(Provider::ElevenLabs), None);
         assert_eq!(step(Provider::TypeSafe), Some(Step::Jev));
         assert_eq!(step(Provider::Anthropic), Some(Step::Haiku));

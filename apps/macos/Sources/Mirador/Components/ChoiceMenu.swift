@@ -68,14 +68,19 @@ struct ChoiceList<Mark: View>: View {
     /// From this many, a field finds one.
     private static var searchesFrom: Int { 8 }
     private static var maxListHeight: CGFloat { 320 }
+    /// From this many, only the rows in sight are made.
+    private static var lazyFrom: Int { 80 }
 
     private var searches: Bool { options.count >= Self.searchesFrom }
 
     private var found: [ChoiceOption] {
-        let words = query.trimmingCharacters(in: .whitespaces)
+        // « openai mini »: each word, wherever the row says it.
+        let words = query.split(whereSeparator: \.isWhitespace)
         guard !words.isEmpty else { return options }
-        return options.filter {
-            $0.title.localizedStandardContains(words) || $0.detail?.localizedStandardContains(words) == true
+        return options.filter { option in
+            words.allSatisfy { word in
+                [option.title, option.detail, option.section].contains { $0?.localizedStandardContains(word) == true }
+            }
         }
     }
 
@@ -162,8 +167,19 @@ struct ChoiceList<Mark: View>: View {
 
     /// The options under each section's title; without one, no title and no empty line.
     private func list(_ rows: [ChoiceOption]) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            ForEach(Array(rows.enumerated()), id: \.element.id) { index, option in
+        Group {
+            if options.count >= Self.lazyFrom, !drawsScrollsAsClips {
+                LazyVStack(alignment: .leading, spacing: 0) { content(rows) }
+            } else {
+                VStack(alignment: .leading, spacing: 0) { content(rows) }
+            }
+        }
+        .padding(DropdownStyle.inset)
+    }
+
+    private func content(_ rows: [ChoiceOption]) -> some View {
+        ForEach(Array(rows.enumerated()), id: \.element.id) { index, option in
+            VStack(alignment: .leading, spacing: 0) {
                 if let section = option.section, !section.isEmpty, index == 0 || rows[index - 1].section != section {
                     Text(section)
                         .font(.system(size: 11, weight: .medium))
@@ -179,10 +195,9 @@ struct ChoiceList<Mark: View>: View {
                 .onHover { isOver in
                     if isOver { highlight = option.id } else if highlight == option.id { highlight = nil }
                 }
-                .id(option.id)
             }
+            .id(option.id)
         }
-        .padding(DropdownStyle.inset)
     }
 
     private func row(_ option: ChoiceOption) -> some View {

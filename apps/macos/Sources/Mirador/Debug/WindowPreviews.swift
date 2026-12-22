@@ -1217,7 +1217,8 @@ struct WindowSample {
                                                       TokenCostLineView(label: "Opus 5.5 · produits", amount: "45 k", cost: "0,90 $"),
                                                       TokenCostLineView(label: "Opus 5.5 · envoyés", amount: "2 k", cost: "0,01 $"),
                                                   ],
-                                                  costNote: "Ce que ces tokens coûteraient facturés par l'API d'Anthropic, aux tarifs publics du 7 décembre 2026. Un abonnement Claude (Pro, Max, Ultra) ne les facture pas ainsi : il compte en quotas.")),
+                                                  costNote: "Ce que ces tokens coûteraient facturés par l'API d'Anthropic, aux tarifs publics du 7 décembre 2026. Un abonnement Claude (Pro, Max, Ultra) ne les facture pas ainsi : il compte en quotas.",
+                                                  costTitle: "Équivalent API")),
             SessionView(sessionId: "s3", workspaceId: 1, label: "Portail client · Page de connexion", state: .review, stateLabel: "À relire",
                         summary: "Fait : formulaire et erreurs · À valider : PR #40.", lastActivityAt: Self.now - 3 * 60 * Self.minute, inEditor: true, folder: "~/Code/projet"),
             SessionView(sessionId: "s4", workspaceId: 1, label: "Portail client", state: .idle, stateLabel: "Au repos",
@@ -1851,6 +1852,8 @@ extension WindowPreviews {
             statusLabel: "Lancée dans Mirador, arrêtée quand Mirador quitte", dialog: nil,
             screenTail: [], editorName: "Cursor", startedAt: now - 20 * WindowSample.minute)
         // Its first launch: Claude Code asks whether to trust the project's folder.
+        var paidView = hostedView
+        paidView.accountLabel = "API · DeepSeek"
         var trustView = hostedView
         trustView.dialog = TerminalDialogView(
             // The core's words (core/src/hosted/screen.rs).
@@ -1913,6 +1916,8 @@ extension WindowPreviews {
              "Ajoute l’export PDF des tournées"),
             ("hosted", panel(conversations: hostedList, selection: .session(portal.sessionId), messages: messages,
                              composer: .hosted(ChatHostedState(view: hostedView)), draft: "Lance aussi les tests e2e du studio."), ""),
+            ("hosted-api", panel(conversations: hostedList, selection: .session(portal.sessionId), messages: messages,
+                                 composer: .hosted(ChatHostedState(view: paidView)), draft: ""), ""),
             ("hosted-dialog", panel(conversations: trustList, selection: .session(portal.sessionId), messages: Array(messages.prefix(1)),
                                     composer: .hosted(ChatHostedState(view: trustView))), ""),
             ("hosted-stopped", {
@@ -2150,6 +2155,32 @@ extension WindowPreviews {
         ]
         try writeSettings("window-settings-apikeys-editing-\(suffix).png", state: editing, height: 1180, data: data, scheme: scheme, to: directory)
 
+        // « Mode API » : two keys that pay for sessions, one of them « Compte par défaut », and
+        // OpenRouter's models; then its list, open, asked for and refused.
+        var paying = SettingsSamples.state
+        paying.tab = .apiKeys
+        paying.keys = SettingsSamples.payingKeys
+        var paid = SampleSettingsModel.settings()
+        paid.sessionAccount = "deepseek"
+        paid.openrouterModels = Array(SettingsSamples.openRouter.choices.map(\.model).prefix(2))
+        let paidModel = SampleSettingsModel(
+            settings: paid, integration: SampleSettingsModel.plain.integration, rules: [])
+        try writeSettings(
+            "window-settings-apikeys-sessions-\(suffix).png", state: paying, height: 1320, data: data, scheme: scheme,
+            to: directory, model: paidModel)
+        try write("window-settings-apikeys-openrouter-\(suffix).png", scheme: scheme, to: directory) {
+            HStack(alignment: .top, spacing: 24) {
+                ForEach(Array([SettingsSamples.openRouter, nil, OpenRouterList(error: "OpenRouter injoignable.")].enumerated()), id: \.offset) {
+                    OpenRouterModelList(list: $1, picked: []) { _ in }
+                        .dropdownSurface()
+                }
+            }
+            .padding(24)
+            .environment(\.drawsFieldsAsText, true)
+            .environment(\.drawsScrollsAsClips, true)
+            .background(Palette.panel)
+        }
+
         // « Stockage » : measuring the first time; then a period saved before these choices
         // (14 days), the images emptied, and a search result lit up.
         var measuring = SettingsSamples.state
@@ -2234,18 +2265,13 @@ enum SettingsSamples {
             ],
             shown: 5, newCount: 3, addLabel: "Ajouter 3 règles", note: nil))
 
-    static let keys: [ApiKeyView] = [
+    static let keys: [ApiKeyView] = sessionKeys(saved: []) + [
         ApiKeyView(
             kind: .linear, name: "Linear",
             usage: "La page Linear",
             purpose: "Une clé ouvre un seul workspace Linear : une clé pour chacun.",
             saved: true, locked: false, status: "Connecté à Atelier Nord et Elouan.", isAbsent: false,
             whereToGet: "https://linear.app/settings/account/security"),
-        ApiKeyView(
-            kind: .anthropic, name: "Anthropic",
-            usage: "Choix du projet, réponse proposée, relecture de la dictée",
-            purpose: "Claude Haiku reçoit la demande et la liste des workspaces ; avec « Réponse proposée », la fin du message de Claude et les derniers messages envoyés ; avec « Relecture par Haiku », le texte dicté.",
-            saved: false, locked: false, status: "Aucune clé.", isAbsent: true, whereToGet: "https://platform.claude.com/settings/keys"),
         ApiKeyView(
             kind: .typeSafe, name: "TypeSafe",
             usage: "Choix du projet, réponse proposée",
@@ -2254,6 +2280,47 @@ enum SettingsSamples {
             status: "Clé dans le trousseau, accès refusé par macOS. « Réessayer » repose la question ; « Toujours autoriser » évite qu'elle revienne.", isAbsent: false,
             whereToGet: "https://console.typesafe.ai/keys"),
     ] + DictationSamples.keys
+
+    /// The same, with three keys that can pay for a session.
+    static let payingKeys: [ApiKeyView] =
+        sessionKeys(saved: [.anthropic, .deepSeek, .openRouter]) + keys.filter { !$0.runsSessions }
+
+    private static func sessionKeys(saved: Set<ApiKeyKind>) -> [ApiKeyView] {
+        let billed = { (name: String) in
+            "Ce qu'une session lit et écrit part chez \(name), qui la facture au token. Anthropic ne prend pas en charge Claude Code avec les modèles des autres."
+        }
+        let named: [(ApiKeyKind, String, String, String, String)] = [
+            (.anthropic, "Anthropic", "anthropic", "Sessions, choix du projet, réponse proposée, relecture de la dictée",
+             "Une session lancée avec cette clé est facturée au token."),
+            (.deepSeek, "DeepSeek", "deepseek", "DeepSeek Flash, DeepSeek V4 Pro", billed("DeepSeek")),
+            (.kimi, "Kimi", "kimi", "Kimi K3", billed("Kimi")),
+            (.meta, "Meta", "meta", "Muse Wonder, Muse Spark, Muse Ember", billed("Meta")),
+            (.zai, "Z.ai", "zai", "GLM-5.4, GLM-5.3 Flash", billed("Z.ai")),
+            (.openRouter, "OpenRouter", "openrouter", "GPT, Mistral, Grok, Gemini et les autres",
+             "Une clé pour les modèles de presque tous les fournisseurs, facturés au token."),
+        ]
+        return named.map { kind, name, account, usage, purpose in
+            let isSaved = saved.contains(kind)
+            return ApiKeyView(
+                kind: kind, name: name, usage: usage, purpose: purpose, saved: isSaved, locked: false,
+                status: isSaved ? "Enregistrée dans le trousseau." : "Aucune clé.", isAbsent: !isSaved,
+                whereToGet: "https://example.com", runsSessions: true, account: account)
+        }
+    }
+
+    /// A few lines of OpenRouter's list.
+    static let openRouter: OpenRouterList = {
+        let lines: [(String, String, String, String)] = [
+            ("mistralai/mistral-large-4", "Mistral Large 4", "Mistral", "2 $ / 6 $"),
+            ("openai/gpt-6.3-astra", "GPT-6.3 Astra", "OpenAI", "2 $ / 10 $"),
+            ("openai/gpt-6.3-astra-mini", "GPT-6.3 Astra Mini", "OpenAI", "0,25 $ / 2 $"),
+            ("x-ai/grok-4.7", "Grok 4.7", "xAI", "3 $ / 15 $"),
+        ]
+        return OpenRouterList(choices: lines.map { id, name, maker, price in
+            OpenRouterChoice(
+                model: OpenRouterModelView(id: id, name: name, context: 400_000), maker: maker, priceLabel: price)
+        })
+    }()
 
     /// The core's defaults, without a TypeSafe or Anthropic key, Claude Code installed.
     static let steps: [PickerStepView] = [

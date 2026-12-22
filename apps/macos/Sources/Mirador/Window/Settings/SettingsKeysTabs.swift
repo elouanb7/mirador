@@ -4,12 +4,18 @@ import SwiftUI
 
 // MARK: - Clés API
 
-/// « Clés API » : one row per key the core knows (Linear, Anthropic for Claude Haiku, TypeSafe
-/// for Jev, ElevenLabs and Wispr Flow for the dictation), in its words. A key is checked by the core with its service before it is saved in
-/// the keychain; it is never shown again, never written to a file.
+/// « Clés API » : one row per key the core knows, in its words: those that can pay for a session
+/// (Anthropic, DeepSeek, Kimi, Meta, Z.ai, OpenRouter), with « Compte par défaut », then those
+/// that help Mirador (Linear, TypeSafe for Jev, ElevenLabs and Wispr Flow for the dictation). A
+/// key is checked by the core with its service before it is saved in the keychain; it is never
+/// shown again, never written to a file.
 struct ApiKeysTab: View {
     /// nil while the core is read.
     let keys: [ApiKeyView]?
+    let settings: SettingsView
+    let onChange: (SettingsView) -> Void
+    var openRouterLimit = 0
+    var onLoadOpenRouter: () async -> OpenRouterList = { OpenRouterList() }
     let onSave: (ApiKeyKind, String) async -> String?
     let onRemove: (ApiKeyKind) async -> String?
     /// « Réessayer » after macOS refused the keychain.
@@ -22,33 +28,60 @@ struct ApiKeysTab: View {
     /// Previews only: editors already open.
     var previewEditors: [ApiKeyKind: ApiKeyEditorPreview] = [:]
 
+    private static var keychainHint: String {
+        tr("Les clés restent dans le trousseau du Mac, jamais dans un fichier. Chacune est vérifiée auprès de son service avant d’être enregistrée.")
+    }
+
+    /// The keys saved that can start a session: OpenRouter's once a model is picked.
+    private var accounts: [ApiKeyView] {
+        (keys ?? []).filter {
+            $0.runsSessions && $0.saved && ($0.kind != .openRouter || !settings.openrouterModels.isEmpty)
+        }
+    }
+
     var body: some View {
         ControlSection(
-            title: tr("Clés API"),
-            hint: tr("Les clés restent dans le trousseau du Mac, jamais dans un fichier. Chacune est vérifiée auprès de son service avant d’être enregistrée.")
+            title: tr("Pour lancer des sessions"),
+            hint: tr("Une session lancée avec une clé est facturée au token par son fournisseur, à la place de l’abonnement Claude. Le modèle se choisit au lancement.") + "\n\n" + Self.keychainHint
         ) {
-            VStack(alignment: .leading, spacing: Theme.Space.s3) {
-                SettingsPanel {
-                    if let keys {
-                        ForEach(keys, id: \.kind) { key in
-                            ApiKeyRow(
-                                key: key,
-                                onSave: { await onSave(key.kind, $0) },
-                                onRemove: { await onRemove(key.kind) },
-                                onRetry: { await onRetry(key.kind) },
-                                connections: key.kind == .linear ? linearConnections : [],
-                                onRemoveConnection: onRemoveLinear,
-                                initialError: previewErrors[key.kind],
-                                previewEditor: previewEditors[key.kind]
-                            )
-                            .settingsAnchor(.apiKey(key.kind))
-                        }
-                    } else {
-                        SettingsPanelNote(text: tr("Lecture du trousseau…"), isBusy: true)
+            SettingsPanel {
+                if let keys {
+                    if !accounts.isEmpty {
+                        SessionAccountRow(keys: accounts, settings: settings, onChange: onChange)
                     }
+                    ForEach(keys.filter(\.runsSessions), id: \.kind) { key in
+                        row(key)
+                        if key.kind == .openRouter, key.saved {
+                            OpenRouterModelsRow(
+                                settings: settings, limit: openRouterLimit, onLoad: onLoadOpenRouter, onChange: onChange)
+                        }
+                    }
+                } else {
+                    SettingsPanelNote(text: tr("Lecture du trousseau…"), isBusy: true)
                 }
             }
         }
+        if let keys {
+            ControlSection(title: tr("Pour aider Mirador"), hint: Self.keychainHint) {
+                SettingsPanel {
+                    ForEach(keys.filter { !$0.runsSessions }, id: \.kind, content: row)
+                }
+            }
+        }
+    }
+
+    private func row(_ key: ApiKeyView) -> some View {
+        ApiKeyRow(
+            key: key,
+            onSave: { await onSave(key.kind, $0) },
+            onRemove: { await onRemove(key.kind) },
+            onRetry: { await onRetry(key.kind) },
+            connections: key.kind == .linear ? linearConnections : [],
+            onRemoveConnection: onRemoveLinear,
+            initialError: previewErrors[key.kind],
+            previewEditor: previewEditors[key.kind]
+        )
+        .settingsAnchor(.apiKey(key.kind))
     }
 }
 

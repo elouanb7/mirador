@@ -161,8 +161,8 @@ struct ChatPopup: Equatable {
     var files: [WorkspaceFileView] = []
     var commands: [SlashCommandView] = []
     var projects: [WorkspaceChoice] = []
-    /// The models' aliases, when one can be picked.
-    var models: [String] = []
+    /// The models, when one can be picked.
+    var models: [ChatModelOption] = []
     /// The rows were read for `query` at least once.
     var hasLoaded = false
     var selected = 0
@@ -218,12 +218,28 @@ struct ChatComposerTools: Equatable {
 
     var canChooseModel: Bool { choiceRoute != .unavailable }
 
-    /// The model the next message will have: the one picked, else the session's.
-    var modelAlias: String? { choice.model ?? info?.currentModelAlias }
+    /// The models of the list: at the launch, those of each key saved as well.
+    var offeredModels: [ChatModelOption] {
+        guard let info else { return [] }
+        return choiceRoute == .launch && !info.launchModels.isEmpty ? info.launchModels : info.models
+    }
 
-    /// « Opus 5.5 », or « Modèle » when the session does not tell (a new one).
+    /// The model the next message will have: the one picked, else the session's, else the one of
+    /// « Compte par défaut » when that is a key.
+    var currentModel: ChatModelOption? {
+        if let picked = choice.model {
+            return offeredModels.first { $0.alias == picked && $0.account == choice.account }
+        }
+        if choiceRoute == .launch { return info?.launchDefault }
+        return offeredModels.first { $0.alias == info?.currentModelAlias }
+    }
+
+    /// « Opus 5.5 », « Kimi K3 · API » when a key pays, or « Modèle » when the session does not
+    /// tell (a new one).
     var modelTitle: String {
-        if let picked = choice.model, let model = info?.models.first(where: { $0.alias == picked }) { return model.label }
+        if choice.model != nil || choiceRoute == .launch, let model = currentModel {
+            return model.billed ? "\(model.label) · API" : model.label
+        }
         return info?.currentModel ?? tr("Modèle")
     }
 
@@ -635,6 +651,8 @@ struct ChatPopupList: View {
     let tools: ChatComposerTools
     let actions: ChatComposerActions
 
+    @Environment(\.chatStaticRendering) private var isStatic
+
     private var info: ChatComposerInfo? { tools.info }
 
     private func onChoose(_ index: Int) { actions.choose(index) }
@@ -788,30 +806,62 @@ struct ChatPopupList: View {
 
     // MARK: Model and effort
 
+    /// Taller than that, the models scroll.
+    private static let maxModelsHeight: CGFloat = 380
+
     /// The models; a click or ↩ picks one and closes the list.
     @ViewBuilder
     private var models: some View {
-        let canChoose = tools.canChooseModel
-        ForEach(Array((info?.models ?? []).enumerated()), id: \.element.alias) { index, model in
-            let current = model.alias == tools.modelAlias
-            PopupRow(
-                isSelected: canChoose ? index == popup.selected : current, isEnabled: canChoose,
-                action: { onChoose(index) }
-            ) {
-                HStack(alignment: .firstTextBaseline, spacing: 10) {
-                    Text(model.label)
-                        .font(.system(size: 13))
-                        .foregroundStyle(Palette.ink)
-                    Spacer(minLength: 8)
-                    Text(model.detail)
-                        .font(.system(size: 12))
-                        .foregroundStyle(Palette.ink3)
-                    CurrentMark(isCurrent: current)
-                }
+        if isStatic {
+            modelRows
+        } else {
+            ScrollViewReader { proxy in
+                ScrollView { modelRows }
+                    .scrollBounceBehavior(.basedOnSize)
+                    .frame(maxHeight: Self.maxModelsHeight)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .onChange(of: popup.selected, initial: true) { _, index in proxy.scrollTo(index) }
             }
-            .accessibilityAddTraits(current ? .isSelected : [])
         }
         PopupNote(text: tools.choiceHelp)
+    }
+
+    /// Those of the subscription, then of each key, under its name.
+    private var modelRows: some View {
+        // The rows ↩ chooses among: a key saved meanwhile does not move them.
+        let offered = popup.models.isEmpty ? tools.offeredModels : popup.models
+        return VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(offered.enumerated()), id: \.offset) { index, model in
+                if let section = model.section, index == 0 || offered[index - 1].section != section {
+                    PopupLabel(text: section)
+                        .padding(.top, index == 0 ? 0 : 4)
+                }
+                modelRow(model, at: index)
+                    .id(index)
+            }
+        }
+    }
+
+    private func modelRow(_ model: ChatModelOption, at index: Int) -> some View {
+        let canChoose = tools.canChooseModel
+        let current = model == tools.currentModel
+        return PopupRow(
+            isSelected: canChoose ? index == popup.selected : current, isEnabled: canChoose,
+            action: { onChoose(index) }
+        ) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text(model.label)
+                    .font(.system(size: 13))
+                    .foregroundStyle(Palette.ink)
+                    .lineLimit(1)
+                Spacer(minLength: 8)
+                Text(model.detail)
+                    .font(.system(size: 12))
+                    .foregroundStyle(Palette.ink3)
+                CurrentMark(isCurrent: current)
+            }
+        }
+        .accessibilityAddTraits(current ? .isSelected : [])
     }
 
     /// The effort from the lowest to the highest, then Ultracode; the list stays open.

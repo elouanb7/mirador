@@ -68,6 +68,9 @@ pub struct HostedSessionView {
     pub screen_tail: Vec<String>,
     /// The editor « Reprendre dans … » opens (« Cursor »).
     pub editor_name: String,
+    /// « API · DeepSeek » for a session paid with a key.
+    #[uniffi(default = None)]
+    pub account_label: Option<String>,
     /// Milliseconds.
     pub started_at: i64,
 }
@@ -96,9 +99,11 @@ impl MiradorCore {
                 )));
             }
         };
+        let choice = choice.into();
+        self.ready_keys(self.handle.needs_key(&choice));
         let session_id = self
             .handle
-            .start_hosted_session(&folder, &text, &choice.into())
+            .start_hosted_session(&folder, &text, &choice)
             .map_err(failed)?;
         if let ChatTarget::Workspace { workspace_id } = target {
             if suggested_id != Some(workspace_id) {
@@ -107,6 +112,12 @@ impl MiradorCore {
             }
         }
         Ok(session_id)
+    }
+
+    /// « API · DeepSeek » for a session of Mirador's paid with a key, running or not; `None`: the
+    /// subscription.
+    pub fn session_account_label(&self, session_id: String) -> Option<String> {
+        Some(self.handle.session_account(&session_id)?.label())
     }
 
     /// Where a session Mirador started stands; `None` for the others (and for those of a
@@ -134,6 +145,7 @@ impl MiradorCore {
             dialog,
             screen_tail: if ended_alone { status.tail } else { Vec::new() },
             editor_name: self.resume_editor(&session_id).name,
+            account_label: self.session_account_label(session_id.clone()),
             started_at: status.started_at,
             session_id,
         })
@@ -163,6 +175,7 @@ impl MiradorCore {
         session_id: String,
         mode: PermissionModeKind,
     ) -> Result<(), CoreError> {
+        self.ready_keys(self.handle.session_account(&session_id).is_some());
         self.handle
             .change_hosted_mode(&session_id, mode.into())
             .map_err(failed)
@@ -253,6 +266,7 @@ impl MiradorCore {
     /// program holds it. « Reprendre dans Cursor » gives it back. Off the main thread (a few
     /// seconds at most).
     pub fn continue_in_mirador(&self, session_id: String) -> Result<(), CoreError> {
+        self.ready_keys(self.handle.session_account(&session_id).is_some());
         self.handle
             .continue_in_mirador(&session_id)
             .map_err(failed)?;

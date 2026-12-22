@@ -3,7 +3,7 @@ import SwiftUI
 
 /// « 1,2 M tokens · contexte 84 k »: what a conversation used, subagents included, read live
 /// from its transcripts by the core. A click shows its « équivalent API »: what those tokens
-/// would cost billed by the API, model by model.
+/// would cost billed by the API, model by model (what they cost, for a session paid with a key).
 struct SessionTokensLabel: View {
     let tokens: SessionTokensView
     @State private var isShowingCost = false
@@ -23,8 +23,8 @@ struct SessionTokensLabel: View {
         }
         .buttonStyle(.plain)
         .pointerStyle(.link)
-        .help(tr("Équivalent en coût d’API"))
-        .accessibilityLabel(tr("\(text). Équivalent en coût d’API"))
+        .help(tokens.costTitle)
+        .accessibilityLabel("\(text). \(tokens.costTitle)")
         .popover(isPresented: $isShowingCost, arrowEdge: .bottom) {
             TokenCostDetail(tokens: tokens)
         }
@@ -60,7 +60,7 @@ struct TokenCostDetail: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Space.s2) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(tr("Équivalent API"))
+                Text(tokens.costTitle)
                     .font(.captionText)
                     .foregroundStyle(Palette.ink3)
                 Text(tokens.costLabel)
