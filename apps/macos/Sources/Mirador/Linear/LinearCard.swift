@@ -76,6 +76,23 @@ struct LinearPriorityIcon: View {
     /// « Haute », for the pointer and VoiceOver.
     let label: String?
 
+    init(priority: LinearPriority, label: String?) {
+        self.priority = priority
+        self.label = label
+    }
+
+    /// One of the priorities to choose from: its id is Linear's number.
+    init(option: ChoiceOption) {
+        let priority: LinearPriority = switch option.id {
+        case "1": .urgent
+        case "2": .high
+        case "3": .medium
+        case "4": .low
+        default: .none
+        }
+        self.init(priority: priority, label: priority == .none ? nil : option.title)
+    }
+
     var body: some View {
         Group {
             switch priority {
@@ -133,13 +150,27 @@ struct LinearPriorityIcon: View {
 
 /// Who an issue is assigned to: their initials, an empty ring for nobody.
 struct LinearAssigneeBadge: View {
-    let person: LinearPerson?
+    /// Nil: nobody.
+    let initials: String?
+    let name: String
     var size: CGFloat = 20
+
+    init(person: LinearPerson?, size: CGFloat = 20) {
+        self.init(initials: person?.initials, name: person?.name ?? "", size: size)
+    }
+
+    init(initials: String?, name: String, size: CGFloat = 20) {
+        self.initials = initials
+        self.name = name
+        self.size = size
+    }
+
+    private var label: String { initials == nil ? tr("Sans assignation") : tr("Assignée à \(name)") }
 
     var body: some View {
         Group {
-            if let person {
-                InitialsBadge(initials: person.initials, size: size)
+            if let initials {
+                InitialsBadge(initials: initials, size: size)
             } else {
                 Circle()
                     .strokeBorder(Palette.ink3.opacity(0.6), style: StrokeStyle(lineWidth: 1, dash: [2.5, 2]))
@@ -151,9 +182,9 @@ struct LinearAssigneeBadge: View {
                     .frame(width: size, height: size)
             }
         }
-        .help(person.map { tr("Assignée à \($0.name)") } ?? tr("Sans assignation"))
+        .help(label)
         .accessibilityElement()
-        .accessibilityLabel(person.map { tr("Assignée à \($0.name)") } ?? tr("Sans assignation"))
+        .accessibilityLabel(label)
     }
 }
 

@@ -56,8 +56,11 @@ struct MainWindowView<Model: WindowModel>: View {
         // « Couleur d'accent » for the system's controls too (menus, progress, text selection).
         .tint(Palette.run)
         .overlay { ChatLayer(model: model, state: state) }
+        // Over the chat too: an alert there proposes an issue.
+        .overlay {
+            if let linear { LinearNewIssueLayer(linear: linear, state: state, onLaunch: launchIssue) }
+        }
         .sheet(isPresented: isSettingUp) { setupSheet }
-        .sheet(item: $state.newIssue) { newIssueSheet($0) }
         .overlay(alignment: .bottom) { toastLayer }
         .background { shortcuts }
         .onChange(of: state.chat.isOpen) { _, isOpen in
@@ -81,7 +84,7 @@ struct MainWindowView<Model: WindowModel>: View {
         .environment(\.terminalModel, model as? any TerminalModel)
         // The issues assigned to the user, in their workspace's queue, and « Créer une issue ».
         .environment(\.linearToLaunch, linearToLaunch)
-        .environment(\.writeLinearIssue, writesIssues ? { state.newIssue = $0 } : nil)
+        .environment(\.writeLinearIssue, writesIssues ? { state.write($0) } : nil)
         // « Tags » in Réglages › Workspaces.
         .environment(\.tagSettings, tagSettings)
     }
@@ -123,27 +126,6 @@ struct MainWindowView<Model: WindowModel>: View {
     private func launchIssue(_ id: String, in workspaceId: Int64?) {
         guard let task = linear?.linearIssueTask(id) else { return }
         state.startTask(for: task, in: workspaceId ?? task.workspaceId)
-    }
-
-    @ViewBuilder
-    private func newIssueSheet(_ seed: LinearNewIssueSeed) -> some View {
-        if let linear {
-            LinearNewIssueSheet(
-                seed: seed,
-                source: LinearNewIssueSource(
-                    choices: { linear.linearNewIssueChoices(workspaceId: seed.workspaceId, team: $0) },
-                    projects: { await linear.linearNewIssueProjects(team: $0, workspaceId: seed.workspaceId) },
-                    create: { await linear.createLinearIssue($0) }),
-                onDone: { issue, launches in
-                    state.newIssue = nil
-                    if launches {
-                        launchIssue(issue.id, in: seed.workspaceId ?? issue.workspaceId)
-                    } else {
-                        state.show(WindowToast(message: tr("\(issue.identifier) est créée dans Linear : \(issue.title)")), for: 6)
-                    }
-                },
-                onCancel: { state.newIssue = nil })
-        }
     }
 
     // MARK: First setup

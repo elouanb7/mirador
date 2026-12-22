@@ -269,8 +269,11 @@ final class WindowState: Identifiable {
     /// The page each long list of « Vue d’ensemble » shows, kept while the window lives.
     var overviewPages = ListPages()
     var toast: WindowToast?
-    /// « Nouvelle issue » being written, over the window.
+    /// « Nouvelle issue » being written, at the right of the window.
     var newIssue: LinearNewIssueSeed?
+    /// What was typed in one started from the Linear page, until it is created.
+    @ObservationIgnored private var issueDraft: LinearNewIssueSeed?
+    @ObservationIgnored private var writesDraft = false
     /// « Détecter les workspaces » is reading the editors' recent folders.
     var isDetecting = false
 
@@ -352,6 +355,33 @@ final class WindowState: Identifiable {
     func startSession(in workspaceId: Int64) {
         pickedWorkspace = workspaceId
         chat.open(.new)
+    }
+
+    // MARK: New issue
+
+    /// « Nouvelle issue »: from the Linear page, what was left unfinished comes back, and one
+    /// already open stays. From elsewhere, the words it starts with.
+    func write(_ seed: LinearNewIssueSeed) {
+        guard seed.isBlank else {
+            writesDraft = false
+            newIssue = seed
+            return
+        }
+        guard newIssue == nil else { return }
+        writesDraft = true
+        newIssue = issueDraft ?? seed
+    }
+
+    func keepDraft(title: String, description: String) {
+        guard writesDraft else { return }
+        let draft = LinearNewIssueSeed(title: title, description: description)
+        issueDraft = draft.isBlank ? nil : draft
+    }
+
+    /// Created: nothing is left to find again.
+    func finishIssue() {
+        if writesDraft { issueDraft = nil }
+        newIssue = nil
     }
 
     /// « Lancer avec Claude » on a Linear issue: the chat, on a new conversation that starts with

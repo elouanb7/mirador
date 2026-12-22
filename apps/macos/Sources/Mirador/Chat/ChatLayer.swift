@@ -19,7 +19,9 @@ struct ChatLayer<Model: WindowModel>: View {
                         .transition(.opacity)
                     ChatHost(model: model, state: state)
                         .background(ChatKeys { key in
-                            key == .terminal ? state.chat.toggleTerminal(of: model) : state.chat.handle(key)
+                            // The issue being written is over the chat: Échap closes it first.
+                            if key == .escape, state.newIssue != nil { return false }
+                            return key == .terminal ? state.chat.toggleTerminal(of: model) : state.chat.handle(key)
                         })
                         .frame(
                             width: ChatPanelSize.width(in: proxy.size),

@@ -42,7 +42,7 @@ enum ChatSwitchBench {
             return
         }
         // MIRADOR_CHECK_LINEAR=1: the Linear page, its cards carried and clicked, alone.
-        if ProcessInfo.processInfo.environment["MIRADOR_CHECK_LINEAR"] == "1" {
+        if ProcessInfo.processInfo.environment["MIRADOR_CHECK_LINEAR"] != nil {
             LinearCheck.run(to: directory)
             return
         }

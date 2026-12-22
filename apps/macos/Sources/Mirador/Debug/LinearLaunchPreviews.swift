@@ -6,7 +6,8 @@ import SwiftUI
 extension WindowPreviews {
     /// The composer with an issue, whose copy takes its branch, with and without Linear's tools
     /// in Claude Code, then detached and narrow; a workspace's queue with the issues assigned to
-    /// the user; the sheet empty, filled and refused, then without a team read.
+    /// the user; a new issue empty, filled, refused and without a team read, its lists, then over
+    /// the board.
     @MainActor
     static func renderLinearLaunchPreviews(data: WindowSample, scheme: ColorScheme, suffix: String, to directory: URL) throws {
         let now = WindowSample.now
@@ -61,25 +62,49 @@ extension WindowPreviews {
         try write("linear-new-issue-\(suffix).png", scheme: scheme, to: directory) {
             LinearNewIssuePreviews()
         }
+        try write("linear-new-issue-lists-\(suffix).png", scheme: scheme, to: directory) {
+            LinearNewIssueLists()
+        }
+        let source = LinearNewIssueSource(choices: { _ in LinearSamples.newIssueChoices })
+        try write("linear-new-issue-page-\(suffix).png", scheme: scheme, to: directory) {
+            WindowReplica(data: data, selection: .linear, title: "Linear", width: 1440, height: 900) {
+                LinearPage(
+                    board: LinearSamples.board(workspaces: data.workspaces), layout: .constant(.board),
+                    workspaces: data.workspaces
+                ) {
+                    EmptyView()
+                }
+                .pageBody
+                .overlay(alignment: .topTrailing) {
+                    LinearNewIssuePanel(
+                        seed: LinearNewIssuePreviews.filled, source: source, onDone: { _, _ in }, onClose: {},
+                        previewProjects: LinearSamples.newIssueProjects, previewPriority: "2")
+                        .padding(10)
+                        .padding(.top, LinearHeader.height)
+                        .environment(\.drawsFieldsAsText, true)
+                }
+            }
+        }
     }
 }
 
 private struct LinearNewIssuePreviews: View {
+    static let filled = LinearNewIssueSeed(
+        title: "Vérifier l’export PDF des tournées sur la recette",
+        description: "Les colonnes de droite sont coupées sur A4.\n\n- à vérifier avec la tournée du 12\n- la même page en paysage\n\nProjet : Portail client")
+
     var body: some View {
         let source = LinearNewIssueSource(choices: { _ in LinearSamples.newIssueChoices })
         let unread = LinearNewIssueSource(
             choices: { _ in LinearNewIssueChoices(teams: [], priorities: [], assignees: []) })
-        let filled = LinearNewIssueSeed(
-            title: "Vérifier l’export PDF des tournées sur la recette",
-            description: "Vérifier l’export PDF des tournées sur la recette : les colonnes de droite sont coupées sur A4.\n\nProjet : Portail client")
         HStack(alignment: .top, spacing: 24) {
             VStack(spacing: 24) {
-                sheet(LinearNewIssueSeed(), source)
-                sheet(LinearNewIssueSeed(), unread)
+                panel(LinearNewIssueSeed(), source)
+                panel(LinearNewIssueSeed(), unread)
             }
             VStack(spacing: 24) {
-                sheet(filled, source, projects: LinearSamples.newIssueProjects)
-                sheet(filled, source, projects: LinearSamples.newIssueProjects,
+                panel(Self.filled, source, projects: LinearSamples.newIssueProjects, priority: "2")
+                panel(Self.filled, source, projects: LinearSamples.newIssueProjects,
                       error: "Issue non créée : Linear injoignable : vérifier la connexion.")
             }
         }
@@ -88,12 +113,53 @@ private struct LinearNewIssuePreviews: View {
         .environment(\.drawsFieldsAsText, true)
     }
 
-    private func sheet(
-        _ seed: LinearNewIssueSeed, _ source: LinearNewIssueSource, projects: [LinearFacetOption] = [], error: String? = nil
+    private func panel(
+        _ seed: LinearNewIssueSeed, _ source: LinearNewIssueSource, projects: [LinearFacetOption] = [],
+        priority: String? = nil, error: String? = nil
     ) -> some View {
-        LinearNewIssueSheet(
-            seed: seed, source: source, onDone: { _, _ in }, onCancel: {}, previewProjects: projects, previewError: error)
-            .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.lg, style: .continuous))
+        LinearNewIssuePanel(
+            seed: seed, source: source, onDone: { _, _ in }, onClose: {}, previewProjects: projects,
+            previewPriority: priority, previewError: error)
+    }
+}
+
+/// Its lists: the priorities, the people, the teams of two Linear workspaces, and a long one with
+/// its field.
+private struct LinearNewIssueLists: View {
+    var body: some View {
+        let choices = LinearSamples.newIssueChoices
+        HStack(alignment: .top, spacing: 24) {
+            list(ChoiceList(
+                title: "", options: choices.priorities.map(ChoiceOption.init), selection: "2", width: 190,
+                onChoose: { _ in }
+            ) { LinearPriorityIcon(option: $0) })
+            list(ChoiceList(
+                title: "", options: choices.assignees.map(ChoiceOption.init), selection: "me", onChoose: { _ in }
+            ) { option in
+                LinearAssigneeBadge(
+                    initials: choices.assignees.first { $0.id == option.id }?.initials, name: option.title, size: 18)
+            })
+            list(ChoiceList(
+                title: "", options: choices.teams.map(ChoiceOption.init), selection: "t4", onChoose: { _ in }
+            ) { option in
+                TintDot(color: Color(tint: choices.teams.first { $0.id == option.id }?.color ?? ""))
+            })
+            list(ChoiceList(
+                title: "", options: (1...9).map { ChoiceOption(id: "\($0)", title: "Projet \($0)") }, selection: "3",
+                onChoose: { _ in }
+            ) { _ in
+                TintDot(color: Palette.run)
+            })
+        }
+        .padding(28)
+        .background(Palette.paper)
+        .environment(\.drawsScrollsAsClips, true)
+        .environment(\.drawsFieldsAsText, true)
+    }
+
+    private func list(_ content: some View) -> some View {
+        content
+            .background(RoundedRectangle(cornerRadius: Theme.Radius.lg, style: .continuous).fill(Palette.overlay))
     }
 }
 

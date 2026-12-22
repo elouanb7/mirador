@@ -254,7 +254,7 @@ struct LinearPage<Web: View>: View {
                 selection: layout
             ) { layout = $0 }
         }
-        .frame(minHeight: 30)
+        .frame(minHeight: LinearHeader.row)
     }
 
     /// A reading that failed, then the filters.
@@ -276,6 +276,13 @@ struct LinearPage<Web: View>: View {
             onOpenSettings: actions.openSettings
         )
     }
+}
+
+/// The header of the page, as tall whatever it shows.
+enum LinearHeader {
+    static let row: CGFloat = 30
+    /// With its margins and the line under it.
+    static let height = Theme.Space.s2 + row + Theme.Space.s3 + 0.5
 }
 
 // MARK: - States
