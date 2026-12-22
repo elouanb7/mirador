@@ -536,7 +536,7 @@ struct ChatLaunchButton: View {
             .buttonStyle(.plain)
             .disabled(isSending)
             .onHover { isMenuHovered = $0 }
-            .popover(isPresented: $isMenuOpen, arrowEdge: .top) {
+            .dropdown(isPresented: $isMenuOpen, edge: .top) {
                 ChatLaunchMenu(
                     place: place,
                     pick: pick ?? ChatProjectPick(

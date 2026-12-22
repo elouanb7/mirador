@@ -504,6 +504,7 @@ struct ChatImageChip: View {
             }
             .padding(.leading, 4)
             .padding(.trailing, 8)
+            .settlesSmallText()
             .frame(height: 26)
             .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Palette.panel.opacity(0.7)))
             .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(Palette.line, lineWidth: 1))
@@ -588,6 +589,7 @@ struct ToolbarMenuButton: View {
             .font(.system(size: 12))
             .foregroundStyle(isPending ? Palette.run : Palette.ink2)
             .padding(.horizontal, 8)
+            .settlesSmallText()
             .frame(height: 28)
             .background(
                 RoundedRectangle(cornerRadius: 7, style: .continuous)
@@ -650,7 +652,7 @@ struct ChatPopupList: View {
         .padding(6)
         // Narrower than that only when the composer is.
         .frame(maxWidth: width, alignment: .leading)
-        .windowOverlay(radius: 12)
+        .windowOverlay(radius: DropdownStyle.radius)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(accessibilityTitle)
     }

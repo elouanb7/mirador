@@ -126,6 +126,7 @@ struct ChatListHead: View {
         }
         .padding(.leading, 9)
         .padding(.trailing, 8)
+        .settlesSmallText()
         .frame(height: 30)
         .background {
             let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)

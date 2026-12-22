@@ -306,7 +306,7 @@ struct TagPickerButton: View {
         .padding(.leading, workspace.tags.isEmpty ? -6 : 0)
         .help(tr("Les tags rangent les workspaces par usage (Freelance, Perso…) et filtrent la vue d’ensemble et la barre latérale."))
         .accessibilityLabel(workspace.tags.isEmpty ? tr("Ajouter un tag") : tr("Tags"))
-        .popover(isPresented: $isPresented, arrowEdge: .bottom) {
+        .dropdown(isPresented: $isPresented) {
             TagPicker(chosen: workspace.tags, tags: actions.tags) { actions.setTags(workspace.id, $0) }
         }
     }

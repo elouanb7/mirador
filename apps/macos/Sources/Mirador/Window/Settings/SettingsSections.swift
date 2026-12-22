@@ -291,6 +291,7 @@ struct GeneralTab: View {
                         .onSubmit(saveShortcut)
                         .onExitCommand(perform: cancelShortcut)
                         .padding(.horizontal, 8)
+                        .settlesSmallText()
                         .frame(width: 120, height: Theme.Size.controlMd)
                         .background(RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous).fill(Palette.card))
                         .overlay(
@@ -1094,6 +1095,7 @@ struct AllowRulesTab: View {
             }
         }
         .padding(.horizontal, 10)
+        .settlesSmallText()
         .frame(maxWidth: .infinity, minHeight: 30)
         .background(RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous).fill(Palette.controlFill))
     }
@@ -1165,6 +1167,7 @@ struct AllowRulesTab: View {
                             Text(tr(rest, one: "Afficher la dernière règle", other: "Afficher les \(rest) autres règles"))
                                 .font(.system(size: 12))
                                 .foregroundStyle(Palette.ink2)
+                                .settlesSmallText()
                                 .frame(maxWidth: .infinity, minHeight: 36)
                                 .contentShape(Rectangle())
                         }
@@ -1253,6 +1256,7 @@ struct AllowRulesTab: View {
         .padding(.vertical, 4)
         .padding(.leading, 44)
         .padding(.trailing, 10)
+        .settlesSmallText()
         .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
         .contextMenu {
             Button(tr("Copier la règle")) {

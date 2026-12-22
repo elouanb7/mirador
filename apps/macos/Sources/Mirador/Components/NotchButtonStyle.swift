@@ -126,6 +126,7 @@ private struct NotchLink: View {
             .lineLimit(1)
             .foregroundStyle(isHovered ? Palette.notchInk : Palette.notchInk2)
             .padding(.horizontal, 8)
+            .settlesSmallText()
             .frame(height: 24)
             .background(shape.fill(isHovered ? Palette.notchHover : .clear))
             .contentShape(shape)

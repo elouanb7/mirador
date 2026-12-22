@@ -19,8 +19,7 @@ struct LinearIssueChip: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Image(systemName: "checklist")
-                .font(.system(size: 12))
+            LinearLogo(size: 12)
                 .foregroundStyle(Palette.ink3)
                 .frame(width: 16)
                 .padding(.leading, 4)
@@ -44,6 +43,7 @@ struct LinearIssueChip: View {
         }
         .padding(.leading, 4)
         .padding(.trailing, 6)
+        .settlesSmallText()
         .frame(height: 32)
         .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Palette.controlFill))
         .help(help)

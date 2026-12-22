@@ -900,6 +900,7 @@ private struct ToolSummary: View {
                 }
             }
             .foregroundStyle(isHovered ? Palette.ink2 : Palette.ink3)
+            .settlesSmallText()
             .frame(height: 24)
             .contentShape(Rectangle())
         }
@@ -939,6 +940,7 @@ private struct FoldedTools: View {
                     .monospacedDigit()
             }
             .foregroundStyle(isHovered ? Palette.ink2 : Palette.ink3)
+            .settlesSmallText()
             .frame(height: 24)
             .contentShape(Rectangle())
         }

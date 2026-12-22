@@ -1028,6 +1028,7 @@ struct ChatTokensButton: View {
                 .underline(pattern: .dot, color: Palette.ink3)
                 .lineLimit(1)
                 .padding(.horizontal, isShort ? 6 : 10)
+                .settlesSmallText()
                 .frame(height: 28)
                 .background(
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
@@ -1075,6 +1076,7 @@ private struct ChangesToggle: View {
                 }
             }
             .padding(.horizontal, 10)
+            .settlesSmallText()
             .frame(height: 28)
             .background(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
@@ -1125,6 +1127,7 @@ private struct LinksToggle: View {
             .font(.system(size: 12))
             .foregroundStyle(Palette.ink)
             .padding(.horizontal, 10)
+            .settlesSmallText()
             .frame(height: 28)
             .background(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
@@ -1197,6 +1200,7 @@ private struct HeaderFillButton: View {
                 .foregroundStyle(Palette.ink)
                 .lineLimit(1)
                 .padding(.horizontal, 12)
+                .settlesSmallText()
                 .frame(height: 28)
                 .background(
                     RoundedRectangle(cornerRadius: 8, style: .continuous)

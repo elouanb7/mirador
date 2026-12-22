@@ -76,6 +76,7 @@ struct DictationStatus: View {
                 .lineLimit(1)
         }
         .padding(.horizontal, 6)
+        .settlesSmallText()
         .frame(height: 24)
         .accessibilityElement(children: .combine)
     }

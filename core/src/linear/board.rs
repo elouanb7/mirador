@@ -497,8 +497,9 @@ mod tests {
     #[test]
     fn a_column_per_state_with_mirador_on_the_cards() {
         let mut workspaces = registry();
-        // No team on « Mirador »: MIR-7 matches nothing.
+        // No team on « Mirador », nor its name: MIR-7 matches nothing.
         workspaces[2].linear_team = None;
+        workspaces[2].name = "Tour".into();
         let routes = vec![Route {
             workspace_id: 1,
             project: Some("Portail client".into()),

@@ -147,7 +147,7 @@ extension WindowSection where Accessory == EmptyView {
 
 // MARK: - Grouped list
 
-/// A grouped list (`.mi-group`): rows on a `card`, separated by half-point `line` rules.
+/// A grouped list (`.mi-group`): rows on a `card`, separated by `line` rules.
 struct GroupedList<Content: View>: View {
     @ViewBuilder var content: Content
 
@@ -156,9 +156,7 @@ struct GroupedList<Content: View>: View {
             Group(subviews: content) { rows in
                 ForEach(rows.indices, id: \.self) { index in
                     if index > 0 {
-                        Rectangle()
-                            .fill(Palette.line)
-                            .frame(height: 0.5)
+                        Hairline()
                             .padding(.leading, 14)
                     }
                     rows[index]

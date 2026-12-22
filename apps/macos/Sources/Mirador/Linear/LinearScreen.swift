@@ -134,7 +134,7 @@ struct LinearWebTab: View {
         VStack(spacing: 0) {
             if let state {
                 LinearWebBar(page: page, state: state)
-                Rectangle().fill(Palette.line).frame(height: 0.5)
+                Hairline()
             }
             webView
         }

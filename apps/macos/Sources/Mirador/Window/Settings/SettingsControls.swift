@@ -149,6 +149,7 @@ struct SettingsSearchField: View {
         .padding(.leading, 10)
         .padding(.trailing, 6)
         .frame(maxWidth: .infinity)
+        .settlesSmallText()
         .frame(height: 30)
         .fieldChrome(isFocused: focused)
         .onTapGesture { isFocused.wrappedValue = true }

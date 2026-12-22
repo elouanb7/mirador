@@ -65,9 +65,7 @@ struct LinearPage<Web: View>: View {
         // with the embedded Linear would show up already on « Linear » instead of sliding to it.
         VStack(alignment: .leading, spacing: 0) {
             headerBar
-            Rectangle()
-                .fill(Palette.line)
-                .frame(height: 0.5)
+            Hairline()
                 .opacity(layout == .web || (layout == .list && isScrolled) ? 1 : 0)
             Group {
                 switch layout {
@@ -298,10 +296,8 @@ private struct LinearEmptyState: View {
 
     var body: some View {
         VStack(spacing: 10) {
-            Image(systemName: "checklist")
-                .symbolRenderingMode(.hierarchical)
-                .font(.system(size: 34, weight: .regular))
-                .foregroundStyle(Palette.run)
+            LinearLogo(size: 34)
+                .foregroundStyle(Palette.ink)
                 .padding(.bottom, 4)
             Text(title)
                 .font(.system(size: 17, weight: .semibold))
@@ -354,7 +350,7 @@ struct LinearNotice: View {
 
 // MARK: - Sidebar
 
-/// « Linear » under « Vue d'ensemble » (icon in accent); the number of the user's issues still to
+/// « Linear » under « Vue d'ensemble » (its logo); the number of the user's issues still to
 /// do, Claude not on them, in `ink-3` (`.mi-side-num`): nothing waits on the user there, so no
 /// signal color.
 struct SidebarLinearRow: View {
@@ -365,8 +361,9 @@ struct SidebarLinearRow: View {
             Label {
                 Text("Linear")
             } icon: {
-                Image(systemName: "checklist")
+                LinearLogo()
                     .foregroundStyle(Palette.ink2)
+                    .frame(width: 16)
             }
             Spacer(minLength: 0)
             if count > 0 {
