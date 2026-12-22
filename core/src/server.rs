@@ -1529,11 +1529,13 @@ impl ServerHandle {
         let (_, effort) = self
             .conversation_model_parts(session_id)
             .unwrap_or_default();
+        // Claude Code takes up the model of the last answer, not one picked since. Read on its own:
+        // in the expression below, the lock would still be held when the others take it.
+        let model = lock(&self.shared.live_choices)
+            .get(session_id)
+            .and_then(|live| live.model.clone());
         let choice = chat_tools::compose::SessionChoice {
-            // Claude Code takes up the model of the last answer, not one picked since.
-            model: lock(&self.shared.live_choices)
-                .get(session_id)
-                .and_then(|live| live.model.clone()),
+            model,
             effort,
             ultracode: Some(self.conversation_ultracode(session_id)),
             permission_mode: mode,

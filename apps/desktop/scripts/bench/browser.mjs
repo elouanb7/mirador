@@ -124,8 +124,19 @@ async function openPage(call, listeners, { url, width = 1180, height = 780, scal
     return evaluate(call);
   };
   const mouse = (type, { x, y }, more = {}) => send("Input.dispatchMouseEvent", { type, x, y, ...more });
+  /** Where it is once it no longer moves: a list folds, a row goes, and the click would land beside. */
+  const settled = async (wanted) => {
+    let place = await at(wanted);
+    for (let i = 0; i < 40; i++) {
+      await sleep(40);
+      const now = await at(wanted);
+      if (now.x === place.x && now.y === place.y) break;
+      place = now;
+    }
+    return place;
+  };
   const click = async (wanted, more = {}) => {
-    const place = await at(wanted);
+    const place = await settled(wanted);
     await mouse("mouseMoved", place);
     await mouse("mousePressed", place, { button: "left", clickCount: 1, ...more });
     await mouse("mouseReleased", place, { button: "left", clickCount: 1, ...more });
