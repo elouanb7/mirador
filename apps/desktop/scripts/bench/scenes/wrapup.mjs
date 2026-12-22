@@ -336,6 +336,30 @@ export const SCENES = [
   },
   { name: "wrapup-alerts-narrow", width: 760, height: 900, answers: ALERTS, play: fresh },
   {
+    // With the editor's column: « Ignorer » and « Lancer » start where its words do.
+    name: "wrapup-alerts-wide",
+    width: 1500,
+    height: 900,
+    answers: ALERTS,
+    play: async (view, bench) => {
+      await fresh(view, bench);
+      await view.until(
+        `(() => {
+          const start = (node) => {
+            const words = document.createRange();
+            words.selectNodeContents(node);
+            return Math.round(words.getBoundingClientRect().left);
+          };
+          const table = document.querySelector(".mi-table--sessions");
+          const editors = [...table.querySelectorAll(".mi-table-row:not(.mi-table-head) .mi-cell.is-wide:last-child")];
+          const buttons = [...table.querySelectorAll(".mi-note > .mi-btn")];
+          return buttons.length >= 2 && editors.length > 0 && buttons.every((b) => start(b) === start(editors[0]));
+        })()`,
+        "the notes' buttons under the editor's name",
+      );
+    },
+  },
+  {
     name: "wrapup-alerts-menu",
     height: 900,
     answers: ALERTS,

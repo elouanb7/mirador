@@ -276,7 +276,11 @@ function SessionsSection(props: {
                   </Button>
                 </span>
               </div>
-              <SessionRowNotes shell={props.shell} sessionId={session.sessionId} />
+              <SessionRowNotes
+                shell={props.shell}
+                sessionId={session.sessionId}
+                waiting={session.state === "waiting"}
+              />
             </Fragment>
           ))}
         </Panel>

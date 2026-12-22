@@ -364,7 +364,9 @@ struct WorkspacePage: View {
             } else {
                 ControlTable(rows: page.items, rowHeight: 52, onSelect: { session in
                     if !isRenaming(session) { onOpenConversation(session.sessionId) }
-                }, note: { AnyView(SessionRowNotes(sessionId: $0.sessionId, leading: 124)) }) { session in
+                }, note: {
+                    AnyView(SessionRowNotes(sessionId: $0.sessionId, leading: 124, isWaiting: $0.state == .waiting))
+                }) { session in
                     sessionCells(session)
                 } menu: { session in
                     SessionNamingMenu(

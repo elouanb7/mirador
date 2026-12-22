@@ -273,7 +273,12 @@ function SessionsSection(props: {
                 </span>
               </div>
               {/* Its alert, then its workspace's next task once it has finished. */}
-              <SessionRowNotes shell={props.shell} sessionId={session.sessionId} proposesNextTask />
+              <SessionRowNotes
+                shell={props.shell}
+                sessionId={session.sessionId}
+                waiting={session.state === "waiting"}
+                proposesNextTask
+              />
             </Fragment>
           );
         })}

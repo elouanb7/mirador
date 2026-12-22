@@ -11,10 +11,10 @@
 ## En cours : voir les agents et les tâches de fond d'une session (demande d'Elouan du 22 décembre)
 - [x] Cœur : agents et commandes en arrière-plan lus dans ce que Claude Code écrit, leur état, leur sortie (branche `agents-and-tasks`)
 - [ ] Mac : la liste à côté de la conversation, le fil d'un agent, la sortie d'une commande
-- [ ] Windows et Linux : la même chose
+- [x] Windows et Linux : la même chose, vérifiée au banc
 - [ ] Contrôles, `docs/decisions.md`, README, fusion dans `version-0.3.2`, Mirador Dev
 ## Fait récemment
-- 22 décembre, dans `version-0.3.2` : **documents joints à une session de Mirador** (demande d'Elouan) : trouvés même si Claude a changé de dossier, montrés par une pastille à leur nom ; les longs messages ne passent plus pour du texte collé ; un message qui n'est pas parti est signalé et reste dans le champ.
+- 22 décembre, dans `version-0.3.2` : **documents joints à une session de Mirador** (demande d'Elouan) : trouvés même si Claude a changé de dossier, montrés par une pastille à leur nom ; les longs messages ne passent plus pour du texte collé ; un message qui n'est pas parti est signalé et reste dans le champ. **Alertes sous une ligne de session** rapprochées de leur ligne, « Ignorer » et « Lancer » alignés sur la dernière colonne.
 - 22 décembre, dans `version-0.3.2` (non publiée) : **mode, modèle, effort et Ultracode changés pendant que Claude travaille**, dans une session lancée dans Mirador, sans jamais accorder une autorisation au passage (demande d'Elouan) ; l'effort gardé quand une session reprend ; pointeur texte sur les dernières lignes du champ ; page active en gris dans la barre latérale ; « Autorisations : Auto » à la place du cadenas ; majuscules aux descriptions des modes.
 - 22 décembre : **Windows et Linux rattrapent le Mac** : nouvelle tâche, copies isolées, « À relire » et « Publier », « Suivi », file et alertes, Linear, Outils d'IA, mode API ; chemins Windows, consoles qui clignotaient, `.env` d'un sous-dossier oublié dans une copie. Un banc d'aperçus (`npm run bench`) vérifie ces écrans.
 - 22 décembre : **mode API** (Anthropic, DeepSeek, Kimi, Meta, Z.ai ; les autres par OpenRouter) ; **outils d'IA mis à jour depuis Mirador**, outil par outil ; moins de textes et de « ? » ; listes de choix à nous ; « Nouvelle issue » Linear à droite ; barres de défilement fines ; tarifs d'Opus 5.6 et de Sonnet 5.6.

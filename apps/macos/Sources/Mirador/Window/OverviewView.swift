@@ -156,7 +156,9 @@ struct OverviewView: View {
             ControlTable(rows: page.items, onSelect: { session in
                 if !isRenaming(session) { onOpenConversation(session.sessionId) }
             }, note: {
-                AnyView(SessionRowNotes(sessionId: $0.sessionId, leading: StripTab.width, proposesNextTask: true))
+                AnyView(SessionRowNotes(
+                    sessionId: $0.sessionId, leading: StripTab.width, isWaiting: $0.state == .waiting,
+                    actionColumn: showsWideColumns ? Self.editorColumn : nil, proposesNextTask: true))
             }) { session in
                 sessionCells(session)
             } menu: { session in
@@ -206,6 +208,7 @@ struct OverviewView: View {
 
     /// The columns that fit: the action, cost, duration and editor go first when narrow.
     private var showsWideColumns: Bool { width >= 980 }
+    private static let editorColumn: CGFloat = 88
     private var showsMediumColumns: Bool { width >= 760 }
 
     @ViewBuilder
@@ -267,7 +270,7 @@ struct OverviewView: View {
                 .foregroundStyle(Palette.ink3)
                 .lineLimit(1)
                 .padding(.horizontal, Theme.Space.s3)
-                .frame(width: 88, alignment: .leading)
+                .frame(width: Self.editorColumn, alignment: .leading)
         }
     }
 
