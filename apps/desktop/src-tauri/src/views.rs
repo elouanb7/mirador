@@ -227,6 +227,8 @@ pub struct SessionTokensView {
     pub cost_lines: Vec<TokenCostLineView>,
     /// What the API-equivalent cost means, and the date of the prices.
     pub cost_note: String,
+    /// « Équivalent API », or « Coût estimé » for a session paid with a key.
+    pub cost_title: String,
     /// « 18,4 M », for a box of figures.
     pub total_short: String,
     /// « 142 k ».
@@ -717,6 +719,7 @@ pub fn session(view: ffi::SessionView, now: i64) -> SessionView {
                 })
                 .collect(),
             cost_note: t.cost_note,
+            cost_title: t.cost_title,
             total_short: t.total_short,
             context_short: t.context_short,
             cost_short: t.cost_short,

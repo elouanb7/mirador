@@ -302,6 +302,26 @@ pub struct ModelOptionView {
     pub alias: String,
     pub label: String,
     pub detail: String,
+    /// Who pays: goes with the alias in `ChatSessionChoice`; `None` where only the subscription
+    /// is offered.
+    pub account: Option<String>,
+    /// « API · DeepSeek, facturé au token »: the title it goes under, with several accounts.
+    pub section: Option<String>,
+    /// Paid with a key, by the token.
+    pub billed: bool,
+}
+
+impl From<ffi::ChatModelOption> for ModelOptionView {
+    fn from(model: ffi::ChatModelOption) -> Self {
+        Self {
+            alias: model.alias,
+            label: model.label,
+            detail: model.detail,
+            account: model.account,
+            section: model.section,
+            billed: model.billed,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -319,6 +339,10 @@ pub struct ComposerInfoView {
     pub efforts: Vec<EffortOptionView>,
     pub current_model: Option<String>,
     pub current_model_alias: Option<String>,
+    /// What a new session started in Mirador can run: `models`, then those of each key saved.
+    pub launch_models: Vec<ModelOptionView>,
+    /// The one it gets without a pick, when « Compte par défaut » is a key.
+    pub launch_default: Option<ModelOptionView>,
     pub current_effort: Option<String>,
     /// Ultracode was turned on in the session, as far as its transcript tells.
     pub ultracode: bool,
@@ -719,15 +743,7 @@ pub async fn chat_composer_info(
             .to_string();
         }
         Ok(ComposerInfoView {
-            models: info
-                .models
-                .into_iter()
-                .map(|m| ModelOptionView {
-                    alias: m.alias,
-                    label: m.label,
-                    detail: m.detail,
-                })
-                .collect(),
+            models: info.models.into_iter().map(Into::into).collect(),
             efforts: info
                 .efforts
                 .into_iter()
@@ -739,6 +755,8 @@ pub async fn chat_composer_info(
                 .collect(),
             current_model: info.current_model,
             current_model_alias: info.current_model_alias,
+            launch_models: info.launch_models.into_iter().map(Into::into).collect(),
+            launch_default: info.launch_default.map(Into::into),
             current_effort: info.current_effort,
             ultracode: info.ultracode,
             model_and_effort: false,

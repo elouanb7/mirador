@@ -48,6 +48,61 @@ const launchInCopy = async (view) => {
   await view.until("document.querySelector('.mi-launch.is-live')", "ready to go");
 };
 
+/**
+ * Runs in the page: two keys saved (this computer's keychain is not read), `account` paying by
+ * default, or for the session just launched.
+ */
+function withKeys({ byDefault = null, label = null }) {
+  const ask = async (command, args) => {
+    const response = await fetch(`/bench/invoke/${command}`, {
+      method: "POST",
+      headers: { "x-mirador-bench": "1", "content-type": "application/json" },
+      body: JSON.stringify(args),
+    });
+    const value = await response.json();
+    if (!response.ok) throw value;
+    return value;
+  };
+  return {
+    chat_composer_info: async (args) => {
+      const info = await ask("chat_composer_info", args);
+      const of = (account, name) => (model) => ({
+        detail: "",
+        ...model,
+        account,
+        section: account === "subscription" ? name : `API · ${name}, facturé au token`,
+        billed: account !== "subscription",
+      });
+      const launchModels = [
+        ...info.models.map(of("subscription", "Abonnement Claude")),
+        ...info.models.map(of("anthropic", "Anthropic")),
+        ...[
+          { alias: "deepseek-v4-pro", label: "DeepSeek V4 Pro" },
+          { alias: "deepseek-flash", label: "DeepSeek Flash" },
+        ].map(of("deepseek", "DeepSeek")),
+      ];
+      const launchDefault = launchModels.find((model) => model.account === byDefault) ?? null;
+      return { ...info, launchModels, launchDefault };
+    },
+    // The real launch, on the subscription: the bench's Claude Code knows no other account.
+    launch_hosted_in_copy: ({ choice, ...args }) =>
+      ask("launch_hosted_in_copy", { ...args, choice: { ...choice, account: null } }),
+    hosted_session: async (args) => {
+      const view = await ask("hosted_session", args);
+      return view && { ...view, accountLabel: label };
+    },
+  };
+}
+const keys = (options) => `(${withKeys})(${JSON.stringify(options)})`;
+const MODEL = ".mi-chat-toolbar > .mi-chat-menu-btn:nth-last-child(3)";
+const modelIs = (view, label) =>
+  view.until(`document.querySelector(${JSON.stringify(MODEL)})?.innerText.trim() === ${JSON.stringify(label)}`, label);
+const openModels = async (view) => {
+  await view.sleep(300);
+  await view.click(`css=${MODEL}`);
+  await view.until("document.querySelector('.mi-chat-popup.is-model')", "the models");
+};
+
 export const SCENES = [
   { name: "launch-ready", play: (view) => write(view, REQUEST) },
   {
@@ -143,6 +198,56 @@ export const SCENES = [
         "the end of the turn",
       );
       await view.click("css=.mi-hosted-controls .mi-chip-btn");
+    },
+  },
+  {
+    // One account: the models without titles.
+    name: "launch-models-one",
+    play: async (view) => {
+      await write(view, REQUEST);
+      await modelIs(view, "Modèle");
+      await openModels(view);
+    },
+  },
+  {
+    // « Compte par défaut » is a key: it is said before anything is picked.
+    name: "launch-models",
+    answers: keys({ byDefault: "deepseek" }),
+    play: async (view) => {
+      await write(view, REQUEST);
+      await modelIs(view, "DeepSeek V4 Pro · API");
+      await openModels(view);
+      await view.until("document.querySelectorAll('.mi-chat-popup .mi-menu-heading').length === 3", "the accounts");
+      const [chosen] = await view.evaluate(
+        "[...document.querySelectorAll('.mi-chat-popup [aria-selected=true]')].map((row) => row.innerText.trim())",
+      );
+      if (!chosen?.startsWith("DeepSeek V4 Pro")) throw new Error(`the list opens on ${chosen}`);
+    },
+  },
+  {
+    // « portail » has a session at work: this one goes in a copy. The same model twice: the one picked is paid with the key, and the launch says so.
+    name: "launch-api",
+    answers: keys({ label: "API · Anthropic" }),
+    play: async (view) => {
+      await write(view, REQUEST);
+      await modelIs(view, "Modèle");
+      await openModels(view);
+      const last =
+        "[...document.querySelectorAll('.mi-chat-popup-row')].filter((row) => row.innerText.startsWith('Opus')).at(-1)";
+      await view.evaluate(`${last}.scrollIntoView({ block: "nearest" }); ${last}.setAttribute("data-bench", "here")`);
+      const label = await view.evaluate(`${last}.querySelector(".mi-chat-popup-label").innerText`);
+      await view.click("css=[data-bench]");
+      await modelIs(view, `${label} · API`);
+      await view.press("Enter");
+      await view.until("document.querySelector('.mi-hosted-controls')", "the session");
+      const { model, account } = await view.evaluate(
+        "window.benchCalls.filter(([name]) => name === 'launch_hosted_in_copy').at(-1)[1].choice",
+      );
+      if (account !== "anthropic" || !model) throw new Error(`launched with ${model} on ${account}`);
+      await view.until(
+        "document.querySelector('.mi-hosted-status')?.innerText.startsWith('API · Anthropic · ')",
+        "who pays",
+      );
     },
   },
   { name: "launch-narrow", width: 760, height: 620, play: (view) => write(view, REQUEST) },

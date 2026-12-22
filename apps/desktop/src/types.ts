@@ -140,6 +140,8 @@ export interface SessionTokensView {
   costLines: TokenCostLineView[];
   /** What the API-equivalent cost means, and the date of the prices. */
   costNote: string;
+  /** « Équivalent API », or « Coût estimé » for a session paid with a key. */
+  costTitle: string;
   /** « 18,4 M », for a box of figures. */
   totalShort: string;
   /** « 142 k ». */
@@ -1206,6 +1208,8 @@ export interface HostedSessionView {
   screenTail: string[];
   /** The editor « Reprendre dans … » opens (« Cursor »). */
   editorName: string;
+  /** « API · DeepSeek » for a session paid with a key. */
+  accountLabel: string | null;
   startedAt: number;
 }
 
@@ -1285,8 +1289,27 @@ export interface SlashCommandView {
   unavailable: string | null;
 }
 
+export interface ModelOptionView {
+  /** `opus`, or another provider's id. */
+  alias: string;
+  /** « Opus 5.5 ». */
+  label: string;
+  /** « par défaut ». */
+  detail: string;
+  /** Who pays: goes with the alias in `SessionChoice`; null where only the subscription is offered. */
+  account: string | null;
+  /** « API · DeepSeek, facturé au token »: the title it goes under, with several accounts. */
+  section: string | null;
+  /** Paid with a key, by the token. */
+  billed: boolean;
+}
+
 export interface ComposerInfoView {
-  models: Array<{ alias: string; label: string; detail: string }>;
+  models: ModelOptionView[];
+  /** What a new session started in Mirador can run: `models`, then those of each key saved. */
+  launchModels: ModelOptionView[];
+  /** The one it gets without a pick, when « Compte par défaut » is a key. */
+  launchDefault: ModelOptionView | null;
   efforts: Array<{ level: string; label: string; rank: number }>;
   /** « Opus 5.5 »; null for a new session. */
   currentModel: string | null;

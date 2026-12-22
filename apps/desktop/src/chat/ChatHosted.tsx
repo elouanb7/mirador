@@ -15,8 +15,10 @@ import type { PermissionModeOption } from "./launch/types";
 /** A session Mirador started, as the composer shows it. */
 export interface HostedState {
   running: boolean;
-  /** « Lancée dans Mirador, arrêtée quand Mirador quitte », or how it ended. */
+  /** « Lancée dans Mirador, arrêtée quand Mirador quitte », or how it ended; who pays first, for a key. */
   statusLabel: string;
+  /** A key pays (« API · DeepSeek »). */
+  accountLabel: string | null;
   /** What Claude Code waits for in its terminal (only while it runs). */
   dialog: TerminalDialogView | null;
   /** The terminal's last lines, when the session ended on its own. */
@@ -32,7 +34,8 @@ export interface HostedState {
 export function hostedState(view: HostedSessionView, sending: boolean, busy: boolean): HostedState {
   return {
     running: view.running,
-    statusLabel: view.statusLabel,
+    statusLabel: withAccount(view.accountLabel, view.statusLabel),
+    accountLabel: view.accountLabel,
     dialog: view.running ? view.dialog : null,
     screenTail: view.screenTail,
     editorName: view.editorName,
@@ -42,10 +45,11 @@ export function hostedState(view: HostedSessionView, sending: boolean, busy: boo
 }
 
 /** A session Mirador ran before it last quit: stopped, its conversation kept. */
-export function stoppedHostedState(editorName: string, busy: boolean): HostedState {
+export function stoppedHostedState(editorName: string, accountLabel: string | null, busy: boolean): HostedState {
   return {
     running: false,
-    statusLabel: t("Lancée dans Mirador, arrêtée quand Mirador a quitté."),
+    statusLabel: withAccount(accountLabel, t("Lancée dans Mirador, arrêtée quand Mirador a quitté.")),
+    accountLabel,
     dialog: null,
     screenTail: [],
     editorName,
@@ -53,6 +57,8 @@ export function stoppedHostedState(editorName: string, busy: boolean): HostedSta
     busy,
   };
 }
+
+const withAccount = (account: string | null, status: string) => [account, status].filter(Boolean).join(" · ");
 
 /** What the hosted session's buttons do (each after a click). */
 export interface HostedActions {
@@ -250,7 +256,17 @@ export function ChatHostedStopped(props: { state: HostedState; onContinue: () =>
         >
           {t("Continuer dans Mirador")}
         </button>
-        <button type="button" className="mi-chat-fill-btn" disabled={state.busy} onClick={props.onResume}>
+        <button
+          type="button"
+          className="mi-chat-fill-btn"
+          disabled={state.busy}
+          title={
+            state.accountLabel === null
+              ? undefined
+              : t("Dans l’éditeur, la suite se fait avec le compte que Claude Code y utilise, plus avec cette clé.")
+          }
+          onClick={props.onResume}
+        >
           {t("Reprendre dans {0}", state.editorName)}
         </button>
       </div>

@@ -275,8 +275,8 @@ impl AppSettings {
         self
     }
 
-    /// An interface that only knows `fallback_picker` (the Windows and Linux app, an older Mac
-    /// app) changed it and left the switches as they were: its choice goes to the switches.
+    /// An interface that only knows `fallback_picker` (an app older than the switches) changed it
+    /// and left the switches as they were: its choice goes to the switches.
     /// « Aucun » turns Haiku and Ollama off, the others turn one on and the other off; Jev and
     /// Apple's model are left alone.
     pub fn with_legacy_picker(mut self, previous: &AppSettings) -> Self {

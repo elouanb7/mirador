@@ -1529,6 +1529,17 @@ button.mi-chat-usage:focus-visible {
 .mi-chat-popup.is-model {
   width: 280px;
 }
+/* They scroll when they are many; half of the next one shows under the selected one. */
+.mi-chat-popup-models {
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scroll-padding-block: 28px 18px;
+  display: flex;
+  flex-direction: column;
+}
+.mi-chat-popup-models > * {
+  flex: none;
+}
 .mi-chat-popup.is-effort {
   width: 240px;
 }

@@ -239,6 +239,8 @@ export const api = {
   /** « Lancer dans Mirador » : Claude Code in the project, the request as its first message; the session id. */
   launchHosted: (target: ChatTarget, text: string, suggestedId: number | null, choice: SessionChoice) =>
     invoke<string>("launch_hosted", { target, text, suggestedId, choice }),
+  /** « API · DeepSeek » for a session of Mirador's paid with a key, of a previous run too. */
+  sessionAccountLabel: (sessionId: string) => invoke<string | null>("session_account_label", { sessionId }),
   hostedSession: (sessionId: string) => invoke<HostedSessionView | null>("hosted_session", { sessionId }),
   sendToHosted: (sessionId: string, text: string) => invoke<void>("send_to_hosted", { sessionId, text }),
   interruptHosted: (sessionId: string) => invoke<void>("interrupt_hosted", { sessionId }),

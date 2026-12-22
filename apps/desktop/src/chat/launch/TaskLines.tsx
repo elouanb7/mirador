@@ -7,6 +7,7 @@ import { Icon } from "../../components/Icon";
 import { Busy } from "../../components/Layout";
 import { MenuButton, type MenuEntry } from "../../components/Menu";
 import { t } from "../../i18n";
+import { LinearLogo } from "../../linear/LinearLogo";
 import type { LinearIssueTask } from "../../linear/types";
 import { launchApi } from "./api";
 import { copyHelp } from "./LaunchButton";
@@ -178,7 +179,7 @@ export function IssueChip(props: { issue: LinearIssueTask; onRemove: () => void 
       aria-label={t("Issue Linear : {0} {1}", issue.identifier, issue.title)}
     >
       <span className="mi-chat-chip-icon" aria-hidden="true">
-        <Icon name="list" size={13} w={1.4} />
+        <LinearLogo size={12} />
       </span>
       <span className="mi-chat-chip-name is-strong">{issue.identifier}</span>
       <span className="mi-issue-chip-title">{issue.title}</span>

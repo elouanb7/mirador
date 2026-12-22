@@ -42,7 +42,7 @@ mod wrap_up;
 
 // The Tauri shell (apps/desktop) takes this crate as a Rust library: what it builds or matches.
 pub use chat_tools::{
-    ChatLinkFilter, ChatLinkKind, ChatLinkSender, ChatSessionChoice, ChatTarget,
+    ChatLinkFilter, ChatLinkKind, ChatLinkSender, ChatModelOption, ChatSessionChoice, ChatTarget,
     PermissionModeKind, SlashCommandSource,
 };
 pub use conversation::{ChatRole, DiffKind};

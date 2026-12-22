@@ -5,6 +5,7 @@ import { SCENES as copies } from "./scenes/copies.mjs";
 import { SCENES as launch } from "./scenes/launch.mjs";
 import { SCENES as linear } from "./scenes/linear.mjs";
 import { SCENES as review } from "./scenes/review.mjs";
+import { SCENES as settings } from "./scenes/settings.mjs";
 import { SCENES as wrapup } from "./scenes/wrapup.mjs";
 
 export const SCENES = [
@@ -22,4 +23,5 @@ export const SCENES = [
   ...review,
   ...wrapup,
   ...copies,
+  ...settings,
 ];

@@ -24,10 +24,18 @@ export interface SessionChoice {
   /** `xhigh`. */
   effort: string | null;
   ultracode: boolean | null;
+  /** Who pays: a provider's account (`deepseek`) or `subscription`; null: « Compte par défaut ». */
+  account: string | null;
   permissionMode: PermissionMode | null;
 }
 
-export const UNCHANGED: SessionChoice = { model: null, effort: null, ultracode: null, permissionMode: null };
+export const UNCHANGED: SessionChoice = {
+  model: null,
+  effort: null,
+  ultracode: null,
+  account: null,
+  permissionMode: null,
+};
 
 /** A repository of the project, where a copy can be made. */
 export interface CopySource {

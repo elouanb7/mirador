@@ -8,7 +8,16 @@
 // and Tab writes it in the field (to edit, then send by hand).
 // « Dictée » : the microphone after `/` (or Ctrl+Maj+D) writes what was said at the caret; the field
 // waits while it records, ↩ or Échap stop the recording, and nothing is sent (ChatDictation).
-import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import {
+  Fragment,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { api } from "../api";
 import type { ComposerInfoView, ComposerToken } from "../types";
@@ -20,7 +29,15 @@ import { ImageChip } from "./ChatImages";
 import { KeyCap } from "../components/Tower";
 import { t } from "../i18n";
 import type { SessionChoice } from "./launch/types";
-import { ULTRACODE, type ChatAttachment, type ChatPopup, type PopupKind } from "./model";
+import {
+  currentModel,
+  offeredModels,
+  sameModel,
+  ULTRACODE,
+  type ChatAttachment,
+  type ChatPopup,
+  type PopupKind,
+} from "./model";
 
 export interface ComposerTools {
   info: ComposerInfoView | null;
@@ -427,9 +444,11 @@ function pastedFiles(clipboard: DataTransfer): File[] {
   return files;
 }
 
-/** The model picked, else the session's; « Modèle » when it does not tell (a new one). */
-function modelTitle({ info, choice }: ComposerTools): string {
-  return info?.models.find((m) => m.alias === choice.model)?.label ?? info?.currentModel ?? t("Modèle");
+/** « Opus 5.5 », « Kimi K3 · API » when a key pays; « Modèle » when the session does not tell (a new one). */
+function modelTitle({ info, choice, canChoose }: ComposerTools): string {
+  const model = info && canChoose ? currentModel(info, choice, true) : null;
+  if (model) return model.billed ? `${model.label} · API` : model.label;
+  return info?.currentModel ?? t("Modèle");
 }
 
 /** « Effort élevé », « Ultracode », or « Effort ». */
@@ -675,21 +694,7 @@ function ChatPopupList(props: { popup: ChatPopup; tools: ComposerTools; onChoose
         )
       ) : popup.kind === "model" ? (
         <>
-          {(info?.models ?? []).map((model, index) => {
-            const current = model.alias === (choice.model ?? info?.currentModelAlias);
-            return (
-              <PopupRow
-                key={model.alias}
-                selected={canChoose ? index === popup.selected : current}
-                enabled={canChoose}
-                onChoose={() => props.onChoose(index)}
-              >
-                <span className="mi-chat-popup-label">{model.label}</span>
-                <span className="mi-chat-popup-aside">{model.detail}</span>
-                <CurrentMark current={current} />
-              </PopupRow>
-            );
-          })}
+          <ModelRows popup={popup} tools={tools} onChoose={props.onChoose} />
           <PopupNote text={choiceHelp(tools)} />
         </>
       ) : (
@@ -729,6 +734,54 @@ function ChatPopupList(props: { popup: ChatPopup; tools: ComposerTools; onChoose
           <PopupNote text={choiceHelp(tools)} />
         </>
       )}
+    </div>
+  );
+}
+
+/** Taller than that, the models scroll. */
+const MODELS_HEIGHT = 380;
+
+/** Those of the subscription, then of each key saved, under its name; they scroll when they are many. */
+function ModelRows(props: { popup: ChatPopup; tools: ComposerTools; onChoose: (index: number) => void }) {
+  const { popup, tools } = props;
+  const { info, choice, canChoose } = tools;
+  const list = useRef<HTMLDivElement>(null);
+  const [height, setHeight] = useState(MODELS_HEIGHT);
+  // The room above the field, which grows with what goes under it (a copy, a mode): looked at on
+  // each drawing, and before the selected row is brought into view.
+  useLayoutEffect(() => {
+    const [own, chat] = [list.current, list.current?.closest(".mi-chat-panel")];
+    if (!own || !chat) return;
+    const room = own.getBoundingClientRect().bottom - chat.getBoundingClientRect().top - 14;
+    setHeight(Math.round(Math.min(MODELS_HEIGHT, Math.max(120, room))));
+  });
+  useEffect(() => {
+    list.current?.querySelector("[aria-selected='true']")?.scrollIntoView({ block: "nearest" });
+  }, [popup.selected, height]);
+  if (!info) return null;
+  // The rows ↩ chooses among: a key saved meanwhile does not move them.
+  const offered = popup.models.length > 0 ? popup.models : offeredModels(info, canChoose);
+  const now = currentModel(info, choice, canChoose);
+  return (
+    <div ref={list} className="mi-chat-popup-models" style={{ maxHeight: height }}>
+      {offered.map((model, index) => {
+        const current = sameModel(model, now);
+        const heads = model.section !== null && offered[index - 1]?.section !== model.section;
+        return (
+          <Fragment key={`${model.account}/${model.alias}`}>
+            {heads ? <div className="mi-menu-heading">{model.section}</div> : null}
+            <PopupRow
+              selected={canChoose ? index === popup.selected : current}
+              enabled={canChoose}
+              onChoose={() => props.onChoose(index)}
+            >
+              <span className="mi-chat-popup-label">{model.label}</span>
+              <span className="mi-chat-popup-aside">{model.detail}</span>
+              <CurrentMark current={current} />
+            </PopupRow>
+          </Fragment>
+        );
+      })}
     </div>
   );
 }

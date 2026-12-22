@@ -63,15 +63,18 @@ import { useLaunch } from "./launch/useLaunch";
 import { useNewTask } from "./launch/useNewTask";
 import {
   attachmentId,
+  currentModel,
   isChoosable,
   MESSAGE_PAGE,
   moved,
   NEW_DRAFT,
   NEW_SELECTION,
   newPopup,
+  offeredModels,
   pagesHolding,
   panelSize,
   rowCount,
+  sameModel,
   sameSelection,
   sessionOf,
   storedFocusView,
@@ -176,6 +179,8 @@ export function ChatLayer(props: {
   const [scratch, setScratch] = useState<OneOffSettingsView | null>(null);
   /** Sessions sans éditeur: the sessions Mirador runs or ran in this run, by session. */
   const [hosted, setHosted] = useState<Record<string, HostedSessionView | null>>({});
+  /** « API · DeepSeek » for those a previous run of Mirador started, when a key paid. */
+  const [accounts, setAccounts] = useState<Record<string, string | null>>({});
   /** A message on its way into a hosted session's terminal. */
   const [hostedSending, setHostedSending] = useState<Record<string, boolean>>({});
   /** « Interrompre », « Arrêter », « Reprendre… » or a screen's button under way. */
@@ -305,6 +310,11 @@ export function ChatLayer(props: {
               const view = await api.hostedSession(id).catch(() => undefined);
               if (view !== undefined) {
                 setHosted((previous) => (same(previous[id], view) ? previous : { ...previous, [id]: view }));
+              }
+              // One of a previous run: only who pays is known.
+              if (view === null) {
+                const account = await api.sessionAccountLabel(id).catch(() => null);
+                setAccounts((previous) => (previous[id] === account ? previous : { ...previous, [id]: account }));
               }
             }
             const limit = latest.current.messageLimit;
@@ -619,8 +629,10 @@ export function ChatLayer(props: {
     const next = newPopup(kind, query, token);
     if (!canChoose || !info) return next;
     if (kind === "model") {
-      const options = info.models.map((m) => m.alias);
-      return { ...next, options, selected: Math.max(0, options.indexOf(choice.model ?? info.currentModelAlias ?? "")) };
+      const models = offeredModels(info, canChoose);
+      const current = currentModel(info, choice, canChoose);
+      const selected = models.findIndex((model) => sameModel(model, current));
+      return { ...next, models, selected: Math.max(0, selected) };
     }
     if (kind === "effort") {
       const options = info.efforts.map((e) => e.level);
@@ -747,7 +759,8 @@ export function ChatLayer(props: {
       return;
     }
     if (popup.kind === "model") {
-      task.choose({ model: popup.options[row] });
+      const { alias, account } = popup.models[row];
+      task.choose({ model: alias, account });
     } else if (popup.kind === "effort") {
       if (popup.options[row] === ULTRACODE) task.choose({ ultracode: choice.ultracode ? null : true });
       else task.choose({ effort: popup.options[row] });
@@ -1055,7 +1068,7 @@ export function ChatLayer(props: {
     const view = hosted[sessionId];
     if (view?.running) return hostedState(view, hostedSending[sessionId] === true, busy);
     if (!selected || selected.sessionId !== sessionId || !selected.launchedInMirador || selected.inEditor) return null;
-    return view ? hostedState(view, false, busy) : stoppedHostedState(opensIn, busy);
+    return view ? hostedState(view, false, busy) : stoppedHostedState(opensIn, accounts[sessionId] ?? null, busy);
   })();
   const resumeHosted = (id: string) => {
     const editorName = hosted[id]?.editorName ?? session?.opensIn ?? t("L’éditeur");

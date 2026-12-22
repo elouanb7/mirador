@@ -109,6 +109,7 @@ macro_rules! commands {
             chat::page_slice,
             chat::overview_order,
             hosted::launch_hosted,
+            hosted::session_account_label,
             hosted::hosted_session,
             hosted::send_to_hosted,
             hosted::interrupt_hosted,

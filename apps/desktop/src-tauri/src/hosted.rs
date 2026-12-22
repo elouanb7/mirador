@@ -76,6 +76,8 @@ pub struct HostedSessionView {
     pub screen_tail: Vec<String>,
     /// The editor « Reprendre dans … » opens (« Cursor »).
     pub editor_name: String,
+    /// « API · DeepSeek » for a session paid with a key.
+    pub account_label: Option<String>,
     /// Milliseconds.
     pub started_at: i64,
 }
@@ -88,6 +90,7 @@ fn session_view(view: ffi::HostedSessionView) -> HostedSessionView {
         dialog: view.dialog.map(dialog_view),
         screen_tail: view.screen_tail,
         editor_name: view.editor_name,
+        account_label: view.account_label,
         started_at: view.started_at,
     }
 }
@@ -117,6 +120,19 @@ pub async fn launch_hosted(
 ) -> CommandResult<String> {
     off_main(&mirador, move |core| {
         core.launch_hosted(target.ffi(), text, suggested_id, choice)
+    })
+    .await
+}
+
+/// « API · DeepSeek » for a session of Mirador's paid with a key, running or not (one of a previous
+/// run has no `hosted_session`); `None`: the subscription.
+#[tauri::command]
+pub async fn session_account_label(
+    mirador: State<'_, Mirador>,
+    session_id: String,
+) -> CommandResult<Option<String>> {
+    off_main(&mirador, move |core| {
+        Ok(core.session_account_label(session_id))
     })
     .await
 }
@@ -353,7 +369,7 @@ mod tests {
             }),
             screen_tail: Vec::new(),
             editor_name: "Cursor".into(),
-            account_label: None,
+            account_label: Some("API · DeepSeek".into()),
             started_at: 1_000,
         });
         let json = serde_json::to_value(&view).unwrap();
@@ -362,6 +378,7 @@ mod tests {
         assert_eq!(json["dialog"]["actions"][0], "Faire confiance au dossier");
         assert_eq!(json["dialog"]["id"], 7);
         assert_eq!(json["editorName"], "Cursor");
+        assert_eq!(json["accountLabel"], "API · DeepSeek");
         assert_eq!(json["screenTail"], serde_json::json!([]));
     }
 }

@@ -1,9 +1,9 @@
 // « 1,2 M tokens · contexte 84 k »: what a conversation used, subagents included, read live by
 // the core from its transcripts. A click shows its API equivalent: what those tokens would cost
-// billed by the API, model by model (the Mac app's `SessionTokensLabel`).
+// billed by the API, model by model, or what they cost for a session paid with a key (the Mac
+// app's `SessionTokensLabel`).
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { t } from "../i18n";
 import type { SessionTokensView } from "../types";
 
 const POPOVER_WIDTH = 340;
@@ -68,8 +68,8 @@ export function SessionTokens(props: {
         ref={button}
         type="button"
         className="mi-tokens"
-        title={t("Équivalent en coût d’API")}
-        aria-label={t("{0}. Équivalent en coût d’API", full)}
+        title={tokens.costTitle}
+        aria-label={`${full}. ${tokens.costTitle}`}
         aria-expanded={open}
         onClick={() => setOpen(!open)}
       >
@@ -82,7 +82,7 @@ export function SessionTokens(props: {
               ref={popover}
               className="mi-root mi-popover mi-tokens-pop"
               role="dialog"
-              aria-label={t("Équivalent API")}
+              aria-label={tokens.costTitle}
               style={{
                 width: POPOVER_WIDTH,
                 top: position?.top ?? 0,
@@ -91,7 +91,7 @@ export function SessionTokens(props: {
               }}
             >
               <div className="mi-tokens-pop-head">
-                <span className="mi-tokens-pop-caption">{t("Équivalent API")}</span>
+                <span className="mi-tokens-pop-caption">{tokens.costTitle}</span>
                 <span className="mi-tokens-pop-cost">{tokens.costLabel}</span>
               </div>
               {tokens.costLines.length > 0 ? (
