@@ -5,7 +5,7 @@ import { Icon } from "../components/Icon";
 import { Callsign } from "../components/Tower";
 import { compareNames, t } from "../i18n";
 import type { WorkspaceView } from "../types";
-import { ChoicesButton, holds, type Choice, type ChoiceSection } from "./Choices";
+import { ChoicesButton, holds, type Choice, type ChoiceSection } from "../components/Choices";
 import { pickedOf, pickWorkspace, useLinear } from "./store";
 import type { LinearIssueView } from "./types";
 

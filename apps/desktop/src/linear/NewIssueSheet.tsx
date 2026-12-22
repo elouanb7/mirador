@@ -10,7 +10,7 @@ import { Sheet } from "../components/Sheet";
 import { t } from "../i18n";
 import type { Shell } from "../shell";
 import { linearApi } from "./api";
-import { ChoicesButton, type ChoiceSection } from "./Choices";
+import { ChoicesButton, type ChoiceSection } from "../components/Choices";
 import { facetSections } from "./FilterBar";
 import { assigneeChoices, priorityChoices } from "./IssuePanel";
 import { Notice } from "./Notice";
@@ -221,7 +221,7 @@ function Pick(props: { name: string; sections: ChoiceSection[]; disabled: boolea
   if (picked?.mark)
     words = (
       <>
-        <span className="mi-linear-option-mark">{picked.mark}</span>
+        <span className="mi-choice-mark">{picked.mark}</span>
         <span className="mi-linear-cut">{picked.title}</span>
       </>
     );

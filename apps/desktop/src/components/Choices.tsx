@@ -1,13 +1,15 @@
-// A bubble of choices under a button: the filters of the page (several at once), the order, the
-// workspace of an issue, its priority, who has it, the lists of « Nouvelle issue ». Its field, when
-// there is much to choose from, filters them; ↑ ↓ move, ↩ picks, Échap closes.
+// A list of choices under a button (the Mac's ChoiceMenu.swift): the filters of the Linear page
+// (several at once), an issue's workspace, priority or person, the account and the models of
+// « Clés API ». Its field, when there is much to choose from, filters them; ↑ ↓ move, ↩ picks,
+// Échap closes.
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { Button } from "../components/Button";
-import { cx } from "../components/cx";
-import { Icon } from "../components/Icon";
-import { useAnchoredPopover } from "../components/TagPicker";
+import { Button } from "./Button";
+import { cx } from "./cx";
+import { Icon } from "./Icon";
+import { useAnchoredPopover } from "./TagPicker";
 import { t } from "../i18n";
+import "../styles/choices.css";
 
 export interface Choice {
   id: string;
@@ -44,10 +46,14 @@ export function holds(text: string | null | undefined, words: string): boolean {
 /** The choices holding `words`; a section left empty goes. */
 function matching(sections: ChoiceSection[], words: string): ChoiceSection[] {
   if (words.trim() === "") return sections;
+  // « openai mini »: each word, wherever the row says it.
+  const each = words.split(/\s+/).filter(Boolean);
   return sections
     .map((section) => ({
       ...section,
-      choices: section.choices.filter((c) => holds(c.title, words) || holds(c.detail, words)),
+      choices: section.choices.filter((c) =>
+        each.every((word) => holds(c.title, word) || holds(c.detail, word) || holds(section.title, word)),
+      ),
     }))
     .filter((section) => section.choices.length > 0);
 }
@@ -81,7 +87,7 @@ export function ChoicesButton(props: {
   const own = (event: { stopPropagation: () => void }) => event.stopPropagation();
   return (
     <>
-      <span ref={anchor} className={cx("mi-linear-choices", props.className)} onClick={own} onPointerDown={own}>
+      <span ref={anchor} className={cx("mi-choices", props.className)} onClick={own} onPointerDown={own}>
         {props.trigger(open, toggle)}
       </span>
       {open ? (
@@ -155,7 +161,7 @@ function Choices(
   return createPortal(
     <div
       ref={box}
-      className="mi-root mi-popover mi-linear-bubble"
+      className="mi-root mi-popover mi-choices-bubble"
       role="dialog"
       aria-label={props.title}
       style={{
@@ -166,8 +172,8 @@ function Choices(
       onKeyDown={onKeyDown}
     >
       {props.titled === false ? null : (
-        <div className="mi-linear-bubble-head">
-          <span className="mi-linear-bubble-title">{props.title}</span>
+        <div className="mi-choices-bubble-head">
+          <span className="mi-choices-bubble-title">{props.title}</span>
           {props.clear?.enabled ? (
             <Button size="sm" variant="quiet" onClick={props.clear.run}>
               {props.clear.label}
@@ -176,7 +182,7 @@ function Choices(
         </div>
       )}
       {searches ? (
-        <label className="mi-tag-search mi-linear-bubble-field">
+        <label className="mi-tag-search mi-choices-bubble-field">
           <Icon name="search" size={12} />
           <input
             ref={field}
@@ -199,7 +205,7 @@ function Choices(
       <div
         ref={list}
         id={listId}
-        className="mi-linear-bubble-list"
+        className="mi-choices-bubble-list"
         role="listbox"
         aria-label={props.title}
         aria-multiselectable={several || undefined}
@@ -207,11 +213,11 @@ function Choices(
         tabIndex={searches ? undefined : -1}
       >
         {flat.length === 0 ? (
-          <div className="mi-linear-bubble-nothing">{props.nothing?.(words) ?? t("Aucun résultat")}</div>
+          <div className="mi-choices-bubble-nothing">{props.nothing?.(words) ?? t("Aucun résultat")}</div>
         ) : null}
         {sections.map((section, sectionIndex) => (
           <div key={sectionIndex} role="group" aria-label={section.title ?? undefined}>
-            {section.title ? <div className="mi-linear-bubble-section">{section.title}</div> : null}
+            {section.title ? <div className="mi-choices-bubble-section">{section.title}</div> : null}
             {section.choices.map((choice) => {
               index += 1;
               const own = index;
@@ -221,26 +227,26 @@ function Choices(
                   id={`${listId}-${own}`}
                   role="option"
                   aria-selected={Boolean(choice.selected)}
-                  className={cx("mi-linear-option", own === active && "is-active")}
+                  className={cx("mi-choice", own === active && "is-active")}
                   onMouseMove={() => (own === active ? undefined : setAt(own))}
                   // The field keeps the keyboard.
                   onMouseDown={(event) => event.preventDefault()}
                   onClick={() => choose(choice)}
                 >
                   {several ? (
-                    <span className={cx("mi-linear-box", choice.selected && "is-on")}>
+                    <span className={cx("mi-choice-box", choice.selected && "is-on")}>
                       {choice.selected ? <Icon name="check" size={10} w={2.4} /> : null}
                     </span>
                   ) : null}
-                  {choice.mark ? <span className="mi-linear-option-mark">{choice.mark}</span> : null}
-                  <span className="mi-linear-option-words">
-                    <span className="mi-linear-cut">{choice.title}</span>
-                    {choice.note ? <span className="mi-linear-option-note mi-linear-cut">{choice.note}</span> : null}
+                  {choice.mark ? <span className="mi-choice-mark">{choice.mark}</span> : null}
+                  <span className="mi-choice-words">
+                    <span className="mi-choice-cut">{choice.title}</span>
+                    {choice.note ? <span className="mi-choice-note mi-choice-cut">{choice.note}</span> : null}
                   </span>
                   {!several && choice.selected ? (
-                    <Icon name="check" size={12} w={2} className="mi-linear-option-check" />
+                    <Icon name="check" size={12} w={2} className="mi-choice-check" />
                   ) : choice.detail ? (
-                    <span className={cx("mi-linear-option-detail", choice.mono && "is-mono")}>{choice.detail}</span>
+                    <span className={cx("mi-choice-detail", choice.mono && "is-mono")}>{choice.detail}</span>
                   ) : null}
                 </div>
               );

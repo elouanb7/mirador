@@ -13,7 +13,7 @@ import { StateGlyph } from "../components/StatusBadge";
 import { t } from "../i18n";
 import type { WorkspaceView } from "../types";
 import type { IssueActions } from "./actions";
-import { ChoicesButton, type Choice } from "./Choices";
+import { ChoicesButton, type Choice } from "../components/Choices";
 import { isCovered, OptionMark } from "./FilterBar";
 import { launchHelp } from "./IssueCard";
 import { AssigneeMark, DueMark, Initials, LabelChip, PriorityMark, StateMark, tint } from "./marks";

@@ -750,7 +750,7 @@ export const SCENES = [
       await view.until(`${called("set_linear_priority")}?.priority === "3"`, "the priority changed");
       await view.until(says(".mi-linear-panel .mi-linear-properties", "Moyenne"), "the new priority");
       await view.click("css=.mi-linear-panel [title^='Assigner']");
-      await view.until(query(".mi-linear-bubble"), "the people");
+      await view.until(query(".mi-choices-bubble"), "the people");
     },
   },
   {
@@ -773,7 +773,7 @@ export const SCENES = [
     play: async (view) => {
       await toDetail(view);
       await view.click("css=.mi-linear-panel [title='Changer l’état dans Linear']");
-      await view.until(`${count(".mi-linear-option")} === 5`, "the other states");
+      await view.until(`${count(".mi-choice")} === 5`, "the other states");
     },
   },
   {
@@ -878,7 +878,7 @@ export const SCENES = [
       await view.click("css=.mi-linear-pill-button[aria-label^='Assignation']");
       await view.click("Moi");
       await view.press("Escape");
-      await view.until(`!${query(".mi-linear-bubble")}`, "the bubble closed");
+      await view.until(`!${query(".mi-choices-bubble")}`, "the bubble closed");
       await view.press("f", { ctrl: true });
       await view.type("por");
       await view.until(`${called("linear_page")}?.shown.search === "por"`, "the search asked");
@@ -924,7 +924,7 @@ export const SCENES = [
       await view.click("Priorité");
       await view.until(`${called("linear_page")}?.shown.sort === "priority"`, "the order asked");
       await view.click("css=.mi-linear-pill-button[aria-label^='Trier']");
-      await view.until(query(".mi-linear-bubble"), "the orders");
+      await view.until(query(".mi-choices-bubble"), "the orders");
     },
   },
   {
@@ -933,7 +933,7 @@ export const SCENES = [
     play: async (view) => {
       await toBoard(view);
       await view.click(`css=${card("STU-58")} .mi-linear-chip`);
-      await view.until(query(".mi-linear-bubble"), "the workspaces");
+      await view.until(query(".mi-choices-bubble"), "the workspaces");
     },
   },
   {
@@ -989,10 +989,10 @@ export const SCENES = [
       await toBoard(view);
       await view.click("Nouvelle issue");
       await view.click("css=.mi-sheet [aria-label^='Équipe']");
-      await view.click("css=.mi-linear-option:nth-child(2)");
+      await view.click("css=.mi-choice:nth-child(2)");
       await view.until(`${called("linear_new_issue_projects")}?.team === "team-stu"`, "the other team's projects");
       await view.click("css=.mi-sheet [aria-label^='Priorité']");
-      await view.until(query(".mi-linear-bubble"), "the priorities");
+      await view.until(query(".mi-choices-bubble"), "the priorities");
     },
   },
   {

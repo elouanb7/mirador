@@ -11,7 +11,7 @@ import { StateGlyph } from "../components/StatusBadge";
 import { ControlSection } from "../components/Tower";
 import { t } from "../i18n";
 import { linearApi } from "./api";
-import { ChoicesButton, type ChoiceSection } from "./Choices";
+import { ChoicesButton, type ChoiceSection } from "../components/Choices";
 import { reloadLinear, useLinear } from "./store";
 import type { LinearWorkspaceSettings } from "./types";
 import "../styles/linear.css";

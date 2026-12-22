@@ -9,7 +9,7 @@ import { KeyCap } from "../components/Tower";
 import { t } from "../i18n";
 import { isCommandKey, shortcutText } from "../state";
 import type { Platform } from "../types";
-import { ChoicesButton, type ChoiceSection } from "./Choices";
+import { ChoicesButton, type ChoiceSection } from "../components/Choices";
 import { Initials, StateMark, tint } from "./marks";
 import { clearFacet, clearFilters, show, toggleColumn, toggleOption, useLinear } from "./store";
 import type { LinearBoardView, LinearFacet, LinearFacetKind, LinearFacetOption, LinearSort } from "./types";

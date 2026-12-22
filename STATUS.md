@@ -9,12 +9,14 @@
 - [ ] Mise à jour depuis l'app, de la 0.2.2 d'Applications à la 0.3.1
 - [ ] Trier les branches et les worktrees : liste prête (18 branches déjà dans `main`, 4 worktrees d'agents déjà dans la 0.3), à décider avec Elouan
 ## En cours : Windows et Linux, les écrans qui manquent (accord d'Elouan du 21 décembre ; la 0.3.2 n'est pas publiée)
-- [x] Banc d'aperçus : les écrans de l'app Tauri dessinés sans la lancer, avec des données d'exemple
-- [x] Champ de la nouvelle tâche : projet dans la barre, « Lancer dans Mirador » d'office, éditeur, mode d'autorisation, copie isolée (commit local, branche `windows-linux-screens`)
-- [ ] Page Linear ; « À relire » et « Publier » ; « Suivi », file et alertes : faits par trois agents sur leurs branches (`wl-linear`, `wl-review`, `wl-wrapup`), à fusionner
-- [ ] Terminal à côté de l'agent
-- [ ] Copies d'un projet, onglet « Outils d'IA », encadré de mise à jour refait
-- [ ] Copies sous Windows (chemins `\\?\`), README, `docs/decisions.md`, contrôles sur les trois systèmes
+- [x] Banc d'aperçus, champ de la nouvelle tâche, page Linear, « À relire » et « Publier », « Suivi », file et alertes (branche `windows-linux-screens`)
+- [ ] Réglages : onglet « Outils d'IA » (mises à jour outil par outil), « Clés API » en deux groupes, comptes et modèles d'OpenRouter, textes allégés
+- [ ] Mode API au lancement et dans le chat (modèles par compte, « · API », coût estimé)
+- [ ] Copies d'un projet sur la page du workspace ; encadré de mise à jour refait, point bleu sur Réglages
+- [ ] Linear : « Nouvelle issue » à droite, listes de choix comme sur le Mac
+- [ ] Copies sous Windows (chemins `\\?\`)
+- [ ] README, `docs/decisions.md`, contrôles sur les trois systèmes, fusion dans `version-0.3.2`
+- [ ] Terminal à côté de l'agent : arrêté par Elouan, à reprendre s'il le veut
 ## Fait récemment
 - 22 décembre, poussé dans `version-0.3.2` (914 tests Rust) : **mode API** : une session lancée dans Mirador peut être payée avec une clé (Anthropic, DeepSeek, Kimi, Meta, Z.ai ; GPT, Mistral, Grok et les autres par OpenRouter), l'abonnement restant le compte d'office ; **mise à jour automatique outil par outil** ; **moins de textes dans l'app**, puis tri des « ? » à la demande d'Elouan (une dizaine gardés, « Choix du projet » garde ses textes affichés), Clés API en deux groupes « Modèles d'IA » et « Autres services » ; boutons de « Suivi » alignés, logo de Linear à la taille des autres icônes.
 - 22 décembre, poussé dans `version-0.3.2` (903 tests Rust) : **les outils d'IA mis à jour depuis Mirador** (Réglages › Outils d'IA : version, « Mettre à jour », tout seul en option, douze outils) ; **listes déroulantes à nous** (sans bulle), propriétés d'une issue alignées, logo de Linear, textes des boutons qui ne bougent plus entre Tableau et Liste sur un écran non Retina, un workspace du nom de l'équipe ou du projet Linear prend ses issues. Plus tôt le même jour : **« Nouvelle issue » Linear** refaite, à droite comme une issue ouverte et non plus au milieu, listes de choix dessinées par Mirador (plus de première ligne vide), brouillon gardé ; **tarifs d'Opus 5.6 et de Sonnet 5.6** (le « + ? » de l'équivalent API) ; « Lancer » d'une carte ne change qu'à son propre survol, sans bouger.
@@ -34,7 +36,6 @@
 - **Linear dans Mirador Dev** (« Relancer » d'abord) : les listes de choix, les propriétés d'une issue, Tableau puis Liste sur l'écran externe, le workspace proposé pour les issues d'une équipe du même nom ; « Nouvelle issue » (à droite, ⌘↩, listes), « Lancer » au survol ; souris branchée puis au trackpad : la barre d'une colonne longue (Todo) ne passe plus sur les cartes ; sur une carte, le select du workspace et « Lancer » ont la même hauteur.
 - **0.3.2 dans Mirador Dev** : l'encadré de mise à jour refait (icône, « Nouveautés », « Plus tard ») et le point bleu sur Réglages, visibles quand une construction plus récente remplace celle qui tourne. **Image disque** : artefact « mirador-macOS » de l'exécution 50102684607 (Actions › Paquets), à ouvrir en clair et en sombre. En option : Homebrew, ou un `.pkg` (certificat « Developer ID Installer » à créer). **Sessions qui survivent à Mirador** (Mirador Dev, puis lancer une session dans Mirador) : quitter Mirador Dev, la rouvrir, la session est là avec son écran ; « Relancer » sur une nouvelle construction de même ; ⌥⌘Q les arrête. À vérifier : un projet dans Documents ou le Bureau, Mirador fermé.
 ## Prochaine étape
-- À décider par Elouan : clés OpenAI, Mistral et Grok directes (il faudrait un traducteur à nous entre Claude Code et leur API), ou OpenRouter seulement comme aujourd'hui.
 - À décider par Elouan, la nouvelle liste vue : l'étendre au reste de l'app (les menus natifs resteraient pour le clic droit et « ⋯ »).
 - Étape 6 de la feuille de route, Codex et les autres outils : mise de côté par Elouan le 21 décembre (il ne s'en servira pas ; un compte ChatGPT gratuit suffirait sans doute pour l'essayer). Une tâche en file se lance toujours dans Mirador : choix de l'éditeur sur la ligne de la file, si Elouan le veut. Les outils « À venir », un par un. Feuille de route après la 0.3.1 : `docs/roadmap.md`, pull request #17 à fusionner par Elouan. Plus tard : mode API sous Windows et Linux, agent chef, paquet Mac pour Intel, copie des clés de mise à jour hors du trousseau.
 ## Bloquants
