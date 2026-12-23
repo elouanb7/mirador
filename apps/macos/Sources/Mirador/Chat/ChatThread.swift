@@ -149,6 +149,7 @@ struct ChatThread: View {
                 // The rows above take another height with the width: left at its old offset, the
                 // thread stood past its end for a moment before it came back to the row.
                 // Told as it appears too, at the same width: held then, it was laid out without end.
+                if old != new { place.steadyHeight = nil }
                 if old == new || position.isPositionedByUser { return }
                 if let id = position.viewID(type: String.self) {
                     position.scrollTo(id: id, anchor: place.anchor)
@@ -157,16 +158,16 @@ struct ChatThread: View {
                 }
             }
             .onAppear {
-                hold.keep = { [position = $position, place, hold] offset in
+                hold.keep = { offset in
                     // At an edge or a message (set here): at the point it stands, which stays.
-                    guard !position.wrappedValue.isPositionedByUser else { return false }
+                    guard !position.isPositionedByUser else { return false }
                     if place.latestTop <= 0, hold.height > 0 {
                         // From the top of the latest rows, whose heights are known: those of the
                         // lazy ones above are a guess, made again as the position changes.
-                        place.anchor = UnitPoint(x: 0.5, y: place.latestTop / hold.height)
-                        position.wrappedValue.scrollTo(id: ChatThreadPlace.latestMark, anchor: place.anchor)
+                        place.steadyHeight = place.olderHeight
+                        holdLatest()
                     } else {
-                        position.wrappedValue.scrollTo(y: offset)
+                        position.scrollTo(y: offset)
                     }
                     return true
                 }
@@ -188,6 +189,7 @@ struct ChatThread: View {
                 askForOlder()
             }
             .onChange(of: messages.first?.id) {
+                place.steadyHeight = nil
                 place.update(in: ChatThreadItem.items(messages))
                 if scrollToPending() { return }
                 // The older page arrived: the message that was on top stays there.
@@ -230,15 +232,15 @@ struct ChatThread: View {
             .onScrollTargetVisibilityChange(idType: String.self, threshold: 0.001) { ids in
                 place.update(visible: ids, in: ChatThreadItem.items(messages))
             }
-            .task(id: OlderRows(sessionId: sessionId, first: messages.first?.id, isNearBottom: isNearBottom)) {
-                // Once the conversation is there, a little at a time. Only held at its end: rows
-                // scrolled to are made already, and would be made again.
-                try? await Task.sleep(for: .milliseconds(300))
-                while !Task.isCancelled, position.edge == .bottom, place.drawOlder(in: ChatThreadItem.items(messages)) {
-                    try? await Task.sleep(for: .milliseconds(30))
-                }
+            .onScrollPhaseChange { _, phase in
+                // The guess again, once the fingers are off and the thread still: held by the latest
+                // rows meanwhile, it does not show.
+                guard phase == .idle, place.steadyHeight != nil, position.isPositionedByUser else { return }
+                place.steadyHeight = nil
+                holdLatest()
             }
             .onChange(of: sessionId) {
+                place.steadyHeight = nil
                 loadingAnchor = nil
                 pendingScroll = nil
                 highlighted = nil
@@ -252,6 +254,13 @@ struct ChatThread: View {
                 }
             }
         }
+    }
+
+    /// Keeps the latest rows where they stand in the view, whatever comes above them.
+    private func holdLatest() {
+        guard hold.height > 0 else { return }
+        place.anchor = UnitPoint(x: 0.5, y: place.latestTop / hold.height)
+        position.scrollTo(id: ChatThreadPlace.latestMark, anchor: place.anchor)
     }
 
     /// The older page is in, above: the row in view stays where it was, to the point. The page is
@@ -304,6 +313,7 @@ struct ChatThread: View {
     /// At once: gliding there, the lazy stack guessed the height of the rows on the way, went far
     /// past the row, through a blank, then came back.
     private func scroll(to id: String, at anchor: UnitPoint) {
+        place.steadyHeight = nil
         place.anchor = anchor
         position.scrollTo(id: id, anchor: anchor)
     }
@@ -331,6 +341,7 @@ struct ChatThread: View {
                     rows(items[..<split], of: items)
                 }
                 .scrollTargetLayout()
+                .modifier(OlderRowsHeight(place: place))
                 // Held at its end and changing width (a panel beside it), a lazy stack lost all its
                 // rows, for a moment or until the next scroll: a blank conversation. These stay.
                 VStack(alignment: .leading, spacing: Theme.Space.s4) {
@@ -449,12 +460,32 @@ struct ChatThread: View {
     }
 }
 
-/// What the older rows are drawn for: again for another conversation, an older page, a return to
-/// its end.
-private struct OlderRows: Equatable {
-    let sessionId: String
-    let first: String?
-    let isNearBottom: Bool
+/// The height of the older rows is a guess of their lazy stack, made again now and then: the thread
+/// jumped by hundreds of points as a tool opened under them. It stays as it was from there on
+/// (`steadyHeight`), until the user scrolled.
+private struct OlderRowsHeight: ViewModifier {
+    let place: ChatThreadPlace
+
+    func body(content: Content) -> some View {
+        Steady(place: place) { content }
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { place.olderHeight = $0 }
+    }
+
+    private struct Steady: Layout {
+        let place: ChatThreadPlace
+
+        func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+            let size = subviews.first?.sizeThatFits(proposal) ?? .zero
+            return MainActor.assumeIsolated { CGSize(width: size.width, height: place.steadyHeight ?? size.height) }
+        }
+
+        func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+            // By its end, next to the latest rows.
+            subviews.first?.place(
+                at: CGPoint(x: bounds.minX, y: bounds.maxY), anchor: .bottomLeading,
+                proposal: ProposedViewSize(width: bounds.width, height: nil))
+        }
+    }
 }
 
 /// The button back to the latest message, once the user scrolled up. Still held at its end, the

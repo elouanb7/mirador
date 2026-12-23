@@ -16,6 +16,9 @@ final class ChatThreadPlace {
     /// The mark at the top of the latest rows, and how far under the view's top it stands.
     static let latestMark = "latest-rows"
     @ObservationIgnored var latestTop: CGFloat = 0
+    /// The height of the rows above them, and the one it keeps when set.
+    @ObservationIgnored var olderHeight: CGFloat = 0
+    @ObservationIgnored var steadyHeight: CGFloat?
     /// Where in the view the row last scrolled to stands.
     @ObservationIgnored var anchor = UnitPoint.top
     /// The rows' frames in the view, while an older page is read.
@@ -34,18 +37,13 @@ final class ChatThreadPlace {
 
     /// The first of the latest rows, those drawn whether in view or not.
     @ObservationIgnored private var firstOfLatest: String?
-    /// Counts the times `drawOlder` moved it, for the thread to draw again.
-    private var draws = 0
     /// Taller together than the thread on the largest screens; no more, for a conversation to open
     /// at once.
     private static let latestHeight: CGFloat = 1300
-    /// A page and more, not a whole day of work read page after page.
-    private static let mostLatest = 80
 
     /// Where the latest rows start. It stays as messages arrive: a row that went to the lazy ones
     /// would be made again, its tools folded.
     func latest(in items: [ChatThreadItem]) -> Int {
-        _ = draws
         if let index = items.firstIndex(where: { $0.id == firstOfLatest }) { return index }
         var index = items.count
         var height: CGFloat = 0
@@ -55,16 +53,6 @@ final class ChatThreadPlace {
         }
         firstOfLatest = index < items.count ? items[index].id : nil
         return index
-    }
-
-    /// A few more rows among those always drawn, out of view above; false when none is left. The
-    /// height of the lazy ones is a guess that changes now and then: the thread jumped with it.
-    func drawOlder(in items: [ChatThreadItem]) -> Bool {
-        let index = latest(in: items)
-        guard index > 0, items.count - index < Self.mostLatest else { return false }
-        firstOfLatest = items[max(0, index - 4)].id
-        draws += 1
-        return true
     }
 
     /// The first row in view and its frame, to keep it there as older messages come above. Not

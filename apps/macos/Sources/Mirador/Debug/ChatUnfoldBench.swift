@@ -76,13 +76,14 @@ enum ChatUnfoldBench {
             var trials: [Trial] = []
             var attempt = firstRound
             var skipped = 0
+            var scrolls: [CGFloat] = []
             let rounds = ProcessInfo.processInfo.environment["MIRADOR_BENCH_UNFOLD_ROUNDS"].flatMap { Int($0) } ?? 80
             while trials.count < wanted(for: place), attempt < firstRound + rounds {
                 let id = long[attempt % long.count]
                 let round = attempt / long.count
                 attempt += 1
                 state.chat.select(.session(id))
-                wait(environment["TRY_WAIT"].flatMap(Double.init) ?? 0.8)
+                wait(1.4)
                 if environment["MIRADOR_BENCH_UNFOLD_PANEL"] == "1" {
                     state.chat.toggleLinksPanel()
                     wait(0.5)
@@ -110,9 +111,18 @@ enum ChatUnfoldBench {
                     trials.append(close)
                     keep(close)
                 }
+                // Then scrolled up from there: by as much as the fingers moved, no more.
+                if place == .bottom, let before = watch.rows[target]?.frame.minY {
+                    scroll(up: 120, in: window, watch: watch)
+                    wait(0.3)
+                    scrolls.append((watch.rows[target]?.frame.minY ?? .infinity) - before - 120)
+                }
             }
             all += trials
             summarize(place, trials, line: line)
+            if !scrolls.isEmpty {
+                line("  scrolled up by 120 pt right after: off by \(scrolls.map { String(format: "%.0f", $0) }.joined(separator: ", ")) pt")
+            }
             if skipped > 0 {
                 line("  (\(place.label): \(skipped) rounds without a row to click, view \(Int(watch.view.height)) pt, \(watch.rows.count) rows now, \(watch.reports) reports, \(watch.gone) gone)")
             }
