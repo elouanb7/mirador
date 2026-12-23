@@ -18,7 +18,7 @@ enum ChatReadingCheck {
         let keptFocusView = chat.isFocusView
         defer { chat.isFocusView = keptFocusView }
         chat.isFocusView = false
-        let window = MainWindowController.makeWindow(rootView: MainWindowView(model: model, state: state))
+        let window = MainWindowController.makeWindow(rootView: MainWindowView(model: model, state: state), as: CheckWindow.self)
         window.setContentSize(NSSize(width: 1440, height: 900))
         window.setFrameOrigin(NSPoint(x: -30_000, y: -30_000))
         window.orderFrontRegardless()
@@ -138,12 +138,14 @@ enum ChatReadingCheck {
 
     /// The window as the screen composes it, its shadow left out; used by `WindowsCheck` too.
     static func capture(_ window: NSWindow, to url: URL) {
-        typealias Create = @convention(c) (CGRect, UInt32, UInt32, UInt32) -> Unmanaged<CGImage>?
-        guard let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGWindowListCreateImage"),
-              let image = unsafeBitCast(symbol, to: Create.self)(.null, 8, UInt32(window.windowNumber), 1)?
-                .takeRetainedValue()
-        else { return print("\(url.lastPathComponent): no capture") }
+        guard let image = image(of: window) else { return print("\(url.lastPathComponent): no capture") }
         try? NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?.write(to: url)
+    }
+
+    static func image(of window: NSWindow) -> CGImage? {
+        typealias Create = @convention(c) (CGRect, UInt32, UInt32, UInt32) -> Unmanaged<CGImage>?
+        guard let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGWindowListCreateImage") else { return nil }
+        return unsafeBitCast(symbol, to: Create.self)(.null, 8, UInt32(window.windowNumber), 1)?.takeRetainedValue()
     }
 
     private static func wait(_ seconds: Double) {

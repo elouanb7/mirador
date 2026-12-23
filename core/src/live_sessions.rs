@@ -30,6 +30,9 @@ pub struct LiveSession {
     pub entrypoint: Option<String>,
     #[serde(default)]
     pub status: Option<String>,
+    /// When the process started, in milliseconds.
+    #[serde(default)]
+    pub started_at: Option<i64>,
 }
 
 impl LiveSession {
@@ -87,6 +90,19 @@ pub fn holders(
         .filter(|s| alive(s.pid))
         .cloned()
         .collect()
+}
+
+/// When the live process that holds `session_id` started, in milliseconds (the oldest of them, 0
+/// when it does not tell); `None` when none holds it.
+pub fn held_since(
+    listed: &[LiveSession],
+    session_id: &str,
+    alive: impl Fn(u32) -> bool,
+) -> Option<i64> {
+    holders(listed, session_id, &[], alive)
+        .iter()
+        .map(|holder| holder.started_at.unwrap_or(0))
+        .min()
 }
 
 /// Whether `pid` is one of `roots`, or was started by one of them (a wrapper between
@@ -260,6 +276,7 @@ mod tests {
             kind: Some("interactive".into()),
             entrypoint: Some(EDITOR_ENTRYPOINT.into()),
             status: Some("idle".into()),
+            started_at: (pid != 3).then_some(1_000 + i64::from(pid)),
         };
         let listed = [
             session(1, "abc"),
@@ -270,6 +287,9 @@ mod tests {
         let held = holders(&listed, "abc", &[3], |pid| pid != 2);
         assert_eq!(held.iter().map(|s| s.pid).collect::<Vec<_>>(), [1]);
         assert!(holders(&listed, "none", &[], |_| true).is_empty());
+        assert_eq!(held_since(&listed, "abc", |pid| pid != 3), Some(1_001));
+        assert_eq!(held_since(&listed, "abc", |_| true), Some(0));
+        assert_eq!(held_since(&listed, "abc", |pid| pid == 4), None);
     }
 
     #[test]

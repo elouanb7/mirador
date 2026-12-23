@@ -17,7 +17,7 @@ enum LanguageSwitchCheck {
         NSApplication.shared.setActivationPolicy(.accessory)
         let model = BenchChatModel(conversations: [])
         let state = WindowState()
-        let window = MainWindowController.makeWindow(rootView: MainWindowView(model: model, state: state))
+        let window = MainWindowController.makeWindow(rootView: MainWindowView(model: model, state: state), as: CheckWindow.self)
         window.setFrameOrigin(NSPoint(x: -30_000, y: -30_000))
         window.orderFrontRegardless()
         wait(1.5)

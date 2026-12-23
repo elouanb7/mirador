@@ -12,6 +12,9 @@ use std::path::Path;
 pub enum Format {
     #[default]
     ClaudeCode,
+    /// The file of a subagent of Claude Code (`<session>/subagents/agent-<id>.jsonl`), read as
+    /// the conversation it is, between the agent that started it and itself.
+    ClaudeCodeAgent,
     Codex(Rollout),
 }
 
@@ -20,6 +23,8 @@ impl Format {
     pub fn of(path: &Path) -> Self {
         if rollout::is_rollout(path) {
             Self::Codex(Rollout::of(path))
+        } else if is_agent_file(path) {
+            Self::ClaudeCodeAgent
         } else {
             Self::ClaudeCode
         }
@@ -27,7 +32,7 @@ impl Format {
 
     pub fn agent(self) -> AgentKind {
         match self {
-            Self::ClaudeCode => AgentKind::ClaudeCode,
+            Self::ClaudeCode | Self::ClaudeCodeAgent => AgentKind::ClaudeCode,
             Self::Codex(_) => AgentKind::Codex,
         }
     }
@@ -37,6 +42,7 @@ impl Format {
     pub fn lines(self, bytes: &[u8], offset: u64) -> Vec<Line> {
         match self {
             Self::ClaudeCode => Line::parse(bytes).into_iter().collect(),
+            Self::ClaudeCodeAgent => Line::parse(bytes).map(Line::of_agent).into_iter().collect(),
             Self::Codex(rollout) => rollout.lines(bytes, offset),
         }
     }
@@ -56,4 +62,11 @@ impl Format {
         }
         has(br#""type":"user""#) && !has(br#""tool_use_id""#)
     }
+}
+
+/// `<session>/subagents/agent-<id>.jsonl`.
+fn is_agent_file(path: &Path) -> bool {
+    let name = |path: Option<&Path>| Some(path?.file_name()?.to_str()?.to_string());
+    name(path.parent()).as_deref() == Some("subagents")
+        && name(Some(path)).is_some_and(|n| n.starts_with("agent-"))
 }

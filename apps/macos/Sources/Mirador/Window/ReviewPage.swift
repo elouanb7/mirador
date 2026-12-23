@@ -274,6 +274,12 @@ struct ReviewPage: View {
 
     private static let publishId = "publish"
 
+    /// Known at once for a copy: a button that comes late may wrap the title, and move all that is
+    /// under it.
+    private var canPublish: Bool {
+        publishing.map { $0.copy != nil } ?? (selected?.inCopy == true)
+    }
+
     /// `onPublish`: goes down to « Publier », under the files.
     @ViewBuilder
     private func detail(onPublish: @escaping () -> Void) -> some View {
@@ -281,7 +287,7 @@ struct ReviewPage: View {
             VStack(alignment: .leading, spacing: Theme.Space.s6) {
                 ReviewHeader(
                     session: selected, now: now, onOpenConversation: onOpenConversation,
-                    onPublish: publishing?.copy == nil ? nil : onPublish, onMarkRead: onMarkRead)
+                    onPublish: canPublish ? onPublish : nil, onMarkRead: onMarkRead)
                 if let sheet {
                     ReviewSheetBody(
                         sheet: sheet, scope: scope, isInCopy: selected.inCopy, notes: notes, draft: draft,

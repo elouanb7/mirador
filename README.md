@@ -68,7 +68,7 @@ Mirador watches every Claude Code session on your machine. When one needs you, t
   <img src="docs/images/open-work-light.webp" alt="The Open work page: points to check in three projects, then pull requests, uncommitted files and branches to push">
 </picture>
 
-**Follow conversations in one place.** Read any recent session with its diffs, command output, tables, images and links. Search it, jump from one of your requests to the next, copy an answer or a block of code, list the files Claude changed, or fold its tools away to keep only the messages. On the Mac, find a conversation by its title, its project or any word in it, and bookmark the conversations and answers worth coming back to. Dictate with your Mac's own speech recognition.
+**Follow conversations in one place.** Read any recent session with its diffs, command output, tables, images and links. Search it, jump from one of your requests to the next, copy an answer or a block of code, list the files Claude changed, or fold its tools away to keep only the messages. See the sub-agents and background commands a session has running, and open one to read its conversation or its output. On the Mac, find a conversation by its title, its project or any word in it, and bookmark the conversations and answers worth coming back to. Dictate with your Mac's own speech recognition.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/chat-dark.webp">

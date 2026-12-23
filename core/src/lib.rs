@@ -104,6 +104,7 @@ pub mod secrets;
 pub mod server;
 pub mod session_accounts;
 pub mod session_names;
+pub mod session_tasks;
 pub mod settings;
 pub mod storage;
 pub mod store;

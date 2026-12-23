@@ -29,6 +29,7 @@ mod request_context;
 mod review;
 mod review_sheet;
 mod session_names;
+mod session_tasks;
 mod status_rule;
 mod storage;
 mod system_accent;
@@ -45,7 +46,7 @@ pub use chat_tools::{
     ChatLinkFilter, ChatLinkKind, ChatLinkSender, ChatModelOption, ChatSessionChoice, ChatTarget,
     PermissionModeKind, SlashCommandSource,
 };
-pub use conversation::{ChatRole, DiffKind};
+pub use conversation::{ChatMessageView, ChatRole, DiffKind};
 pub use dictation::{
     DictationEngine, DictationEngineView, DictationReviewView, DictationSettingView,
 };
@@ -112,6 +113,12 @@ pub use uninstall::UninstallView;
 pub use alerts::AlertView;
 pub use linear_edit::{linear_draft_from_alert, linear_draft_from_validation};
 pub use task_queue::{QueuedTaskView, TaskProposalView};
+// The agents and the background tasks of a session: the Tauri shell hands these views on as they
+// are, but a task's content (its messages are `ChatMessageView`s, which it words its own way).
+pub use session_tasks::{
+    SessionTaskContentView, SessionTaskKind, SessionTaskState, SessionTaskView, SessionTasksView,
+    TasksAtWorkView,
+};
 pub use wrap_up::{
     PullRequestView, PullRequestsView, ValidationGroupView, ValidationItemView, WorkLeftView,
     WorkLineView, validation_reply_draft,

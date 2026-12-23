@@ -1,4 +1,5 @@
 import MiradorCore
+import os
 import SwiftUI
 
 /// Where the thread stands: the rows in view, and the user's message the first one answers once
@@ -13,6 +14,18 @@ final class ChatThreadPlace {
     @ObservationIgnored private var visible: Set<String> = []
     /// How far the thread stands from its top, for the older messages.
     @ObservationIgnored var edge = ThreadTop()
+    /// The mark at the top of the latest rows, and how far under the view's top it stands.
+    static let latestMark = "latest-rows"
+    @ObservationIgnored var latestTop: CGFloat = 0
+    /// The height of the rows above them, and the one it keeps when set.
+    @ObservationIgnored var olderHeight: CGFloat = 0
+    @ObservationIgnored let keptHeight = KeptHeight()
+    var steadyHeight: CGFloat? {
+        get { keptHeight.value }
+        set { keptHeight.value = newValue }
+    }
+    /// Where in the view the row last scrolled to stands.
+    @ObservationIgnored var anchor = UnitPoint.top
     /// The rows' frames in the view, while an older page is read.
     @ObservationIgnored var frames: [String: CGRect] = [:]
 
@@ -25,6 +38,30 @@ final class ChatThreadPlace {
             found = items[..<first].last { $0.prompt != nil }?.prompt
         }
         if pinned != found { pinned = found }
+    }
+
+    /// The first of the latest rows, those drawn whether in view or not.
+    @ObservationIgnored private var firstOfLatest: String?
+    /// Taller together than the thread on the largest screens; no more, for a conversation to open
+    /// at once.
+    private static let latestHeight: CGFloat = 1300
+    /// A session left open all day adds to them: past that many, they are counted again.
+    private static let mostLatest = 150
+
+    /// Where the latest rows start. It stays as messages arrive: a row that went to the lazy ones
+    /// would be made again, its tools folded.
+    func latest(in items: [ChatThreadItem]) -> Int {
+        if let index = items.firstIndex(where: { $0.id == firstOfLatest }), items.count - index <= Self.mostLatest {
+            return index
+        }
+        var index = items.count
+        var height: CGFloat = 0
+        while index > 0, height < Self.latestHeight {
+            index -= 1
+            height += items[index].leastHeight
+        }
+        firstOfLatest = index < items.count ? items[index].id : nil
+        return index
     }
 
     /// The first row in view and its frame, to keep it there as older messages come above. Not
@@ -43,6 +80,16 @@ final class ChatThreadPlace {
         return delta < 0
             ? items[..<index].last { $0.prompt != nil }?.id
             : items[(index + 1)...].first { $0.prompt != nil }?.id
+    }
+}
+
+/// Read by a layout, which SwiftUI may run off the main thread.
+final class KeptHeight: Sendable {
+    private let lock = OSAllocatedUnfairLock<CGFloat?>(initialState: nil)
+
+    var value: CGFloat? {
+        get { lock.withLock { $0 } }
+        set { lock.withLock { $0 = newValue } }
     }
 }
 

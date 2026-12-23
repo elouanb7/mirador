@@ -462,9 +462,26 @@ button.mi-note-text:focus-visible {
 .mi-table-notes-lead {
   background: var(--inset);
 }
+.mi-table-notes-lead.is-waiting {
+  background: var(--signal-soft);
+}
+/* Under the title rather than under the row: one entry, not two lines apart. The buttons end where
+   the row's cells do (12px, of which a quiet button keeps 10 around its words). */
 .mi-table-notes-list {
   min-width: 0;
-  padding: 0 8px 4px 16px;
+  margin-top: -8px;
+  padding: 0 2px 8px 16px;
+}
+/* The last column of the sessions holds words, the editor's name: the buttons start where it does. */
+@container section (min-width: 1040.01px) {
+  .mi-table--sessions .mi-table-notes-list {
+    padding-right: 0;
+  }
+  .mi-root .mi-table--sessions .mi-note > .mi-btn {
+    justify-content: flex-start;
+    width: 96px;
+    padding: 0 12px;
+  }
 }
 @container section (max-width: 680px) {
   .mi-table--sessions .mi-table-notes {

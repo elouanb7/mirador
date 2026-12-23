@@ -102,7 +102,7 @@ impl WorkReader {
 }
 
 /// Where reading starts: the file's start, or the first line of its last [`READ_BUDGET`] bytes.
-fn start_offset(path: &Path, size: u64) -> io::Result<u64> {
+pub(super) fn start_offset(path: &Path, size: u64) -> io::Result<u64> {
     if size <= READ_BUDGET {
         return Ok(0);
     }
@@ -336,47 +336,15 @@ fn ends_of(text: &str) -> String {
     format!("{}\n{}", &text[..start], &text[end..])
 }
 
-/// The commands left running whose end this line tells, with their exit code:
-/// `<task-notification>…<tool-use-id>…</tool-use-id>…<summary>Background command "…" completed
-/// (exit code 0)</summary>`. Claude Code writes the same note on more than one line.
+/// The commands left running whose end this line tells, with their exit code. Claude Code writes
+/// the same note on more than one line.
 fn ended_commands(line: &Line) -> Vec<(String, Option<i32>)> {
-    const OPEN: &str = "<task-notification>";
-    let mut notes: Vec<&str> = line.raw_texts();
-    notes.extend(line.content.as_deref());
-    if let Some(prompt) = line.attachment.as_ref().and_then(|a| a.prompt.as_ref()) {
-        notes.extend(prompt.as_str());
-        notes.extend(
-            prompt
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|b| b.get("text")?.as_str()),
-        );
-    }
-    // Only what Claude Code writes itself: the agent may quote such a note.
-    if line.kind.as_deref() == Some("assistant") {
-        return Vec::new();
-    }
-    notes
+    line.task_notes()
         .into_iter()
-        .filter(|text| text.trim_start().starts_with(OPEN))
-        .flat_map(|text| text.split(OPEN).skip(1))
+        .filter(|note| note.summary.starts_with("Background command"))
         .filter_map(|note| {
-            let field = |name: &str| {
-                let (_, rest) = note.split_once(&format!("<{name}>"))?;
-                Some(rest.split_once(&format!("</{name}>"))?.0.trim())
-            };
-            let summary = field("summary")?;
-            if !summary.starts_with("Background command") {
-                return None;
-            }
-            // After the command's own name, which may hold anything.
-            let end = summary.rsplit('"').next().unwrap_or(summary);
-            let code = end
-                .split_once("exit code ")
-                .map(|(_, code)| code.trim_end_matches([')', '.', ' ']))
-                .and_then(|code| code.parse().ok());
-            Some((field("tool-use-id")?.to_string(), code))
+            let exit_code = note.exit_code();
+            Some((note.tool_use_id?, exit_code))
         })
         .collect()
 }

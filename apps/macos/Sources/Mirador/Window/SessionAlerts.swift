@@ -66,6 +66,8 @@ struct AlertLine: View {
     let onDismiss: () -> Void
     /// One line in a row of a table, the whole sentence in its tooltip.
     var isCompact = false
+    /// The width of the table's last column, whose words « Ignorer » lines up with.
+    var actionColumn: CGFloat?
 
     @Environment(\.sessionAlerts) private var alerts
     @Environment(\.writeLinearIssue) private var writeIssue
@@ -90,6 +92,7 @@ struct AlertLine: View {
                 .buttonStyle(.window(.quiet, size: .sm))
                 .fixedSize()
                 .help(tr("Ne plus afficher cette alerte"))
+                .noteAction(isInRow: isCompact, column: actionColumn)
         }
         .contentShape(Rectangle())
         .contextMenu {
@@ -158,6 +161,11 @@ struct SessionRowNotes: View {
     let sessionId: String
     /// The width of the row's first column, continued beside the notes.
     let leading: CGFloat
+    /// The first column keeps the color of a session that waits.
+    var isWaiting = false
+    /// The width of the row's last column when it holds words: the notes' buttons start where they
+    /// do. Without it, they end where the row's content ends.
+    var actionColumn: CGFloat?
     /// « Vue d’ensemble » only: a workspace's page shows its whole queue.
     var proposesNextTask = false
 
@@ -169,20 +177,38 @@ struct SessionRowNotes: View {
         let proposal = proposesNextTask ? queue.proposal(for: sessionId) : nil
         if alert != nil || proposal != nil {
             HStack(spacing: 0) {
-                SunkenFill().frame(width: leading)
+                Group {
+                    if isWaiting { Palette.signalSoft } else { SunkenFill() }
+                }
+                .frame(width: leading)
                 VStack(spacing: 0) {
                     if let alert {
-                        AlertLine(alert: alert, onDismiss: { alerts.dismiss(alert) }, isCompact: true)
+                        AlertLine(
+                            alert: alert, onDismiss: { alerts.dismiss(alert) }, isCompact: true, actionColumn: actionColumn)
                     }
                     if let proposal {
-                        NextTaskLine(proposal: proposal, queue: queue)
+                        NextTaskLine(proposal: proposal, queue: queue, actionColumn: actionColumn)
                     }
                 }
                 .padding(.leading, Theme.Space.s4)
-                .padding(.trailing, Theme.Space.s2)
-                .padding(.bottom, Theme.Space.s1)
+                // Under the title rather than under the row: one entry, not two lines apart.
+                .padding(.top, -Theme.Space.s2)
+                .padding(.bottom, Theme.Space.s2)
             }
             .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
+extension View {
+    /// The button at the end of a row's note: its words start with those of the row's last column, or
+    /// end where the row's cells do. A quiet button keeps 6 pt around its words, a cell 12.
+    @ViewBuilder
+    func noteAction(isInRow: Bool = true, column: CGFloat?) -> some View {
+        if let column {
+            padding(.leading, Theme.Space.s3 - 6).frame(width: column, alignment: .leading)
+        } else {
+            padding(.trailing, isInRow ? Theme.Space.s3 - 6 : 0)
         }
     }
 }

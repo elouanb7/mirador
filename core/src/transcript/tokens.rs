@@ -508,6 +508,12 @@ fn answer_of(line: &[u8]) -> Option<Answer> {
     })
 }
 
+/// What an answer's line counts, everything it read included: for a subagent, the figure Claude
+/// Code gives of it. `None` for any other line.
+pub(super) fn answer_total(line: &[u8]) -> Option<u64> {
+    answer_of(line).map(|answer| answer.count.total())
+}
+
 fn contains(haystack: &[u8], needle: &[u8]) -> bool {
     haystack.windows(needle.len()).any(|w| w == needle)
 }

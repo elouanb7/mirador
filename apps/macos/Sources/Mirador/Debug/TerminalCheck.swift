@@ -24,7 +24,7 @@ enum TerminalCheck {
         let height = model.terminals.height
         defer { model.terminals.height = height }
         model.terminals.height = 260
-        let window = MainWindowController.makeWindow(rootView: MainWindowView(model: model, state: state))
+        let window = MainWindowController.makeWindow(rootView: MainWindowView(model: model, state: state), as: CheckWindow.self)
         show(window, size: NSSize(width: 1440, height: 900))
         defer { window.orderOut(nil) }
         state.chat.open(.session(id))

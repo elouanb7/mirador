@@ -377,6 +377,8 @@ private struct QueueField: View {
 struct NextTaskLine: View {
     let proposal: TaskProposalView
     let queue: TaskQueueActions
+    /// See `SessionRowNotes`.
+    var actionColumn: CGFloat?
 
     var body: some View {
         let isLaunching = queue.launching.contains(proposal.task.id)
@@ -401,6 +403,7 @@ struct NextTaskLine: View {
                 .buttonStyle(.window(.quiet, size: .sm))
                 .fixedSize()
                 .disabled(isLaunching)
+                .noteAction(column: actionColumn)
         }
         .accessibilityElement(children: .contain)
     }

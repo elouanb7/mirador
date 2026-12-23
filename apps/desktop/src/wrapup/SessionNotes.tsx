@@ -130,6 +130,8 @@ export function ConversationAlerts(props: { shell: Shell; sessionId: string | nu
 export function SessionRowNotes(props: {
   shell: Shell;
   sessionId: string;
+  /** The first column keeps the color of a session that waits. */
+  waiting: boolean;
   /** « Vue d’ensemble » only: a workspace's page shows its whole queue. */
   proposesNextTask?: boolean;
 }) {
@@ -142,7 +144,7 @@ export function SessionRowNotes(props: {
   if (!alert && !proposal) return null;
   return (
     <div className="mi-table-notes">
-      <span className="mi-table-notes-lead" />
+      <span className={cx("mi-table-notes-lead", props.waiting && "is-waiting")} />
       <div className="mi-table-notes-list">
         {alert ? <AlertLine shell={shell} alert={alert} compact /> : null}
         {proposal ? <NextTaskLine shell={shell} proposal={proposal} /> : null}

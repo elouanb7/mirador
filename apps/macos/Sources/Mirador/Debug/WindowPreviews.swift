@@ -270,6 +270,7 @@ enum WindowPreviews {
             try renderLinear(data: data, scheme: scheme, suffix: suffix, to: directory)
             try renderLinearLaunchPreviews(data: data, scheme: scheme, suffix: suffix, to: directory)
             try renderChat(data: data, scheme: scheme, suffix: suffix, to: directory)
+            try renderChatTasksPreviews(data: data, scheme: scheme, suffix: suffix, to: directory)
             try renderTimelinePreviews(data: data, scheme: scheme, suffix: suffix, to: directory)
             try renderChatToolsPreviews(data: data, scheme: scheme, suffix: suffix, to: directory)
             try renderDictationPreviews(data: data, scheme: scheme, suffix: suffix, to: directory)
@@ -297,7 +298,8 @@ enum WindowPreviews {
     private static func checkRealWindow(data: WindowSample) {
         NSApplication.shared.setActivationPolicy(.accessory)
         let state = WindowState()
-        let window = MainWindowController.makeWindow(rootView: MainWindowView(model: SampleModel(data: data), state: state))
+        let window = MainWindowController.makeWindow(
+            rootView: MainWindowView(model: SampleModel(data: data), state: state), as: CheckWindow.self)
         window.setFrameOrigin(NSPoint(x: -30_000, y: -30_000))
         window.orderFrontRegardless()
         RunLoop.main.run(until: Date().addingTimeInterval(1))

@@ -110,6 +110,8 @@ final class ChatState {
     /// « Modifications » is open, in the place of « Images et liens »; closed with the
     /// conversation.
     private(set) var isChangesPanelOpen = false
+    /// « Agents et tâches », in the same place too; open or not from one conversation to another.
+    @ObservationIgnored let tasks = ChatTasks()
     /// « Rechercher dans la conversation », while its bar is open.
     var find: ChatFind?
     /// The user's message above or below, asked with ⌥⌘↑ or ⌥⌘↓.
@@ -120,7 +122,13 @@ final class ChatState {
     }
 
     func toggleChangesPanel() {
+        tasks.close()
         isChangesPanelOpen.toggle()
+    }
+
+    func toggleTasksPanel() {
+        isChangesPanelOpen = false
+        tasks.toggle()
     }
 
     /// ⌘F: opens the bar; already open, its field takes the keyboard again.
@@ -196,10 +204,11 @@ final class ChatState {
         isListShown = false
     }
 
-    /// Behind « Modifications », it comes back in front rather than closing.
+    /// Behind « Modifications » or « Agents et tâches », it comes back in front rather than closing.
     func toggleLinksPanel() {
-        let opens = isChangesPanelOpen || !showsLinksPanel
+        let opens = isChangesPanelOpen || tasks.isOpen || !showsLinksPanel
         isChangesPanelOpen = false
+        tasks.close()
         if isDetached { isWindowLinksPanelOpen = opens } else { store.isLinksPanelOpen = opens }
     }
 
@@ -208,6 +217,7 @@ final class ChatState {
     /// A link or a change was picked in a panel that covers the thread: it goes.
     func closeSidePanels() {
         isChangesPanelOpen = false
+        tasks.close()
         if isDetached { isWindowLinksPanelOpen = false } else { store.isLinksPanelOpen = false }
     }
 
@@ -237,6 +247,7 @@ final class ChatState {
         isListShown = false
         let previous = self.selection
         self.selection = selection
+        tasks.show(session: selection.sessionId)
         selectedConversation = selection.sessionId.flatMap { id in
             store.conversation(id) ?? conversation ?? (selectedConversation?.sessionId == id ? selectedConversation : nil)
         }

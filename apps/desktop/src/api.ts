@@ -38,12 +38,15 @@ import type {
   RuleTargetView,
   RequestAction,
   RequestView,
+  SessionTasksView,
   SessionView,
   SettingsView,
   SlashCommandView,
   SplicedView,
   Swatch,
+  TaskContentView,
   TaskProgressView,
+  TasksAtWorkView,
   TranscriptView,
   WorkspaceFileView,
   WorkspaceView,
@@ -206,6 +209,13 @@ export const api = {
   setFocusedConversation: (sessionId: string | null) => invoke<void>("set_focused_conversation", { sessionId }),
   links: (sessionId: string) => invoke<ConversationLinksView>("chat_links", { sessionId }),
   changes: (sessionId: string) => invoke<ConversationChangesView>("chat_changes", { sessionId }),
+  /** « Agents et tâches » of a session. Reads files: every 3 s, while they are on screen. */
+  tasks: (sessionId: string) => invoke<SessionTasksView>("chat_tasks", { sessionId }),
+  /** One of them: an agent's last `limit` messages, or the end of a command's output. Reads files. */
+  taskContent: (sessionId: string, taskId: string, limit: number) =>
+    invoke<TaskContentView>("chat_task_content", { sessionId, taskId, limit }),
+  /** What the live sessions have at work, by session; from memory. */
+  tasksAtWork: () => invoke<Record<string, TasksAtWorkView>>("chat_tasks_at_work"),
   searchConversation: (sessionId: string, query: string) =>
     invoke<ConversationHit[]>("chat_search", { sessionId, query }),
   composerInfo: (target: ChatTarget) => invoke<ComposerInfoView>("chat_composer_info", { target }),
