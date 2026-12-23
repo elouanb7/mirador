@@ -298,7 +298,8 @@ enum WindowPreviews {
     private static func checkRealWindow(data: WindowSample) {
         NSApplication.shared.setActivationPolicy(.accessory)
         let state = WindowState()
-        let window = MainWindowController.makeWindow(rootView: MainWindowView(model: SampleModel(data: data), state: state))
+        let window = MainWindowController.makeWindow(
+            rootView: MainWindowView(model: SampleModel(data: data), state: state), as: CheckWindow.self)
         window.setFrameOrigin(NSPoint(x: -30_000, y: -30_000))
         window.orderFrontRegardless()
         RunLoop.main.run(until: Date().addingTimeInterval(1))

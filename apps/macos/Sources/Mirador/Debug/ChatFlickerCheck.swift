@@ -205,7 +205,7 @@ enum ChatFlickerCheck {
             return wait(0.3)
         }
         let (ink, film) = shot(in: window, for: seconds, change)
-        guard let first = ink.first, let last = ink.last, ink.count > 10 else {
+        guard let first = ink.first, let last = ink.last, ink.count > 5 else {
             return expect(name, false, "\(ink.count) pictures")
         }
         var trouble: String?

@@ -1,4 +1,5 @@
 import MiradorCore
+import os
 import SwiftUI
 
 /// Where the thread stands: the rows in view, and the user's message the first one answers once
@@ -18,7 +19,11 @@ final class ChatThreadPlace {
     @ObservationIgnored var latestTop: CGFloat = 0
     /// The height of the rows above them, and the one it keeps when set.
     @ObservationIgnored var olderHeight: CGFloat = 0
-    @ObservationIgnored var steadyHeight: CGFloat?
+    @ObservationIgnored let keptHeight = KeptHeight()
+    var steadyHeight: CGFloat? {
+        get { keptHeight.value }
+        set { keptHeight.value = newValue }
+    }
     /// Where in the view the row last scrolled to stands.
     @ObservationIgnored var anchor = UnitPoint.top
     /// The rows' frames in the view, while an older page is read.
@@ -40,11 +45,15 @@ final class ChatThreadPlace {
     /// Taller together than the thread on the largest screens; no more, for a conversation to open
     /// at once.
     private static let latestHeight: CGFloat = 1300
+    /// A session left open all day adds to them: past that many, they are counted again.
+    private static let mostLatest = 150
 
     /// Where the latest rows start. It stays as messages arrive: a row that went to the lazy ones
     /// would be made again, its tools folded.
     func latest(in items: [ChatThreadItem]) -> Int {
-        if let index = items.firstIndex(where: { $0.id == firstOfLatest }) { return index }
+        if let index = items.firstIndex(where: { $0.id == firstOfLatest }), items.count - index <= Self.mostLatest {
+            return index
+        }
         var index = items.count
         var height: CGFloat = 0
         while index > 0, height < Self.latestHeight {
@@ -71,6 +80,16 @@ final class ChatThreadPlace {
         return delta < 0
             ? items[..<index].last { $0.prompt != nil }?.id
             : items[(index + 1)...].first { $0.prompt != nil }?.id
+    }
+}
+
+/// Read by a layout, which SwiftUI may run off the main thread.
+final class KeptHeight: Sendable {
+    private let lock = OSAllocatedUnfairLock<CGFloat?>(initialState: nil)
+
+    var value: CGFloat? {
+        get { lock.withLock { $0 } }
+        set { lock.withLock { $0 = newValue } }
     }
 }
 

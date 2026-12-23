@@ -18,7 +18,7 @@ enum ChatReadingCheck {
         let keptFocusView = chat.isFocusView
         defer { chat.isFocusView = keptFocusView }
         chat.isFocusView = false
-        let window = MainWindowController.makeWindow(rootView: MainWindowView(model: model, state: state))
+        let window = MainWindowController.makeWindow(rootView: MainWindowView(model: model, state: state), as: CheckWindow.self)
         window.setContentSize(NSSize(width: 1440, height: 900))
         window.setFrameOrigin(NSPoint(x: -30_000, y: -30_000))
         window.orderFrontRegardless()

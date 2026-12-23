@@ -467,16 +467,16 @@ private struct OlderRowsHeight: ViewModifier {
     let place: ChatThreadPlace
 
     func body(content: Content) -> some View {
-        Steady(place: place) { content }
+        Steady(kept: place.keptHeight) { content }
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { place.olderHeight = $0 }
     }
 
     private struct Steady: Layout {
-        let place: ChatThreadPlace
+        let kept: KeptHeight
 
         func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
             let size = subviews.first?.sizeThatFits(proposal) ?? .zero
-            return MainActor.assumeIsolated { CGSize(width: size.width, height: place.steadyHeight ?? size.height) }
+            return CGSize(width: size.width, height: kept.value ?? size.height)
         }
 
         func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {

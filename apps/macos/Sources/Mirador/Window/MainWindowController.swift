@@ -122,13 +122,14 @@ final class MainWindowController: NSObject, NSWindowDelegate {
     }
 
     /// The window and its SwiftUI content, without showing it (the previews use it too).
-    static func makeWindow<Content: View>(rootView: Content) -> NSWindow {
+    /// The checks give a class of their own, which stays off the screens.
+    static func makeWindow<Content: View>(rootView: Content, as windowClass: NSWindow.Type = NSWindow.self) -> NSWindow {
         let hosting = NSHostingController(rootView: rootView)
         // The window decides its size; SwiftUI fills the toolbar and the title.
         hosting.sizingOptions = []
         hosting.sceneBridgingOptions = [.toolbars, .title]
 
-        let window = NSWindow(
+        let window = windowClass.init(
             contentRect: NSRect(origin: .zero, size: initialSize),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered,
