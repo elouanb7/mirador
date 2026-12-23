@@ -97,6 +97,8 @@ struct ChatThread: View {
     var isFinding = false
     /// Milliseconds since 1970: « Aujourd’hui », « Hier » between two days.
     var now: Int64 = currentTimeMs()
+    /// The request stays in sight while its answer scrolls. Not an agent's, asked once.
+    var pinsPrompt = true
 
     @Environment(\.chatStaticRendering) private var isStatic
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -219,15 +221,9 @@ struct ChatThread: View {
             }
             .overlay(alignment: .top) { pinnedPrompt }
             .overlay(alignment: .bottom) {
-                // Only the button fades: the thread itself never animates with it.
-                ZStack {
-                    if !isNearBottom {
-                        ScrollToBottomButton { scrollToBottom(animated: !reduceMotion) }
-                            .padding(.bottom, Theme.Space.s3)
-                            .transition(.opacity.combined(with: .scale(scale: 0.9)))
-                    }
+                BackToBottom(position: $position, isNearBottom: isNearBottom) {
+                    scrollToBottom(animated: !reduceMotion)
                 }
-                .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: isNearBottom)
             }
         }
     }
@@ -257,7 +253,7 @@ struct ChatThread: View {
     /// The user's message the answer in view is for, once it has scrolled out of view.
     private var pinnedPrompt: some View {
         ZStack {
-            if let prompt = place.pinned, !isFinding {
+            if pinsPrompt, let prompt = place.pinned, !isFinding {
                 ChatPinnedPrompt(message: prompt, onStep: goToPrompt)
                     .frame(maxWidth: Self.maxWidth)
                     .padding(.horizontal, gutter)
@@ -395,6 +391,31 @@ struct ChatThread: View {
         } else {
             position.scrollTo(edge: .bottom)
         }
+    }
+}
+
+/// The button back to the latest message, once the user scrolled up. Still held at its end, the
+/// thread is there whatever its geometry last said: narrowed by a panel, its lazy stack guesses
+/// its height again and again, and the last word heard may be an old one. Apart from the thread,
+/// which does not draw again as the position changes.
+private struct BackToBottom: View {
+    @Binding var position: ScrollPosition
+    let isNearBottom: Bool
+    let action: () -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let isShown = !isNearBottom && position.edge != .bottom
+        // Only the button fades: the thread itself never animates with it.
+        ZStack {
+            if isShown {
+                ScrollToBottomButton(action: action)
+                    .padding(.bottom, Theme.Space.s3)
+                    .transition(.opacity.combined(with: .scale(scale: 0.9)))
+            }
+        }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: isShown)
     }
 }
 
@@ -1458,10 +1479,14 @@ enum ChatMarkdown {
 
     /// Reads the Markdown of these messages off the main thread, for when they are shown.
     static func prepare(_ messages: [ChatMessageView]) {
-        let texts = messages.filter { $0.role != .tool && !$0.text.isEmpty }.map { ($0.id, $0.text) }
-        guard !texts.isEmpty else { return }
-        Task.detached(priority: .utility) {
-            for (id, text) in texts { _ = rendered(text, messageId: id) }
+        guard !messages.isEmpty else { return }
+        Task.detached(priority: .utility) { read(messages) }
+    }
+
+    /// The same, here and now.
+    static func read(_ messages: [ChatMessageView]) {
+        for message in messages where message.role != .tool && !message.text.isEmpty {
+            _ = rendered(message.text, messageId: message.id)
         }
     }
 

@@ -53,6 +53,8 @@ struct ChatActions {
     var jump: (ChatLinkView) -> Void = { _ in }
     /// « Modifications »: open or close the panel, go to a file's latest change.
     var toggleChanges: () -> Void = {}
+    /// « Agents et tâches »: open or close the panel.
+    var toggleTasks: () -> Void = {}
     var showChange: (ChangedFileView) -> Void = { _ in }
     var toggleFocusView: () -> Void = {}
     /// « Terminal »: opens or folds the drawer of the conversation.
@@ -134,6 +136,10 @@ struct ChatPanel: View {
     /// The files Claude changed in the selected conversation, once read.
     var changes: ConversationChangesView? = nil
     var isChangesPanelOpen = false
+    /// « Agents et tâches »: the panel reads its own state, this view only whether it is open.
+    var sidePanelTasks: ChatTasks? = nil
+    /// What the selected conversation has at work; nil: nothing.
+    var tasksAtWork: TasksAtWorkView? = nil
     /// « Rechercher dans la conversation », while its bar is open.
     var find: ChatFind? = nil
     /// « Vue concentrée »: the messages alone, the tools of a turn in one line.
@@ -256,23 +262,25 @@ struct ChatPanel: View {
     }
 
     private var overMainWindow: some View {
-        HStack(spacing: 0) {
-            conversationList()
-                .frame(width: Self.listWidth)
-                .background(Palette.sidebar)
+        GeometryReader { proxy in
+            HStack(spacing: 0) {
+                conversationList()
+                    .frame(width: Self.listWidth)
+                    .background(Palette.sidebar)
 
-            Rectangle()
-                .fill(Palette.line)
-                .frame(width: 1)
+                Rectangle()
+                    .fill(Palette.line)
+                    .frame(width: 1)
 
-            VStack(spacing: 0) {
-                header
-                Rectangle().fill(Palette.line).frame(height: 1)
-                conversation(sidePanelBeside: true)
+                VStack(spacing: 0) {
+                    header
+                    Rectangle().fill(Palette.line).frame(height: 1)
+                    conversation(room: proxy.size.width - Self.listWidth - 1, sidePanelBeside: true)
+                }
+                .frame(maxWidth: .infinity)
+                .background(Palette.paper)
+                .modifier(confirmationAlerts)
             }
-            .frame(maxWidth: .infinity)
-            .background(Palette.paper)
-            .modifier(confirmationAlerts)
         }
         .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.xl, style: .continuous))
         .windowOverlay(radius: Theme.Radius.xl)
@@ -312,7 +320,7 @@ struct ChatPanel: View {
                     if !style.tabs.isEmpty {
                         ChatTabBar(tabs: style.tabs, windows: style.otherWindows, actions: actions.tabs)
                     }
-                    conversation(sidePanelBeside: room >= ChatWindowSize.withSidePanel)
+                    conversation(room: room, sidePanelBeside: room >= ChatWindowSize.withSidePanel)
                 }
                 .frame(maxWidth: .infinity)
                 .background(Palette.paper)
@@ -350,7 +358,7 @@ struct ChatPanel: View {
         }
     }
 
-    /// What the wide header has as buttons.
+    /// What the wide header has as buttons, for a narrow one.
     @ViewBuilder
     private var windowMenu: some View {
         if let selected, selection.sessionId != nil {
@@ -364,6 +372,9 @@ struct ChatPanel: View {
             Button(tr("Images et liens"), action: actions.toggleLinks)
             if let changes, !changes.files.isEmpty {
                 Button(tr("Modifications"), action: actions.toggleChanges)
+            }
+            if hasTasks {
+                Button(TasksToggle.words(atWork: tasksAtWork), action: actions.toggleTasks)
             }
             Divider()
             if let hosted {
@@ -403,10 +414,15 @@ struct ChatPanel: View {
         }
     }
 
-    /// The thread, what waits under it and the composer; « Images et liens » or « Modifications »
-    /// beside them, or over them when there is no room.
-    private func conversation(sidePanelBeside: Bool) -> some View {
-        HStack(spacing: 0) {
+    /// The thread, what waits under it and the composer; « Images et liens », « Modifications » or
+    /// « Agents et tâches » beside them, or over them when there is no room.
+    private func conversation(room: CGFloat, sidePanelBeside: Bool) -> some View {
+        // An agent's conversation or an output reads badly at the width of a list.
+        let isReading = showsTasks && sidePanelTasks?.openedId != nil
+        let sidePanelBeside = isReading ? room >= ChatWindowSize.withSidePanel : sidePanelBeside
+        let width = isReading
+            ? ChatPanelSize.readingWidth(in: room, isBeside: sidePanelBeside) : ChatPanelSize.linksWidth
+        return HStack(spacing: 0) {
             VStack(spacing: 0) {
                 ConversationAlerts(sessionId: selection.sessionId, gutter: gutter)
                 // The conversation before and the new one overlap while they cross-fade.
@@ -437,8 +453,8 @@ struct ChatPanel: View {
             }
             if sidePanelBeside, showsSidePanel {
                 // From the right edge as the thread narrows, in one move; out the same way.
-                // « Modifications » takes the place of « Images et liens ».
-                sidePanel(closesOnPick: false)
+                // « Modifications » and « Agents et tâches » take the place of « Images et liens ».
+                sidePanel(width: width, closesOnPick: false)
                     .chatProbeFrame("links")
                     .transition(.move(edge: .trailing))
             }
@@ -451,7 +467,7 @@ struct ChatPanel: View {
                         .onTapGesture(perform: actions.closeSidePanels)
                         .accessibilityHidden(true)
                         .transition(.opacity)
-                    sidePanel(closesOnPick: true)
+                    sidePanel(width: width, closesOnPick: true)
                         .background(Palette.paper)
                         .transition(.move(edge: .trailing))
                 }
@@ -462,15 +478,21 @@ struct ChatPanel: View {
         // the conversation, the thread coming in not carried by this move.
         .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: isLinksPanelOpen)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: isChangesPanelOpen)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: sidePanelTasks?.isOpen)
+        // Wider for what a click opened in it.
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: sidePanelTasks?.turns)
     }
 
-    private var showsSidePanel: Bool { shownChanges != nil || showsLinks }
+    private var showsSidePanel: Bool { showsTasks || shownChanges != nil || showsLinks }
 
-    /// `closesOnPick`: it covers the thread it leads to.
-    private func sidePanel(closesOnPick: Bool) -> some View {
+    /// `width`: « Agents et tâches »'s, the others are lists. `closesOnPick`: it covers the thread
+    /// it leads to.
+    private func sidePanel(width: CGFloat, closesOnPick: Bool) -> some View {
         HStack(spacing: 0) {
             Rectangle().fill(Palette.line).frame(width: 1)
-            if let shownChanges {
+            if showsTasks, let sidePanelTasks {
+                ChatTasksPanel(tasks: sidePanelTasks, width: width, now: now, onClose: actions.toggleTasks)
+            } else if let shownChanges {
                 ChatChangesPanel(
                     changes: shownChanges,
                     onSelect: { file in
@@ -497,6 +519,15 @@ struct ChatPanel: View {
     /// The panel sits beside a conversation, never beside a new request.
     private var showsLinks: Bool {
         isLinksPanelOpen && selection.sessionId != nil
+    }
+
+    private var showsTasks: Bool {
+        sidePanelTasks?.isOpen == true && selection.sessionId != nil
+    }
+
+    /// The conversation has agents or background tasks, ended ones included.
+    private var hasTasks: Bool {
+        tasksAtWork != nil || sidePanelTasks?.hasSome == true
     }
 
     /// The changes to list: the conversation has some and the panel is open.
@@ -531,7 +562,28 @@ struct ChatPanel: View {
 
     // MARK: Header
 
+    /// What gives way in a header too narrow for its buttons.
+    private enum HeaderFold {
+        case none
+        /// The buttons after the panels' go in « … », as in a window of its own.
+        case icons
+        /// The panels' too, but for what is at work.
+        case panels
+    }
+
+    /// Folded only when the title at its shortest and the buttons without words do not fit: wider
+    /// than its room, the row would take the whole conversation out of the panel with it.
     private var header: some View {
+        ViewThatFits(in: .horizontal) {
+            FitsAtNarrowest { headerRow(folding: .none) }
+            FitsAtNarrowest { headerRow(folding: .icons) }
+            headerRow(folding: .panels)
+        }
+        .frame(height: Self.headerHeight)
+        .chatProbeFrame("header")
+    }
+
+    private func headerRow(folding fold: HeaderFold) -> some View {
         HStack(alignment: .center, spacing: Theme.Space.s3) {
             // Another conversation: its title and state come in with the thread, fading in where
             // they stand; the ones before leave at once (side by side, the two would push each
@@ -543,12 +595,16 @@ struct ChatPanel: View {
             Spacer(minLength: Theme.Space.s2)
 
             if let selected, selection.sessionId != nil {
-                // Everything when there is room; then the tokens shorten (« 1,2 M »), then the
-                // buttons' words go. The tokens never do.
-                ViewThatFits(in: .horizontal) {
-                    headerActions(selected, shortensTokens: false, isCompact: false)
-                    headerActions(selected, shortensTokens: true, isCompact: false)
-                    headerActions(selected, shortensTokens: true, isCompact: true)
+                if fold == .none {
+                    // Everything when there is room; then the tokens shorten (« 1,2 M »), then the
+                    // buttons' words go. The tokens never do.
+                    ViewThatFits(in: .horizontal) {
+                        headerActions(selected, shortensTokens: false, isCompact: false)
+                        headerActions(selected, shortensTokens: true, isCompact: false)
+                        headerActions(selected, shortensTokens: true, isCompact: true)
+                    }
+                } else {
+                    headerActions(selected, shortensTokens: true, isCompact: true, folding: fold)
                 }
             }
 
@@ -566,7 +622,6 @@ struct ChatPanel: View {
         .padding(.leading, 20)
         .padding(.trailing, Theme.Space.s4)
         .frame(height: Self.headerHeight)
-        .chatProbeFrame("header")
     }
 
     /// The selection's title, its state and its task.
@@ -633,64 +688,80 @@ struct ChatPanel: View {
         .accessibilityElement(children: .combine)
     }
 
-    private func headerActions(_ selected: ConversationView, shortensTokens: Bool, isCompact: Bool) -> some View {
+    private func headerActions(
+        _ selected: ConversationView, shortensTokens: Bool, isCompact: Bool, folding fold: HeaderFold = .none
+    ) -> some View {
         HStack(spacing: Theme.Space.s2) {
             if let tokens {
                 ChatTokensButton(tokens: tokens, isShort: shortensTokens)
             }
-            if let changes, !changes.files.isEmpty {
+            if fold != .panels, let changes, !changes.files.isEmpty {
                 ChangesToggle(changes: changes, isOn: isChangesPanelOpen, action: actions.toggleChanges)
             }
-            LinksToggle(
-                count: links?.total, isOn: isLinksPanelOpen && shownChanges == nil, isCompact: isCompact,
-                action: actions.toggleLinks
-            )
-            HStack(spacing: 2) {
-                ChatIconButton(
-                    label: tr("Rechercher dans la conversation (⌘F)"), systemImage: "magnifyingglass",
-                    isOn: find != nil, action: find == nil ? actions.find.open : actions.find.close
-                )
-                ChatIconButton(
-                    label: isFocusView
-                        ? tr("Afficher aussi les outils (⌃⌥F)")
-                        : tr("Vue concentrée : les messages, les outils repliés (⌃⌥F)"),
-                    systemImage: "text.alignleft", isOn: isFocusView, action: actions.toggleFocusView
-                )
-                TerminalToggle(sessionId: selected.sessionId, action: actions.toggleTerminal)
-                let isBookmarked = list.isBookmarked(selected.sessionId)
-                ChatIconButton(
-                    label: isBookmarked
-                        ? tr("Retirer la conversation des signets (⌘D)")
-                        : tr("Ajouter la conversation aux signets (⌘D)"),
-                    systemImage: isBookmarked ? "bookmark.fill" : "bookmark", isOn: isBookmarked
-                ) { actions.list.setConversationBookmark(selected.sessionId, !isBookmarked) }
+            if hasTasks, fold != .panels || tasksAtWork != nil {
+                TasksToggle(atWork: tasksAtWork, isOn: showsTasks, isCompact: isCompact, action: actions.toggleTasks)
             }
-            if let hosted {
-                // The session leaves Mirador for the editor: stopped here first. Once stopped,
-                // the button is in place of the composer.
-                if hosted.running {
-                    HeaderFillButton(title: tr("Reprendre dans \(hosted.editorName)")) { resume(selected, hosted) }
-                    .disabled(hosted.isBusy)
-                    .help(tr("Arrêter la session dans Mirador, puis rouvrir la conversation dans \(hosted.editorName)"))
-                }
-            } else if selected.inEditor {
-                if canContinueInMirador {
-                    HeaderFillButton(title: isContinuing ? tr("Passage dans Mirador…") : tr("Continuer dans Mirador")) {
-                        confirmsContinue = selected.sessionId
-                    }
-                    .disabled(isContinuing)
-                    .help(tr("Poursuivre cette conversation dans Mirador, sans la fenêtre de \(opensIn)"))
-                }
-                if isCompact {
-                    ChatIconButton(label: tr("Ouvrir dans \(opensIn)"), systemImage: "arrow.up.forward.app") {
-                        actions.openInCursor(selected.sessionId)
-                    }
-                } else {
-                    HeaderFillButton(title: tr("Ouvrir dans \(opensIn)")) { actions.openInCursor(selected.sessionId) }
-                }
+            if fold != .panels {
+                LinksToggle(
+                    count: links?.total, isOn: isLinksPanelOpen && shownChanges == nil && !showsTasks,
+                    isCompact: isCompact, action: actions.toggleLinks
+                )
+            }
+            if fold == .none {
+                headerIcons(selected, isCompact: isCompact)
+            } else {
+                MoreActionsMenu { windowMenu }
             }
         }
         .fixedSize()
+    }
+
+    @ViewBuilder
+    private func headerIcons(_ selected: ConversationView, isCompact: Bool) -> some View {
+        HStack(spacing: 2) {
+            ChatIconButton(
+                label: tr("Rechercher dans la conversation (⌘F)"), systemImage: "magnifyingglass",
+                isOn: find != nil, action: find == nil ? actions.find.open : actions.find.close
+            )
+            ChatIconButton(
+                label: isFocusView
+                    ? tr("Afficher aussi les outils (⌃⌥F)")
+                    : tr("Vue concentrée : les messages, les outils repliés (⌃⌥F)"),
+                systemImage: "text.alignleft", isOn: isFocusView, action: actions.toggleFocusView
+            )
+            TerminalToggle(sessionId: selected.sessionId, action: actions.toggleTerminal)
+            let isBookmarked = list.isBookmarked(selected.sessionId)
+            ChatIconButton(
+                label: isBookmarked
+                    ? tr("Retirer la conversation des signets (⌘D)")
+                    : tr("Ajouter la conversation aux signets (⌘D)"),
+                systemImage: isBookmarked ? "bookmark.fill" : "bookmark", isOn: isBookmarked
+            ) { actions.list.setConversationBookmark(selected.sessionId, !isBookmarked) }
+        }
+        if let hosted {
+            // The session leaves Mirador for the editor: stopped here first. Once stopped,
+            // the button is in place of the composer.
+            if hosted.running {
+                HeaderFillButton(title: tr("Reprendre dans \(hosted.editorName)")) { resume(selected, hosted) }
+                .disabled(hosted.isBusy)
+                .help(tr("Arrêter la session dans Mirador, puis rouvrir la conversation dans \(hosted.editorName)"))
+            }
+        } else if selected.inEditor {
+            if canContinueInMirador {
+                HeaderFillButton(title: isContinuing ? tr("Passage dans Mirador…") : tr("Continuer dans Mirador")) {
+                    confirmsContinue = selected.sessionId
+                }
+                .disabled(isContinuing)
+                .help(tr("Poursuivre cette conversation dans Mirador, sans la fenêtre de \(opensIn)"))
+            }
+            if isCompact {
+                ChatIconButton(label: tr("Ouvrir dans \(opensIn)"), systemImage: "arrow.up.forward.app") {
+                    actions.openInCursor(selected.sessionId)
+                }
+            } else {
+                HeaderFillButton(title: tr("Ouvrir dans \(opensIn)")) { actions.openInCursor(selected.sessionId) }
+            }
+        }
     }
 
     /// « Continuer dans Mirador » and « Reprendre dans … » while Claude works: what changes,
@@ -1109,20 +1180,91 @@ private struct LinksToggle: View {
     let action: () -> Void
 
     @Environment(\.chatSpeaker) private var speaker
+
+    var body: some View {
+        SidePanelToggle(
+            title: tr("Images et liens"), count: count, isOn: isOn, isCompact: isCompact,
+            help: isOn ? tr("Replier « Images et liens »") : tr("Afficher les images et les liens que \(speaker) a montrés"),
+            action: action
+        ) {
+            Image(systemName: "link")
+                .font(.system(size: 12))
+        }
+        .accessibilityLabel(tr("Images et liens"))
+        .accessibilityValue(count.map { "\($0)" } ?? "")
+    }
+}
+
+/// Fits (`ViewThatFits`) as soon as its narrowest does, rather than at the width it would like.
+private struct FitsAtNarrowest: Layout {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let row = subviews.first else { return .zero }
+        return row.sizeThatFits(ProposedViewSize(width: proposal.width ?? 0, height: proposal.height))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
+    }
+}
+
+/// « Agents et tâches 3 »: opens or folds the panel. While something is at work, its symbol is
+/// the open ring of what runs, in the accent, its count with it. The ring does not turn: in the
+/// window, only « Claude travaille » moves (charter, « Mouvement »).
+private struct TasksToggle: View {
+    /// What is at work; nil: nothing.
+    let atWork: TasksAtWorkView?
+    let isOn: Bool
+    var isCompact = false
+    let action: () -> Void
+
+    var body: some View {
+        SidePanelToggle(
+            title: tr("Agents et tâches"), count: atWork?.total, countInk: Palette.run, isOn: isOn,
+            isCompact: isCompact, help: Self.words(atWork: atWork), action: action
+        ) {
+            if atWork != nil {
+                StateGlyph(state: .running, size: 12)
+            } else {
+                Image(systemName: "square.stack")
+                    .font(.system(size: 12))
+            }
+        }
+        .accessibilityLabel(tr("Agents et tâches"))
+        .accessibilityValue(atWork?.label ?? "")
+    }
+
+    /// « Agents et tâches : 3 agents, 1 commande ».
+    static func words(atWork: TasksAtWorkView?) -> String {
+        guard let atWork, !atWork.label.isEmpty else { return tr("Agents et tâches") }
+        return tr("Agents et tâches : \(atWork.label)")
+    }
+}
+
+/// A button of the header that opens or folds a panel beside the thread: a symbol, its title when
+/// there is room, a count.
+private struct SidePanelToggle<Symbol: View>: View {
+    let title: String
+    let count: UInt32?
+    var countInk = Palette.ink3
+    let isOn: Bool
+    var isCompact = false
+    let help: String
+    let action: () -> Void
+    @ViewBuilder let symbol: Symbol
+
     @State private var isHovered = false
 
     var body: some View {
         Button(action: action) {
             HStack(spacing: 6) {
-                Image(systemName: "link")
-                    .font(.system(size: 12))
+                symbol
                 if !isCompact {
-                    Text(tr("Images et liens"))
+                    Text(title)
                 }
                 if let count {
                     Text("\(count)")
                         .font(.system(size: 12, design: .monospaced))
-                        .foregroundStyle(Palette.ink3)
+                        .foregroundStyle(countInk)
                 }
             }
             .font(.system(size: 12))
@@ -1139,9 +1281,7 @@ private struct LinksToggle: View {
         }
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }
-        .help(isOn ? tr("Replier « Images et liens »") : tr("Afficher les images et les liens que \(speaker) a montrés"))
-        .accessibilityLabel(tr("Images et liens"))
-        .accessibilityValue(count.map { "\($0)" } ?? "")
+        .help(help)
         .accessibilityAddTraits(isOn ? .isSelected : [])
     }
 }

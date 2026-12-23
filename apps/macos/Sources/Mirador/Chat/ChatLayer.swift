@@ -161,6 +161,18 @@ enum ChatPanelSize {
         return max(0, min(size.width - 32, base + linksWidth + 1))
     }
 
+    /// What the thread keeps beside a panel, at least: what « Images et liens » leaves it in the
+    /// narrowest window that shows both.
+    private static let threadWidth = ChatWindowSize.withSidePanel - linksWidth - 1
+    /// An agent's conversation or a command's output, comfortable to read.
+    private static let comfortableWidth: CGFloat = 480
+
+    /// The side panel's width while it shows one of them, in `room` for it and the thread.
+    static func readingWidth(in room: CGFloat, isBeside: Bool) -> CGFloat {
+        guard isBeside else { return max(0, min(room - 1, comfortableWidth)) }
+        return max(linksWidth, min(room - 1 - threadWidth, max(comfortableWidth, room * 0.42))).rounded()
+    }
+
     static func height(in size: CGSize) -> CGFloat {
         max(0, min(size.height - 28, min(max(640, size.height * 0.86), 1080)))
     }
@@ -314,6 +326,8 @@ struct ChatHost<Model: WindowModel>: View {
                 linkFilter: chat.linkFilter,
                 changes: chat.selection.sessionId.flatMap { chat.changes[$0] },
                 isChangesPanelOpen: chat.isChangesPanelOpen,
+                sidePanelTasks: chatModel == nil ? nil : chat.tasks,
+                tasksAtWork: chat.selection.sessionId.flatMap { chatModel?.tasksAtWork[$0] },
                 find: chat.find,
                 isFocusView: chat.isFocusView,
                 promptStep: chat.promptStep,
@@ -332,6 +346,13 @@ struct ChatHost<Model: WindowModel>: View {
             )
         }
         .environment(\.chatBookmarks, chatModel == nil ? nil : chat.bookmarks)
+        .background {
+            if let chatModel {
+                ChatTasksReader(
+                    tasks: chat.tasks, model: chatModel, isShown: chat.isOpen,
+                    atWork: chat.selection.sessionId.flatMap { chatModel.tasksAtWork[$0] })
+            }
+        }
         .onChange(of: state.id, initial: true) {
             let chat = chat
             chat.bookmarks.toggleConversation = {
@@ -999,6 +1020,7 @@ struct ChatHost<Model: WindowModel>: View {
             filterLinks: { chat.linkFilter = $0 },
             jump: { link in jump(to: link.messageId, messagesFromEnd: link.messagesFromEnd) },
             toggleChanges: { chat.toggleChangesPanel() },
+            toggleTasks: { chat.toggleTasksPanel() },
             showChange: { file in
                 jump(to: file.messageId, messagesFromEnd: file.messagesFromEnd, opensTool: true)
             },

@@ -63,6 +63,17 @@ protocol ChatModel: DictationServices {
     /// « Modifications »: the files Claude changed in the conversation, the latest first; nil
     /// when the transcript could not be read. Off the main thread, as the links.
     func conversationChanges(_ sessionId: String) async -> ConversationChangesView?
+    /// « Agents et tâches »: the agents the session started and its background tasks, those at
+    /// work first; or why they could not be read. Off the main thread.
+    func sessionTasks(_ sessionId: String) async -> Result<SessionTasksView, ChatComposeError>
+    /// One of them and what it did: an agent's last `limit` messages, or the end of what a command
+    /// printed. Off the main thread.
+    func sessionTaskContent(
+        _ sessionId: String, taskId: String, limit: UInt32
+    ) async -> Result<SessionTaskContentView, ChatComposeError>
+    /// What the live sessions have at work, by session, as the core last told; those with nothing
+    /// at work are not in it.
+    var tasksAtWork: [String: TasksAtWorkView] { get }
     /// « Rechercher dans la conversation »: the messages holding the words, over the whole
     /// transcript, oldest first. Off the main thread.
     func searchConversation(_ sessionId: String, query: String) async -> [ConversationHit]
@@ -131,6 +142,17 @@ extension ChatModel {
     // Nor changes or search.
     func conversationChanges(_ sessionId: String) async -> ConversationChangesView? { nil }
     func searchConversation(_ sessionId: String, query: String) async -> [ConversationHit] { [] }
+    // Nor agents or background tasks.
+    func sessionTasks(_ sessionId: String) async -> Result<SessionTasksView, ChatComposeError> {
+        let none = TasksAtWorkView(agents: 0, commands: 0, monitors: 0, others: 0, total: 0, label: "")
+        return .success(SessionTasksView(items: [], atWork: none, olderLabel: nil))
+    }
+    func sessionTaskContent(
+        _ sessionId: String, taskId: String, limit: UInt32
+    ) async -> Result<SessionTaskContentView, ChatComposeError> {
+        .failure(ChatComposeError(message: ""))
+    }
+    var tasksAtWork: [String: TasksAtWorkView] { [:] }
     func conversation(_ sessionId: String) async -> ConversationView? { nil }
     func searchConversations(_ query: String) async -> [ConversationMatch] { [] }
     func bookmarks() async -> [BookmarkView]? { nil }
@@ -269,6 +291,33 @@ extension AppModel: ChatModel {
     func conversationChanges(_ sessionId: String) async -> ConversationChangesView? {
         guard let core else { return nil }
         return await Task.detached { try? core.conversationChanges(sessionId: sessionId) }.value
+    }
+
+    func sessionTasks(_ sessionId: String) async -> Result<SessionTasksView, ChatComposeError> {
+        guard let core else { return .failure(ChatComposeError(message: tr("Le cœur de Mirador n’a pas démarré."))) }
+        return await Task.detached { () -> Result<SessionTasksView, ChatComposeError> in
+            do {
+                return .success(try core.sessionTasks(sessionId: sessionId))
+            } catch {
+                return .failure(ChatComposeError(message: coreErrorMessage(error)))
+            }
+        }.value
+    }
+
+    func sessionTaskContent(
+        _ sessionId: String, taskId: String, limit: UInt32
+    ) async -> Result<SessionTaskContentView, ChatComposeError> {
+        guard let core else { return .failure(ChatComposeError(message: tr("Le cœur de Mirador n’a pas démarré."))) }
+        return await Task.detached { () -> Result<SessionTaskContentView, ChatComposeError> in
+            do {
+                let content = try core.sessionTaskContent(sessionId: sessionId, taskId: taskId, messageLimit: limit)
+                // An agent's thread draws them at once: their Markdown is read here.
+                ChatMarkdown.read(content.messages)
+                return .success(content)
+            } catch {
+                return .failure(ChatComposeError(message: coreErrorMessage(error)))
+            }
+        }.value
     }
 
     func searchConversation(_ sessionId: String, query: String) async -> [ConversationHit] {

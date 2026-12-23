@@ -51,6 +51,11 @@ enum ChatSwitchBench {
             LiveChoiceCheck.run(to: directory)
             return
         }
+        // MIRADOR_CHECK_TASKS=1: « Agents et tâches » beside the thread, alone.
+        if ProcessInfo.processInfo.environment["MIRADOR_CHECK_TASKS"] == "1" {
+            ChatTasksCheck.run(to: directory)
+            return
+        }
         // MIRADOR_CHECK_LINEAR=1: the Linear page, its cards carried and clicked, alone.
         if ProcessInfo.processInfo.environment["MIRADOR_CHECK_LINEAR"] != nil {
             LinearCheck.run(to: directory)
@@ -862,6 +867,18 @@ final class BenchChatModel: WindowModel, ChatModel {
         let removed = files.reduce(0) { $0 + $1.removed }
         return ConversationChangesView(
             files: files, added: added, removed: removed, addedLabel: "+\(added)", removedLabel: "−\(removed)", complete: true)
+    }
+
+    /// « Agents et tâches », for `ChatTasksCheck`.
+    let tasks = BenchTasks()
+    var tasksAtWork: [String: TasksAtWorkView] { tasks.atWork }
+    func sessionTasks(_ sessionId: String) async -> Result<SessionTasksView, ChatComposeError> {
+        await tasks.read(sessionId, delay: tasks.delays[sessionId]) { $0.lists[sessionId] ?? ChatTaskSamples.list([], older: nil) }
+    }
+    func sessionTaskContent(
+        _ sessionId: String, taskId: String, limit: UInt32
+    ) async -> Result<SessionTaskContentView, ChatComposeError> {
+        await tasks.read("\(sessionId)/\(taskId)", delay: tasks.delays[taskId]) { $0.contents[taskId] }
     }
 
     func searchConversation(_ sessionId: String, query: String) async -> [ConversationHit] {
