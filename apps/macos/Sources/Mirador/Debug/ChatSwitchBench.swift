@@ -51,6 +51,11 @@ enum ChatSwitchBench {
             LiveChoiceCheck.run(to: directory)
             return
         }
+        // MIRADOR_CHECK_FLICKER=1: the panels, the window's size and the conversations, filmed, alone.
+        if ProcessInfo.processInfo.environment["MIRADOR_CHECK_FLICKER"] != nil {
+            ChatFlickerCheck.run(to: directory)
+            return
+        }
         // MIRADOR_CHECK_LINEAR=1: the Linear page, its cards carried and clicked, alone.
         if ProcessInfo.processInfo.environment["MIRADOR_CHECK_LINEAR"] != nil {
             LinearCheck.run(to: directory)
@@ -687,6 +692,8 @@ final class BenchChatModel: WindowModel, ChatModel {
     let benchConversations: [BenchConversation]
     /// Milliseconds more for a page beyond the first (the paging bench: the largest transcripts).
     var pageDelay = 0
+    /// And for a conversation read for the first time (`ChatFlickerCheck`: one long to read).
+    var firstDelay = 0
     private var readOnce: Set<String> = []
     private var linksOnce: Set<String> = []
     private let coreQueue = DispatchQueue(label: "bench.core")
@@ -780,7 +787,7 @@ final class BenchChatModel: WindowModel, ChatModel {
 
     func conversationMessages(_ sessionId: String, limit: UInt32) async -> [ChatMessageView]? {
         guard let conversation = benchConversations.first(where: { $0.id == sessionId }) else { return nil }
-        let delay = (readOnce.insert(sessionId).inserted ? Self.messagesFirst : Self.messagesAgain)
+        let delay = (readOnce.insert(sessionId).inserted ? Self.messagesFirst + firstDelay : Self.messagesAgain)
             + (Int(limit) > ChatState.messagePage ? pageDelay : 0)
         let page = Array(conversation.messages.suffix(Int(limit)))
         return await core(delay) { page.map(Fresh.message) }

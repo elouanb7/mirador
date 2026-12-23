@@ -176,6 +176,8 @@ struct ChatPanel: View {
     static let headerHeight: CGFloat = 56
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// The thread's and its side panel's together.
+    @State private var conversationWidth: CGFloat = 0
 
     /// Around the thread and the composer.
     private var gutter: CGFloat { window == nil ? Theme.Space.s8 : Theme.Space.s4 }
@@ -416,6 +418,9 @@ struct ChatPanel: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .overlay(alignment: .topTrailing) { findBar }
                     .chatProbeFrame("thread")
+                    .modifier(GlidesBesidePanel(
+                        panel: sidePanelBeside && showsSidePanel ? ChatPanelSize.linksWidth + 1 : 0,
+                        room: conversationWidth, gutter: gutter))
                 if selection.sessionId != nil, !requests.isEmpty || hosted?.dialog != nil {
                     if window == nil {
                         requestArea
@@ -439,8 +444,11 @@ struct ChatPanel: View {
                 // From the right edge as the thread narrows, in one move; out the same way.
                 // « Modifications » takes the place of « Images et liens ».
                 sidePanel(closesOnPick: false)
+                    .background(Palette.paper)
                     .chatProbeFrame("links")
                     .transition(.move(edge: .trailing))
+                    // Leaving, it uncovers the thread, already at its width.
+                    .zIndex(1)
             }
         }
         .overlay(alignment: .trailing) {
@@ -454,10 +462,13 @@ struct ChatPanel: View {
                     sidePanel(closesOnPick: true)
                         .background(Palette.paper)
                         .transition(.move(edge: .trailing))
+                        // Over the veil as they leave too.
+                        .zIndex(1)
                 }
             }
         }
         .clipped()
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { conversationWidth = $0 }
         // On its button only: from a new request to a conversation, the panel comes with
         // the conversation, the thread coming in not carried by this move.
         .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: isLinksPanelOpen)
@@ -1819,5 +1830,38 @@ private struct ChatLoadingState: View {
             try? await Task.sleep(for: .milliseconds(300))
             isShown = true
         }
+    }
+}
+
+/// The thread as a panel opens or closes beside it: laid out once at its new width, it glides to its
+/// place with the panel. Its width animated, every picture wrapped the text again, and the lazy stack
+/// lost the rows in view: the whole conversation went blank for up to 130 ms.
+private struct GlidesBesidePanel: ViewModifier {
+    /// What the panel takes beside the thread; 0 without one.
+    let panel: CGFloat
+    /// The width they share.
+    let room: CGFloat
+    let gutter: CGFloat
+
+    @State private var shift: CGFloat = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        content
+            // This change alone: what moves inside the thread keeps its own animations.
+            .animation(nil, value: panel)
+            .offset(x: shift)
+            .onChange(of: panel) { old, new in
+                guard !reduceMotion, room > 0 else { return }
+                var still = Transaction()
+                still.disablesAnimations = true
+                withTransaction(still) { shift += margin(beside: old) - margin(beside: new) }
+                withAnimation(.easeOut(duration: 0.2)) { shift = 0 }
+            }
+    }
+
+    /// Where the thread's column starts: centered, or at the gutter when it takes all the width.
+    private func margin(beside panel: CGFloat) -> CGFloat {
+        max(gutter, (room - panel - ChatThread.maxWidth) / 2)
     }
 }

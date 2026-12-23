@@ -31,6 +31,8 @@ struct ChatLayer<Model: WindowModel>: View {
                         .transition(
                             reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.98, anchor: .top))
                         )
+                        // As both leave, the veil went over the chat, which darkened at once.
+                        .zIndex(1)
                 }
             }
             .frame(width: proxy.size.width, height: proxy.size.height, alignment: .top)
