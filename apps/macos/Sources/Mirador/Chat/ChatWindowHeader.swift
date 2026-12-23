@@ -31,7 +31,7 @@ struct ChatWindowHeader: View {
                 if let tokens, !tokens.totalShort.isEmpty { ChatWindowTokensButton(tokens: tokens) }
                 ChatIconButton(
                     label: tr("Nouvelle conversation dans un onglet (⌘T)"), systemImage: "plus", action: actions.tabs.new)
-                if let menu { more(menu) }
+                if let menu { MoreActionsMenu { menu } }
                 ChatIconButton(
                     label: style.isPinnedOnTop ? tr("Ne plus garder au premier plan") : tr("Toujours au premier plan"),
                     systemImage: style.isPinnedOnTop ? "pin.fill" : "pin", isOn: style.isPinnedOnTop,
@@ -95,10 +95,15 @@ struct ChatWindowHeader: View {
             list
         }
     }
+}
 
-    private func more(_ menu: AnyView) -> some View {
+/// « … »: what a narrow header has no room for.
+struct MoreActionsMenu<Items: View>: View {
+    @ViewBuilder let items: Items
+
+    var body: some View {
         Menu {
-            menu
+            items
         } label: {
             Image(systemName: "ellipsis")
                 .font(.system(size: 13, weight: .medium))

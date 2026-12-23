@@ -8,7 +8,8 @@ import SwiftUI
 /// over the main window, then in a detached one. A line per move, « OK » or « FAILED »: the thread must
 /// never lose its words on the way, nor darken at once. The pictures of a move that fails are kept in
 /// `<dir>/<move>` (of all of them with `MIRADOR_FLICKER_PICTURES=1`), named by their milliseconds.
-/// `MIRADOR_CHECK_FLICKER=links,resize`: those moves alone. Far from the screens: nothing is seen.
+/// `MIRADOR_CHECK_FLICKER=links,resize`: those moves alone; `many`: a panel opened and closed 48 times
+/// at all widths, for what only goes wrong now and then. Far from the screens: nothing is seen.
 @MainActor
 enum ChatFlickerCheck {
     private static let origin = NSPoint(x: -30_000, y: -30_000)
@@ -27,8 +28,14 @@ enum ChatFlickerCheck {
         // The last ones are not among the conversations read ahead: opened, they are read.
         let sizes = [300, 40, 120, 80, 60, 50, 60, 50, 60, 50, 60, 200, 60]
         let model = BenchChatModel(conversations: sizes.enumerated().map { BenchConversation.make(index: $0, count: $1) })
+        for conversation in model.benchConversations {
+            model.tasks.lists[conversation.id] = ChatTaskSamples.list(ChatTaskSamples.items)
+        }
+        model.tasks.contents["a1"] = ChatTaskSamples.content(
+            of: ChatTaskSamples.agent, messages: ChatTaskSamples.agentMessages(now: WindowSample.now))
         if wants("detached") { detachedWindow(model) }
-        if asked == ["1"] || asked.contains(where: { !$0.hasPrefix("detached") }) { mainWindow(model) }
+        if asked == ["1"] || asked.contains(where: { !$0.hasPrefix("detached") && $0 != "many" }) { mainWindow(model) }
+        if wants("many") { manyChanges(model) }
         print(failures == 0 ? "Flicker: every move is clean" : "Flicker: \(failures) FAILED")
     }
 
@@ -42,13 +49,7 @@ enum ChatFlickerCheck {
         return probe
     }
 
-    // MARK: Over the main window
-
-    private static func mainWindow(_ model: BenchChatModel) {
-        let state = WindowState()
-        let chat = state.chat
-        let linksWereOpen = chat.showsLinksPanel
-        defer { if chat.showsLinksPanel != linksWereOpen { chat.toggleLinksPanel() } }
+    private static func makeWindow(_ model: BenchChatModel, _ state: WindowState) -> NSWindow {
         let window = CheckWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1440, height: 900),
             styleMask: [.titled, .closable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
@@ -59,11 +60,22 @@ enum ChatFlickerCheck {
         window.contentViewController = hosting
         window.titlebarAppearsTransparent = true
         window.toolbarStyle = .unified
+        window.setFrame(NSRect(origin: origin, size: NSSize(width: 1440, height: 900)), display: true)
+        window.orderFrontRegardless()
+        return window
+    }
+
+    // MARK: Over the main window
+
+    private static func mainWindow(_ model: BenchChatModel) {
+        let state = WindowState()
+        let chat = state.chat
+        let linksWereOpen = chat.showsLinksPanel
+        defer { if chat.showsLinksPanel != linksWereOpen { chat.toggleLinksPanel() } }
+        let window = makeWindow(model, state)
         func size(_ width: CGFloat) {
             window.setFrame(NSRect(origin: origin, size: NSSize(width: width, height: 900)), display: true)
         }
-        size(1440)
-        window.orderFrontRegardless()
         defer { window.orderOut(nil) }
         wait(0.8)
 
@@ -76,9 +88,8 @@ enum ChatFlickerCheck {
         film("resize-narrower", in: window) { for step in 1...30 { size(1440 - CGFloat(step) * 12); wait(0.012) } }
         panels("narrow", chat, in: window)
         // Up in the conversation, as when reading (the wheel does nothing off the screens).
-        for _ in 1...3 {
-            chat.goToPrompt(-1)
-            wait(0.4)
+        for step in 1...3 {
+            film("request-above-\(step)", in: window) { chat.goToPrompt(-1) }
         }
         film("links-open-reading", in: window) { chat.toggleLinksPanel() }
         film("links-close-reading", in: window) { chat.toggleLinksPanel() }
@@ -94,6 +105,46 @@ enum ChatFlickerCheck {
         wait(0.6)
         film("switch-with-links", in: window) { chat.select(.session(ids[3])) }
         film("close", in: window, leaves: true) { chat.close() }
+    }
+
+    /// The thread's lazy stack lost its rows once in a few changes of width: many of them, at its end
+    /// and higher up, in windows of every width; and the way up to the request above.
+    private static func manyChanges(_ model: BenchChatModel) {
+        let state = WindowState()
+        let chat = state.chat
+        let window = makeWindow(model, state)
+        defer { window.orderOut(nil) }
+        let linksWereOpen = chat.showsLinksPanel
+        defer { if chat.showsLinksPanel != linksWereOpen { chat.toggleLinksPanel() } }
+        if linksWereOpen { chat.toggleLinksPanel() }
+        wait(0.5)
+        chat.open(.session(model.benchConversations[1].id))
+        wait(1.5)
+        var trouble: [String] = []
+        var moves = 0
+        func check(_ name: String, for seconds: Double, _ change: () -> Void) {
+            let (ink, film) = shot(in: window, for: seconds, change)
+            // Mission Control resizes the picture of every window, those off the screens too.
+            guard film.isSteady, let first = ink.first, let last = ink.last else { return }
+            moves += 1
+            let least = max(first.words, last.words) * 0.2
+            let isLost = last.words < least
+            guard isLost || ink.contains(where: { $0.words < least }) else { return }
+            trouble.append("\(isLost ? "stays blank" : "blinks") \(name)")
+            film.write(to: directory.appendingPathComponent("many-\(moves)"))
+        }
+        for round in 0..<12 {
+            window.setFrame(NSRect(origin: origin, size: NSSize(width: 1440 - CGFloat(round % 6) * 72, height: 900)), display: true)
+            chat.select(.session(model.benchConversations[1 + round % 4].id))
+            wait(0.4)
+            let isHigher = round % 3 == 2
+            if isHigher { check("on the way up", for: 0.4) { chat.goToPrompt(-1) } }
+            for _ in 0..<4 {
+                check(isHigher ? "higher up" : "at its end", for: 0.3) { chat.toggleLinksPanel() }
+            }
+        }
+        let told = Dictionary(grouping: trouble, by: \.self).map { "\($0) \($1.count) times" }.sorted()
+        expect("many changes of width", trouble.isEmpty, (["\(moves) moves"] + told).joined(separator: ", "))
     }
 
     // MARK: In its own window
@@ -137,7 +188,11 @@ enum ChatFlickerCheck {
         film("\(prefix)links-close\(suffix)", in: window, mayCover: mayCover) { chat.toggleLinksPanel() }
         film("\(prefix)changes-open\(suffix)", in: window, mayCover: mayCover) { chat.toggleChangesPanel() }
         film("\(prefix)changes-to-links\(suffix)", in: window, mayCover: mayCover) { chat.toggleLinksPanel() }
-        film("\(prefix)links-to-close\(suffix)", in: window, mayCover: mayCover) { chat.closeSidePanels() }
+        film("\(prefix)links-to-tasks\(suffix)", in: window, mayCover: mayCover) { chat.toggleTasksPanel() }
+        film("\(prefix)tasks-open-one\(suffix)", in: window, mayCover: mayCover) { chat.tasks.open(ChatTaskSamples.agent) }
+        film("\(prefix)tasks-back\(suffix)", in: window, mayCover: mayCover) { chat.tasks.backToList() }
+        film("\(prefix)tasks-close\(suffix)", in: window, mayCover: mayCover) { chat.toggleTasksPanel() }
+        if chat.showsLinksPanel { chat.closeSidePanels(); wait(0.3) }
     }
 
     /// `mayCover`: something may come over the thread; `leaves`: the thread goes, but not at once.
@@ -149,17 +204,7 @@ enum ChatFlickerCheck {
             change()
             return wait(0.3)
         }
-        // What is left of the thread at both ends, without its scroll bar.
-        var area = thread
-        let film = Film(window: UInt32(window.windowNumber))
-        film.start()
-        wait(0.05)
-        film.mark()
-        change()
-        wait(seconds)
-        film.stop()
-        area = area.intersection(thread).insetBy(dx: 16, dy: 40)
-        let ink = film.ink(in: area)
+        let (ink, film) = shot(in: window, for: seconds, change)
         guard let first = ink.first, let last = ink.last, ink.count > 10 else {
             return expect(name, false, "\(ink.count) pictures")
         }
@@ -179,6 +224,24 @@ enum ChatFlickerCheck {
             film.write(to: directory.appendingPathComponent(name))
         }
         wait(0.2)
+    }
+
+    /// The move, filmed, and what is written in the part of the thread there at both ends (without its
+    /// scroll bar, nor the request pinned at its top).
+    private static func shot(
+        in window: NSWindow, for seconds: Double, _ change: () -> Void
+    ) -> (ink: [(ms: Int, words: Double, bright: Double)], film: Film) {
+        let before = thread
+        let film = Film(window: UInt32(window.windowNumber))
+        film.start()
+        wait(0.05)
+        film.mark()
+        change()
+        wait(seconds)
+        film.stop()
+        var area = before.intersection(thread).insetBy(dx: 16, dy: 0)
+        area = CGRect(x: area.minX, y: area.minY + 64, width: area.width, height: max(0, area.height - 80))
+        return (film.ink(in: area), film)
     }
 
     private static func expect(_ name: String, _ isMet: Bool, _ detail: String) {
@@ -226,6 +289,11 @@ private final class Film: @unchecked Sendable {
     func stop() {
         lock.withLock { isRunning = false }
         done.wait()
+    }
+
+    /// The window kept its size.
+    var isSteady: Bool {
+        frames.allSatisfy { $0.image.width == frames[0].image.width && $0.image.height == frames[0].image.height }
     }
 
     private func milliseconds(_ at: Double) -> Int { Int(((at - origin) * 1000).rounded()) }

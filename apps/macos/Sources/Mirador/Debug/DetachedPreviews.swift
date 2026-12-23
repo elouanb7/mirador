@@ -58,7 +58,7 @@ extension WindowPreviews {
 }
 
 /// A window whose header is the content's own: the three buttons, the rounded edge, the shadow.
-private struct DetachedReplica<Content: View>: View {
+struct DetachedReplica<Content: View>: View {
     let size: CGSize
     @ViewBuilder let content: Content
 

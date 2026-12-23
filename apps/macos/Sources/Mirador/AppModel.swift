@@ -13,6 +13,9 @@ final class AppModel {
     /// Last error to show (an answer that came too late, an editor that did not open).
     private(set) var lastError: String?
 
+    /// « Agents et tâches »: what the live sessions have at work, by session (Chat/ChatTasks.swift).
+    private(set) var tasksAtWork: [String: TasksAtWorkView] = [:]
+
     /// Called when a request arrives (the notch plays its sound).
     @ObservationIgnored var onNewRequest: (() -> Void)?
     /// The session whose conversation the chat shows, in the window the user works in (by the
@@ -86,6 +89,8 @@ final class AppModel {
             if currencies != currency { currency = currencies }
             let named = signalSwatches()
             if named != swatches { swatches = named }
+            let atWork = core.tasksAtWork()
+            if atWork != tasksAtWork { tasksAtWork = atWork }
             reloadLinear()
             reloadRecap()
             reloadValidations()

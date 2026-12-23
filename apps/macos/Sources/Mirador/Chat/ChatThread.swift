@@ -97,6 +97,8 @@ struct ChatThread: View {
     var isFinding = false
     /// Milliseconds since 1970: « Aujourd’hui », « Hier » between two days.
     var now: Int64 = currentTimeMs()
+    /// The request stays in sight while its answer scrolls. Not an agent's, asked once.
+    var pinsPrompt = true
 
     @Environment(\.chatStaticRendering) private var isStatic
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -143,11 +145,29 @@ struct ChatThread: View {
             .onScrollGeometryChange(for: CGFloat.self) { $0.containerSize.height } action: { _, height in
                 hold.height = height
             }
+            .onScrollGeometryChange(for: CGFloat.self) { $0.containerSize.width } action: { old, new in
+                // The rows above take another height with the width: left at its old offset, the
+                // thread stood past its end for a moment before it came back to the row.
+                // Told as it appears too, at the same width: held then, it was laid out without end.
+                if old == new || position.isPositionedByUser { return }
+                if let id = position.viewID(type: String.self) {
+                    position.scrollTo(id: id, anchor: place.anchor)
+                } else if position.edge == .bottom {
+                    position.scrollTo(edge: .bottom)
+                }
+            }
             .onAppear {
-                hold.keep = { [position = $position] offset in
+                hold.keep = { [position = $position, place, hold] offset in
                     // At an edge or a message (set here): at the point it stands, which stays.
                     guard !position.wrappedValue.isPositionedByUser else { return false }
-                    position.wrappedValue.scrollTo(y: offset)
+                    if place.latestTop <= 0, hold.height > 0 {
+                        // From the top of the latest rows, whose heights are known: those of the
+                        // lazy ones above are a guess, made again as the position changes.
+                        place.anchor = UnitPoint(x: 0.5, y: place.latestTop / hold.height)
+                        position.wrappedValue.scrollTo(id: ChatThreadPlace.latestMark, anchor: place.anchor)
+                    } else {
+                        position.wrappedValue.scrollTo(y: offset)
+                    }
                     return true
                 }
             }
@@ -210,6 +230,14 @@ struct ChatThread: View {
             .onScrollTargetVisibilityChange(idType: String.self, threshold: 0.001) { ids in
                 place.update(visible: ids, in: ChatThreadItem.items(messages))
             }
+            .task(id: OlderRows(sessionId: sessionId, first: messages.first?.id, isNearBottom: isNearBottom)) {
+                // Once the conversation is there, a little at a time. Only held at its end: rows
+                // scrolled to are made already, and would be made again.
+                try? await Task.sleep(for: .milliseconds(300))
+                while !Task.isCancelled, position.edge == .bottom, place.drawOlder(in: ChatThreadItem.items(messages)) {
+                    try? await Task.sleep(for: .milliseconds(30))
+                }
+            }
             .onChange(of: sessionId) {
                 loadingAnchor = nil
                 pendingScroll = nil
@@ -219,15 +247,9 @@ struct ChatThread: View {
             }
             .overlay(alignment: .top) { pinnedPrompt }
             .overlay(alignment: .bottom) {
-                // Only the button fades: the thread itself never animates with it.
-                ZStack {
-                    if !isNearBottom {
-                        ScrollToBottomButton { scrollToBottom(animated: !reduceMotion) }
-                            .padding(.bottom, Theme.Space.s3)
-                            .transition(.opacity.combined(with: .scale(scale: 0.9)))
-                    }
+                BackToBottom(position: $position, isNearBottom: isNearBottom) {
+                    scrollToBottom(animated: !reduceMotion)
                 }
-                .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: isNearBottom)
             }
         }
     }
@@ -239,9 +261,9 @@ struct ChatThread: View {
         if let (id, frame) = place.kept(in: items, but: anchor), hold.height > 0 {
             // `scrollTo` lines up the same point of the row and of the view: the one for which
             // the row's top comes where it stood.
-            position.scrollTo(id: id, anchor: UnitPoint(x: 0.5, y: frame.minY / (hold.height - frame.height)))
+            scroll(to: id, at: UnitPoint(x: 0.5, y: frame.minY / (hold.height - frame.height)))
         } else if let item = items.first(where: { $0.contains(anchor) }) {
-            position.scrollTo(id: item.id, anchor: .top)
+            scroll(to: item.id, at: .top)
         }
     }
 
@@ -257,7 +279,7 @@ struct ChatThread: View {
     /// The user's message the answer in view is for, once it has scrolled out of view.
     private var pinnedPrompt: some View {
         ZStack {
-            if let prompt = place.pinned, !isFinding {
+            if pinsPrompt, let prompt = place.pinned, !isFinding {
                 ChatPinnedPrompt(message: prompt, onStep: goToPrompt)
                     .frame(maxWidth: Self.maxWidth)
                     .padding(.horizontal, gutter)
@@ -276,33 +298,58 @@ struct ChatThread: View {
             if delta > 0 { scrollToBottom(animated: !reduceMotion) } else { position.scrollTo(edge: .top) }
             return
         }
-        if reduceMotion {
-            position.scrollTo(id: id, anchor: .top)
-        } else {
-            withAnimation(.easeOut(duration: 0.25)) { position.scrollTo(id: id, anchor: .top) }
-        }
+        scroll(to: id, at: .top)
     }
 
-    /// Lazy while scrolling; a plain stack for the previews (drawn whole, then cut).
+    /// At once: gliding there, the lazy stack guessed the height of the rows on the way, went far
+    /// past the row, through a blank, then came back.
+    private func scroll(to id: String, at anchor: UnitPoint) {
+        place.anchor = anchor
+        position.scrollTo(id: id, anchor: anchor)
+    }
+
+    /// Lazy while scrolling, but for the latest rows; a plain stack for the previews (drawn whole,
+    /// then cut).
     @ViewBuilder
     private var content: some View {
+        let items = ChatThreadItem.items(messages)
         if isStatic {
-            VStack(alignment: .leading, spacing: Theme.Space.s4) { rows }
-                .modifier(ThreadColumn())
-        } else {
-            LazyVStack(alignment: .leading, spacing: Theme.Space.s4) {
-                // The space above the first message, in the stack of scroll targets: outside
-                // (a padding, a margin), the place a tool keeps as it opens was off by as much.
-                Color.clear.frame(height: 0)
-                rows
+            VStack(alignment: .leading, spacing: Theme.Space.s4) {
+                olderLine
+                rows(items[...], of: items)
+                workingLine
             }
-            .scrollTargetLayout()
+            .modifier(ThreadColumn())
+        } else {
+            let split = place.latest(in: items)
+            VStack(alignment: .leading, spacing: 0) {
+                LazyVStack(alignment: .leading, spacing: Theme.Space.s4) {
+                    // The space above the first message, in the stack of scroll targets: outside
+                    // (a padding, a margin), the place a tool keeps as it opens was off by as much.
+                    Color.clear.frame(height: 0)
+                    olderLine
+                    rows(items[..<split], of: items)
+                }
+                .scrollTargetLayout()
+                // Held at its end and changing width (a panel beside it), a lazy stack lost all its
+                // rows, for a moment or until the next scroll: a blank conversation. These stay.
+                VStack(alignment: .leading, spacing: Theme.Space.s4) {
+                    Color.clear.frame(height: 0)
+                        .onGeometryChange(for: CGFloat.self) {
+                            $0.frame(in: .scrollView(axis: .vertical)).minY
+                        } action: { place.latestTop = $0 }
+                        .id(ChatThreadPlace.latestMark)
+                    rows(items[split...], of: items)
+                    workingLine
+                }
+                .scrollTargetLayout()
+            }
             .modifier(ThreadColumn(top: 0))
         }
     }
 
     @ViewBuilder
-    private var rows: some View {
+    private var olderLine: some View {
         if loadingAnchor != nil {
             HStack(spacing: Theme.Space.s2) {
                 BusyIndicator()
@@ -314,10 +361,22 @@ struct ChatThread: View {
         } else if canLoadOlder {
             OlderDivider(count: olderCount)
         }
-        let items = ChatThreadItem.items(messages)
+    }
+
+    @ViewBuilder
+    private var workingLine: some View {
+        if let runningLine {
+            // The turn started with the user's last message, when it is among those read.
+            ChatWorkingLine(text: runningLine, since: messages.last { $0.role == .user }?.at)
+        }
+    }
+
+    /// `shown`, among all the `items` of the thread.
+    @ViewBuilder
+    private func rows(_ shown: ArraySlice<ChatThreadItem>, of items: [ChatThreadItem]) -> some View {
         let days = ChatThreadItem.days(items, now: now)
         let answers = ChatThreadItem.answers(items, isRunning: runningLine != nil)
-        ForEach(items) { item in
+        ForEach(shown) { item in
             // One view per row, the day's line with the message that starts the day: a row
             // scrolled to comes with it.
             VStack(alignment: .leading, spacing: Theme.Space.s4) {
@@ -344,10 +403,6 @@ struct ChatThread: View {
             }
             .onDisappear { place.frames[item.id] = nil }
         }
-        if let runningLine {
-            // The turn started with the user's last message, when it is among those read.
-            ChatWorkingLine(text: runningLine, since: messages.last { $0.role == .user }?.at)
-        }
     }
 
     /// Scrolls to the link's message when it is among those read; true when it did.
@@ -359,11 +414,7 @@ struct ChatThread: View {
         pendingScroll = nil
         loadingAnchor = nil
         highlighted = id
-        if reduceMotion {
-            position.scrollTo(id: item.id, anchor: .center)
-        } else {
-            withAnimation(.easeOut(duration: 0.25)) { position.scrollTo(id: item.id, anchor: .center) }
-        }
+        scroll(to: item.id, at: .center)
         Task {
             if isFinding {
                 // Once there, the message drawn: where its words stand is known.
@@ -395,6 +446,39 @@ struct ChatThread: View {
         } else {
             position.scrollTo(edge: .bottom)
         }
+    }
+}
+
+/// What the older rows are drawn for: again for another conversation, an older page, a return to
+/// its end.
+private struct OlderRows: Equatable {
+    let sessionId: String
+    let first: String?
+    let isNearBottom: Bool
+}
+
+/// The button back to the latest message, once the user scrolled up. Still held at its end, the
+/// thread is there whatever its geometry last said: narrowed by a panel, its lazy stack guesses
+/// its height again and again, and the last word heard may be an old one. Apart from the thread,
+/// which does not draw again as the position changes.
+private struct BackToBottom: View {
+    @Binding var position: ScrollPosition
+    let isNearBottom: Bool
+    let action: () -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let isShown = !isNearBottom && position.edge != .bottom
+        // Only the button fades: the thread itself never animates with it.
+        ZStack {
+            if isShown {
+                ScrollToBottomButton(action: action)
+                    .padding(.bottom, Theme.Space.s3)
+                    .transition(.opacity.combined(with: .scale(scale: 0.9)))
+            }
+        }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: isShown)
     }
 }
 
@@ -639,6 +723,17 @@ enum ChatThreadItem: Identifiable {
         switch self {
         case .message(let message): message.id == messageId
         case .tools(let tools): tools.contains { $0.id == messageId }
+        }
+    }
+
+    /// The height of its row, or less: its text at the widest, its tools folded.
+    var leastHeight: CGFloat {
+        switch self {
+        case .message(let message):
+            let lines = message.text.utf8.split(separator: UInt8(ascii: "\n"), omittingEmptySubsequences: false)
+            return lines.reduce(Theme.Space.s4) { $0 + CGFloat($1.count / 120 + 1) * ($1.isEmpty ? 6 : 16) }
+        case .tools(let tools):
+            return Theme.Space.s4 + CGFloat(min(tools.count, 3)) * 24
         }
     }
 
@@ -1461,10 +1556,14 @@ enum ChatMarkdown {
 
     /// Reads the Markdown of these messages off the main thread, for when they are shown.
     static func prepare(_ messages: [ChatMessageView]) {
-        let texts = messages.filter { $0.role != .tool && !$0.text.isEmpty }.map { ($0.id, $0.text) }
-        guard !texts.isEmpty else { return }
-        Task.detached(priority: .utility) {
-            for (id, text) in texts { _ = rendered(text, messageId: id) }
+        guard !messages.isEmpty else { return }
+        Task.detached(priority: .utility) { read(messages) }
+    }
+
+    /// The same, here and now.
+    static func read(_ messages: [ChatMessageView]) {
+        for message in messages where message.role != .tool && !message.text.isEmpty {
+            _ = rendered(message.text, messageId: message.id)
         }
     }
 

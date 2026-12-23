@@ -7,7 +7,8 @@ import SwiftUI
 /// conversations: the thread at its bottom, then scrolled up as a trackpad does (a tool in the
 /// middle of the view, one near its top), and « + N actions ». Clicks the row with a mouse
 /// event, follows its frame in the window through the animation and at rest. Criterion: under
-/// 2 pt. Writes `chat-unfold.txt` into `<dir>`.
+/// 2 pt. Writes `chat-unfold.txt` into `<dir>`. With `MIRADOR_BENCH_UNFOLD_PANEL=1`, « Images et
+/// liens » opens or closes before each click: the thread has just changed width.
 @MainActor
 enum ChatUnfoldBench {
     static let trials = 20
@@ -81,7 +82,11 @@ enum ChatUnfoldBench {
                 let round = attempt / long.count
                 attempt += 1
                 state.chat.select(.session(id))
-                wait(0.8)
+                wait(environment["TRY_WAIT"].flatMap(Double.init) ?? 0.8)
+                if environment["MIRADOR_BENCH_UNFOLD_PANEL"] == "1" {
+                    state.chat.toggleLinksPanel()
+                    wait(0.5)
+                }
                 guard watch.view.height > 100 else {
                     skipped += 1
                     continue
